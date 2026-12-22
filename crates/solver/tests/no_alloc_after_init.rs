@@ -33,34 +33,47 @@ use solver::problem::{
     COMBINATIONS, Combination, ParametersOf, Problem,
 };
 use solver::time_loop::{
-    InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
-    KEY_OUTPUT_DIRECTORY, SOLVER_KEYS, Solver,
+    InitError, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT,
+    KEY_END, KEY_RUN_DIRECTORY, SOLVER_KEYS, Solver,
 };
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 /// The velocity along x.
-const KEY_VELOCITY_X: Key =
-    Key { name: "advection.velocity_x", kind: Kind::Float, meaning: "the velocity along x" };
+const KEY_VELOCITY_X: Key = Key {
+    name: "advection.velocity_x",
+    kind: Kind::Float,
+    meaning: "the velocity along x",
+    defines_problem: true,
+};
 
 /// The velocity along y.
-const KEY_VELOCITY_Y: Key =
-    Key { name: "advection.velocity_y", kind: Kind::Float, meaning: "the velocity along y" };
+const KEY_VELOCITY_Y: Key = Key {
+    name: "advection.velocity_y",
+    kind: Kind::Float,
+    meaning: "the velocity along y",
+    defines_problem: true,
+};
 
 /// The velocity along z.
-const KEY_VELOCITY_Z: Key =
-    Key { name: "advection.velocity_z", kind: Kind::Float, meaning: "the velocity along z" };
+const KEY_VELOCITY_Z: Key = Key {
+    name: "advection.velocity_z",
+    kind: Kind::Float,
+    meaning: "the velocity along z",
+    defines_problem: true,
+};
 
 /// The solver's keys and the velocity.
-const SCHEMA: [Key; 10] = [
+const SCHEMA: [Key; 11] = [
     KEY_CELLS_X,
     KEY_CELLS_Y,
     KEY_CELLS_Z,
+    KEY_BOUNDARY,
     KEY_COURANT,
     KEY_END,
     KEY_BUDGET,
-    KEY_OUTPUT_DIRECTORY,
+    KEY_RUN_DIRECTORY,
     KEY_VELOCITY_X,
     KEY_VELOCITY_Y,
     KEY_VELOCITY_Z,
@@ -182,6 +195,7 @@ where
     type Combination = C;
     type Settings = ();
 
+    const NAME: &'static str = "step";
     const SCHEMA: &'static [Key] = <C::System as GuardedSystem>::SCHEMA;
 
     fn parameters(&self, config: &Config) -> Result<(ParametersOf<C>, ()), InitError> {
@@ -264,9 +278,10 @@ fn configuration<S: GuardedSystem>(active: Axis) -> Config {
     let is_active = Axis::ALL.map(|axis| axis == active);
     let [cells_x, cells_y, cells_z] = is_active.map(|is_on| if is_on { CELLS } else { 1 });
     let text = format!(
-        "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\n\
+        "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\
+         boundary = \"periodic\"\n\n\
          [time]\ncourant = {:?}\nend = 1.0\n\n[memory]\nbudget_bytes = 1048576\n\n\
-         [output]\ndirectory = \".\"\n\n{}",
+         [run]\ndirectory = \".\"\n\n{}",
         S::COURANT,
         S::section(active),
     );

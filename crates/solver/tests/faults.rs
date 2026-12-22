@@ -1,5 +1,6 @@
 //! The commands `run` and `restart` when a write fails, driven in process through
-//! `solver::cli::execute` on a [`Faulty`] disk, and the command line of a problem binary through
+//! `solver::cli::execute`: the scalars on a [`Faulty`] disk, and the checkpoints over files that
+//! lie in their place; and the command line of a problem binary through
 //! `solver::cli::command_line`, with a problem of this file: linear advection of a step along x.
 
 use core::ops::Deref;
@@ -14,33 +15,34 @@ use base::index::CellIndex;
 use base::rows::{RowPosition, VariableIndex};
 use kernels::advection::AdvectionParameters;
 use mesh::block::BlockMut;
-use solver::cli::{
-    DIAGNOSTICS_NAME, Disk, FileSystem, KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Outlets,
-    Status, command_line, execute,
-};
+use solver::cli::{Disk, FileSystem, KEY_OUTPUTS, Outlets, Sink, Status, command_line, execute};
 use solver::config::{Config, Key, Kind};
-use solver::output::{self, Sink};
+use solver::output;
 use solver::problem::{AdvectionDonorCellLlf, Problem};
 use solver::time_loop::{
-    InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
-    KEY_OUTPUT_DIRECTORY,
+    InitError, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT,
+    KEY_END, KEY_RUN_DIRECTORY,
 };
 
 /// The speed along x.
-const KEY_SPEED: Key =
-    Key { name: "advection.speed", kind: Kind::Speed, meaning: "the speed along x" };
+const KEY_SPEED: Key = Key {
+    name: "advection.speed",
+    kind: Kind::Speed,
+    meaning: "the speed along x",
+    defines_problem: true,
+};
 
 /// The keys of the solver, of the command line, and the speed.
 const SCHEMA: [Key; 10] = [
     KEY_CELLS_X,
     KEY_CELLS_Y,
     KEY_CELLS_Z,
+    KEY_BOUNDARY,
     KEY_COURANT,
     KEY_END,
     KEY_BUDGET,
-    KEY_OUTPUT_DIRECTORY,
-    KEY_OUTPUT_INTERVAL,
-    KEY_DIAGNOSTICS_INTERVAL,
+    KEY_RUN_DIRECTORY,
+    KEY_OUTPUTS,
     KEY_SPEED,
 ];
 
@@ -49,6 +51,9 @@ const CELLS: u32 = 16;
 
 /// The outputs of a run to the end time 1 every 0.25: at 0, 0.25, 0.5, 0.75 and 1.
 const OUTPUTS: u32 = 5;
+
+/// The name of the diagnostics file: the scalars output `log`'s.
+const DIAGNOSTICS_NAME: &str = "log.jsonl";
 
 /// What the error of a write that a [`Faulty`] disk refuses says.
 const REFUSAL: &str = "refused by the test";
@@ -61,6 +66,7 @@ impl Problem for Step {
     type Combination = AdvectionDonorCellLlf;
     type Settings = ();
 
+    const NAME: &'static str = "step";
     const SCHEMA: &'static [Key] = &SCHEMA;
 
     fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
@@ -89,67 +95,43 @@ impl Problem for Step {
     }
 }
 
-/// What a [`Faulty`] disk refuses.
+/// What a [`Faulty`] disk refuses of the diagnostics file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
-    /// A write to an output at its end: a piece of the header, which is written at the end of
-    /// the file before the file is sized for the blocks.
-    OutputHeader,
-    /// Sizing an output for its blocks.
-    OutputLength,
-    /// A write to an output inside its length: a write of a block.
-    OutputBlock,
-    /// The flush of an output to the disk.
-    OutputSync,
     /// A write to the diagnostics file.
-    DiagnosticsWrite,
+    Write,
     /// The flush of what is written to the diagnostics file.
-    DiagnosticsFlush,
+    Flush,
+    /// The flush of the diagnostics file to the disk.
+    Sync,
     /// Opening the diagnostics file for a restart.
-    DiagnosticsOpen,
+    Open,
     /// Cutting the diagnostics file of a restart to the lines it keeps.
-    DiagnosticsLength,
+    Length,
     /// Seeking to the end of the diagnostics file of a restart.
-    DiagnosticsSeek,
-}
-
-/// The faults in an output; the others are in the diagnostics file.
-const OUTPUT_FAULTS: [Fault; 4] =
-    [Fault::OutputHeader, Fault::OutputLength, Fault::OutputBlock, Fault::OutputSync];
-
-impl Fault {
-    /// Whether the fault is in the diagnostics file, not in an output.
-    fn in_diagnostics(self) -> bool {
-        !OUTPUT_FAULTS.contains(&self)
-    }
+    Seek,
 }
 
 /// A disk that writes to the file system, but refuses its one [`Fault`].
 #[derive(Debug)]
 struct Faulty(Fault);
 
-/// A file on a [`Faulty`] disk: the file, and the fault, if it is in this kind of file.
+/// The diagnostics file on a [`Faulty`] disk.
 #[derive(Debug)]
 struct FaultyFile {
     /// The file on the file system.
     file: File,
-    /// The fault that this file shows.
-    fault: Option<Fault>,
+    /// The fault that the file shows.
+    fault: Fault,
 }
 
 impl Faulty {
-    /// `file`, opened at `path`, as a file of this disk: it shows the fault if the fault is in
-    /// the kind of file that `path` names.
+    /// `file`, opened at `path`, as a file of this disk.
     fn file(&self, path: &Path, file: File) -> FaultyFile {
-        assert!(path.is_absolute(), "a run writes into its scratch directory: {}", path.display());
-        let diagnostics = path.ends_with(DIAGNOSTICS_NAME);
-        assert!(
-            diagnostics || path.extension().is_some_and(|extension| extension == "nami"),
-            "a run writes outputs and its diagnostics only: {}",
-            path.display()
-        );
-        let fault = (diagnostics == self.0.in_diagnostics()).then_some(self.0);
-        FaultyFile { file, fault }
+        let shown = path.display();
+        assert!(path.is_absolute(), "a run writes into its scratch directory: {shown}");
+        assert!(path.ends_with(DIAGNOSTICS_NAME), "a disk holds the diagnostics only: {shown}");
+        FaultyFile { file, fault: self.0 }
     }
 }
 
@@ -161,9 +143,7 @@ impl Disk for Faulty {
     }
 
     fn open(&mut self, path: &Path) -> io::Result<FaultyFile> {
-        let shown = path.display();
-        assert!(path.ends_with(DIAGNOSTICS_NAME), "a restart opens its diagnostics only: {shown}");
-        if self.0 == Fault::DiagnosticsOpen {
+        if self.0 == Fault::Open {
             return Err(refused(self.0));
         }
         let file = OpenOptions::new().write(true).create(true).truncate(false).open(path)?;
@@ -179,49 +159,37 @@ fn refused(fault: Fault) -> io::Error {
 impl FaultyFile {
     /// The error of `fault` if this file shows it.
     fn check(&self, fault: Fault) -> io::Result<()> {
-        if self.fault == Some(fault) { Err(refused(fault)) } else { Ok(()) }
+        if self.fault == fault { Err(refused(fault)) } else { Ok(()) }
     }
 }
 
 impl Sink for FaultyFile {
-    fn write_all_at(&self, bytes: &[u8], position: u64) -> io::Result<()> {
-        let output = !self.fault.is_some_and(Fault::in_diagnostics);
-        assert!(output, "only an output is written at a position");
-        if position < self.file.metadata()?.len() {
-            self.check(Fault::OutputBlock)?;
-        } else {
-            self.check(Fault::OutputHeader)?;
-        }
-        Sink::write_all_at(&self.file, bytes, position)
-    }
-
     fn set_len(&self, length: u64) -> io::Result<()> {
-        self.check(Fault::DiagnosticsLength)?;
-        self.check(Fault::OutputLength)?;
+        self.check(Fault::Length)?;
         Sink::set_len(&self.file, length)
     }
 
     fn sync_all(&self) -> io::Result<()> {
-        self.check(Fault::OutputSync)?;
+        self.check(Fault::Sync)?;
         Sink::sync_all(&self.file)
     }
 }
 
 impl Write for FaultyFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.check(Fault::DiagnosticsWrite)?;
+        self.check(Fault::Write)?;
         self.file.write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.check(Fault::DiagnosticsFlush)?;
+        self.check(Fault::Flush)?;
         self.file.flush()
     }
 }
 
 impl Seek for FaultyFile {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-        self.check(Fault::DiagnosticsSeek)?;
+        self.check(Fault::Seek)?;
         self.file.seek(pos)
     }
 }
@@ -265,17 +233,19 @@ fn scratch(test: &str) -> Scratch {
     Scratch(directory)
 }
 
-/// Writes, in `directory`, a configuration of [`Step`] that runs to 1 with [`OUTPUTS`] outputs
-/// into `directory/outputs`, in 322 steps with a line of diagnostics after each, and returns
-/// its path.
+/// Writes, in `directory`, a configuration of [`Step`] that runs to 1 in the run's directory
+/// `directory/outputs`, with [`OUTPUTS`] checkpoints, in 322 steps with a line of diagnostics
+/// after each, and returns its path.
 fn configuration(directory: &Path) -> String {
     assert!(directory.is_absolute(), "a scratch directory: {}", directory.display());
     let text = format!(
-        "[mesh]\ncells_x = {CELLS}\ncells_y = 1\ncells_z = 1\n\n\
+        "[mesh]\ncells_x = {CELLS}\ncells_y = 1\ncells_z = 1\n\
+         boundary = \"periodic\"\n\n\
          [time]\ncourant = 0.05\nend = 1.0\n\n\
          [memory]\nbudget_bytes = 1048576\n\n\
-         [output]\ndirectory = \"{}\"\ntime_interval = 0.25\n\n\
-         [diagnostics]\nstep_interval = 1\n\n\
+         [run]\ndirectory = \"{}\"\n\n\
+         [output.restart]\nkind = \"checkpoint\"\ntime_interval = 0.25\n\n\
+         [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\n\
          [advection]\nspeed = 1.0\n",
         directory.join("outputs").display()
     );
@@ -298,31 +268,59 @@ fn command<Store: Disk>(arguments: &[&str], disk: Store) -> (Status, String) {
     (status, String::from_utf8(errors).expect("stderr is UTF-8"))
 }
 
+/// The path of the checkpoint numbered `number` of the run in `outputs`.
+fn checkpoint_path(outputs: &Path, number: u32) -> PathBuf {
+    assert!(number < OUTPUTS, "the run writes {OUTPUTS} checkpoints: {number}");
+    outputs.join("restart").join(format!("{number:06}.ndf"))
+}
+
+/// Which of the run's checkpoints exist in `outputs`.
+fn written(outputs: &Path) -> Vec<bool> {
+    assert!(outputs.is_dir(), "the run's directory exists: {}", outputs.display());
+    (0..OUTPUTS)
+        .map(|number| checkpoint_path(outputs, number).join("index.toml").exists())
+        .collect()
+}
+
 /// Runs `arguments` in process on a disk that refuses `fault`, asserts that the command fails
-/// with one `ERROR` line that names the refusal and `file`, and returns which of the run's
-/// outputs exist.
-fn refused_with(arguments: &[&str], fault: Fault, outputs: &Path, file: &str) -> Vec<bool> {
+/// with one `ERROR` line that names the refusal and the diagnostics file, and returns which of
+/// the run's checkpoints exist.
+fn refused_with(arguments: &[&str], fault: Fault, outputs: &Path) -> Vec<bool> {
     let (status, errors) = command(arguments, Faulty(fault));
     assert_eq!(status, Status::Failure, "{fault:?} fails the command");
     assert!(errors.starts_with("ERROR "), "{fault:?}: {errors}");
     assert_eq!(errors.lines().count(), 1, "{fault:?}: one line: {errors}");
     assert!(errors.contains(&format!("{REFUSAL}: {fault:?}")), "{fault:?}: {errors}");
-    assert!(errors.contains(&format!("/{file}: ")), "{fault:?} names {file}: {errors}");
-    let written = |number: u32| outputs.join(format!("output-{number:05}.nami")).exists();
-    (0..OUTPUTS).map(written).collect()
+    assert!(errors.contains(&format!("/{DIAGNOSTICS_NAME}: ")), "{fault:?} names it: {errors}");
+    written(outputs)
 }
 
-// Goal: a run whose output's header or block cannot be written, whose output cannot be sized,
-// or whose output cannot be flushed to the disk stops at that output with one `ERROR` line
-// that names its file, and writes no later output.
+// Goal: a run whose checkpoint cannot be written stops at that checkpoint with one `ERROR` line
+// that names what is in its way, leaves that as it is, and writes no later checkpoint. Method: a
+// file lies where the output's directory goes, where the second checkpoint is written before it
+// is renamed, or inside that directory, as nothing that the writer left there.
 #[test]
 fn a_refused_output_stops_the_run() {
     let directory = scratch("output");
     let path = configuration(&directory);
     let outputs = directory.join("outputs");
-    for fault in OUTPUT_FAULTS {
-        let written = refused_with(&["run", &path], fault, &outputs, "output-00000.nami");
-        assert_eq!(written, [true, false, false, false, false], "{fault:?}: the first only");
+    let cases = [
+        ("restart", [false; 5]),
+        ("restart/000001.ndf.partial", [true, false, false, false, false]),
+        ("restart/000001.ndf.partial/notes.txt", [true, false, false, false, false]),
+    ];
+    for (blocked, expected) in cases {
+        let file = outputs.join(blocked);
+        let parent = file.parent().expect("the file lies in a directory");
+        fs::create_dir_all(parent).expect("the directory is created");
+        fs::write(&file, "kept").expect("a file lies in the way");
+        let (status, errors) = command(&["run", &path], FileSystem);
+        assert_eq!(status, Status::Failure, "{blocked} fails the run");
+        assert!(errors.starts_with(&format!("ERROR {}", file.display())), "{blocked}: {errors}");
+        assert_eq!(errors.lines().count(), 1, "{blocked}: one line: {errors}");
+        assert_eq!(written(&outputs), expected, "{blocked}: no checkpoint from there on");
+        let kept = fs::read_to_string(&file).expect("the file can be read");
+        assert_eq!(kept, "kept", "{blocked}: the file is left as it is");
         fs::remove_dir_all(&outputs).expect("the outputs are removed");
     }
 }
@@ -335,24 +333,25 @@ fn a_refused_line_of_diagnostics_stops_the_run() {
     let directory = scratch("diagnostics-write");
     let path = configuration(&directory);
     let outputs = directory.join("outputs");
-    let written =
-        refused_with(&["run", &path], Fault::DiagnosticsWrite, &outputs, DIAGNOSTICS_NAME);
+    let held = refused_with(&["run", &path], Fault::Write, &outputs);
     // A line follows each of the 322 steps, and the outputs at 0.25 and 0.5 follow lines 81
     // and 162. The first 81 lines fit in the 8 KiB buffer, which spills when line 82 is
     // written.
-    assert_eq!(written, [true, true, false, false, false], "the run stops before 0.5");
+    assert_eq!(held, [true, true, false, false, false], "the run stops before 0.5");
 }
 
-// Goal: a run whose diagnostics cannot be flushed at its end fails with one `ERROR` line that
-// names the diagnostics file, after it wrote every output.
+// Goal: a run whose diagnostics cannot be flushed at its end, from the buffer or to the disk,
+// fails with one `ERROR` line that names the diagnostics file, after it wrote every output.
 #[test]
 fn a_refused_flush_of_the_diagnostics_fails_the_run() {
     let directory = scratch("diagnostics-flush");
     let path = configuration(&directory);
     let outputs = directory.join("outputs");
-    let written =
-        refused_with(&["run", &path], Fault::DiagnosticsFlush, &outputs, DIAGNOSTICS_NAME);
-    assert_eq!(written, [true; 5], "every output is written before the end's flush");
+    for fault in [Fault::Flush, Fault::Sync] {
+        let held = refused_with(&["run", &path], fault, &outputs);
+        assert_eq!(held, [true; 5], "{fault:?}: every output is written before the end's flush");
+        fs::remove_dir_all(&outputs).expect("the outputs are removed");
+    }
 }
 
 // Goal: a restart whose diagnostics file cannot be opened, cut to the lines it keeps or sought
@@ -364,15 +363,14 @@ fn a_refused_diagnostics_file_fails_the_restart() {
     let outputs = directory.join("outputs");
     let (status, errors) = command(&["run", &path], FileSystem);
     assert_eq!((status, errors.as_str()), (Status::Success, ""), "the first run succeeds");
-    let checkpoint_path = outputs.join("output-00002.nami");
-    let checkpoint = checkpoint_path.to_str().expect("the path is UTF-8");
+    let checkpoint = checkpoint_path(&outputs, 2);
+    let checkpoint_text = checkpoint.to_str().expect("the path is UTF-8");
     let diagnostics = fs::read(outputs.join(DIAGNOSTICS_NAME)).expect("the diagnostics read");
-    fs::remove_file(outputs.join("output-00003.nami")).expect("the checkpoint's next is removed");
-    for fault in [Fault::DiagnosticsOpen, Fault::DiagnosticsLength, Fault::DiagnosticsSeek] {
-        let arguments = ["restart", checkpoint];
-        let written = refused_with(&arguments, fault, &outputs, DIAGNOSTICS_NAME);
-        assert_eq!(written, [true, true, true, false, true], "{fault:?}: no output is written");
-        assert!(output::read(&checkpoint_path).is_ok(), "{fault:?}: the checkpoint reads");
+    fs::remove_dir_all(checkpoint_path(&outputs, 3)).expect("the checkpoint's next is removed");
+    for fault in [Fault::Open, Fault::Length, Fault::Seek] {
+        let held = refused_with(&["restart", checkpoint_text], fault, &outputs);
+        assert_eq!(held, [true, true, true, false, true], "{fault:?}: no output is written");
+        assert!(output::read(&checkpoint).is_ok(), "{fault:?}: the checkpoint reads");
     }
     let kept = fs::read(outputs.join(DIAGNOSTICS_NAME)).expect("the diagnostics read");
     assert!(kept.len() < diagnostics.len(), "the cut before the seek kept the earlier lines");

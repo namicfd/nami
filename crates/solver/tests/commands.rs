@@ -15,36 +15,40 @@ use base::rows::{AxisExtent, RowPosition, VariableIndex};
 use kernels::advection::{Advection, AdvectionParameters};
 use kernels::reconstruct::Reconstruction;
 use mesh::block::BlockMut;
+use ndf::toml::Value;
 use solver::cli::{
-    Compiled, FileSystem, KEY_DIAGNOSTICS_INTERVAL, KEY_INTEGRATOR, KEY_OUTPUT_INTERVAL,
-    KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER, Offer, Outlets, Run, Status, command_line, execute,
-    execute_compiled,
+    Compiled, FileSystem, KEY_INTEGRATOR, KEY_OUTPUTS, KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER,
+    Offer, Outlets, Run, Status, command_line, execute, execute_compiled,
 };
 use solver::config::{Config, Input, Key, Kind};
-use solver::output;
+use solver::output::{self, Output};
 use solver::problem::{
     AdvectionDonorCellLlf, AdvectionPlmMcHlleSspRk2, AdvectionPlmMcHlleSspRk3, Combination, Problem,
 };
 use solver::time_loop::{
-    InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
-    KEY_OUTPUT_DIRECTORY,
+    InitError, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT,
+    KEY_END, KEY_RUN_DIRECTORY,
 };
 
 /// The advection speed: along x for [`Step`], along every axis for [`Transverse`].
-const KEY_SPEED: Key =
-    Key { name: "advection.speed", kind: Kind::Speed, meaning: "the advection speed" };
+const KEY_SPEED: Key = Key {
+    name: "advection.speed",
+    kind: Kind::Speed,
+    meaning: "the advection speed",
+    defines_problem: true,
+};
 
 /// The keys of the solver, of the command line, and the speed.
 const SCHEMA: [Key; 10] = [
     KEY_CELLS_X,
     KEY_CELLS_Y,
     KEY_CELLS_Z,
+    KEY_BOUNDARY,
     KEY_COURANT,
     KEY_END,
     KEY_BUDGET,
-    KEY_OUTPUT_DIRECTORY,
-    KEY_OUTPUT_INTERVAL,
-    KEY_DIAGNOSTICS_INTERVAL,
+    KEY_RUN_DIRECTORY,
+    KEY_OUTPUTS,
     KEY_SPEED,
 ];
 
@@ -65,6 +69,7 @@ impl Problem for Step {
     type Combination = AdvectionDonorCellLlf;
     type Settings = ();
 
+    const NAME: &'static str = "step";
     const SCHEMA: &'static [Key] = &SCHEMA;
 
     fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
@@ -143,22 +148,25 @@ fn scratch(test: &str) -> Scratch {
 struct Values<'text> {
     /// The Courant number.
     courant: &'text str,
-    /// The output interval.
+    /// The time interval of the checkpoints.
     interval: &'text str,
 }
 
-/// A configuration of the problems of this file, with [`CELLS`] cells along x, that writes its
-/// outputs to `outputs`, with the Courant number and the output interval of `values`.
+/// A configuration of the problems of this file, with [`CELLS`] cells along x, whose run has the
+/// directory `outputs`, with the Courant number of `values`, the checkpoint output `restart` with
+/// its interval, and the scalars output `log` every second step.
 fn configuration(outputs: &Path, values: Values<'_>) -> String {
     let Values { courant, interval } = values;
     assert!(!courant.is_empty(), "the configuration has a Courant number");
     assert!(outputs.is_absolute(), "the outputs go to a scratch directory: {}", outputs.display());
     format!(
-        "[mesh]\ncells_x = {CELLS}\ncells_y = 1\ncells_z = 1\n\n\
+        "[mesh]\ncells_x = {CELLS}\ncells_y = 1\ncells_z = 1\n\
+         boundary = \"periodic\"\n\n\
          [time]\ncourant = {courant}\nend = 1.0\n\n\
          [memory]\nbudget_bytes = 1048576\n\n\
-         [output]\ndirectory = \"{}\"\ntime_interval = {interval}\n\n\
-         [diagnostics]\nstep_interval = 2\n\n\
+         [run]\ndirectory = \"{}\"\n\n\
+         [output.restart]\nkind = \"checkpoint\"\ntime_interval = {interval}\n\n\
+         [output.log]\nkind = \"scalars\"\nstep_interval = 2\n\n\
          [advection]\nspeed = 1.0\n",
         outputs.display()
     )
@@ -183,6 +191,32 @@ fn command(arguments: &[&str]) -> (Status, String, String) {
     (status, text(report), text(errors))
 }
 
+/// The path of the checkpoint numbered `number` of the output `name` of the run in `outputs`.
+fn checkpoint_path(outputs: &Path, name: &str, number: u32) -> PathBuf {
+    assert!(!name.is_empty(), "an output has a name");
+    let path = outputs.join(name).join(format!("{number:06}.ndf"));
+    assert!(path.starts_with(outputs), "the checkpoint lies in the run's directory");
+    path
+}
+
+/// The checkpoint numbered `number` of the output `restart` of the run in `outputs`, read back.
+fn checkpoint_read(outputs: &Path, number: u32) -> Output {
+    let path = checkpoint_path(outputs, "restart", number);
+    let read = output::read(&path);
+    read.unwrap_or_else(|error| panic!("{} reads back: {error}", path.display()))
+}
+
+/// The names in `directory`, sorted.
+fn listing(directory: &Path) -> Vec<String> {
+    let entries = fs::read_dir(directory).expect("the directory can be listed");
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort_unstable();
+    assert!(!names.is_empty(), "the directory holds the run's files");
+    names
+}
+
 /// The value of `key` in a line of diagnostics, as its text.
 fn field<'line>(line: &'line str, key: &str) -> &'line str {
     let start = line.find(&format!("\"{key}\":")).expect("the line holds the key") + key.len() + 3;
@@ -194,7 +228,7 @@ fn field<'line>(line: &'line str, key: &str) -> &'line str {
 
 // Goal: `run` reads the configuration and its `--set`, writes an output at time 0, at each
 // multiple of the output interval and at the end time, each with the time, the steps, the
-// combination and the resolved configuration in its header, and writes a line of diagnostics
+// combination and the resolved configuration in it, and writes a line of diagnostics
 // every second step and after the last, whose conservation total stays the step's mass, 1/2.
 #[test]
 fn run_writes_outputs_and_diagnostics() {
@@ -212,22 +246,22 @@ fn run_writes_outputs_and_diagnostics() {
 
     let times = [0.0, 0.1, 0.2, 0.25_f64];
     let mut steps_before = None;
-    for (number, time) in times.iter().enumerate() {
-        let read = output::read(&outputs.join(format!("output-{number:05}.nami")));
-        let header = read.expect("the output reads back").header;
-        assert_eq!(header.time.to_bits(), time.to_bits(), "output {number} is at {time}");
-        assert!(steps_before.is_none_or(|before| header.steps > before), "steps increase");
-        steps_before = Some(header.steps);
-        assert!(header.combination.contains("AdvectionDonorCellLlf"), "{}", header.combination);
-        assert!(header.configuration.contains("end = 0.25\n"), "{}", header.configuration);
+    for (number, time) in (0_u32..).zip(&times) {
+        let read = checkpoint_read(&outputs, number);
+        let moment = read.index.moment;
+        assert_eq!(moment.time.to_bits(), time.to_bits(), "output {number} is at {time}");
+        assert!(steps_before.is_none_or(|before| moment.steps > before), "steps increase");
+        steps_before = Some(moment.steps);
+        let combination = &read.index.description.build.combination;
+        assert!(combination.contains("AdvectionDonorCellLlf"), "{combination}");
+        assert!(read.configuration.contains("end = 0.25\n"), "{}", read.configuration);
     }
-    let fifth = outputs.join(format!("output-{:05}.nami", times.len()));
-    assert!(!fifth.exists(), "no output follows the end time's");
+    assert!(!checkpoint_path(&outputs, "restart", 4).exists(), "no output follows the end time's");
     let steps_end = steps_before.expect("an output was read");
     assert!(report.ends_with(&format!(" {steps_end} steps; outputs in {}\n", outputs.display())));
 
-    let diagnostics = fs::read_to_string(outputs.join("diagnostics.jsonl"))
-        .expect("the diagnostics file is written");
+    let diagnostics =
+        fs::read_to_string(outputs.join("log.jsonl")).expect("the diagnostics file is written");
     let lines: Vec<&str> = diagnostics.lines().collect();
     let expected = steps_end.div_ceil(2);
     assert_eq!(u64::try_from(lines.len()).ok(), Some(expected), "{diagnostics}");
@@ -242,13 +276,13 @@ fn run_writes_outputs_and_diagnostics() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
-// Goal: an output holds the state that the run reached, ghost cells filled periodically. With
+// Goal: an output holds the state that the run reached, the interior cells alone. With
 // ν = 1/2 and a = 1, one step of 1/32 moves the step of 1s on the lower half of the 16 cells:
 // upwind gives u_i − (u_i − u_{i−1}) / 2, so cells 0 and 8, after the jumps across the wrap
 // and in the middle, become 1/2, and the rest keep their value. Every value is exact in binary,
 // so the comparison is bitwise; the output at time 0 holds the initial step.
 #[test]
-fn run_outputs_hold_one_upwind_step_and_periodic_ghosts() {
+fn run_outputs_hold_one_upwind_step() {
     let directory = scratch("one-step");
     let outputs = directory.join("outputs");
     let file = directory.join("step.toml");
@@ -265,34 +299,26 @@ fn run_outputs_hold_one_upwind_step_and_periodic_ghosts() {
         *stepped.get_mut(cell).expect("the cell is in the row") = 0.5;
     }
     for (number, expected) in [(0, &initial), (1, &stepped)] {
-        let read = output::read(&outputs.join(format!("output-{number:05}.nami")));
-        let written = read.expect("the output reads back");
-        assert_eq!(written.header.steps, number, "output {number} follows {number} steps");
-        let row = written.header.blocks.first().expect("one block").extents.row;
-        let ghosts = row.ghosts.to_usize();
-        assert!(ghosts > 0, "the active axis has ghost cells");
+        let written = checkpoint_read(&outputs, number);
+        assert_eq!(written.index.moment.steps, u64::from(number), "{number} steps before it");
+        assert_eq!(written.blocks.len(), 1, "one block");
         let block = written.blocks.first().expect("one block of values");
-        let interior = block.get(ghosts..ghosts + 2 * half).expect("the interior is stored");
         let bits = |cells: &[f64]| cells.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
-        assert_eq!(bits(interior), bits(expected), "output {number}: the interior");
-        let (low, high) = (block.get(..ghosts), block.get(ghosts + 2 * half..));
-        let low_source = block.get(2 * half..2 * half + ghosts);
-        let high_source = block.get(ghosts..2 * ghosts);
-        assert_eq!(low.map(bits), low_source.map(bits), "output {number}: the low ghosts wrap");
-        assert_eq!(high.map(bits), high_source.map(bits), "output {number}: the high ghosts wrap");
+        assert_eq!(bits(block), bits(expected), "output {number}: the interior, and no ghosts");
     }
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
 // Goal: an output that cannot be written ends the run with one `ERROR` line that names it,
-// and a failing status, not a panic. A directory in the place of the second output's file
-// lets the run write the first one and step, then fail to create the second.
+// and a failing status, not a panic. A file in the place of the directory that the second output
+// is written in lets the run write the first one and step, then fail to create the second.
 #[test]
 fn run_reports_an_output_it_cannot_write() {
     let directory = scratch("write-fails");
     let outputs = directory.join("outputs");
-    let blocked = outputs.join("output-00001.nami");
-    fs::create_dir_all(&blocked).expect("a directory takes the second output's place");
+    let blocked = outputs.join("restart/000001.ndf.partial");
+    fs::create_dir_all(outputs.join("restart")).expect("the output's directory is created");
+    fs::write(&blocked, "").expect("a file takes the second output's place");
     let file = directory.join("step.toml");
     fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval: "0.1" }))
         .expect("the configuration is written");
@@ -302,8 +328,8 @@ fn run_reports_an_output_it_cannot_write() {
     assert!(errors.starts_with("ERROR "), "an error line: {errors}");
     assert!(errors.contains(&blocked.display().to_string()), "it names the output: {errors}");
     assert_eq!(errors.lines().count(), 1, "one line: {errors}");
-    assert!(outputs.join("output-00000.nami").is_file(), "the first output is written");
-    assert!(!outputs.join("output-00002.nami").exists(), "the run stops at the failure");
+    assert_eq!(checkpoint_read(&outputs, 0).index.moment.steps, 0, "the first output is written");
+    assert!(!checkpoint_path(&outputs, "restart", 2).exists(), "the run stops at the failure");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
@@ -319,8 +345,8 @@ fn check_reports_a_bad_config_without_running() {
     let path = file.to_str().expect("the path is UTF-8");
     let cases: [(&str, &[&str], &str, &str); 3] = [
         ("0.25", &["--set", "mesh.cells_y=4"], "mesh.cells_y", "make two axes active"),
-        ("0.0", &[], "output.time_interval", "is not positive"),
-        ("-0.25", &[], "output.time_interval", "is not positive"),
+        ("0.0", &[], "output.restart.time_interval", "is not positive"),
+        ("-0.25", &[], "output.restart.time_interval", "is not positive"),
     ];
     for (interval, overrides, key, reason) in cases {
         fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval }))
@@ -363,13 +389,17 @@ fn a_line_break_in_user_text_stays_on_one_line() {
     let values = Values { courant: "0.5", interval: "0.03125" };
     fs::write(&file, configuration(&outputs, values)).expect("the configuration is written");
     let path = file.to_str().expect("the path is UTF-8");
-    let broken = format!("output.directory=\"{}/out\\nx\"", directory.display());
+    let broken = format!("run.directory=\"{}/out\\nx\"", directory.display());
     let arguments = ["run", path, "--set", "time.end=0.03125", "--set", &broken];
     let (status, report, errors) = command(&arguments);
     assert_eq!((status, errors.as_str()), (Status::Success, ""), "the run succeeds");
     assert_eq!(report.lines().count(), 1, "the report is one line: {report}");
     assert!(report.ends_with("/out\\nx\n"), "the directory is escaped: {report}");
-    assert!(directory.join("out\nx").join("output-00001.nami").exists(), "the outputs are written");
+    assert_eq!(
+        checkpoint_read(&directory.join("out\nx"), 1).blocks.len(),
+        1,
+        "outputs are written"
+    );
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
@@ -385,7 +415,7 @@ fn run_reports_a_bad_config_without_running() {
     let cases: [(&str, &[&str], &str, &str); 3] = [
         ("0.25", &["--set", "mesh.cells_q=4"], "--set mesh.cells_q=4", "not a key"),
         ("0.25", &["--set", "mesh.cells_y=4"], path, "make two axes active"),
-        ("0.0", &[], path, "output.time_interval = 0 is not positive"),
+        ("0.0", &[], path, "output.restart.time_interval = 0 is not positive"),
     ];
     for (interval, overrides, named, reason) in cases {
         fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval }))
@@ -412,7 +442,7 @@ fn run_reports_a_directory_or_diagnostics_it_cannot_create() {
     let as_file = directory.join("taken");
     fs::write(&as_file, "").expect("a file takes the output directory's name");
     let with_directory = directory.join("outputs");
-    let diagnostics = with_directory.join("diagnostics.jsonl");
+    let diagnostics = with_directory.join("log.jsonl");
     fs::create_dir_all(&diagnostics).expect("a directory takes the diagnostics' name");
     let cases = [
         (&as_file, as_file.clone(), "check that the directory can be created"),
@@ -427,7 +457,7 @@ fn run_reports_a_directory_or_diagnostics_it_cannot_create() {
         assert!(errors.starts_with(&start), "it names {}: {errors}", named.display());
         assert!(errors.contains(fix), "it says what to check: {errors}");
         assert_eq!(errors.lines().count(), 1, "one line: {errors}");
-        assert!(!outputs.join("output-00000.nami").exists(), "no output is written");
+        assert!(!outputs.join("restart").exists(), "no output is written");
     }
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
@@ -466,6 +496,7 @@ impl Problem for Transverse {
     type Combination = AdvectionDonorCellLlf;
     type Settings = ();
 
+    const NAME: &'static str = "step";
     const SCHEMA: &'static [Key] = &SCHEMA;
 
     fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
@@ -516,8 +547,7 @@ fn a_run_along_y_or_z_moves_the_step_and_keeps_its_mass() {
         .expect("the configuration is written");
     let path = file.to_str().expect("the path is UTF-8");
     let values = |number: u32| -> Vec<u64> {
-        let read = output::read(&outputs.join(format!("output-{number:05}.nami")));
-        let blocks = read.expect("the output reads back").blocks;
+        let blocks = checkpoint_read(&outputs, number).blocks;
         blocks.iter().flat_map(|block| block.iter()).map(|value| value.to_bits()).collect()
     };
     for active in [format!("mesh.cells_y={CELLS}"), format!("mesh.cells_z={CELLS}")] {
@@ -532,8 +562,8 @@ fn a_run_along_y_or_z_moves_the_step_and_keeps_its_mass() {
         let shown = String::from_utf8_lossy(&errors);
         assert_eq!((status, shown.as_ref()), (Status::Success, ""), "{active}: the run succeeds");
         assert_ne!(values(0), values(3), "{active}: the step moved by the end time");
-        let diagnostics = fs::read_to_string(outputs.join("diagnostics.jsonl"))
-            .expect("the diagnostics file is written");
+        let diagnostics =
+            fs::read_to_string(outputs.join("log.jsonl")).expect("the diagnostics file is written");
         assert!(diagnostics.lines().count() > 1, "{active}: lines are written: {diagnostics}");
         for line in diagnostics.lines() {
             let total: f64 = field(line, "u").parse().expect("the total is a float");
@@ -543,10 +573,10 @@ fn a_run_along_y_or_z_moves_the_step_and_keeps_its_mass() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
-// Goal: a `Run` formats as its type, the solver, the intervals and the path buffer by name,
-// and leaves the rest out; formatting checks that the path buffer holds the longest path.
+// Goal: a `Run` formats as its type, the solver and the checkpoint outputs by name, and leaves the
+// rest out.
 #[test]
-fn a_run_formats_its_solver_intervals_and_path() {
+fn a_run_formats_its_solver_and_checkpoints() {
     let directory = scratch("debug");
     let outputs = directory.join("outputs");
     let text = configuration(&outputs, Values { courant: "0.5", interval: "0.1" });
@@ -555,15 +585,14 @@ fn a_run_formats_its_solver_intervals_and_path() {
     let run = Run::init(&config, Step, FileSystem).expect("the run is set up");
     let shown = format!("{run:?}");
     assert!(shown.starts_with("Run { solver: "), "{shown}");
-    assert!(shown.contains(", intervals: Intervals { "), "{shown}");
-    assert!(shown.contains(", path: \""), "{shown}");
+    assert!(shown.contains(", checkpoints: [CheckpointOutput { "), "{shown}");
     assert!(shown.ends_with(", .. }"), "the other fields are left out: {shown}");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
 // Goal: a run stops at its end time: after its last step it writes a line of diagnostics, off
 // the diagnostics interval too, and it writes no output after the end time's, so a directory in
-// the place of the next output's file is left alone.
+// the place of the next output is left alone.
 #[test]
 fn a_run_stops_at_its_end_time() {
     let directory = scratch("end");
@@ -571,21 +600,21 @@ fn a_run_stops_at_its_end_time() {
     let file = directory.join("step.toml");
     fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval: "0.1" }))
         .expect("the configuration is written");
-    let next = outputs.join("output-00004.nami");
+    let next = checkpoint_path(&outputs, "restart", 4);
     fs::create_dir_all(&next).expect("a directory takes the next output's name");
     let path = file.to_str().expect("the path is UTF-8");
     let arguments =
-        ["run", path, "--set", "time.end=0.25", "--set", "diagnostics.step_interval=1000"];
+        ["run", path, "--set", "time.end=0.25", "--set", "output.log.step_interval=1000"];
     let (status, report, errors) = command(&arguments);
     assert_eq!((status, errors.as_str()), (Status::Success, ""), "the run succeeds");
-    let end = output::read(&outputs.join("output-00003.nami")).expect("the end's output reads");
-    assert_eq!(end.header.time.to_bits(), 0.25_f64.to_bits(), "output 3 is the end time's");
-    let steps = end.header.steps;
+    let end = checkpoint_read(&outputs, 3).index.moment;
+    assert_eq!(end.time.to_bits(), 0.25_f64.to_bits(), "output 3 is the end time's");
+    let steps = end.steps;
     assert!(steps < 1000, "the run ends before the diagnostics interval: {steps} steps");
     assert!(report.contains(&format!(" in {steps} steps;")), "{report}");
 
-    let diagnostics = fs::read_to_string(outputs.join("diagnostics.jsonl"))
-        .expect("the diagnostics file is written");
+    let diagnostics =
+        fs::read_to_string(outputs.join("log.jsonl")).expect("the diagnostics file is written");
     let lines: Vec<&str> = diagnostics.lines().collect();
     assert_eq!(lines.len(), 1, "only the last step has a line: {diagnostics}");
     let last = lines.first().expect("a line of diagnostics is written");
@@ -596,17 +625,172 @@ fn a_run_stops_at_its_end_time() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
+/// Writes, in `directory`, the test configuration with a checkpoint every 0.1 at ν = 0.5, followed
+/// by the tables `more`, whose run has the directory `directory/outputs`, and returns its path.
+fn configuration_file(directory: &Path, more: &str) -> String {
+    assert!(more.is_empty() || more.starts_with("\n["), "more tables follow the configuration's");
+    let values = Values { courant: "0.5", interval: "0.1" };
+    let file = directory.join("step.toml");
+    fs::write(&file, configuration(&directory.join("outputs"), values) + more)
+        .expect("the configuration is written");
+    let path = file.to_str().expect("the path is UTF-8").to_owned();
+    assert!(path.ends_with("step.toml"), "the path names the file: {path}");
+    path
+}
+
+// Goal: a run writes each output time of each checkpoint output as the directory
+// `<run>/<name>/NNNNNN.ndf`, its number counted from 0 for each output, with the four files of the
+// format in it and nothing beside it; `configuration.toml` holds the resolved configuration, which
+// parses to the run's. A counter that the two outputs shared would leave gaps.
+#[test]
+fn run_writes_a_checkpoint_directory_per_output_time() {
+    let directory = scratch("directories");
+    let outputs = directory.join("outputs");
+    let rare = "\n[output.rare]\nkind = \"checkpoint\"\ntime_interval = 0.2\n";
+    let path = configuration_file(&directory, rare);
+    let (status, _, errors) = command(&["run", &path, "--set", "time.end=0.25"]);
+    assert_eq!((status, errors.as_str()), (Status::Success, ""), "the run succeeds");
+    assert_eq!(listing(&outputs), ["log.jsonl", "rare", "restart"], "each output by its name");
+    let text = fs::read_to_string(&path).expect("the configuration reads");
+    let input = Input { file: &path, text: &text, overrides: &["time.end=0.25"] };
+    let resolved = Config::parse(input, &SCHEMA).expect("the configuration parses").to_toml();
+    let cases = [("restart", &[0.0, 0.1, 0.2, 0.25_f64][..]), ("rare", &[0.0, 0.2, 0.25][..])];
+    for (name, times) in cases {
+        let numbers = (0_u32..).zip(times);
+        let expected: Vec<String> =
+            numbers.clone().map(|(number, _)| format!("{number:06}.ndf")).collect();
+        assert_eq!(listing(&outputs.join(name)), expected, "{name}: one directory per time");
+        for (number, time) in numbers {
+            let place = checkpoint_path(&outputs, name, number);
+            let files = ["blocks", "configuration.toml", "data-000", "index.toml"];
+            assert_eq!(listing(&place), files, "{name} {number}: the format's files");
+            let read = output::read(&place).expect("the checkpoint reads back");
+            assert_eq!(read.index.moment.time.to_bits(), time.to_bits(), "{name} {number}");
+            assert_eq!(&*read.index.description.output.name, name, "{number} names its output");
+            assert_eq!(*read.configuration, *resolved, "{name} {number}: the configuration");
+        }
+    }
+}
+
+// Goal: the index records the problem's name and system, and as the problem's parameters exactly
+// the configuration's keys that its schema marks as defining the problem, with their values: the
+// speed and the boundary, and none of the mesh's, the time's, the memory's or the outputs'.
+#[test]
+fn the_index_records_the_problem_name_and_exactly_the_marked_keys() {
+    let directory = scratch("index");
+    let path = configuration_file(&directory, "");
+    let arguments = ["run", &path, "--set", "time.end=0.1", "--set", "advection.speed=0.75"];
+    let (status, _, errors) = command(&arguments);
+    assert_eq!((status, errors.as_str()), (Status::Success, ""), "the run succeeds");
+    let read = checkpoint_read(&directory.join("outputs"), 1);
+    let problem = &read.index.description.problem;
+    assert_eq!((&*problem.name, &*problem.system), ("step", "advection"), "{problem:?}");
+    let mut held: Vec<(&str, &Value)> =
+        problem.parameters.iter().map(|held| (&*held.name, &held.value)).collect();
+    held.sort_unstable_by_key(|&(name, _)| name);
+    let expected = [
+        ("advection.speed", &Value::Float(0.75)),
+        ("mesh.boundary", &Value::Text("periodic".into())),
+    ];
+    assert_eq!(held, expected, "the marked keys, and no other");
+    let mut marked: Vec<&str> =
+        SCHEMA.iter().filter(|key| key.defines_problem).map(|key| key.name).collect();
+    marked.sort_unstable();
+    assert_eq!(marked, expected.map(|(name, _)| name), "the schema marks them");
+}
+
+// Goal: `run` and `check` refuse a boundary condition other than the periodic one, with one
+// `ERROR` line that names the file, the key and the allowed value, before anything is written.
+#[test]
+fn init_refuses_a_boundary_other_than_periodic() {
+    let directory = scratch("boundary");
+    let path = configuration_file(&directory, "");
+    for name in ["run", "check"] {
+        let (status, report, errors) =
+            command(&[name, &path, "--set", "mesh.boundary=\"outflow\""]);
+        assert_eq!((status, report.as_str()), (Status::Failure, ""), "{name} refuses it");
+        let expected = format!(
+            "ERROR {path}: mesh.boundary = \"outflow\" is not a boundary condition of nami; set \
+             it to \"periodic\", the only one\n"
+        );
+        assert_eq!(errors, expected, "{name} names the key and the allowed value");
+        assert!(!directory.join("outputs").exists(), "{name} writes nothing");
+    }
+}
+
+// Goal: init accepts a run whose last checkpoint has the number 999999, the largest of six
+// digits: with an interval of 1, the end time 999999 is that output's. It takes no step here.
+#[test]
+fn init_accepts_a_run_whose_last_number_is_999999() {
+    let directory = scratch("largest-number");
+    let path = configuration_file(&directory, "");
+    let overrides = ["time.end=999999.0", "output.restart.time_interval=1.0"];
+    let text = fs::read_to_string(&path).expect("the configuration reads");
+    let input = Input { file: &path, text: &text, overrides: &overrides };
+    let config = Config::parse(input, &SCHEMA).expect("the configuration parses");
+    let made = Run::init(&config, Step, FileSystem);
+    assert!(made.is_ok(), "init accepts the run: {:?}", made.err());
+    let [end, interval] = overrides;
+    let (status, report, errors) = command(&["check", &path, "--set", end, "--set", interval]);
+    assert_eq!((status, errors.as_str()), (Status::Success, ""), "check accepts it too");
+    assert_eq!(report, format!("{path}: valid\n"), "and says so");
+}
+
+// Goal: init refuses a run whose checkpoints would be numbered past 999999, by one output, with
+// one `ERROR` line that names the interval to raise, before anything is written.
+#[test]
+fn init_refuses_a_run_whose_counter_would_pass_999999() {
+    let directory = scratch("past-the-largest");
+    let path = configuration_file(&directory, "");
+    let sets = ["--set", "time.end=1000000.0", "--set", "output.restart.time_interval=1.0"];
+    for name in ["run", "check"] {
+        let arguments: Vec<&str> = [name, &path].into_iter().chain(sets).collect();
+        let (status, report, errors) = command(&arguments);
+        assert_eq!((status, report.as_str()), (Status::Failure, ""), "{name} refuses it");
+        assert!(errors.starts_with(&format!("ERROR {path}: ")), "{errors}");
+        assert!(errors.contains("numbered past 999999"), "it says why: {errors}");
+        assert!(errors.ends_with("raise output.restart.time_interval\n"), "and the fix: {errors}");
+        assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+        assert!(!directory.join("outputs").exists(), "{name} writes nothing");
+    }
+}
+
+// Goal: each scalars output writes `<run>/<name>.jsonl`, with a line after every step that its
+// own interval divides and after the last step, and none after another.
+#[test]
+fn run_writes_scalars_lines_every_n_steps() {
+    let directory = scratch("scalars");
+    let outputs = directory.join("outputs");
+    let more = "\n[output.fifth]\nkind = \"scalars\"\nstep_interval = 5\n";
+    let path = configuration_file(&directory, more);
+    let (status, _, errors) = command(&["run", &path, "--set", "time.end=0.25"]);
+    assert_eq!((status, errors.as_str()), (Status::Success, ""), "the run succeeds");
+    let last = checkpoint_read(&outputs, 3).index.moment.steps;
+    assert!(last > 5, "the run takes more than five steps: {last}");
+    for (name, interval) in [("log", 2_u64), ("fifth", 5)] {
+        let text = fs::read_to_string(outputs.join(format!("{name}.jsonl")));
+        let written: Vec<u64> = text
+            .expect("the scalars are written")
+            .lines()
+            .map(|line| field(line, "step").parse().expect("the step is an integer"))
+            .collect();
+        let expected: Vec<u64> =
+            (1..=last).filter(|step| step.is_multiple_of(interval) || *step == last).collect();
+        assert_eq!(written, expected, "{name}: a line every {interval} steps, and the last");
+    }
+}
+
 /// The keys of [`SCHEMA`] and of the scheme, for [`StepWith`].
 const COMPILED_SCHEMA: [Key; 13] = [
     KEY_CELLS_X,
     KEY_CELLS_Y,
     KEY_CELLS_Z,
+    KEY_BOUNDARY,
     KEY_COURANT,
     KEY_END,
     KEY_BUDGET,
-    KEY_OUTPUT_DIRECTORY,
-    KEY_OUTPUT_INTERVAL,
-    KEY_DIAGNOSTICS_INTERVAL,
+    KEY_RUN_DIRECTORY,
+    KEY_OUTPUTS,
     KEY_SPEED,
     KEY_RECONSTRUCTION,
     KEY_RIEMANN_SOLVER,
@@ -621,6 +805,7 @@ impl<C: Combination<System = Advection>> Problem for StepWith<C> {
     type Combination = C;
     type Settings = ();
 
+    const NAME: &'static str = "step";
     const SCHEMA: &'static [Key] = &COMPILED_SCHEMA;
 
     fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
@@ -683,18 +868,17 @@ fn command_compiled(arguments: &[&str]) -> (Status, String, String) {
 }
 
 /// The bits of every value of the output numbered `number` in `outputs`, and the combination
-/// that its header names.
+/// that its index names.
 fn output_bits(outputs: &Path, number: u32) -> (Vec<u64>, Box<str>) {
-    let read = output::read(&outputs.join(format!("output-{number:05}.nami")));
-    let written = read.expect("the output reads back");
+    let written = checkpoint_read(outputs, number);
     let values = written.blocks.iter().flat_map(|block| block.iter());
     let bits: Vec<u64> = values.map(|value| value.to_bits()).collect();
     assert!(!bits.is_empty(), "an output holds values");
-    (bits, written.header.combination)
+    (bits, written.index.description.build.combination)
 }
 
 // Goal: `run` runs the combination that the configuration's `scheme` keys choose, also when a
-// `--set` chooses one of them: each output's header names that combination, M0's choice gives
+// `--set` chooses one of them: each output's index names that combination, M0's choice gives
 // the bits of the problem that compiles M0's combination alone, and each PLM choice gives bits
 // of its own. Method: run the same step with three choices, one of them by a `--set`, and with
 // `Step`, and compare the outputs, at ν = 0.45, under PLM's limit of ½.
