@@ -1455,20 +1455,34 @@ fn a_test_moved_into_a_tool_needs_the_label() {
     assert!(lifts(&out).iter().all(|lift| *lift == Lift::Note), "as notes only: {out:#?}");
 }
 
-// Goal: the forms that no label lifts fail in a tool as anywhere else, and a Rust file of a tool
-// that the check cannot parse is a note (ADR-20261222-1326).
+// Goal: the forms that no label lifts fail in a tool as anywhere else, even with a code owner's
+// label: a mention of Miri outside the allowed skip, `include!`, a `path` attribute, a file that
+// does not lex, a Cargo path that leaves the tree and a symbolic link. A Rust file of a tool that
+// lexes but that the check cannot parse is a note (ADR-20261222-1326).
 #[test]
 fn the_forms_no_label_lifts_fail_in_the_tools_too() {
-    let forbidden = found_in_trees(
-        "test-integrity-scope-never",
-        &[],
-        &[("xtask/src/a.rs", "#[cfg(miri)]\nfn a() {}\n")],
-    );
-    assert_eq!(lifts(&forbidden), [Lift::Never], "no note: {forbidden:#?}");
-    assert!(!passes(&forbidden, &Label::ByOwner), "it fails even with a code owner's label");
+    let source = "xtask/src/a.rs";
+    let outside = "[package]\nname = \"a\"\n[dependencies]\nb = { path = \"../../b\" }\n";
+    let forms = [
+        ("a gate on Miri", source, "#[cfg(miri)]\nfn a() {}\n"),
+        ("an include", source, "include!(\"b.rs\");\n"),
+        ("a path attribute", source, "#[path = \"b.rs\"]\nmod b;\n"),
+        ("a file that does not lex", source, "fn a() { \"\n"),
+        ("a Cargo path out of the tree", "xtask/Cargo.toml", outside),
+    ];
+    for (case, path, text) in forms {
+        let found = found_in_trees("test-integrity-scope-never", &[], &[(path, text)]);
+        assert_eq!(lifts(&found), [Lift::Never], "{case} is no note: {found:#?}");
+        assert!(!passes(&found, &Label::ByOwner), "{case} fails even with a code owner's label");
+    }
+    let linked = Scratch::new("test-integrity-scope-link");
+    linked.write(source, "");
+    symlink("a.rs", linked.root().join("xtask/src/b.rs")).expect("a link can be made");
+    let link = findings(linked.root(), &[], &[], &[]).expect("the scratch tree is readable");
+    assert_eq!(lifts(&link), [Lift::Never], "a symbolic link is no note: {link:#?}");
     let deep = too_deep_after("");
-    let unread = found_in_trees("test-integrity-scope-deep", &[], &[("xtask/src/a.rs", &deep)]);
-    assert_eq!(lifts(&unread), [Lift::Note], "a file that does not parse: {unread:#?}");
+    let unparsed = found_in_trees("test-integrity-scope-deep", &[], &[(source, &deep)]);
+    assert_eq!(lifts(&unparsed), [Lift::Note], "a file that does not parse: {unparsed:#?}");
 }
 
 // Goal: the check prints its notes both when it passes and when it fails, under a line that says

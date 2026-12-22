@@ -3,8 +3,8 @@
 - Date: 2026-12-22
 - Deciders: maintainer
 - Amends: ADR-0033 (point 7), ADR-20261202-1021 (points 1, 3 and 4), ADR-20261202-2046 (points 1,
-  4 and 5), ADR-20261205-1811 (points 2 and 3), ADR-20261206-1321 (points 1 and 2),
-  ADR-20261217-1031 (points 1 and 5) and ADR-20261217-0002 (Enforcement, point 4)
+  4 and 5), ADR-20261205-1811 (points 2 and 3), ADR-20261206-1321 (points 1 and 2)
+  and ADR-20261217-1031 (points 1, 2 and 5)
 - Summary: In the repository's own tools (`xtask/`, `task-model/` and `lints/`), what
   `cargo xtask test-integrity` reports and the `changes-tests` label could lift is a note, which
   fails nothing and needs no label. In every other path, `crates/`, `apps/` and new directories
@@ -37,8 +37,10 @@ mechanical." The work order names the tools: `xtask`, `agent-token`, `task-model
    finding needs the label. A test that moves out of a tool leaves a note.
 4. **What no label lifts still fails, in the tools too:** a mention of Miri outside the one allowed
    skip, `include!`, a `path` attribute, a Cargo path that leaves the walked tree and a symbolic
-   link (ADR-20261202-1021, points 2 and 6), and a file or a name that the check cannot read. The
-   ruling is about the label, and these never had one.
+   link (ADR-20261202-1021, points 2 and 6), and a name or a file that the check cannot read as
+   UTF-8 text or as Rust tokens. The ruling is about the label, and these never had one. A Rust
+   file whose tokens the check can read but which it cannot parse is another case: the label lifts
+   that finding, so in a tool it is a note under point 1.
 
 Point 1, and the label for `crates/` and `apps/` in point 2, are the maintainer's ruling. The
 paths in neither group in point 2, and points 3 and 4, are this ADR's own, on the stricter side.
@@ -59,17 +61,26 @@ in `xtask::test_integrity::tests` pin it:
 
 ## Consequences
 
-- **This loosens a safeguard.** A pull request can remove or weaken a test of a tool, including
-  the tests of `test-integrity`, the ratchet, the hooks and the workflows, without the label. Two
-  things remain when this ADR merges: the note in the log of `test integrity`, and the code owner's
-  approval of every change to the tools (`.github/CODEOWNERS`), except on the rule paths, where
-  the ratchet proves that the cases on `main` still hold (ADR-0022). The same work order plans to
-  take the code owner off most of the tools; from then on, only the AI review and the note tell of
-  a removed test there.
+- **This loosens a safeguard.** A pull request can remove or weaken a test of a tool without the
+  label. That includes the tests of `test-integrity`, the ratchet, the hooks and the workflows, and
+  those of the determinism check (`xtask/src/determinism.rs`), which backs ADR-0005.
+- **On the rule paths no human is asked any more, from the merge of this ADR on.** These paths have
+  no code owner (ADR-0022). The ratchet's proof there covers the fixtures, the UI cases and the
+  rule tables, not the unit tests beside the rules' code: on 2026-12-22, 263 in the
+  `xtask/src/tidy/` files that are rule paths, and 6 in `lints/src/`. To the ratchet a changed or
+  removed one is an edit, which the reviewer app's approval of the head settles (ADR-0022,
+  point 2). Until now the label brought a code owner to each removal or weakening that
+  `test-integrity` reports. What is left is the AI review and the note in the log of
+  `test integrity`.
+- **In the rest of the tools, the code owner still approves every change** when this ADR merges
+  (`.github/CODEOWNERS`), so a human sees a removed test there, with the note. The same work order
+  plans to take the code owner off most of these paths too; from then on, the AI review and the
+  note are all that is left there as well.
 - The check that judges a pull request is still the base's (ADR-0020), so a pull request cannot
   widen `TOOLS` for itself.
-- Plans whose tasks rewrite a test of a tool no longer ask for the label: `viewer-scaffold` and
-  `lints-nightly-port` are updated.
+- An open plan task that rewrites a test of a tool no longer asks for the label:
+  `lints-nightly-port` is updated. `viewer-scaffold` is done, and its rewrites had the label
+  (#1054), so its plan and ADR-20261217-0002 keep their words.
 - **Known limit:** a package in `crates/` or `apps/` whose manifest points a test target's `path`
   into a tool would have that test's later changes noted only. The code owner's review of every
   manifest covers it, as it covers a test target that is switched off (ADR-20261202-1021,

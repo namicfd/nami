@@ -111,7 +111,8 @@ pub(crate) fn is_cargo_file(path: &str) -> bool {
     is_manifest(path) || is_config
 }
 
-/// True for a file below a directory named `tests`, at any depth: removing one needs the label.
+/// True for a file below a directory named `tests`, at any depth: removing one needs the label, or
+/// is a note in the repository's own tools ([`super::TOOLS`]).
 pub(crate) fn is_under_tests(path: &str) -> bool {
     let mut directories = path.split('/').rev().skip(1);
     directories.any(|directory| directory == "tests")

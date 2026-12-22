@@ -163,8 +163,7 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   environment that it gives taskui's (today it tests `name != "taskui"`).
   `xtask::bazel_hermetic::taskui_tests_get_only_the_pinned_driver_and_fonts` pins that gate to
   taskui alone, so it is rewritten as `the_gui_apps_tests_get_only_the_pinned_driver_and_fonts`,
-  for both apps and no other package. It is a test of a tool, so since ADR-20261222-1326 the
-  rewrite needs no `changes-tests` label.
+  for both apps and no other package; the PR asks for `changes-tests` for it too.
 - **Two done tasks' acceptance names change.** Both rewritten tests are acceptance tests of
   done tasks: `the_lints_skip_only_taskui` of `taskui-scaffold` (tracking-view) and
   `taskui_tests_get_only_the_pinned_driver_and_fonts` of `hermetic-taskui-lavapipe`
@@ -200,8 +199,8 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
 - **dylint** skips `viewer` by name (ADR-20261217-0002, point 4): `SKIPPED` in
   `xtask/src/dylint.rs` gains it, and `the_lints_skip_only_taskui`, which pins the list and
   takes `viewer` as its linted app, is rewritten as `the_lints_skip_only_taskui_and_viewer`,
-  whose planted workspace takes another app as the linted one. Since ADR-20261222-1326 this
-  rewrite needs no `changes-tests` label either; the PR says why it is made. The Bazel path
+  whose planted workspace takes another app as the linted one. The rewrite needs the
+  `changes-tests` label (ADR-0033, point 7); the PR asks for it and says why. The Bazel path
   leaves out every app today (`-//apps/...` in `bazel/check.sh` and `bazel/check-full.sh`),
   so `viewer-core` would go unlinted there: both scripts narrow it to `-//apps/taskui/...
   -//apps/viewer/...`, and their comments say so. Then dylint covers `viewer-core` on both

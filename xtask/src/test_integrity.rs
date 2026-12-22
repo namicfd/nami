@@ -438,15 +438,15 @@ pub fn label_of<Client: GitHub>(
     })
 }
 
-/// The findings among `findings` that `lift` lifts.
-fn lifted_by(findings: &[Finding], lift: Lift) -> Vec<&Finding> {
+/// The findings among `findings` whose [`Finding::lift`] is `lift`.
+fn with_lift(findings: &[Finding], lift: Lift) -> Vec<&Finding> {
     findings.iter().filter(|finding| finding.lift == lift).collect()
 }
 
 /// The lines that show the notes among `findings`, none if there is no note. Their messages are
 /// those of the findings that need the label, so the first line says that these do not.
 fn note_lines(findings: &[Finding]) -> Vec<String> {
-    let notes = lifted_by(findings, Lift::Note);
+    let notes = with_lift(findings, Lift::Note);
     if notes.is_empty() {
         return Vec::new();
     }
@@ -464,7 +464,7 @@ fn note_lines(findings: &[Finding]) -> Vec<String> {
 /// The report of a check that passed against `base` with `findings`: those a code owner's label
 /// lifts, if any, then the notes.
 fn passed(findings: &[Finding], base: &str) -> String {
-    let liftable = lifted_by(findings, Lift::Label);
+    let liftable = with_lift(findings, Lift::Label);
     let mut lines = Vec::new();
     if liftable.is_empty() {
         lines.push(format!("test-integrity: no finding against `{base}` that fails the check"));
@@ -473,7 +473,7 @@ fn passed(findings: &[Finding], base: &str) -> String {
         lines.extend(liftable.iter().map(ToString::to_string));
     }
     lines.extend(note_lines(findings));
-    assert!(lifted_by(findings, Lift::Never).is_empty(), "such a finding fails the check");
+    assert!(with_lift(findings, Lift::Never).is_empty(), "such a finding fails the check");
     lines.join("\n")
 }
 
@@ -481,7 +481,7 @@ fn passed(findings: &[Finding], base: &str) -> String {
 /// how to ask for the label, the notes, and the way out ([`crate::WAY_OUT`]) last.
 #[must_use]
 pub fn report(findings: &[Finding], label: &Label) -> String {
-    let (liftable, never) = (lifted_by(findings, Lift::Label), lifted_by(findings, Lift::Never));
+    let (liftable, never) = (with_lift(findings, Lift::Label), with_lift(findings, Lift::Never));
     let mut lines = Vec::new();
     if !never.is_empty() {
         lines.push(format!("test-integrity: {} finding(s) that no label lifts:", never.len()));
