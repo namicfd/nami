@@ -12,38 +12,40 @@
 //! checkpoint's run, and the comparison of the `combination` field holds it to the type that the
 //! build which wrote the checkpoint ran.
 //!
-//! The restart writes each checkpoint output of the configuration on from the output time that
-//! `Schedule::output_after` in `crate::cli` gives for the checkpoint's time, under the number that
-//! a run from time 0 gives it, and refuses a restart whose first output would replace the
-//! checkpoint. An earlier run's output of the same number is replaced whole. In the file of each
-//! `scalars` output in its run's directory, it keeps the lines of the steps before the
-//! checkpoint's, and that step's own line only when the step falls on the output's interval, cuts
-//! the rest, and appends its own ([`diagnostics_kept`]).
+//! The restart writes each checkpoint output and each reduction (`crate::reduction`) of the
+//! configuration on from the output time that `Schedule::output_after` in `crate::cli` gives for
+//! the checkpoint's time, under the number that a run from time 0 gives it, and refuses a restart
+//! whose first output would replace the checkpoint. An earlier run's output of the same number is
+//! replaced whole. In the file of each `scalars` output in its run's directory, it keeps the lines
+//! of the steps before the checkpoint's, and that step's own line only when the step falls on the
+//! output's interval, cuts the rest, and appends its own ([`diagnostics_kept`]).
 //!
 //! **Bit for bit.** A `--set` on restart may change only what cannot change bits: the end time,
-//! the run's directory, the memory budget and the step intervals of the `scalars` outputs
-//! (`crate::cli::RESTART_KEYS`), not a checkpoint output's time interval, whose output times
-//! shorten steps. With the same build, the restarted run's outputs then hold the same bits, times
-//! and step counts as the uninterrupted run's (ADR-0041, point 8), when the checkpoint is one of
-//! the uninterrupted run's outputs, a state that run passes through: an output of the middle of a
-//! run, or the last output of a run stopped by `time.end` at a time that is a whole number of
-//! a checkpoint output's intervals in `f64`, unless another checkpoint output has a time one
-//! float before it. A stopped run folds that time into its end time, and the uninterrupted run
-//! stops at both: with intervals of 0.1 and 0.3, a run stopped at `9 × 0.1 = 0.9` does not stop
-//! at `3 × 0.3 = 0.8999999999999999`. A run stopped at another time took a last step shortened
-//! to it, which the uninterrupted run does not take, so it is another run, and the restart goes on
-//! from its state as a run from that state does. Its first output is the one that `output_after`
-//! gives, whose doc states the rule in floats: with an interval of 0.1 and an end time of 1.0,
-//! output 4, at 0.4, after a stop at 0.3, whose output 3 is at `3 × 0.1 = 0.30000000000000004`, one
-//! float later, and output 3, at `3 × 0.1`, after a stop at 0.25. Its outputs are at the
-//! uninterrupted run's times, and their step counts and values may differ from that run's: the
-//! values by rounding after a stop one float before an output time, and by the scheme's truncation
-//! error after a stop between output times. [`diagnostics_kept`] says when a `scalars` file is the
-//! uninterrupted run's, and names the cases where it is not.
+//! the run's directory, the memory budget (`crate::cli::RESTART_KEYS`), the step intervals of the
+//! `scalars` outputs, and the keys of a reduction besides its kind and time interval, such as a
+//! cast's precision, which decide what it stores of the state. A time interval may not change,
+//! of a checkpoint output or of a reduction: its output times shorten steps. With the same build,
+//! the restarted run's outputs then hold the same bits, times and step counts as the uninterrupted
+//! run's (ADR-0041, point 8), when the checkpoint is one of the uninterrupted run's outputs, a
+//! state that run passes through: an output of the middle of a run, or the last output of a run
+//! stopped by `time.end` at a time that is a whole number of the intervals of a checkpoint output
+//! or a reduction in `f64`, unless another of them has a time one float before it. A stopped run
+//! folds that time into its end time, and the uninterrupted run stops at both: with intervals of
+//! 0.1 and 0.3, a run stopped at `9 × 0.1 = 0.9` does not stop at `3 × 0.3 = 0.8999999999999999`. A
+//! run stopped at another time took a last step shortened to it, which the uninterrupted run does
+//! not take, so it is another run, and the restart goes on from its state as a run from that state
+//! does. Its first output is the one that `output_after` gives, whose doc states the rule in
+//! floats: with an interval of 0.1 and an end time of 1.0, output 4, at 0.4, after a stop at 0.3,
+//! with output 3 at `3 × 0.1 = 0.30000000000000004`, a float later, and output 3, at `3 ×
+//! 0.1`, after a stop at 0.25. Its outputs are at the uninterrupted run's times, and their step
+//! counts and values may differ from that run's: the values by rounding after a stop one float
+//! before an output time, and by the scheme's truncation error after a stop between output times.
+//! [`diagnostics_kept`] says when a `scalars` file is the uninterrupted run's, and names the cases
+//! where it is not.
 //!
-//! **At the checkpoint's own time** a restart writes no output. A run of several checkpoint
-//! outputs whose times coincide writes them one after another, so one that was killed between
-//! two of them lacks the second, and a restart from the first does not write it.
+//! **At the checkpoint's own time** a restart writes no output. A run of several outputs whose
+//! times coincide writes them one after another, the reductions after the checkpoints, so one that
+//! was killed between two of them lacks the second, and a restart from the first does not write it.
 //!
 //! **What refuses a restart.** A difference in a field that affects bits ([`COMPARED`]): the
 //! results version, the `rustc` version, the `Cargo.lock` hash and the compiled combination. The
@@ -237,11 +239,11 @@ pub fn checked(
 /// that run passes through (the module's **Bit for bit**), the restart writes into the directory
 /// of the run that wrote the checkpoint, and `interval` is that run's. In the following cases, not:
 ///
-/// - From the end of a run stopped at a time that is not a whole number of a checkpoint output's
-///   intervals in `f64`, such as 0.25 or 0.3 with an interval of 0.1, or one float after a time of
-///   another checkpoint output, such as 0.9 with 0.1 and 0.3, the kept line of the checkpoint's
-///   step, when it falls on the interval, is the stopped run's line of its shortened last step, and
-///   the restart's lines go on from that run's state.
+/// - From the end of a run stopped at a time that is not a whole number of the intervals of a
+///   checkpoint output or a reduction in `f64`, such as 0.25 or 0.3 with an interval of 0.1, or one
+///   float after a time of another of them, such as 0.9 with 0.1 and 0.3, the kept line of the
+///   checkpoint's step, when it falls on the interval, is the stopped run's line of its shortened
+///   last step, and the restart's lines go on from that run's state.
 /// - In another directory, the restart keeps the lines of the output's file there, if any: in a
 ///   directory without one, nothing, so the file holds only the restart's lines.
 /// - With another interval, the kept lines follow the earlier one and the restart's the new one,

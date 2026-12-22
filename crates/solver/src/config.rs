@@ -16,10 +16,12 @@
 //!
 //! **Outputs.** A key of kind [`Kind::Output`], named [`OUTPUT_PATTERN`], is a pattern: it stands
 //! for the tables `[output.<name>]`, whose names the user chooses (ADR-20261217-0001, point 1).
-//! There is at least one, and each holds `kind`, one of [`OUTPUT_KINDS`], and the interval of
-//! that kind: `time_interval` for a `checkpoint`, `step_interval` for `scalars`. A name is
-//! lowercase letters, digits and `_`, starts with a letter, and is at most
-//! [`OUTPUT_TABLE_NAME_BYTES_MAX`] bytes long, so that every path of the output stays short enough.
+//! There is at least one, and each holds `kind`, one of nami's [`OUTPUT_KINDS`] or of the
+//! problem's own, which the pattern's kind declares ([`Declaration`]); the interval of that kind,
+//! `step_interval` for `scalars` and `time_interval` for every other; and the kind's own keys, such
+//! as a `cast`'s `variables` and `precision` (`crate::cast`). A name is lowercase letters, digits
+//! and `_`, starts with a letter, and is at most [`OUTPUT_TABLE_NAME_BYTES_MAX`] bytes long, so
+//! that every path of the output stays short enough.
 //!
 //! **The problem's definition.** Each key says whether it defines the problem
 //! ([`Key::defines_problem`]). [`Config::problem_parameters`] gives those that do, which every
@@ -42,6 +44,7 @@ use ndf::names::{
 pub(crate) use ndf::toml::echo;
 use ndf::toml::{self, BLANKS, Header, LINES_MAX, Table, Value};
 
+use crate::cast;
 use crate::time_loop::OUTPUT_NAME_BYTES_MAX;
 
 /// The name of the key that stands for every table `[output.<name>]`: a pattern, in which the
@@ -51,11 +54,16 @@ pub const OUTPUT_PATTERN: &str = "output.<name>";
 /// The table that holds the tables of the outputs.
 const OUTPUT_TABLE: &str = "output";
 
-/// The kinds an output may have, as the configuration spells them.
-pub const OUTPUT_KINDS: [&str; 2] = [KIND_CHECKPOINT, KIND_SCALARS];
+/// The kinds that nami itself gives an output, as the configuration spells them.
+///
+/// A problem may declare more ([`Kind::Output`]).
+pub const OUTPUT_KINDS: [&str; 3] = [KIND_CHECKPOINT, KIND_CAST, KIND_SCALARS];
 
 /// The kind of an output that holds the full state, from which a run restarts.
 pub const KIND_CHECKPOINT: &str = "checkpoint";
+
+/// The kind of an output that holds chosen variables, each cast to `f32` or `f64`.
+pub const KIND_CAST: &str = "cast";
 
 /// The kind of an output that holds global numbers every few steps.
 pub const KIND_SCALARS: &str = "scalars";
@@ -63,7 +71,7 @@ pub const KIND_SCALARS: &str = "scalars";
 /// The key of an output that names its kind.
 const OUTPUT_KIND: &str = "kind";
 
-/// The key of the interval of a [`KIND_CHECKPOINT`] output, in simulation time.
+/// The key of the interval of an output of any kind but [`KIND_SCALARS`], in simulation time.
 pub const TIME_INTERVAL: &str = "time_interval";
 
 /// The key of the interval of a [`KIND_SCALARS`] output, in steps.
@@ -121,8 +129,45 @@ pub enum Kind {
     /// A number of cells: an integer from 1 to `u32::MAX`, since counts are `u32` (ADR-0002).
     Cells,
     /// The tables `[output.<name>]`, of the one key named [`OUTPUT_PATTERN`]: no single value,
-    /// but the [`OutputTable`]s that [`Config::outputs`] gives.
-    Output,
+    /// but the [`OutputTable`]s that [`Config::outputs`] gives. It holds the kinds that the
+    /// problem adds to [`OUTPUT_KINDS`]: none for most problems.
+    Output(&'static [Declaration]),
+}
+
+/// A kind of output that writes a reduction of the state, as the configuration spells it.
+///
+/// It is a `cast`, or a kind of the problem's own (`crate::output::FieldOutput::KINDS`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Declaration {
+    /// The kind's name: lowercase letters, digits and `_`, starting with a letter.
+    pub name: &'static str,
+    /// The keys that a table of this kind holds, all of them, besides `kind` and
+    /// `time_interval`.
+    pub keys: &'static [OutputKey],
+}
+
+/// A key of an output's table that its kind declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputKey {
+    /// The key's own name, one bare word, such as `precision`.
+    pub name: &'static str,
+    /// The type of its value. A value's range is for the kind to check, at init.
+    pub value: OutputValue,
+    /// What the value means, in a few words, for the error that reports the key missing.
+    pub meaning: &'static str,
+}
+
+/// The type of the value of an [`OutputKey`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputValue {
+    /// A string.
+    Text,
+    /// An integer that fits in `i64`.
+    Integer,
+    /// A finite float.
+    Float,
+    /// `true` or `false`.
+    Boolean,
 }
 
 /// One output of a run: a table `[output.<name>]` of the configuration.
@@ -136,7 +181,7 @@ pub struct OutputTable {
 
 /// The kind of an output, with its interval as the configuration gives it: `crate::cli` checks
 /// the interval's range, which depends on the end time.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum OutputKind {
     /// The full state, every `time_interval` of simulation time.
     Checkpoint {
@@ -148,6 +193,19 @@ pub enum OutputKind {
         /// The steps between records.
         step_interval: i64,
     },
+    /// A reduction of the state, such as a `cast`, every so much simulation time.
+    Reduction(Reduction),
+}
+
+/// An output of a declared kind, as the configuration gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reduction {
+    /// The kind, as nami or the problem declares it.
+    pub declaration: Declaration,
+    /// The simulation time between output times: finite.
+    pub time_interval: f64,
+    /// The value of each key that the kind declares, in their order, each of its key's type.
+    pub settings: Box<[Value]>,
 }
 
 /// A configuration that holds every key of its schema, each with a value of the key's kind.
@@ -263,7 +321,8 @@ impl Config {
             override_apply(&mut entries, text)?;
         }
         assert!(names_unique(&entries), "each key has one entry, so one value");
-        let patterned = schema.iter().any(|key| key.kind == Kind::Output);
+        let own_kinds = own_kinds_of(schema);
+        let patterned = own_kinds.is_some();
         for header in &headers {
             let of_output =
                 patterned && output_of(&header.table).is_some_and(|(_, leaf)| leaf.is_none());
@@ -292,8 +351,10 @@ impl Config {
             keys_single(schema).zip(&values).all(|(key, value)| key.kind.range_holds(value)),
             "every value must lie in its key's range",
         );
-        let outputs =
-            if patterned { outputs_read(input.file, &headers, &entries)? } else { Box::default() };
+        let outputs = match own_kinds {
+            Some(own) => outputs_read(own, input.file, &headers, &entries)?,
+            None => Box::default(),
+        };
         assert_eq!(outputs.is_empty(), !patterned, "a schema with the pattern has an output");
         Ok(Self { schema, values: values.into_boxed_slice(), outputs })
     }
@@ -304,7 +365,7 @@ impl Config {
     pub fn outputs(&self) -> &[OutputTable] {
         let names = self.outputs.iter().map(|output| &output.name);
         assert!(names.is_sorted_by(|before, after| before < after), "sorted, each name once");
-        let patterned = self.schema.iter().any(|key| key.kind == Kind::Output);
+        let patterned = own_kinds_of(self.schema).is_some();
         assert_eq!(patterned, !self.outputs.is_empty(), "Config::parse asks for an output");
         &self.outputs
     }
@@ -412,6 +473,10 @@ impl Config {
             let table = format!("{OUTPUT_TABLE}.{}", output.name);
             let (leaf, interval) = output.kind.interval();
             lines.push((table.clone(), OUTPUT_KIND, Value::Text(output.kind.name().into())));
+            if let OutputKind::Reduction(reduction) = &output.kind {
+                let settings = reduction.declaration.keys.iter().zip(&reduction.settings);
+                lines.extend(settings.map(|(key, value)| (table.clone(), key.name, value.clone())));
+            }
             lines.push((table, leaf, interval));
         }
         lines.sort_by(|left, right| (&left.0, left.1).cmp(&(&right.0, right.1)));
@@ -442,27 +507,69 @@ impl Config {
 }
 
 impl OutputKind {
-    /// The kind's name, one of [`OUTPUT_KINDS`].
+    /// The kind's name: one of [`OUTPUT_KINDS`] or of the problem's own.
     #[must_use]
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         let name = match self {
             Self::Checkpoint { .. } => KIND_CHECKPOINT,
             Self::Scalars { .. } => KIND_SCALARS,
+            Self::Reduction(reduction) => reduction.declaration.name,
         };
-        assert!(OUTPUT_KINDS.contains(&name), "every kind is listed: {name}");
+        assert!(output_name_holds(name), "a kind is named by the outputs' rule: {name}");
         assert!(toml::bare_key_holds(name), "a kind's name is a bare word: {name}");
         name
     }
 
     /// The key of the kind's interval and the interval's value.
-    fn interval(self) -> (&'static str, Value) {
-        let (key, value) = match self {
-            Self::Checkpoint { time_interval } => (TIME_INTERVAL, Value::Float(time_interval)),
+    fn interval(&self) -> (&'static str, Value) {
+        let (key, value) = match *self {
+            Self::Checkpoint { time_interval }
+            | Self::Reduction(Reduction { time_interval, .. }) => {
+                (TIME_INTERVAL, Value::Float(time_interval))
+            }
             Self::Scalars { step_interval } => (STEP_INTERVAL, Value::Integer(step_interval)),
         };
         assert_eq!(key, interval_of(self.name()).0, "the kind takes this interval");
         assert!(interval_of(self.name()).1.type_holds(&value), "the interval has its type");
         (key, value)
+    }
+}
+
+impl Reduction {
+    /// The value of the key `name`, which the kind declares, of the type it declares.
+    #[must_use]
+    pub fn setting(&self, name: &str) -> &Value {
+        let Self { declaration, settings, .. } = self;
+        assert_eq!(declaration.keys.len(), settings.len(), "a value for each declared key");
+        let mut values = declaration.keys.iter().zip(settings);
+        let found = values.find(|(key, _)| key.name == name);
+        let (key, value) = found.expect("the kind declares the key: a programmer error");
+        assert!(key.value.kind().type_holds(value), "`{name}` holds its declared type");
+        value
+    }
+
+    /// The value of the key `name`, which the kind declares as a string.
+    #[must_use]
+    pub fn text(&self, name: &str) -> &str {
+        let Value::Text(text) = self.setting(name) else {
+            panic!("the kind `{}` declares `{name}` as a string", self.declaration.name);
+        };
+        assert!(toml::text_holds(text), "`{name}` holds a string that the parser reads");
+        text
+    }
+}
+
+impl OutputValue {
+    /// The kind of a schema's key that takes any value of this type.
+    fn kind(self) -> Kind {
+        let kind = match self {
+            Self::Text => Kind::Text,
+            Self::Integer => Kind::Integer,
+            Self::Float => Kind::Float,
+            Self::Boolean => Kind::Boolean,
+        };
+        assert!(kind.wording().expectation.starts_with('a'), "a missing key's error can name it");
+        kind
     }
 }
 
@@ -474,7 +581,7 @@ impl Kind {
             Self::Integer | Self::Cells => matches!(value, Value::Integer(_)),
             Self::Float | Self::Courant | Self::Speed => matches!(value, Value::Float(_)),
             Self::Boolean => matches!(value, Value::Boolean(_)),
-            Self::Output => unreachable!("the pattern of the outputs has no single value"),
+            Self::Output(_) => unreachable!("the pattern of the outputs has no single value"),
         }
     }
 
@@ -491,7 +598,7 @@ impl Kind {
                 u32::try_from(cells).is_ok_and(|count| count > 0)
             }
             (Self::Text | Self::Integer | Self::Boolean, _) => true,
-            (Self::Float | Self::Courant | Self::Speed | Self::Cells | Self::Output, _) => {
+            (Self::Float | Self::Courant | Self::Speed | Self::Cells | Self::Output(_), _) => {
                 unreachable!("type_holds checked the type")
             }
         };
@@ -524,7 +631,7 @@ impl Kind {
                 "an integer from 1 to 4294967295",
                 "write a whole number of cells from 1 to 4294967295",
             ),
-            Self::Output => unreachable!("the pattern of the outputs has no single value"),
+            Self::Output(_) => unreachable!("the pattern of the outputs has no single value"),
         };
         // The errors print "is not {expectation}", "but must be {expectation}" and
         // "add `key = ` and {expectation}".
@@ -581,7 +688,23 @@ impl Error for ConfigError {}
 /// The keys of `schema` that have one value each: all but the pattern of the outputs.
 fn keys_single(schema: &'static [Key]) -> impl Iterator<Item = &'static Key> {
     assert!(!schema.is_empty(), "a schema lists at least one key");
-    schema.iter().filter(|key| key.kind != Kind::Output)
+    schema.iter().filter(|key| !matches!(key.kind, Kind::Output(_)))
+}
+
+/// The kinds that the problem of `schema` adds to [`OUTPUT_KINDS`], or `None` when `schema` has no
+/// pattern of the outputs.
+fn own_kinds_of(schema: &[Key]) -> Option<&'static [Declaration]> {
+    assert!(!schema.is_empty(), "a schema lists at least one key");
+    schema.iter().find_map(|key| match key.kind {
+        Kind::Output(own) => Some(own),
+        Kind::Text
+        | Kind::Integer
+        | Kind::Float
+        | Kind::Boolean
+        | Kind::Courant
+        | Kind::Speed
+        | Kind::Cells => None,
+    })
 }
 
 /// The output that `name`, the dotted name of a table or a key, belongs to, and what follows
@@ -598,22 +721,23 @@ fn output_of(name: &str) -> Option<(&str, Option<&str>)> {
     Some((output, leaf))
 }
 
-/// The key of the interval that an output of `kind`, one of [`OUTPUT_KINDS`], takes, and the
-/// interval's kind.
+/// The key of the interval that an output of `kind` takes, and the interval's kind: steps for
+/// [`KIND_SCALARS`], simulation time for every other.
 fn interval_of(kind: &str) -> (&'static str, Kind) {
-    assert!(OUTPUT_KINDS.contains(&kind), "the kind is one of the outputs': {kind}");
-    let interval = if kind == KIND_CHECKPOINT {
-        (TIME_INTERVAL, Kind::Float)
-    } else {
+    assert!(output_name_holds(kind), "a kind is named by the outputs' rule: {kind}");
+    let interval = if kind == KIND_SCALARS {
         (STEP_INTERVAL, Kind::Integer)
+    } else {
+        (TIME_INTERVAL, Kind::Float)
     };
     assert!(toml::bare_key_holds(interval.0), "the interval's key is a bare word");
     interval
 }
 
 /// Reads the outputs that `entries` and `headers`, of the file `file`, define: one per name, in
-/// the order of their names.
+/// the order of their names, each of one of nami's kinds or of `own`, the problem's.
 fn outputs_read(
+    own: &'static [Declaration],
     file: &str,
     headers: &[Header],
     entries: &[Entry<'_>],
@@ -639,8 +763,10 @@ fn outputs_read(
         return Err(ConfigError::new(Reason::Missing, Place::File { file }, problem, Fix(fix)));
     }
     names.sort_unstable();
-    let outputs: Result<Box<[OutputTable]>, ConfigError> =
-        names.iter().map(|name| output_read(file, name, headers, entries)).collect();
+    let outputs: Result<Box<[OutputTable]>, ConfigError> = names
+        .iter()
+        .map(|name| output_read(own, OutputText { file, name, headers, entries }))
+        .collect();
     if let Ok(read) = &outputs {
         assert_eq!(read.len(), names.len(), "one output per name");
     }
@@ -668,56 +794,140 @@ fn output_name_check(name: &str, place: Place<'_>) -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// Reads the output `name` from its table: its kind, then the interval that the kind takes, and
-/// no other key.
-fn output_read(
-    file: &str,
-    name: &str,
-    headers: &[Header],
-    entries: &[Entry<'_>],
-) -> Result<OutputTable, ConfigError> {
-    assert!(output_name_holds(name), "output_name_check accepted the name: {name}");
-    let table = format!("{OUTPUT_TABLE}.{name}");
-    let value = |leaf: &'static str, kind: Kind, meaning: &str, expectation: &str| {
-        let key = format!("{table}.{leaf}");
+/// The table of one output in the text, for [`output_read`].
+#[derive(Clone, Copy, Debug)]
+struct OutputText<'text, 'input> {
+    /// The file's name.
+    file: &'text str,
+    /// The output's name.
+    name: &'text str,
+    /// The headers of the file.
+    headers: &'text [Header],
+    /// The entries of the file and of the `--set`s.
+    entries: &'text [Entry<'input>],
+}
+
+/// What the error for a key of an output without a value says of the key.
+#[derive(Clone, Copy, Debug)]
+struct Absent<'text> {
+    /// What its value means.
+    meaning: &'text str,
+    /// What its value must be, as in "a string".
+    expectation: &'text str,
+}
+
+impl<'text, 'input> OutputText<'text, 'input> {
+    /// The value of the output's key `leaf`, of `kind`, and the entry that holds it, or the error
+    /// for a missing key, which says `absent` of it.
+    fn value(
+        self,
+        leaf: &str,
+        kind: Kind,
+        absent: Absent<'_>,
+    ) -> Result<(Value, &'text Entry<'input>), ConfigError> {
+        let Self { file, name, headers, entries } = self;
+        let key = format!("{OUTPUT_TABLE}.{name}.{leaf}");
+        assert!(toml::bare_key_holds(leaf), "an output's key is one bare word: {leaf}");
         let Some(entry) = entries.iter().find(|entry| entry.name == key) else {
+            let Absent { meaning, expectation } = absent;
             let missing = Missing { name: &key, meaning, expectation };
             return Err(missing_error(file, missing, headers, entries));
         };
-        value_resolve(&key, kind, entry).map(|resolved| (resolved, entry))
-    };
-    let kinds = alternatives(&OUTPUT_KINDS);
-    let (chosen, kind_entry) = value(OUTPUT_KIND, Kind::Text, "the output's kind", &kinds)?;
+        let value = value_resolve(&key, kind, entry)?;
+        assert!(kind.type_holds(&value), "value_resolve checked the type");
+        Ok((value, entry))
+    }
+
+    /// The first key of the output's table that is not one of `allowed`.
+    fn other_key(self, allowed: &[&str]) -> Option<&'text Entry<'input>> {
+        assert!(allowed.contains(&OUTPUT_KIND), "every output has a kind");
+        assert!(output_name_holds(self.name), "output_name_check accepted it: {}", self.name);
+        self.entries.iter().find(|entry| {
+            let leaf = output_of(&entry.name).filter(|(output, _)| *output == self.name);
+            leaf.is_some_and(|(_, key)| key.is_some_and(|key_name| !allowed.contains(&key_name)))
+        })
+    }
+}
+
+/// Reads an output from its table: its kind, one of nami's or of `own`, then the interval that the
+/// kind takes and the keys that the kind declares, and no other key.
+fn output_read(
+    own: &'static [Declaration],
+    text: OutputText<'_, '_>,
+) -> Result<OutputTable, ConfigError> {
+    let name = text.name;
+    assert!(output_name_holds(name), "output_name_check accepted the name: {name}");
+    let table = format!("{OUTPUT_TABLE}.{name}");
+    let own_names = own.iter().map(|declaration| declaration.name);
+    let names: Vec<&str> = OUTPUT_KINDS.into_iter().chain(own_names).collect();
+    let kinds = alternatives(&names);
+    let absent = Absent { meaning: "the output's kind", expectation: &kinds };
+    let (chosen, kind_entry) = text.value(OUTPUT_KIND, Kind::Text, absent)?;
     let Value::Text(kind) = chosen else { panic!("value_resolve checked the kind's type") };
-    if !OUTPUT_KINDS.contains(&&*kind) {
+    if !names.contains(&&*kind) {
         let problem = format!("`{table}.{OUTPUT_KIND}` = {kind:?} is not a kind of output");
         let fix = format!("set it to {kinds}");
         let place = kind_entry.place;
         return Err(ConfigError::new(Reason::OutOfRange, place, &problem, Fix(&fix)));
     }
+    let mut declarations = own.iter().copied().chain([cast::DECLARATION]);
+    let declaration = declarations.find(|declared| declared.name == &*kind);
     let (interval_key, interval_kind) = interval_of(&kind);
-    let allowed = [OUTPUT_KIND, interval_key];
-    let known = |entry: &&Entry<'_>| {
-        let leaf = output_of(&entry.name).filter(|(output, _)| *output == name);
-        leaf.is_some_and(|(_, key)| key.is_some_and(|key_name| !allowed.contains(&key_name)))
-    };
-    if let Some(other) = entries.iter().find(known) {
+    let mut allowed = vec![OUTPUT_KIND, interval_key];
+    allowed.extend(declaration.iter().flat_map(|declared| declared.keys).map(|key| key.name));
+    if let Some(other) = text.other_key(&allowed) {
         let problem = format!("`{}` is not a key of a `{kind}` output", other.name);
-        let fix =
-            format!("remove it; the keys of `[{table}]` are `{OUTPUT_KIND}` and `{interval_key}`");
+        let fix = format!("remove it; the keys of `[{table}]` are {}", listed(&allowed));
         return Err(ConfigError::new(Reason::Unknown, other.place, &problem, Fix(&fix)));
     }
     let Wording { expectation, .. } = interval_kind.wording();
     let meaning = format!("the interval of a `{kind}` output");
-    let (interval, _) = value(interval_key, interval_kind, &meaning, expectation)?;
-    let output_kind = match interval {
-        Value::Float(time_interval) => OutputKind::Checkpoint { time_interval },
-        Value::Integer(step_interval) => OutputKind::Scalars { step_interval },
-        Value::Text(_) | Value::Boolean(_) => panic!("value_resolve checked the interval's type"),
+    let absent_interval = Absent { meaning: &meaning, expectation };
+    let (interval, _) = text.value(interval_key, interval_kind, absent_interval)?;
+    let output_kind = match (interval, declaration) {
+        (Value::Float(time_interval), None) => OutputKind::Checkpoint { time_interval },
+        (Value::Integer(step_interval), None) => OutputKind::Scalars { step_interval },
+        (Value::Float(time_interval), Some(declared)) => {
+            let settings = settings_read(declared, text)?;
+            OutputKind::Reduction(Reduction { declaration: declared, time_interval, settings })
+        }
+        (Value::Text(_) | Value::Boolean(_) | Value::Integer(_), _) => {
+            panic!("value_resolve checked the interval's type")
+        }
     };
-    let held = output_kind.interval().0;
-    assert_eq!(held, interval_key, "the output has the interval of its kind");
+    assert_eq!(output_kind.name(), &*kind, "the output has the kind that its table names");
     Ok(OutputTable { name: name.into(), kind: output_kind })
+}
+
+/// Reads the value of each key that `declaration` declares from the output's table `text`.
+fn settings_read(
+    declaration: Declaration,
+    text: OutputText<'_, '_>,
+) -> Result<Box<[Value]>, ConfigError> {
+    let Declaration { name, keys } = declaration;
+    assert_eq!(interval_of(name).0, TIME_INTERVAL, "a declared kind takes a time interval");
+    let read = |key: &OutputKey| {
+        let kind = key.value.kind();
+        let Wording { expectation, .. } = kind.wording();
+        text.value(key.name, kind, Absent { meaning: key.meaning, expectation })
+    };
+    let settings: Result<Box<[Value]>, ConfigError> =
+        keys.iter().map(|key| read(key).map(|(value, _)| value)).collect();
+    if let Ok(values) = &settings {
+        assert_eq!(values.len(), keys.len(), "a value for each key of the kind `{name}`");
+    }
+    settings
+}
+
+/// `names`, each in backticks, as a list: `` `a` ``, `` `a` and `b` ``, `` `a`, `b` and `c` ``.
+fn listed(names: &[&str]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    assert!(names.iter().all(|name| !name.is_empty()), "every key has a name");
+    let (last, rest) = quoted.split_last().expect("there is at least one name");
+    let text =
+        if rest.is_empty() { last.clone() } else { format!("{} and {last}", rest.join(", ")) };
+    assert!(!text.contains('\n'), "the names are shown on one line");
+    text
 }
 
 /// `values`, each quoted, as alternatives: `"a"`, `"a" or "b"`, `"a", "b" or "c"`.
@@ -737,7 +947,7 @@ pub(crate) fn alternatives(values: &[&str]) -> String {
 fn schema_assert(schema: &[Key]) {
     assert!(!schema.is_empty(), "a schema lists at least one key");
     for (position, key) in schema.iter().enumerate() {
-        let pattern = key.kind == Kind::Output;
+        let pattern = matches!(key.kind, Kind::Output(_));
         assert!(
             if pattern {
                 key.name == OUTPUT_PATTERN
@@ -758,6 +968,28 @@ fn schema_assert(schema: &[Key]) {
             assert_ne!(key.name, other.name, "a schema lists each key once");
             assert!(!Table(key.name).holds(other.name), "`{}` cannot be a table", key.name);
             assert!(!Table(other.name).holds(key.name), "`{}` cannot be a table", other.name);
+        }
+    }
+    if let Some(own) = own_kinds_of(schema) {
+        own_kinds_assert(own);
+    }
+}
+
+/// Asserts that the kinds of output that a problem declares have names of their own, each once,
+/// and that the keys of each are bare words, each once, none of them a key that every output has.
+fn own_kinds_assert(own: &[Declaration]) {
+    for (position, Declaration { name, keys }) in own.iter().enumerate() {
+        assert!(output_name_holds(name), "a kind is named by the outputs' rule: `{name}`");
+        assert!(!OUTPUT_KINDS.contains(name), "nami has the kind `{name}` already");
+        let once = own.iter().skip(position + 1).all(|other| other.name != *name);
+        assert!(once, "a problem declares the kind `{name}` once");
+        for (place, key) in keys.iter().enumerate() {
+            assert!(toml::bare_key_holds(key.name), "`{}` is not one bare word", key.name);
+            let taken = [OUTPUT_KIND, TIME_INTERVAL, STEP_INTERVAL].contains(&key.name);
+            assert!(!taken, "`{}` is not the kind's to declare: nami reads it", key.name);
+            assert!(!key.meaning.is_empty(), "the key `{}` must say what it means", key.name);
+            let single = keys.iter().skip(place + 1).all(|other| other.name != key.name);
+            assert!(single, "the kind `{name}` declares `{}` once", key.name);
         }
     }
 }
@@ -860,7 +1092,7 @@ impl Place<'_> {
 
 /// Checks the entry's value against its key's kind, and returns it.
 fn resolve(key: &Key, entry: &Entry<'_>) -> Result<Value, ConfigError> {
-    assert_ne!(key.kind, Kind::Output, "the pattern of the outputs has no single value");
+    assert!(!matches!(key.kind, Kind::Output(_)), "the outputs' pattern has no single value");
     assert!(!key.meaning.is_empty(), "schema_assert checked the meaning");
     value_resolve(key.name, key.kind, entry)
 }
@@ -984,8 +1216,8 @@ mod tests {
     use ndf::toml::Value;
 
     use super::{
-        Config, ConfigError, Input, Key, Kind, OUTPUT_PATTERN, OutputKind, OutputTable, Reason,
-        alternatives, echo,
+        Config, ConfigError, Declaration, Input, Key, Kind, OUTPUT_PATTERN, OutputKey, OutputKind,
+        OutputTable, OutputValue, Reason, alternatives, echo, listed,
     };
     use crate::time_loop::OUTPUT_NAME_BYTES_MAX;
 
@@ -1743,7 +1975,7 @@ mod tests {
         },
         Key {
             name: OUTPUT_PATTERN,
-            kind: Kind::Output,
+            kind: Kind::Output(&[]),
             meaning: "the run's outputs",
             defines_problem: false,
         },
@@ -1801,7 +2033,7 @@ mod tests {
         assert_eq!(
             refused_outputs("[output.restart]\ntime_interval = 0.25\n", Reason::Missing),
             "run.toml:3: `output.restart.kind` (the output's kind) is missing: add `kind = ` and \
-             \"checkpoint\" or \"scalars\" below this header",
+             \"checkpoint\", \"cast\" or \"scalars\" below this header",
         );
         assert_eq!(
             refused_outputs("[output.restart]\nkind = \"checkpoint\"\n", Reason::Missing),
@@ -1827,7 +2059,7 @@ mod tests {
                 Reason::OutOfRange
             ),
             "run.toml:4: `output.restart.kind` = \"snapshot\" is not a kind of output: set it to \
-             \"checkpoint\" or \"scalars\"",
+             \"checkpoint\", \"cast\" or \"scalars\"",
         );
         let number = refused_outputs("[output.restart]\nkind = 1\n", Reason::WrongType);
         assert!(number.starts_with("run.toml:4: `output.restart.kind` is an integer"), "{number}");
@@ -1933,7 +2165,7 @@ mod tests {
         const BESIDE: &[Key] = &[
             Key {
                 name: OUTPUT_PATTERN,
-                kind: Kind::Output,
+                kind: Kind::Output(&[]),
                 meaning: "the run's outputs",
                 defines_problem: false,
             },
@@ -1945,6 +2177,112 @@ mod tests {
             },
         ];
         schema_refused(BESIDE);
+    }
+
+    /// A schema whose problem declares the output kind `slice`, with a key of each type.
+    const WITH_SLICE: &[Key] = &[Key {
+        name: OUTPUT_PATTERN,
+        kind: Kind::Output(&[Declaration {
+            name: "slice",
+            keys: &[
+                OutputKey { name: "axis", value: OutputValue::Text, meaning: "the axis" },
+                OutputKey { name: "cell", value: OutputValue::Integer, meaning: "the cell" },
+                OutputKey { name: "scale", value: OutputValue::Float, meaning: "a factor" },
+                OutputKey { name: "open", value: OutputValue::Boolean, meaning: "whether open" },
+            ],
+        }]),
+        meaning: "the run's outputs",
+        defines_problem: false,
+    }];
+
+    // Goal: a table of a kind that the problem declares holds the kind's own keys beside its
+    // interval, each of its type, and the resolved text reads back to the same output. A missing
+    // key is refused with what it means, one of another type with its own, and any other key with
+    // the keys that the kind takes.
+    #[test]
+    fn a_declared_output_kind_takes_its_own_keys() {
+        let read = |text: &str| {
+            Config::parse(Input { file: "run.toml", text, overrides: &[] }, WITH_SLICE)
+        };
+        let text = "[output.cut]\naxis = \"x\"\ncell = 3\nkind = \"slice\"\nopen = true\n\
+                    scale = 0.5\ntime_interval = 0.25\n";
+        let config = read(text).expect("the kind's keys are accepted");
+        assert_eq!(config.to_toml(), text, "the resolved text, sorted by key");
+        let [OutputTable { name, kind: OutputKind::Reduction(reduction) }] = config.outputs()
+        else {
+            panic!("one output of a declared kind");
+        };
+        assert_eq!((&**name, reduction.declaration.name), ("cut", "slice"), "its name and kind");
+        assert_eq!(reduction.time_interval.to_bits(), 0.25_f64.to_bits(), "its interval");
+        assert_eq!(reduction.text("axis"), "x", "the string");
+        assert_eq!(*reduction.setting("cell"), Value::Integer(3), "the integer");
+        assert_eq!(*reduction.setting("scale"), Value::Float(0.5), "the float");
+        assert_eq!(*reduction.setting("open"), Value::Boolean(true), "the boolean");
+        let cases = [
+            (
+                ("cell = 3\n", ""),
+                "run.toml:1: `output.cut.cell` (the cell) is missing: add `cell = ` and an integer \
+                 below this header",
+            ),
+            (
+                ("cell = 3", "cell = 3.0"),
+                "run.toml:3: `output.cut.cell` is a float, but must be an integer: write a whole \
+                 number without a decimal point, as in `10`",
+            ),
+            (
+                ("cell = 3", "row = 3"),
+                "run.toml:3: `output.cut.row` is not a key of a `slice` output: remove it; the \
+                 keys of `[output.cut]` are `kind`, `time_interval`, `axis`, `cell`, `scale` and \
+                 `open`",
+            ),
+        ];
+        for ((from, into), message) in cases {
+            let edited = text.replacen(from, into, 1);
+            assert_ne!(edited, text, "the edit changes the text");
+            let error = read(&edited).expect_err("the table is refused");
+            assert_eq!(&*error.message, message, "{from:?} to {into:?}");
+        }
+    }
+
+    // Goal: a problem that declares a kind which nami has is a programmer error.
+    #[test]
+    #[should_panic(expected = "nami has the kind `cast` already")]
+    fn a_declared_kind_with_the_name_of_one_of_namis_panics() {
+        const AGAIN: &[Key] = &[Key {
+            name: OUTPUT_PATTERN,
+            kind: Kind::Output(&[Declaration { name: "cast", keys: &[] }]),
+            meaning: "the run's outputs",
+            defines_problem: false,
+        }];
+        schema_refused(AGAIN);
+    }
+
+    // Goal: a declared kind with a key that nami reads itself is a programmer error.
+    #[test]
+    #[should_panic(expected = "`time_interval` is not the kind's to declare: nami reads it")]
+    fn a_declared_key_that_every_output_has_panics() {
+        const TAKEN: &[Key] = &[Key {
+            name: OUTPUT_PATTERN,
+            kind: Kind::Output(&[Declaration {
+                name: "slice",
+                keys: &[OutputKey {
+                    name: "time_interval",
+                    value: OutputValue::Float,
+                    meaning: "an interval",
+                }],
+            }]),
+            meaning: "the run's outputs",
+            defines_problem: false,
+        }];
+        schema_refused(TAKEN);
+    }
+
+    // Goal: names read as a list in backticks, on one line.
+    #[test]
+    fn names_are_quoted_and_joined() {
+        assert_eq!(listed(&["a"]), "`a`");
+        assert_eq!(listed(&["a", "b"]), "`a` and `b`");
+        assert_eq!(listed(&["a", "b", "c"]), "`a`, `b` and `c`");
     }
 
     // Goal: alternatives read as a list of quoted values, on one line.

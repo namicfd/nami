@@ -6,11 +6,13 @@
 
 pub mod build_fields;
 pub mod burgers;
+pub mod cast;
 pub mod cli;
 pub mod config;
 pub mod diagnostics;
 pub mod output;
 pub mod problem;
+pub mod reduction;
 pub mod restart;
 pub mod time_loop;
 

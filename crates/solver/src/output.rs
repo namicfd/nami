@@ -1,40 +1,53 @@
-//! Checkpoints: the full state of a run in the `.ndf` container (ADR-0041, points 5 and 6;
-//! ADR-20261217-0001; ADR-20261217-0003).
+//! The interface of the outputs extension point, [`FieldOutput`], and its first implementation,
+//! [`Checkpoint`] (ADR-0037, point 2; ADR-20261222-2149).
 //!
-//! An output of kind `checkpoint` writes one directory per output time,
-//! `<run>/<name>/NNNNNN.ndf/`, with the container's writer (`ndf::write`). Its index holds what a
-//! reader needs to use the data without this code: the output's name and kind, the time and the
-//! steps, the problem's name, equation system and parameters, the mesh, the variables, and the
-//! build ([`description`]). Its `configuration.toml` is the resolved configuration, as
-//! `Config::to_toml` writes it, from which a restart runs (`crate::restart`).
+//! **The interface.** An output kind that writes fields of the state in the `.ndf` container
+//! (ADR-20261217-0001; ADR-20261217-0003) implements [`FieldOutput`]. At init it is made from its
+//! table of the configuration ([`Request`]) and says what it writes ([`Fields`]): each variable's
+//! name, centring, component and type, and the kind's own keys of the index. The size of each
+//! block's record follows from the variables and the mesh, since the container stores nothing
+//! else in it (ADR-20261217-0003, point 4), so it is known at init too. At an output time it fills
+//! the buffers that it is given ([`Slot`]) from the state, one variable of one block at a time.
+//! `crate::cast` is the second implementation, and a problem adds its own with
+//! `Problem::own_outputs` (`crate::problem`) and a [`crate::config::Declaration`] in its schema.
 //!
-//! A block's record holds its **interior cells** alone, one variable after the other, in the order
+//! **What every output writes.** One directory per output time, `<run>/<name>/NNNNNN.ndf/`, with
+//! the container's writer (`ndf::write`). Its index holds what a reader needs to use the data
+//! without this code: the output's name, kind and parameters, the time and the steps, the
+//! problem's name, equation system and parameters, the mesh, the variables, and the build. Its
+//! `configuration.toml` is the resolved configuration, as `Config::to_toml` writes it.
+//!
+//! **A checkpoint** holds the full state, from which a restart runs (`crate::restart`). A block's
+//! record holds its **interior cells** alone, one variable after the other, in the order
 //! `[k][j][i]` with `i` fastest, as raw little-endian `f64`. No ghost cell is stored: each stage
 //! of a step fills them before it reads them (`crate::time_loop`), so a restart needs none.
 //!
-//! The index's `different_build` names, separated by commas, the fields that differed between a
+//! An index's `different_build` names, separated by commas, the fields that differed between a
 //! checkpoint and the build that restarted from it under `--allow-different-build`, in the run
 //! that wrote the output or in any run it was restarted from (`crate::restart`). It is empty for
 //! a run whose every restart was by the same build.
 //!
-//! A run makes one [`CheckpointWriter`] per output at init, which does all the allocation, the
-//! buffer that a variable of a block is gathered in included. [`CheckpointWriter::write`] then
-//! allocates nothing unless it fails (ADR-0003). [`read`] reads a checkpoint back, and allocates:
-//! only a restart uses it, at init.
+//! A run makes one [`FieldWriter`] per output at init, which does all the allocation, the buffers
+//! that a variable of a block is filled in included. [`FieldWriter::write`] then allocates nothing
+//! unless it fails (ADR-0003). [`read`] reads a checkpoint back, and allocates: only a restart uses
+//! it, at init.
 
+use core::fmt;
+use std::error::Error as StdError;
 use std::path::Path;
 
+use base::index::CellCount;
 use ndf::blocks::{BlockNumber, Key};
 use ndf::error::{Error, Place, Reason};
 use ndf::index::{
-    self, Centring, Coordinates, Description, Index, Mesh, Moment, OutputSection, ProblemSection,
-    ValueType, Variable, VariableNumber,
+    self, Centring, Coordinates, Description, Index, Mesh, Moment, OutputSection, Parameter,
+    ProblemSection, ValueType, Variable, VariableNumber,
 };
 use ndf::read::{Output as Opened, Stored};
 use ndf::write::{Layout, Values, Writer};
 
 use crate::build_fields::BuildFields;
-use crate::config::{KIND_CHECKPOINT, echo};
+use crate::config::{Config, KIND_CHECKPOINT, OutputKind, Reduction, echo};
 
 /// The version of the results (ADR-0041, point 6).
 ///
@@ -47,7 +60,116 @@ pub const RESULTS_VERSION: u32 = 1;
 /// The fix for an output that is not a checkpoint.
 const FIX_KIND: &str = "restart from an output of kind `checkpoint`";
 
-/// What every checkpoint of a run records about how the run was made (ADR-0041, point 6), besides
+/// A kind of output that writes fields of the state in the `.ndf` container: the interface of the
+/// outputs extension point (ADR-0037, point 2; ADR-20261222-2149).
+///
+/// The type holds what one output of the kind needs, all of it allocated in
+/// [`FieldOutput::init`]. A problem with several kinds of its own makes the type an `enum` with a
+/// variant for each. A kind's name, its keys and their types are its
+/// [`crate::config::Declaration`], which the problem's schema lists.
+pub trait FieldOutput: Sized {
+    /// Makes the output that `request` describes, and says what it writes. This is the one place
+    /// where a kind may allocate.
+    ///
+    /// # Errors
+    ///
+    /// One line that names the key, `output.<name>.<key>`, what is wrong with its value and the
+    /// fix, for a value that the kind cannot use.
+    fn init(request: Request<'_>) -> Result<(Self, Fields), String>;
+
+    /// Fills every value of `slot`, one variable of one block, from the state, and allocates
+    /// nothing unless it fails. `gather` puts the interior cells of a variable of a block of the
+    /// state in the slice it is given, `i` fastest. A value left as it was, or one that is not
+    /// finite, is a programmer error that [`FieldWriter::write`] stops at.
+    ///
+    /// # Errors
+    ///
+    /// One line that says which value the output cannot hold, and the fix. The run then ends with
+    /// it, and the output time is not written.
+    fn fill<Gather>(&mut self, slot: Slot<'_>, gather: &Gather) -> Result<(), String>
+    where
+        Gather: Fn(BlockNumber, VariableNumber, &mut [f64]);
+}
+
+/// What an output is made from, at init.
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'run> {
+    /// The output's name in the configuration, `[output.<name>]`.
+    pub output: &'run str,
+    /// Its kind, with the values of the keys that the kind declares.
+    pub kind: &'run OutputKind,
+    /// The run's configuration, for a kind that needs the problem's parameters, such as one that
+    /// derives a field from the state.
+    pub config: &'run Config,
+    /// The state that the output is filled from.
+    pub state: &'run StateLayout,
+}
+
+/// The state of a run as the outputs see it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StateLayout {
+    /// The mesh, as [`unit_mesh`] gives it.
+    pub mesh: Mesh,
+    /// The variables, as [`variables`] gives them: `f64`, in the order that `gather` numbers them.
+    pub variables: Box<[Variable]>,
+}
+
+/// What an output writes at each of its output times, said at init.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fields {
+    /// The kind's own keys of the index's `[output]`, with their values, such as a cast's
+    /// `precision`. Say in the kind's documentation where each is read (ADR-20261217-0001).
+    pub parameters: Box<[Parameter]>,
+    /// The variables, in the order of a block's record.
+    pub variables: Box<[Variable]>,
+}
+
+/// One variable of one block, for a kind to fill: the caller's buffer.
+#[derive(Debug)]
+pub struct Slot<'values> {
+    /// The block.
+    pub block: BlockNumber,
+    /// The variable: its place in [`Fields::variables`].
+    pub variable: VariableNumber,
+    /// The values to fill.
+    pub values: ValuesMut<'values>,
+}
+
+/// The values to fill, in the type that the variable declares, `i` fastest, then `j`, then `k`.
+#[derive(Debug)]
+pub enum ValuesMut<'values> {
+    /// Values of a variable of type `f64`.
+    F64(&'values mut [f64]),
+    /// Values of a variable of type `f32`.
+    F32(&'values mut [f32]),
+}
+
+/// An output that its kind has initialised: what the kind keeps, and what it writes.
+#[derive(Clone, Debug)]
+pub struct Initialised<Field> {
+    /// The kind's name.
+    pub kind: &'static str,
+    /// The kind's own state.
+    pub field: Field,
+    /// What it writes.
+    pub fields: Fields,
+}
+
+/// The kind `checkpoint`: every variable of the state as it is, in `f64`, from which a run
+/// restarts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Checkpoint;
+
+/// An output time that was not written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WriteError {
+    /// The container's error, which names the path.
+    Container(Error),
+    /// The kind's refusal of a value, in one line that names the fix.
+    Refused(Box<str>),
+}
+
+/// What every output of a run records about how the run was made (ADR-0041, point 6), besides
 /// the results version and the configuration.
 #[derive(Clone, Copy, Debug)]
 pub struct Provenance<'text> {
@@ -60,32 +182,52 @@ pub struct Provenance<'text> {
     pub different_build: &'text str,
 }
 
-/// What a checkpoint output of a run holds, for its index.
+/// What an output of a run holds, for its writer.
 #[derive(Clone, Debug)]
-pub struct Contents<'text> {
+pub struct Contents<'text, Field> {
     /// The output's name in the configuration, `[output.<name>]`.
     pub output: &'text str,
+    /// The output, initialised by its kind.
+    pub initialised: Initialised<Field>,
     /// The problem's name, equation system and parameters.
     pub problem: ProblemSection,
     /// The mesh, as [`unit_mesh`] gives it.
     pub mesh: Mesh,
-    /// The variables, as [`variables`] gives them.
-    pub variables: Box<[Variable]>,
     /// How the run was made.
     pub provenance: Provenance<'text>,
 }
 
-/// Writes the output times of one checkpoint output, from what it allocated at init.
+/// Writes the output times of one output, from what it allocated at init.
 #[derive(Debug)]
-pub struct CheckpointWriter {
+pub struct FieldWriter<Field> {
+    /// The kind's own state, which fills the buffers.
+    field: Field,
     /// The container's writer.
     writer: Writer,
     /// The blocks of an output time.
     blocks: u32,
-    /// The variables of a block.
-    variables: u32,
-    /// The interior cells of one variable of one block, gathered for a write.
-    cells: Box<[f64]>,
+    /// The variables of a block, in the order of its record.
+    extents: Box<[Extent]>,
+    /// Where the kind puts a variable's values.
+    buffers: Buffers,
+}
+
+/// The values of a variable of a block's record.
+#[derive(Clone, Copy, Debug)]
+struct Extent {
+    /// Their type.
+    value_type: ValueType,
+    /// Their count.
+    values: CellCount,
+}
+
+/// The buffers that a kind fills, one for each type, which every variable of the type shares.
+#[derive(Debug)]
+struct Buffers {
+    /// The buffer of the variables of type `f64`: as many values as the largest of them has.
+    doubles: Box<[f64]>,
+    /// The buffer of the variables of type `f32`: as many values as the largest of them has.
+    singles: Box<[f32]>,
 }
 
 /// A checkpoint as read back.
@@ -134,20 +276,33 @@ pub fn variables(names: &[&str]) -> Box<[Variable]> {
     listed
 }
 
-/// What the index of every output time of a checkpoint output says but the time and the steps.
-#[must_use]
-pub fn description(contents: Contents<'_>) -> Description {
-    let Contents { output, problem, mesh, variables, provenance } = contents;
+/// Makes the output of `request` with its kind, `Field`.
+///
+/// # Errors
+///
+/// The kind's, as [`FieldOutput::init`] says.
+pub fn initialise<Field: FieldOutput>(request: Request<'_>) -> Result<Initialised<Field>, String> {
+    assert!(!request.output.is_empty(), "an output has a name");
+    let (field, fields) = Field::init(request).inspect_err(|refusal| {
+        assert!(!refusal.is_empty(), "a refusal says what is wrong");
+        assert!(!refusal.contains('\n'), "a refusal is one line: {refusal}");
+    })?;
+    assert!(!fields.variables.is_empty(), "an output writes a variable");
+    Ok(Initialised { kind: request.kind.name(), field, fields })
+}
+
+/// What the index of every output time of an output says but the time and the steps, and the
+/// output's kind, which fills it.
+fn description<Field>(contents: Contents<'_, Field>) -> (Description, Field) {
+    let Contents { output, initialised, problem, mesh, provenance } = contents;
+    let Initialised { kind, field, fields } = initialised;
+    let Fields { parameters, variables } = fields;
     let Provenance { build, combination, different_build } = provenance;
     assert!(!problem.name.is_empty(), "every output records its problem");
     assert!(!combination.is_empty(), "every output records its combination (ADR-0041)");
     let BuildFields { commit, tree, rustc, cargo_lock, target, cpu_flags } = build.clone();
-    Description {
-        output: OutputSection {
-            name: output.into(),
-            kind: KIND_CHECKPOINT.into(),
-            parameters: Box::default(),
-        },
+    let described = Description {
+        output: OutputSection { name: output.into(), kind: kind.into(), parameters },
         problem,
         mesh,
         variables,
@@ -162,63 +317,228 @@ pub fn description(contents: Contents<'_>) -> Description {
             combination: combination.into(),
             different_build: different_build.into(),
         },
+    };
+    (described, field)
+}
+
+impl Request<'_> {
+    /// The output's table, of a kind that a [`crate::config::Declaration`] declares.
+    #[must_use]
+    pub fn reduction(&self) -> &Reduction {
+        let OutputKind::Reduction(reduction) = self.kind else {
+            panic!("the kind `{}` declares no keys: a programmer error", self.kind.name());
+        };
+        assert!(!self.output.is_empty(), "an output has a name");
+        assert!(reduction.time_interval.is_finite(), "a float of the configuration is finite");
+        reduction
     }
 }
 
-impl CheckpointWriter {
-    /// Makes the writer of the checkpoint output whose directory is `directory`, `<run>/<name>`,
-    /// for the blocks with the keys `keys`, in one record file. `configuration` is the run's
-    /// resolved configuration.
+impl ValuesMut<'_> {
+    /// How many values there are to fill.
+    #[must_use]
+    pub fn count(&self) -> CellCount {
+        CellCount::from_usize(match self {
+            Self::F64(values) => values.len(),
+            Self::F32(values) => values.len(),
+        })
+    }
+}
+
+impl StateLayout {
+    /// The most values that a variable of a block of the state has.
+    #[must_use]
+    pub fn values_largest(&self) -> CellCount {
+        assert!(!self.variables.is_empty(), "an equation system has a variable");
+        let counts = self.variables.iter().map(|variable| values_of(&self.mesh, variable));
+        let largest = counts.max_by_key(|count| count.value()).expect("there is a variable");
+        assert!(largest.value() > 0, "a variable has values");
+        largest
+    }
+}
+
+/// The values of `variable` of one block of `mesh`.
+fn values_of(mesh: &Mesh, variable: &Variable) -> CellCount {
+    assert!(!variable.name.is_empty(), "a variable has a name");
+    let count = u32::try_from(mesh.values(variable.centring));
+    let values = CellCount::new(count.expect("a block's values are counted in u32 (ADR-0002)"));
+    assert!(values.value() > 0, "a variable has values");
+    values
+}
+
+impl FieldOutput for Checkpoint {
+    /// The state's variables, as they are.
+    fn init(request: Request<'_>) -> Result<(Self, Fields), String> {
+        let Request { output, kind, state, .. } = request;
+        assert_eq!(kind.name(), KIND_CHECKPOINT, "`{output}` is a checkpoint output");
+        Ok((Self, Self::fields(&state.variables)))
+    }
+
+    /// Gathers the variable's interior cells.
+    fn fill<Gather>(&mut self, slot: Slot<'_>, gather: &Gather) -> Result<(), String>
+    where
+        Gather: Fn(BlockNumber, VariableNumber, &mut [f64]),
+    {
+        let Slot { block, variable, values } = slot;
+        let ValuesMut::F64(cells) = values else {
+            panic!("a checkpoint holds every variable in f64");
+        };
+        assert!(!cells.is_empty(), "a block has interior cells");
+        gather(block, variable, cells);
+        Ok(())
+    }
+}
+
+impl Checkpoint {
+    /// What a checkpoint of a state with `variables` writes.
+    #[must_use]
+    pub fn fields(variables: &[Variable]) -> Fields {
+        let centred = variables.iter().all(is_centred_double);
+        assert!(centred, "a checkpoint holds cell-centred variables in f64");
+        assert!(!variables.is_empty(), "an equation system has a variable");
+        Fields { parameters: Box::default(), variables: variables.into() }
+    }
+}
+
+impl fmt::Display for WriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            Self::Container(error) => &error.message,
+            Self::Refused(refusal) => refusal,
+        };
+        assert!(!message.is_empty(), "an error says what is wrong");
+        assert!(!message.contains('\n'), "an error is one line: {message}");
+        f.write_str(message)
+    }
+}
+
+impl StdError for WriteError {}
+
+impl From<Error> for WriteError {
+    fn from(error: Error) -> Self {
+        Self::Container(error)
+    }
+}
+
+impl Buffers {
+    /// The buffer for a variable of the extent `extent`, every value of it NaN.
+    fn unset(&mut self, extent: Extent) -> ValuesMut<'_> {
+        let values = 0..extent.values.to_usize();
+        assert!(!values.is_empty(), "a variable has values");
+        let unset = match extent.value_type {
+            ValueType::F64 => {
+                let cells = self.doubles.get_mut(values).expect("the buffer holds the largest");
+                cells.fill(f64::NAN);
+                ValuesMut::F64(cells)
+            }
+            ValueType::F32 => {
+                let cells = self.singles.get_mut(values).expect("the buffer holds the largest");
+                cells.fill(f32::NAN);
+                ValuesMut::F32(cells)
+            }
+        };
+        assert_eq!(unset.count(), extent.values, "a place for each value of the variable");
+        unset
+    }
+
+    /// The values that a kind put in the buffer that [`Buffers::unset`] gave for `extent`.
+    fn filled(&self, extent: Extent) -> Values<'_> {
+        let values = 0..extent.values.to_usize();
+        assert!(!values.is_empty(), "a variable has values");
+        let held = match extent.value_type {
+            ValueType::F64 => self.doubles.len(),
+            ValueType::F32 => self.singles.len(),
+        };
+        assert!(values.end <= held, "the buffer holds the largest variable of its type");
+        match extent.value_type {
+            ValueType::F64 => {
+                Values::F64(self.doubles.get(values).expect("the buffer holds the largest"))
+            }
+            ValueType::F32 => {
+                Values::F32(self.singles.get(values).expect("the buffer holds the largest"))
+            }
+        }
+    }
+}
+
+impl<Field: FieldOutput> FieldWriter<Field> {
+    /// Makes the writer of the output whose directory is `directory`, `<run>/<name>`, for the
+    /// blocks with the keys `keys`, in one record file. `configuration` is the run's resolved
+    /// configuration.
     #[must_use]
     pub fn new(
         directory: &Path,
-        contents: Contents<'_>,
+        contents: Contents<'_, Field>,
         keys: &[Key],
         configuration: &str,
     ) -> Self {
-        let described = description(contents);
-        let centred = described.variables.iter().all(is_centred_double);
-        assert!(centred, "a checkpoint holds cell-centred variables in f64");
-        let values = usize::try_from(described.mesh.values(Centring::Centre));
-        let cells = vec![f64::NAN; values.expect("a block's cells fit in memory")];
+        let (described, field) = description(contents);
+        let extents: Box<[Extent]> = described
+            .variables
+            .iter()
+            .map(|variable| Extent {
+                value_type: variable.value_type,
+                values: values_of(&described.mesh, variable),
+            })
+            .collect();
+        let largest = |value_type: ValueType| {
+            let typed = extents.iter().filter(|extent| extent.value_type == value_type);
+            let counts = typed.map(|extent| extent.values.value());
+            CellCount::new(counts.max().unwrap_or(0)).to_usize()
+        };
         let layout = Layout { keys, file_count: 1 };
+        let (double_count, single_count) = (largest(ValueType::F64), largest(ValueType::F32));
+        assert_eq!(extents.len(), described.variables.len(), "an extent per variable");
+        assert!(double_count + single_count > 0, "a kind writes a value");
         Self {
+            field,
             writer: Writer::new(directory, &described, layout, configuration),
             blocks: u32::try_from(keys.len()).expect("the writer checked the count of blocks"),
-            variables: u32::try_from(described.variables.len()).expect("at most 1024 variables"),
-            cells: cells.into_boxed_slice(),
+            buffers: Buffers {
+                doubles: vec![f64::NAN; double_count].into_boxed_slice(),
+                singles: vec![f32::NAN; single_count].into_boxed_slice(),
+            },
+            extents,
         }
     }
 
     /// Writes the output time `number` at `moment`, complete or not at all, over an earlier one
-    /// of that number. `gather` puts the interior cells of a variable of a block in the slice it
-    /// is given, `i` fastest. It allocates nothing unless it fails.
+    /// of that number. `gather` puts the interior cells of a variable of a block of the state in
+    /// the slice it is given, `i` fastest. It allocates nothing unless it fails.
+    ///
+    /// Each buffer is NaN before the kind fills it, so a value that a kind leaves unset stops the
+    /// run at the container's assertion that every value is finite.
     ///
     /// # Errors
     ///
-    /// The container's, which names the path: when the operating system refuses to create, write,
-    /// rename or remove a file or a directory, or when a directory to remove holds a file that
-    /// the writer does not name.
+    /// [`WriteError::Container`], which names the path: when the operating system refuses to
+    /// create, write, rename or remove a file or a directory, or when a directory to remove holds
+    /// a file that the writer does not name. [`WriteError::Refused`] when the kind refuses a
+    /// value: a `NNNNNN.ndf.partial` stays, which no reader lists and the next write of the
+    /// number removes.
     pub fn write<Gather>(
         &mut self,
         number: u32,
         moment: Moment,
-        mut gather: Gather,
-    ) -> Result<(), Error>
+        gather: Gather,
+    ) -> Result<(), WriteError>
     where
-        Gather: FnMut(BlockNumber, VariableNumber, &mut [f64]),
+        Gather: Fn(BlockNumber, VariableNumber, &mut [f64]),
     {
-        let Self { writer, blocks, variables, cells } = self;
+        let Self { field, writer, blocks, extents, buffers } = self;
         assert!(*blocks > 0, "an output holds a block");
-        assert!(*variables > 0, "an output holds a variable");
+        assert!(!extents.is_empty(), "an output holds a variable");
+        let refused = |refusal: String| WriteError::Refused(refusal.into_boxed_str());
         let output = writer.begin(number, moment)?;
         for block in (0..*blocks).map(BlockNumber::new) {
-            for variable in (0..*variables).map(VariableNumber::new) {
-                gather(block, variable, cells);
-                output.write(block, variable, Values::F64(cells))?;
+            for (position, extent) in (0_u32..).zip(&*extents) {
+                let variable = VariableNumber::new(position);
+                let slot = Slot { block, variable, values: buffers.unset(*extent) };
+                field.fill(slot, &gather).map_err(refused)?;
+                output.write(block, variable, buffers.filled(*extent))?;
             }
         }
-        output.finish()
+        Ok(output.finish()?)
     }
 }
 
@@ -281,10 +601,11 @@ mod tests {
     use ndf::toml::Value;
 
     use super::{
-        CheckpointWriter, Contents, Output, Provenance, RESULTS_VERSION, Reason, read, unit_mesh,
-        variables,
+        Checkpoint, Contents, FieldWriter, Initialised, Output, Provenance, RESULTS_VERSION,
+        Reason, WriteError, read, unit_mesh, variables,
     };
     use crate::build_fields::{BuildFields, TreeState};
+    use crate::config::KIND_CHECKPOINT;
 
     // `assert_no_allocations` sees allocations through the counting allocator that the crate
     // root declares for the whole test binary.
@@ -378,21 +699,29 @@ mod tests {
         keys
     }
 
+    /// The checkpoint output of a state with the variables `names`.
+    fn checkpoint(names: &[&str]) -> Initialised<Checkpoint> {
+        let fields = Checkpoint::fields(&variables(names));
+        assert_eq!(fields.variables.len(), names.len(), "it writes every variable");
+        assert!(fields.parameters.is_empty(), "it has no keys of its own");
+        Initialised { kind: KIND_CHECKPOINT, field: Checkpoint, fields }
+    }
+
     /// The writer of the output `restart` in the directory `output`, with two variables and two
     /// blocks, made by `build`.
-    fn writer(output: &Path, build: &BuildFields) -> CheckpointWriter {
+    fn writer(output: &Path, build: &BuildFields) -> FieldWriter<Checkpoint> {
         let contents = Contents {
             output: "restart",
+            initialised: checkpoint(&["density", "energy"]),
             problem: problem(),
             mesh: mesh(),
-            variables: variables(&["density", "energy"]),
             provenance: Provenance {
                 build,
                 combination: "LinearAdvection, Llf, DonorCell, ForwardEuler, Cartesian",
                 different_build: "rustc,cargo_lock",
             },
         };
-        CheckpointWriter::new(output, contents, &keys(), CONFIGURATION)
+        FieldWriter::new(output, contents, &keys(), CONFIGURATION)
     }
 
     /// The value of cell `cell` of `variable` of `block`, different for each, with signed zeros,
@@ -454,9 +783,9 @@ mod tests {
         let build = made_up_build();
         let contents = Contents {
             output: "restart",
+            initialised: checkpoint(&["density", "energy"]),
             problem: problem(),
             mesh: unit_mesh([40, 30, 1]),
-            variables: variables(&["density", "energy"]),
             provenance: Provenance {
                 build: &build,
                 combination: "Combination",
@@ -464,7 +793,7 @@ mod tests {
             },
         };
         let key = [Key::new(0, [0, 0, 0])];
-        let mut writer = CheckpointWriter::new(&scratch.output(), contents, &key, CONFIGURATION);
+        let mut writer = FieldWriter::new(&scratch.output(), contents, &key, CONFIGURATION);
         let long = |_: BlockNumber, variable: VariableNumber, cells: &mut [f64]| {
             assert_eq!(cells.len(), 1200, "9600 bytes: two chunks and a part of one");
             for (number, slot) in (variable.value() * 1200..).zip(cells) {
@@ -631,7 +960,10 @@ mod tests {
         let scratch = Scratch::new("missing-directory");
         let directory = scratch.0.join("missing").join("restart");
         let written = writer(&directory, &made_up_build()).write(0, MOMENT, gather);
-        let error = written.expect_err("a missing directory is refused");
+        let refused = written.expect_err("a missing directory is refused");
+        let WriteError::Container(error) = refused else {
+            panic!("the container refuses the directory, not the kind: {refused}");
+        };
         assert_eq!(error.reason, Reason::System, "{error}");
         assert!(error.message.starts_with(&directory.display().to_string()), "{error}");
         assert!(error.message.contains("check that"), "it says the fix: {error}");
@@ -697,16 +1029,16 @@ mod tests {
 
     /// Makes a writer of an output that records `combination` and `configuration`, for the blocks
     /// with the keys `keys`.
-    fn made(combination: &str, configuration: &str, keys: &[Key]) -> CheckpointWriter {
+    fn made(combination: &str, configuration: &str, keys: &[Key]) -> FieldWriter<Checkpoint> {
         let build = made_up_build();
         let contents = Contents {
             output: "restart",
+            initialised: checkpoint(&["density"]),
             problem: problem(),
             mesh: unit_mesh(CELLS),
-            variables: variables(&["density"]),
             provenance: Provenance { build: &build, combination, different_build: "" },
         };
-        CheckpointWriter::new(Path::new("never-written"), contents, keys, configuration)
+        FieldWriter::new(Path::new("never-written"), contents, keys, configuration)
     }
 
     // Goal: a writer whose outputs would not name the combination that wrote them is a programmer
