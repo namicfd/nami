@@ -216,7 +216,8 @@ a rule needs a policy ADR that lists every cut and says why it is right. The lis
 block in the ADR. Its first line is three backticks and `ratchet-cuts`, at the first column, and
 it holds one cut a line, as the ratchet's summary prints them; blank lines and lines that start
 with `#` do not count. A removed rule or lint is one line, `tidy rule <id>: removed` or `lint
-<name>: removed`. The list and the findings must match exactly: an unlisted cut fails, and so
+<name>: removed`; if the rule has a `check_*` call of its own, that call is another line,
+`<module>: <function> no longer calls <call>`. The list and the findings must match exactly: an unlisted cut fails, and so
 does a listed one that the ratchet does not find. A code owner approves the head commit; the
 reviewer app's approval is not enough, so push for the last time before you ask.
 
