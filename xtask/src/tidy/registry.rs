@@ -1900,7 +1900,12 @@ pub const BUILT: &[Built] = &[
                       (`x86_64`) on both of its paths, and the macOS gate (`aarch64`) after \
                       merging; `ci`'s job `results label` labels a pull request that changes \
                       or removes a hash line that `main`'s file has, or changes the line that \
-                      declares `RESULTS_VERSION`, `changes-results` (ADR-20261217-1026).",
+                      declares `RESULTS_VERSION`, `changes-results` (ADR-20261217-1026). \
+                      `cargo xtask determinism --results-version <base>`, in `ci`'s jobs \
+                      `gate (tests)` and `gate (bazel)` on every event but a push, fails a pull \
+                      request or merge group that changes or removes a hash line \
+                      that its base's file has unless `RESULTS_VERSION` is the base's plus one \
+                      (ADR-20261217-0324).",
         detail: "It sees every bit of every interior value of every output of the set, the \
                  outputs' number and the domain's shape, whatever the cut into blocks and the \
                  ghost values, and every byte of the diagnostics: each step's time and time step \
@@ -1916,10 +1921,14 @@ pub const BUILT: &[Built] = &[
                  is reviewed by no human through the label (ADR-20261217-1026); a pull request \
                  whose label is removed by hand is still held by the reviewer app when it \
                  changes an existing hash line or `RESULTS_VERSION` (ADR-20261216-1622); a \
-                 fork's pull request is not labelled. Nothing checks that a pull \
-                 request that changes the hashes increments `RESULTS_VERSION` (ADR-0041, \
-                 point 6 and Enforcement), nor posts the before and after convergence numbers \
-                 that ADR-0008 asks of it.",
+                 fork's pull request is not labelled. The increment: it reads the two files' \
+                 text and runs nothing, so it trusts the hash check above for the tree's \
+                 hashes; it sees only the existing hash lines, so bits that move on a path no \
+                 canonical problem runs keep `RESULTS_VERSION` (ADR-20261217-0324, \
+                 Consequences); it does not fail an increment that no changed line calls for; \
+                 a push to `main` is not checked, as the merge queue checked its commit. \
+                 Nothing posts the before and after convergence numbers that ADR-0008 asks of \
+                 a pull request that changes the hashes.",
         reference: "ADR-0005",
     },
     Built {
