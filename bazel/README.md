@@ -115,8 +115,8 @@ compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
 rustfmt and dylint aspects check the test code.
 
-taskui's tests render with wgpu, which on Linux needs a Vulkan driver and fonts, and viewer's
-will from `viewer-headless` on; both apps' tests get Mesa's software driver, lavapipe, the
+taskui's and viewer's tests render with wgpu, which on Linux needs a Vulkan driver and fonts;
+both apps' tests get Mesa's software driver, lavapipe, the
 Vulkan loader, libglvnd's libEGL and the DejaVu fonts from the Ubuntu packages of
 `@taskui_tools`, and an environment that points at them and away from the host's
 (`TASKUI_TEST_ENV` in `bazel/cargo_package.bzl`): `LD_LIBRARY_PATH` is the tree's library
@@ -487,7 +487,7 @@ fork's gate.
   wrapper; the guard does not check that this wrapper runs it. Flags that no checked-in file
   holds, on a command line, in `.bazelrc.local` or in `~/.bazelrc`, are the machine's, and the
   guard does not see them.
-- **taskui's tests still read two host directories of the Vulkan loader:** it lists the
+- **taskui's and viewer's tests still read two host directories of the Vulkan loader:** it lists the
   manifests in `/etc/vulkan/implicit_layer.d`, which its version, 1.3.275, has no variable to
   move, and reads `/etc/vulkan/loader_settings.d/vk_loader_settings.json` if it exists.
   `VK_LOADER_LAYERS_DISABLE=~implicit~` keeps every implicit layer's library from loading.
