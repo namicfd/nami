@@ -151,6 +151,14 @@ What the generic checks become for Burgers (`m1-reference-contract`):
   convex entropy (Crandall and Majda 1980, Math. Comp. 34), and on a periodic grid the entropy
   fluxes cancel in the sum. No such theorem covers the TVD rows, so they do not select it.
 
+The periodic boundary selects translation invariance for both systems (`checks::boundary_checks`).
+It is written once over the contract: the run from the data moved by N/2 cells must give the
+run's averages moved alike and its steps, bitwise. Advection also keeps its periodic check, a
+pulse moved across x = 0 against its exact shift. Burgers gets no such check of its own, since
+moved correctly below holds each Riemann problem against its exact solution, and each has a
+wave at x = 0. `reference::burgers::checks` lists a Burgers row's generic and boundary checks,
+and a test that runs a row runs them all, with the checks against the exact solution.
+
 What the checks against the exact solution test (`m1-reference-exact`), for every Burgers row:
 
 - **moved correctly:** on each Riemann problem, the L1 distance to the exact averages is at most
