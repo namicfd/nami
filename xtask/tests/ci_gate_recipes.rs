@@ -794,10 +794,13 @@ fn bazel_check_full_covers_every_check_full_recipe() {
     assert_eq!(parts, named, "bazel/check-full.sh runs each part of BAZEL_PARTS once");
 }
 
-// Goal: both release parts of the gate test all of `crates/` and `apps/`, on both of its paths,
-// and leave out the tools and nothing else (ADR-20261222-1807). Method: read the two `run`
-// lines of bazel/check-full.sh and the bodies of the two recipes to the letter, so that a
-// directory dropped, or a package excluded, in one of them fails.
+// Goal: both release parts of the gate test all of `crates/` and `apps/`, on both of its paths
+// (ADR-20261222-1807). The recipes leave out the packages `agent-token`, `task-model` and
+// `xtask`, and no other. The Bazel parts leave out every target outside the two directories:
+// the tools' tests, tidy, the format check, cargo deny and the bare-metal build, which the part
+// `check` runs in the dev profile. Method: read the two `run` lines of bazel/check-full.sh and
+// the bodies of the two recipes to the letter, so that a directory dropped, or a package
+// excluded, in one of them fails.
 #[test]
 fn the_release_parts_test_the_crates_and_the_apps() {
     let script = read("bazel/check-full.sh");
