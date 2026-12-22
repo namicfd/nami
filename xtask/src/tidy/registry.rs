@@ -142,9 +142,11 @@ pub const RULES: &[Rule] = &[
                   #<pull request>, ruled by <who>: <what changed>`, in its header.",
         detail: "Reads every list item whose key is `Changed`, in any case, at any indentation, \
                  with any bullet, and with or without emphasis, and one with a date after \
-                 `Changed` where the colon is missing. The date must exist. Not checked: that an \
-                 edited ADR has its line, which needs the text on `main` and is left to review, \
-                 and that the number and the name in the line are true.",
+                 `Changed` where the colon is missing. Before a colon and a date, it also reads \
+                 the key without a bullet, and the keys `Change` and `Changes`. The date must \
+                 exist. Not checked: that an edited ADR has its line, which needs the text on \
+                 `main` and is left to review, and that the number and the name in the line are \
+                 true.",
         reference: "ADR-20261222-1352",
     },
     Rule {
@@ -1638,7 +1640,7 @@ pub const RULES: &[Rule] = &[
                  still reported. A contrived nesting of quotes and expansions that hides a \
                  `trap` or `export` from the token step's reader is an accepted limit; a miss \
                  in a form that a workflow author would plausibly write is not \
-                 (ADR-20261217-0752, point 5). A \
+                 (ADR-20261217-0752, point 3). A \
                  `''` \
                  inside a single-quoted YAML scalar is read as two quotes, so \
                  `'${{ x == ''github'' }}'` is reported, though `github` there is text.",

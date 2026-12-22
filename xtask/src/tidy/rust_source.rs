@@ -62,10 +62,10 @@ struct IndirectionException {
     reason: &'static str,
 }
 
-/// The exceptions to `kernel-indirection`. A new row needs a policy ADR that amends
-/// ADR-20261204-1111, as ADR-20261222-0904 does for the viewer's row. A row whose variants no
-/// longer match the file is reported, so a fix that removes an indirection also corrects or
-/// removes its row.
+/// The exceptions to `kernel-indirection`. A new row needs a decision in a policy ADR: an edit in
+/// place of ADR-20261204-1111, or a new ADR that amends it, as ADR-20261222-0904 does for the
+/// viewer's row. A row whose variants no longer match the file is reported, so a fix that removes
+/// an indirection also corrects or removes its row.
 const INDIRECTION_EXCEPTIONS: [IndirectionException; 2] = [
     IndirectionException {
         path: "apps/taskui/src/headless.rs",

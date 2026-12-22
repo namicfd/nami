@@ -5,7 +5,7 @@
 # path: its package's binary, in `NEXTEST_BIN_EXE_<name>`, or a base program, such as `/bin/sh`); or
 # `base`, for a doc test, whose runner, a script of rules_rust, runs `env` and `ln` before it clears
 # the environment for rustdoc (bazel/cargo_package.bzl). It replaces TMPDIR too, which Bazel sets
-# to the client's, outside the test's key (ADR-20261216-2101), with a fresh directory below
+# to the client's, outside the test's key (ADR-20261217-0423), with a fresh directory below
 # TEST_TMPDIR, so that a test's files and a path sized by TMPDIR depend on no value of the host's.
 # The test keeps the rest of the environment that Bazel gives it, which holds nothing of the host's
 # but USER, which Bazel's test runner sets to the name of the account that runs the test: Bazel's

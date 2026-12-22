@@ -471,7 +471,7 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
 
 // Goal: a crate's test, and a doc test's runner, get a fresh, empty `TMPDIR` below
 // `$TEST_TMPDIR` in place of the one Bazel gives them, the client's, which no key holds
-// (ADR-20261216-2101, ADR-20261217-0423): a client's `TMPDIR` does not reach the test.
+// (ADR-20261217-0423): a client's `TMPDIR` does not reach the test.
 #[test]
 #[cfg(target_os = "linux")]
 fn crate_tests_get_a_fresh_tmpdir_below_test_tmpdir() {
