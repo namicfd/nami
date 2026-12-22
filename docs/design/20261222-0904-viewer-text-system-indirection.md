@@ -80,7 +80,9 @@ The rest of ADR-20261204-1111, ADR-20261217-0625 and ADR-20261217-0631 stands.
   apps' `text_system`s drop their `dyn`, each row that no longer matches its file is reported,
   so the rows go with the code.
 - Every later `dyn` or function pointer in the viewer, outside these two functions and test
-  modules, is still reported, as is a third function named `text_system` in the file.
+  modules, is still reported. So is one in any other function named `text_system` in the file,
+  of another `#[cfg]` predicate or none, or in a module, an `impl` or a trait; such a function
+  without a `dyn` or a function pointer is not.
 
 ## Alternatives considered
 
