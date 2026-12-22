@@ -23,17 +23,18 @@ since advection has none; several workers.
 
 ## Order
 
-- **The viewer runs next to M1, and M1 never waits for the viewer** (Dave's 12-17 rulings), so
-  that the window's profile view is ready for M1's runs. It reads `.ndf` outputs only, which
-  the solver writes from the outputs plan's `outputs-checkpoint` on, and that task comes before
-  M1's `m1-example`, so M1's runs show in the view during M1. The chain to that view waits
-  neither for `rustdoc-gate` nor for an M1 task: the outputs plan's `ndf-crate`,
-  `test-binaries` and `ndf-container`, and `viewer-scaffold`, `plot-scene`, `viewer-headless`,
-  `viewer-shell`, `viewer-window`, `run-model` and `profile-view`. No task of M1 or of the
-  outputs plan waits for a task of this plan. The rest of this plan waits for `rustdoc-gate`,
-  and so for all of M1 and the outputs plan: `heatmap`, `scalars-view`,
+- **The viewer runs next to M1** (Dave's 12-17 rulings), so that the window's profile view is
+  ready for M1's runs. It reads `.ndf` outputs only, which the solver writes from the outputs
+  plan's `outputs-checkpoint` on, and that task comes before M1's `m1-example`, so the view can
+  show M1's runs. The chain to that view is the outputs plan's `ndf-crate`, `test-binaries` and
+  `ndf-container`, and `viewer-scaffold`, `plot-scene`, `viewer-headless`, `viewer-shell`,
+  `viewer-window`, `run-model` and `profile-view`. Up to `viewer-shell`, and in `run-model`, it
+  waits neither for `rustdoc-gate` nor for an M1 task. The rest of this plan waits for
+  `rustdoc-gate`, and through it for the outputs plan's `outputs-checkpoint` and the M1 tasks
+  before that: `viewer-window`, `profile-view`, `heatmap`, `scalars-view`,
   `reference-exact-public`, `producer-advection`, `compare-view`, `convergence-view` and
-  `space-time-view`.
+  `space-time-view`. None of it waits for `m1-example` or `outputs-cast`, and those two wait for
+  this plan only up to `viewer-shell`, through `rustdoc-gate`.
 - **Each policy ADR is its task's only file in `docs/design`.** `viewer-scaffold`,
   `viewer-headless` and `m1-reference-exact` (plan `m1-burgers`, under its fallback only) each
   add one policy ADR, and each owns only that file, not all of `docs/design`, so
@@ -46,23 +47,21 @@ since advection has none; several workers.
   `cargo xtask task check-pr` reads the owner paths at the base, so on that PR it warns,
   without failing, about the ADR file and about the edit to `tasks.json`. Both warnings are
   expected.
-- **`rustdoc-gate` (strict-rust) comes after the chain, and after M1 and the outputs plan.** It
-  owns all of `crates/`, `xtask/src/tidy/workspace.rs` and `xtask/src/tidy/rust_source.rs`, so
-  it waits for `ndf-crate`, `test-binaries`, `ndf-container` and `viewer-headless` instead of
-  they for it.
-  Its doc and `cross-ref` checks then land on apps that exist, so it also owns
-  `apps/viewer/src`, `apps/viewer/tests`, `apps/viewer-core/src` and `apps/viewer-core/tests`,
-  to fix its firings there as it does taskui's, and waits for `profile-view`, the chain's last
-  task in them. `heatmap` and `scalars-view`, which own files there too, wait for it. It also
-  waits for M1's `m1-example` (plan `m1-burgers`, decision 6) and the outputs plan's
-  `outputs-cast`, and strict-rust's `determinism-matrix`, which `m1-example` waits for, no
-  longer waits for it. So no M1 task waits for this chain.
+- **`rustdoc-gate` (strict-rust) comes after `viewer-shell` and before `viewer-window`** (Dave's
+  decision of 2026-12-22: it is done now). It owns all of `crates/`,
+  `xtask/src/tidy/workspace.rs` and `xtask/src/tidy/rust_source.rs`, so it waits for `ndf-crate`,
+  `test-binaries`, `ndf-container` and `viewer-headless`. Its doc and `cross-ref` checks land on
+  apps that exist, so it also owns `apps/viewer/src`, `apps/viewer/tests`, `apps/viewer-core/src`
+  and `apps/viewer-core/tests`, to fix its firings there as it does taskui's. `viewer-shell`,
+  which owns files there, comes before it; `viewer-window`, `profile-view`, `heatmap` and
+  `scalars-view`, which do too, come after it. M1's `m1-example` and the outputs plan's
+  `outputs-cast` come after it as well.
 - **The viewer follows the outputs plan's first task.** `viewer-scaffold` waits for `ndf-crate`
   (outputs plan), because both edit `Cargo.lock`, `MODULE.bazel` and its lock, the root
   `BUILD.bazel`, `xtask/tests/crate_graph.rs`, `.github/CODEOWNERS` and
-  `xtask/src/pull_request.rs`. The scaffold waits, not `ndf-crate`, so that no task of M1 or
-  of the outputs plan waits on this plan's policy approvals (the ADRs of `viewer-scaffold`
-  and `viewer-headless`), and so that the scaffold can add `ndf` to `viewer-core`.
+  `xtask/src/pull_request.rs`. The scaffold waits, not `ndf-crate`, so that `ndf-crate` does
+  not wait on this plan's policy approvals, and so that the scaffold can add `ndf` to
+  `viewer-core`.
   `viewer-shell` waits for `viewer-headless`.
 - **What reads outputs waits for `ndf-container`** (outputs plan): `run-model`,
   `producer-advection` and all that follows them. `reference-exact-public` is in `crates/` and
@@ -73,10 +72,10 @@ since advection has none; several workers.
   and its actions (`app.rs`, `script.rs`): `viewer-shell`, `viewer-window`, `profile-view`,
   `scalars-view`, `compare-view`, `convergence-view`, `space-time-view`. `viewer-window` is no
   view, but it edits `main.rs` and `window.rs`, as `profile-view` does, so one must wait for the
-  other; it comes right after `viewer-shell`, so that `profile-view` can be used in a window
-  (the code owner's ruling on #1052). That edge costs time: `rustdoc-gate` waits for
-  `profile-view`, so it, all of M2 and every other task behind it now also wait for
-  `viewer-window`, its approval and its precondition. `profile-view` no longer waits for
+  other; it comes after `viewer-shell`, with only `rustdoc-gate` between, so that `profile-view` can be used in a window
+  (the code owner's ruling on #1052). That edge costs time: `profile-view`, the views after it
+  and M2's `m2-math`, which waits for `convergence-view`, also wait for `viewer-window`, its
+  approval and its precondition. `profile-view` no longer waits for
   `scalars-view`, which follows it. Their computations in `viewer-core` are separate files, so
   the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
 - **`viewer-scaffold` comes before `lints-nightly-port`** (tracking-view), because both edit
@@ -87,11 +86,11 @@ since advection has none; several workers.
 ```
 ndf-crate → viewer-scaffold → plot-scene
 viewer-scaffold → viewer-headless
-viewer-headless, plot-scene → viewer-shell → viewer-window → profile-view
+viewer-headless, plot-scene → viewer-shell → rustdoc-gate → viewer-window → profile-view
 test-binaries → profile-view
 viewer-scaffold, ndf-container → run-model → profile-view
-ndf-crate, test-binaries, ndf-container, viewer-headless, profile-view → rustdoc-gate
-m1-example (M1), outputs-cast (outputs plan) → rustdoc-gate
+ndf-crate, test-binaries, ndf-container, viewer-headless → rustdoc-gate
+outputs-checkpoint (outputs plan) → rustdoc-gate → m1-example (M1) → outputs-cast (outputs plan)
 plot-scene, rustdoc-gate → heatmap ──────────────────────────────→ space-time-view
 profile-view, rustdoc-gate → scalars-view
 m1-reference-contract, rustdoc-gate → reference-exact-public → producer-advection
@@ -309,7 +308,8 @@ It opens no window on a screen: `viewer-window` does.
 
 `viewer open [<script>]` opens the app's view, `viewer::window::AppView`, in a window on a Wayland
 desktop (#1052, whose PR says `Fixes #1052`). The code owner ruled there: gpui's `wayland` feature
-only, `x11` when somebody needs it, and this task right after `viewer-shell`.
+only, `x11` when somebody needs it, and this task right after `viewer-shell`. Since Dave's
+decision of 2026-12-22, `rustdoc-gate` comes between the two (Order).
 
 - **Precondition: the agents' machine has the C library's development package.** Dave installs
   Ubuntu's `libxkbcommon-dev` there. **The task does not set `passes` before that:** the task

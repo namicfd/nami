@@ -127,7 +127,8 @@
       "id": "viewer-window",
       "title": "The command that opens the viewer in a window on a Wayland desktop, with gpui's wayland feature and the C library it links",
       "depends_on": [
-        "viewer-shell"
+        "viewer-shell",
+        "rustdoc-gate"
       ],
       "owner_paths": [
         "apps/viewer/Cargo.toml",
