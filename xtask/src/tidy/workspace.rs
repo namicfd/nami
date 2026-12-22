@@ -901,16 +901,115 @@ const FILE_NAMES: [&str; 9] = [
 const FILE_KIND_EXCEPTIONS: [&str; 2] =
     ["bazel/build_info_stamped.env", "bazel/build_info_unstamped.env"];
 
-/// The directory of the branding's images, and their one kind, PNG (`file-kind`).
-const BRANDING_IMAGES: (&str, &str) = ("docs/branding", "png");
+/// How a file of [`BINARY_FILES`] is named.
+#[derive(Clone, Copy)]
+enum BinaryName {
+    /// Any name with this extension.
+    Extension(&'static str),
+    /// This name, exactly.
+    Exact(&'static str),
+    /// This prefix, then exactly three ASCII digits.
+    Numbered(&'static str),
+}
+
+/// A kind of binary file that the tree may hold: the directory it is under (at any depth),
+/// where a `*` stands for any one directory, how it is named, and the bytes it starts with.
+struct BinaryFile {
+    /// The directory, relative to the root, without a final slash.
+    directory: &'static str,
+    /// How the file is named.
+    name: BinaryName,
+    /// The bytes the file starts with; empty for a kind that has none.
+    signature: &'static [u8],
+}
+
+/// The binary files that the tree holds on purpose, which `file-kind` allows and `text-bytes`
+/// spares, and nothing else: the branding's PNGs; the apps' golden PNGs, which the apps' golden
+/// tests (taskui's, and the viewer's `profile-view`) compare the rendered views with; and the
+/// `blocks` and `data-NNN` files of the `.ndf`
+/// fixtures, which `crates/ndf/tests/fixture.rs` reads (ADR-20261217-0003, points 3 and 5).
+/// A data file is raw values, so it has no signature to check.
+const BINARY_FILES: [BinaryFile; 4] = [
+    BinaryFile {
+        directory: "docs/branding",
+        name: BinaryName::Extension("png"),
+        signature: &PNG_SIGNATURE,
+    },
+    BinaryFile {
+        directory: "apps/*/tests/golden",
+        name: BinaryName::Extension("png"),
+        signature: &PNG_SIGNATURE,
+    },
+    BinaryFile {
+        directory: "crates/ndf/tests/fixtures",
+        name: BinaryName::Exact("blocks"),
+        signature: b"NDFBLOCK",
+    },
+    BinaryFile {
+        directory: "crates/ndf/tests/fixtures",
+        name: BinaryName::Numbered("data-"),
+        signature: b"",
+    },
+];
+
+/// The signature that `file` must start with to be a binary file of [`BINARY_FILES`], if its
+/// path and name are one's; only its bytes make it one ([`is_binary_file`]).
+fn binary_signature(file: &Path) -> Option<&'static [u8]> {
+    let name = file.file_name()?.to_str()?;
+    let kind = BINARY_FILES.iter().find(|kind| {
+        let named = match kind.name {
+            BinaryName::Extension(extension) => {
+                file.extension().is_some_and(|known| known == extension)
+            }
+            BinaryName::Exact(exact) => name == exact,
+            BinaryName::Numbered(prefix) => name.strip_prefix(prefix).is_some_and(|number| {
+                number.len() == 3 && number.bytes().all(|byte| byte.is_ascii_digit())
+            }),
+        };
+        named && is_under(file, kind.directory)
+    })?;
+    let is_numbered = matches!(kind.name, BinaryName::Numbered(_));
+    assert_eq!(
+        kind.signature.is_empty(),
+        is_numbered,
+        "only a numbered kind, raw values, has no signature: {}",
+        kind.directory
+    );
+    Some(kind.signature)
+}
+
+/// True if `file`, a relative path of plain names, lies below `directory`, at any depth, where
+/// a `*` in `directory` stands for any one directory.
+fn is_under(file: &Path, directory: &str) -> bool {
+    assert!(!directory.is_empty(), "a directory is named");
+    assert!(!directory.ends_with('/'), "a directory without a final slash: {directory}");
+    if !is_plain_relative(file) {
+        return false;
+    }
+    let mut parts = file.iter();
+    for wanted in directory.split('/') {
+        if !parts.next().is_some_and(|name| wanted == "*" || name == wanted) {
+            return false;
+        }
+    }
+    parts.next().is_some()
+}
+
+/// True if `file`, holding `bytes`, is a binary file of [`BINARY_FILES`]: named as one, and
+/// starting with its signature.
+fn is_binary_file(file: &Path, bytes: &[u8]) -> bool {
+    let is_binary = binary_signature(file).is_some_and(|signature| bytes.starts_with(signature));
+    assert!(!is_binary || is_plain_relative(file), "a binary file is a plain relative path");
+    is_binary
+}
 
 /// `file-kind`: every file of `files` has an extension of [`FILE_EXTENSIONS`], a name of
-/// [`FILE_NAMES`], is one of [`FILE_KIND_EXCEPTIONS`], is a PNG of [`BRANDING_IMAGES`] that
-/// starts with the [`PNG_SIGNATURE`], or is a snapshot of [`FIXTURE_SNAPSHOTS`].
+/// [`FILE_NAMES`], is one of [`FILE_KIND_EXCEPTIONS`], is a binary file of [`BINARY_FILES`]
+/// that starts with its signature, or is a snapshot of [`FIXTURE_SNAPSHOTS`].
 ///
 /// # Errors
 ///
-/// Returns an error if a file named like a branding image cannot be read.
+/// Returns an error if a file named like a binary file of [`BINARY_FILES`] cannot be read.
 pub(crate) fn file_kind_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
     let mut violations = Vec::new();
     for file in files {
@@ -923,11 +1022,16 @@ pub(crate) fn file_kind_violations(root: &Path, files: &[PathBuf]) -> io::Result
         let (snapshots, snapshot_kind) = FIXTURE_SNAPSHOTS;
         let is_snapshot = file.starts_with(snapshots)
             && file.extension().is_some_and(|extension| extension == snapshot_kind);
-        let is_image = is_branding_name(file) && is_png(&fs::read(root.join(file))?);
-        if !has_extension && !has_name && !is_exception && !is_image && !is_snapshot {
-            let message = "a file of a kind the repository does not hold; keep it out, or, for a \
-                           kind that belongs, add its extension or name to `FILE_EXTENSIONS` or \
-                           `FILE_NAMES` in xtask/src/tidy/workspace.rs (TIGER_STYLE.md, Tooling)";
+        let is_binary_name = binary_signature(file).is_some();
+        let is_binary = is_binary_name && is_binary_file(file, &fs::read(root.join(file))?);
+        if !has_extension && !has_name && !is_exception && !is_binary && !is_snapshot {
+            let message = if is_binary_name {
+                UNSIGNED_BINARY_MESSAGE
+            } else {
+                "a file of a kind the repository does not hold; keep it out, or, for a kind that \
+                 belongs, add its extension or name to `FILE_EXTENSIONS` or `FILE_NAMES` in \
+                 xtask/src/tidy/workspace.rs (TIGER_STYLE.md, Tooling)"
+            };
             violations.push(Violation::new(file, 0, "file-kind", message));
         }
     }
@@ -935,20 +1039,14 @@ pub(crate) fn file_kind_violations(root: &Path, files: &[PathBuf]) -> io::Result
     Ok(violations)
 }
 
-/// True if `file` is named like a PNG of [`BRANDING_IMAGES`]; only its bytes make it one
-/// ([`is_png`]).
-fn is_branding_name(file: &Path) -> bool {
-    let (branding, image_kind) = BRANDING_IMAGES;
-    file.starts_with(branding) && file.extension().is_some_and(|extension| extension == image_kind)
-}
+/// What `file-kind` says of a file named as a binary file of [`BINARY_FILES`] that does not
+/// start with its kind's signature.
+const UNSIGNED_BINARY_MESSAGE: &str = "named as a binary file of `BINARY_FILES` in \
+     xtask/src/tidy/workspace.rs, but it does not start with that kind's signature; write the \
+     file in its format, or keep it out (TIGER_STYLE.md, Tooling)";
 
 /// The first bytes of every PNG file (ISO/IEC 15948, 5.2).
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
-
-/// True if `bytes` start with the [`PNG_SIGNATURE`], as every PNG file does.
-fn is_png(bytes: &[u8]) -> bool {
-    bytes.starts_with(&PNG_SIGNATURE)
-}
 
 /// The planted cases of `text-bytes` in tidy's fixtures, which hold the bytes it reports.
 const TEXT_BYTES_CASES: [&str; 2] = [
@@ -962,8 +1060,8 @@ const FIXTURE_SNAPSHOTS: (&str, &str) = ("xtask/fixtures/tidy", "snapshot");
 /// `text-bytes`: no line of a file holds a tab or a carriage return or ends in whitespace, and a
 /// file that is not empty ends in a newline. Every file is text, read as bytes, so that a byte
 /// that is not UTF-8 hides nothing; whitespace is an ASCII whitespace byte, or a character that
-/// Unicode calls whitespace where the line is UTF-8. Spared: a PNG of [`BRANDING_IMAGES`] that
-/// starts with the [`PNG_SIGNATURE`], and the planted cases of [`TEXT_BYTES_CASES`].
+/// Unicode calls whitespace where the line is UTF-8. Spared: a binary file of [`BINARY_FILES`]
+/// that starts with its signature, and the planted cases of [`TEXT_BYTES_CASES`].
 ///
 /// # Errors
 ///
@@ -974,7 +1072,7 @@ pub(crate) fn text_bytes_violations(root: &Path, files: &[PathBuf]) -> io::Resul
         files.iter().filter(|file| !TEXT_BYTES_CASES.map(Path::new).contains(&file.as_path()))
     {
         let bytes = fs::read(root.join(file))?;
-        if is_branding_name(file) && is_png(&bytes) {
+        if is_binary_file(file, &bytes) {
             continue;
         }
         for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
@@ -1297,6 +1395,8 @@ fn documented_modules(text: &str, directory: &Path) -> Vec<(Vec<String>, PathBuf
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::fs;
     use std::path::{Path, PathBuf};
 
     use super::{
@@ -1645,5 +1745,128 @@ mod tests {
         let bare = Scratch::new("bazel-lockfile-missing");
         bare.write("MODULE.bazel", "module(name = \"a\")\n");
         assert_eq!(lines(bare.root()), [0], "MODULE.bazel without its lockfile");
+    }
+
+    /// Bytes that are not text, among them a tab and no final newline, which `text-bytes`
+    /// reports in a file that it reads as text.
+    const BINARY_TAIL: &[u8] = b"\x00\t\r\n\xff\x01";
+
+    /// Writes `signature` then [`BINARY_TAIL`] to each of `files` in `scratch`, and returns the
+    /// files as tidy's tree walk gives them.
+    fn write_binaries(scratch: &Scratch, files: &[&str], signature: &[u8]) -> Vec<PathBuf> {
+        let bytes = [signature, BINARY_TAIL].concat();
+        for file in files {
+            let path = scratch.root().join(file);
+            fs::create_dir_all(path.parent().expect("a file has a parent")).unwrap();
+            fs::write(&path, &bytes).unwrap();
+        }
+        files.iter().map(PathBuf::from).collect()
+    }
+
+    /// The files of `files` that `file-kind` reports, and those that `text-bytes` reports.
+    fn refused(root: &Path, files: &[PathBuf]) -> (BTreeSet<PathBuf>, BTreeSet<PathBuf>) {
+        let kind = super::file_kind_violations(root, files).unwrap();
+        let bytes = super::text_bytes_violations(root, files).unwrap();
+        let paths = |violations: Vec<super::Violation>| -> BTreeSet<PathBuf> {
+            violations.into_iter().map(|violation| violation.path).collect()
+        };
+        (paths(kind), paths(bytes))
+    }
+
+    // Goal: under `crates/ndf/tests/fixtures/`, at any depth, a `blocks` file that starts with
+    // `NDFBLOCK` and a `data-` file numbered with three digits pass `file-kind` and
+    // `text-bytes`, whatever bytes follow.
+    #[test]
+    fn an_ndf_fixtures_blocks_and_record_files_are_allowed() {
+        let scratch = Scratch::new("ndf-fixture-binaries");
+        let mut files = write_binaries(
+            &scratch,
+            &["crates/ndf/tests/fixtures/blocks", "crates/ndf/tests/fixtures/one.ndf/blocks"],
+            b"NDFBLOCK",
+        );
+        let records = [
+            "crates/ndf/tests/fixtures/data-000",
+            "crates/ndf/tests/fixtures/one.ndf/data-000",
+            "crates/ndf/tests/fixtures/one.ndf/data-917",
+        ];
+        files.extend(write_binaries(&scratch, &records, b""));
+        let (kind, bytes) = refused(scratch.root(), &files);
+        assert!(kind.is_empty(), "file-kind allows the fixture's files: {kind:?}");
+        assert!(bytes.is_empty(), "text-bytes spares the fixture's files: {bytes:?}");
+    }
+
+    // Goal: a `.png` under an app's `tests/golden/`, at any depth, that starts with the PNG
+    // signature passes `file-kind` and `text-bytes`, and the branding's PNGs still do.
+    #[test]
+    fn a_golden_png_of_an_app_is_allowed() {
+        let scratch = Scratch::new("golden-pngs");
+        let pngs = [
+            "apps/viewer/tests/golden/profile.png",
+            "apps/taskui/tests/golden/board/dark.png",
+            "docs/branding/logo.png",
+        ];
+        let files = write_binaries(&scratch, &pngs, &super::PNG_SIGNATURE);
+        let (kind, bytes) = refused(scratch.root(), &files);
+        assert!(kind.is_empty(), "file-kind allows the golden PNGs: {kind:?}");
+        assert!(bytes.is_empty(), "text-bytes spares the golden PNGs: {bytes:?}");
+    }
+
+    // Goal: the allowed names in another directory (a `*` matches one directory, not two, and
+    // an allowed directory counts from the root only), names near them, and the allowed files
+    // without their signature are all refused by `file-kind` and by `text-bytes`; `file-kind`
+    // names `BINARY_FILES` for those without their signature alone.
+    #[test]
+    fn the_same_names_elsewhere_or_without_their_signature_are_refused() {
+        let scratch = Scratch::new("binaries-refused");
+        let ndf_elsewhere = [
+            "crates/ndf/tests/blocks",
+            "crates/ndf/fixtures/blocks",
+            "crates/solver/tests/fixtures/blocks",
+            "vendor/crates/ndf/tests/fixtures/blocks",
+            "blocks",
+        ];
+        let mut files = write_binaries(&scratch, &ndf_elsewhere, b"NDFBLOCK");
+        let records_misnamed = [
+            "crates/ndf/tests/data-000",
+            "crates/solver/tests/fixtures/data-000",
+            "vendor/crates/ndf/tests/fixtures/data-000",
+            "crates/ndf/tests/fixtures/data-00",
+            "crates/ndf/tests/fixtures/data-0000",
+            "crates/ndf/tests/fixtures/data-0a0",
+            "crates/ndf/tests/fixtures/data-000.bin",
+            "crates/ndf/tests/fixtures/block",
+        ];
+        files.extend(write_binaries(&scratch, &records_misnamed, b""));
+        let png_elsewhere = [
+            "apps/viewer/golden/profile.png",
+            "apps/tests/golden/profile.png",
+            "apps/viewer/extra/tests/golden/profile.png",
+            "vendor/apps/viewer/tests/golden/profile.png",
+            "vendor/docs/branding/logo.png",
+            "apps/viewer/tests/profile.png",
+            "crates/ndf/tests/fixtures/profile.png",
+            "docs/profile.png",
+        ];
+        files.extend(write_binaries(&scratch, &png_elsewhere, &super::PNG_SIGNATURE));
+        let unsigned = [
+            "crates/ndf/tests/fixtures/one.ndf/blocks",
+            "apps/viewer/tests/golden/profile.png",
+            "docs/branding/logo.png",
+        ];
+        files.extend(write_binaries(&scratch, &unsigned, b"NDFBLOC"));
+        let all: BTreeSet<PathBuf> = files.iter().cloned().collect();
+        let (kind, bytes) = refused(scratch.root(), &files);
+        assert_eq!(kind, all, "file-kind refuses each of them");
+        assert_eq!(bytes, all, "text-bytes reads each of them as text");
+        let unsigned_paths: BTreeSet<PathBuf> = unsigned.iter().map(PathBuf::from).collect();
+        for violation in super::file_kind_violations(scratch.root(), &files).unwrap() {
+            let names_table = violation.message == super::UNSIGNED_BINARY_MESSAGE;
+            let path = violation.path.display();
+            assert_eq!(
+                names_table,
+                unsigned_paths.contains(&violation.path),
+                "its message: {path}"
+            );
+        }
     }
 }
