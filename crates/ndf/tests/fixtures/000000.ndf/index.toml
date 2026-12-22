@@ -1,0 +1,73 @@
+[format]
+name = "ndf"
+major = 1
+minor = 0
+
+[output]
+name = "sample"
+kind = "fixture"
+purpose = "the reader tests of ndf"
+time = 5e-1
+steps = 7
+
+[problem]
+name = "advection"
+system = "advection"
+
+[problem.parameters]
+advection.speed = 1e0
+advection.pulse_start = 2.5e-1
+
+[mesh]
+refinement_ratio = 2
+coordinates = "cartesian"
+lower.x = 0e0
+lower.y = 0e0
+lower.z = 0e0
+upper.x = 1e0
+upper.y = 5e-1
+upper.z = 2.5e-1
+cells.x = 4
+cells.y = 2
+cells.z = 1
+block_cells.x = 2
+block_cells.y = 2
+block_cells.z = 1
+levels = 1
+
+[variable.u]
+position = 0
+centring = "cell"
+type = "f64"
+
+[variable.b_x]
+position = 1
+centring = "face_x"
+type = "f64"
+component = "x"
+
+[variable.density]
+position = 2
+centring = "cell"
+type = "f32"
+
+[blocks]
+count = 2
+record_bytes = 32
+
+[files]
+count = 2
+
+[build]
+results_version = 1
+commit = "0000000000000000000000000000000000000000"
+tree = "clean"
+rustc = "rustc 0.0.0 (fixed for the fixture)"
+cargo_lock = "0000000000000000"
+target = "x86_64-unknown-linux-gnu"
+cpu_flags = "+sse2"
+combination = "Advection, DonorCell, LocalLaxFriedrichs, ForwardEuler"
+different_build = ""
+
+[units]
+length = "m"
