@@ -74,8 +74,10 @@ since advection has none; several workers.
   `scalars-view`, `compare-view`, `convergence-view`, `space-time-view`. `viewer-window` is no
   view, but it edits `main.rs` and `window.rs`, as `profile-view` does, so one must wait for the
   other; it comes right after `viewer-shell`, so that `profile-view` can be used in a window
-  (the code owner's ruling on #1052). `profile-view` no longer waits for `scalars-view`, which
-  follows it. Their computations in `viewer-core` are separate files, so
+  (the code owner's ruling on #1052). That edge costs time: `rustdoc-gate` waits for
+  `profile-view`, so it, all of M2 and every other task behind it now also wait for
+  `viewer-window`, its approval and its precondition. `profile-view` no longer waits for
+  `scalars-view`, which follows it. Their computations in `viewer-core` are separate files, so
   the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
 - **`viewer-scaffold` comes before `lints-nightly-port`** (tracking-view), because both edit
   `xtask/src/dylint.rs`. The port also owns `apps/viewer/src` and `apps/viewer/tests`, to fix
@@ -311,8 +313,23 @@ It opens no window on a screen: `viewer-window` does.
 desktop (#1052, whose PR says `Fixes #1052`). The code owner ruled there: gpui's `wayland` feature
 only, `x11` when somebody needs it, and this task right after `viewer-shell`.
 
+- **Precondition: two machines have the C library's development package.** Dave installs
+  Ubuntu's `libxkbcommon-dev`, and `g++` where it is missing, in the home runner's image and
+  on the agents' machine. **The task does not set `passes` before both have them.** Setting
+  `passes` makes `check-pr` run `cargo nextest list --workspace`
+  (`xtask/src/task/acceptance.rs`), which links every test binary of the workspace, the two
+  apps' included. While `NAMI_BAZEL_RUNNER` is set, `check-pr` runs in the job
+  `gate (bazel)`, after Bazel but through cargo, so Bazel's pinned packages do not help it,
+  and that job installs no system package. Without the library in the image this task's PR
+  fails there, and had it merged, so would every later PR that sets a task's `passes`.
+  `cargo xtask task test` does the same on the agents' machine, where on 2026-12-22
+  `cc -lxkbcommon` failed and a C++ compiler was there; what the image holds was not
+  checked. Dave has been asked for `libxkbcommon-dev` and had not answered when this was
+  written. If the image is to stay as it is, a step in `gate (bazel)` that installs what is
+  missing could take its place; the agents' machine has no such way.
 - **The command.** With a script it first runs the script's actions, as `viewer run` does but
-  writing no step files, and opens the window on the state they leave. So a view whose runs a
+  writing no step files, and opens the window on the state they leave. An `export` with a
+  relative path writes below the directory that the command was started in. So a view whose runs a
   script names, such as `profile-view`, shows in a window with no change to the command. The
   process ends when the window is closed.
 - **The window's size and the state's stay the same.** The window opens at the state's size. Each
@@ -338,20 +355,28 @@ only, `x11` when somebody needs it, and this task right after `viewer-shell`.
     `libxkbcommon-dev` in `c_toolchain`'s `sysroot_packages`, for the link, and `libxkbcommon0`
     in `taskui_tools`, which the GUI apps' tests load from. Cargo: the step that installs Mesa's
     packages, in two jobs of `ci.yml` and one of `post-merge.yml`, installs `libxkbcommon-dev`
-    too, and the name joins the `packages` of `mesa-cache`. The home runner's image and a
-    person's machine need the package as well; the PR asks the maintainer for the first.
+    too, and the name joins the `packages` of `mesa-cache`. Any other machine that builds the
+    apps through cargo needs the package too (the precondition above).
   - `yeslogic-fontconfig-sys` stops the build without fontconfig's development files, unless
     `RUST_FONTCONFIG_DLOPEN` is set: then it links nothing. gpui uses only `font-kit`'s font
     matching here, which never opens the library. The variable is set in `[env]` of
     `.cargo/config.toml` and in a `crate.annotation` of `MODULE.bazel`.
-  - `freetype-sys`, where `pkg-config` finds no `freetype2`, as under Bazel, compiles its own C
-    sources and asks for `libstdc++`, which the pinned C toolchain lacks and the sources do not
-    need: a `crate.annotation` sets `CXXSTDLIB` to empty.
+  - `freetype-sys` links the machine's `freetype2` where `pkg-config` finds it, under Bazel too,
+    and else compiles its own C sources with a C++ compiler. `FREETYPE2_NO_PKG_CONFIG`, set
+    where `RUST_FONTCONFIG_DLOPEN` is, makes every build do the second. It then asks for
+    `libstdc++`, which the pinned C toolchain lacks and the sources do not need: a
+    `crate.annotation` sets `CXXSTDLIB` to empty for Bazel.
 
-  `bazel/README.md`'s table of pinned tools names the new packages. ADR-20261201-2115, point 2,
-  allows gpui's transitive dependencies in an app, `xkbcommon` among them. No ADR speaks of the
-  system library that such a crate links, so the PR says plainly that `libxkbcommon` is linked
-  into the two apps, and into no nami crate, for the code owner to approve with `MODULE.bazel`.
+  The texts that describe these pins stay true: `bazel/README.md`'s table names the new
+  packages, and that `xkb-data`, which `libxkbcommon0` depends on, is left out because no test
+  reads it; `bazel/debs.bzl` says that `sysroot_packages` holds more than the C library's; and
+  `mesa-cache`'s description names the library.
+- **What the code owner is asked.** ADR-20261201-2115, point 2, allows gpui's transitive
+  dependencies in an app, `xkbcommon` among them. No ADR speaks of the system library that such
+  a crate links. The nearest, ADR-20261204-1031, point 2, and ADR-20261207-0215, point 2, allow
+  pinned downloads that are never linked into a nami crate. The PR says plainly that
+  `libxkbcommon` is linked into the two apps, and into no crate under `crates/`, for the code
+  owner to approve with `MODULE.bazel`.
 - **The dependencies.** On 2026-12-22 the feature added 29 packages to `Cargo.lock`, all from
   crates.io, and `apps/deny.toml` passed unchanged: no new licence and no new source. The PR
   lists the packages that it adds. If `cargo deny` then asks for more, the PR adds that to
@@ -377,10 +402,12 @@ window ends the process with exit code 0; and `env -u WAYLAND_DISPLAY viewer ope
 error. An agent that has no desktop asks the maintainer for this check in the PR.
 
 **Approvals,** all the code owner's, on the one PR: `apps/viewer/Cargo.toml`, `Cargo.lock`,
-`MODULE.bazel` and its lock, `bazel/README.md`, `.cargo/config.toml`, and `ci.yml` and
-`post-merge.yml` in `.github/workflows/`. The PR lists each with its reason, beside the new
-packages of `Cargo.lock` and the pinned Ubuntu packages. The task plans no policy ADR; if the
-code owner wants one for the linked system library, the same PR adds it.
+`MODULE.bazel` and its lock, `bazel/README.md`, `bazel/debs.bzl`, `.cargo/config.toml`, `ci.yml`
+and `post-merge.yml` in `.github/workflows/`, `.github/actions/mesa-cache/action.yml`, and
+`apps/deny.toml` only if `cargo deny` asks for more. The two machines of the precondition are
+asked for when the task starts, not when its PR is ready. The PR lists each file with its reason,
+beside the new packages of `Cargo.lock` and the pinned Ubuntu packages. The task plans no policy
+ADR; if the code owner wants one for the linked system library, the same PR adds it.
 
 Out of scope: X11; several windows; remembering the window's place.
 
