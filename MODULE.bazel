@@ -202,6 +202,24 @@ zed_layout(
     crate = "gpui_apple",
     repositories = ["crates"],
 )
+
+# Two C libraries that the apps get through gpui's Wayland backend, as .cargo/config.toml sets for
+# cargo: yeslogic-fontconfig-sys links nothing, so the build needs no fontconfig; freetype-sys
+# compiles its own sources, whether or not the machine has a freetype2. It would then ask for
+# libstdc++, which the pinned C toolchain lacks and those C sources do not need.
+crate.annotation(
+    build_script_env = {"RUST_FONTCONFIG_DLOPEN": "1"},
+    crate = "yeslogic-fontconfig-sys",
+    repositories = ["crates"],
+)
+crate.annotation(
+    build_script_env = {
+        "CXXSTDLIB": "",
+        "FREETYPE2_NO_PKG_CONFIG": "1",
+    },
+    crate = "freetype-sys",
+    repositories = ["crates"],
+)
 use_repo(crate, "crates")
 
 # The dylint library's own workspace (lints/), on its nightly, and the dylint driver, which
@@ -426,15 +444,16 @@ conda_tree(
 )
 
 # What taskui's tests load on Linux (bazel/cargo_package.bzl, TASKUI_TEST_ENV): Mesa's software
-# Vulkan driver, lavapipe, the Vulkan loader, the DejaVu fonts, and libglvnd's libEGL, which
-# wgpu opens for its GL backend beside Vulkan, as Ubuntu 24.04 packages with every package they
-# depend on but libc6. wgpu opens libEGL.so as well as libEGL.so.1, so libegl-dev is pinned for
-# its link libEGL.so alone, without the headers' packages it depends on: without the link, a
-# host with libegl-dev would give the test a second libEGL. Of the drivers and layers that
-# mesa-vulkan-drivers ships, the globs keep only lavapipe's library. Its manifest and the
-# fonts.conf are the tree's own: the manifest names the library by a path relative to it, which
-# the Vulkan loader resolves against the manifest's directory, so that it loads the tree's
-# lavapipe or fails, never the host's; the fonts.conf's font directory is relative to it too.
+# Vulkan driver, lavapipe, the Vulkan loader, the DejaVu fonts, and libglvnd's libEGL, which wgpu
+# opens for its GL backend beside Vulkan, as Ubuntu 24.04 packages with every package they depend on
+# but libc6; and libxkbcommon0, which both apps link, without xkb-data, its keyboard layouts, which
+# no test reads. wgpu opens libEGL.so as well as libEGL.so.1, so libegl-dev is pinned for its link
+# libEGL.so alone, without the headers' packages it depends on: without the link, a host with
+# libegl-dev would give the test a second libEGL. Of the drivers and layers that mesa-vulkan-drivers
+# ships, the globs keep only lavapipe's library. Its manifest and the fonts.conf are the tree's own:
+# the manifest names the library by a path relative to it, which the Vulkan loader resolves against
+# the manifest's directory, so that it loads the tree's lavapipe or fails, never the host's; the
+# fonts.conf's font directory is relative to it too.
 deb_tree(
     name = "taskui_tools",
     include = [
@@ -638,6 +657,10 @@ deb_tree(
             "pool/main/libx/libxdmcp/libxdmcp6_1.1.3-0ubuntu6_amd64.deb",
             "bcd336fce11ce2a45f34d0f95e6980af22529f22147e8f98c156e5cee8ee42bb",
         ],
+        "libxkbcommon0": [
+            "pool/main/libx/libxkbcommon/libxkbcommon0_1.6.0-1build1_amd64.deb",
+            "2b9caeb423efb540296a1cb20b872cc630c23908407ecb5c1c787a617622d664",
+        ],
         "libxml2": [
             "pool/main/libx/libxml2/libxml2_2.9.14+dfsg-1.3ubuntu3.10_amd64.deb",
             "c5a065f85c1e6f605741e365e40cad71c3ceb0e85e2791400bd35b8896e12ad1",
@@ -667,12 +690,13 @@ deb_tree(
 )
 
 # The C toolchain that links every Rust binary of the build and the tests, on x86_64 Linux
-# (ADR-20261206-1406, point 4): gcc 13 and binutils as Ubuntu 24.04 packages with every library
-# they load beyond glibc, in root/, and the C library that a link reads, glibc's own .so files
-# included, in sysroot/ (bazel/debs.bzl, bazel/c_tool.sh). The packages are the Depends closure
-# of `gcc-13` and `binutils` but `libc6`, and that of `libc6-dev` less those, each at its highest
-# version in the snapshot. .bazelrc keeps rules_cc from detecting the host's toolchain on Linux;
-# macOS keeps the detected one.
+# (ADR-20261206-1406, point 4): gcc 13 and binutils as Ubuntu 24.04 packages with every library they
+# load beyond glibc, in root/, and the C library that a link reads, glibc's own .so files included,
+# in sysroot/ (bazel/debs.bzl, bazel/c_tool.sh). The packages are the Depends closure of `gcc-13`
+# and `binutils` but `libc6`, and that of `libc6-dev` less those, each at its highest version in the
+# snapshot. sysroot/ also holds libxkbcommon, which taskui and viewer link through gpui's Wayland
+# backend, without the xkb-data it depends on, which no link reads. .bazelrc keeps rules_cc from
+# detecting the host's toolchain on Linux; macOS keeps the detected one.
 deb_c_toolchain = use_repo_rule("//bazel:debs.bzl", "deb_c_toolchain")
 
 deb_c_toolchain(
@@ -836,6 +860,14 @@ deb_c_toolchain(
         "libcrypt1": [
             "pool/main/libx/libxcrypt/libcrypt1_4.4.36-4build1_amd64.deb",
             "9474785cd6f398512bf8c305c3901dbb111569dccb6f5832002373c0a8ac5832",
+        ],
+        "libxkbcommon-dev": [
+            "pool/main/libx/libxkbcommon/libxkbcommon-dev_1.6.0-1build1_amd64.deb",
+            "e0b2b61efbadc516303d3bf27ee7b397cfbff120a178f938dd6570d5b53bc359",
+        ],
+        "libxkbcommon0": [
+            "pool/main/libx/libxkbcommon/libxkbcommon0_1.6.0-1build1_amd64.deb",
+            "2b9caeb423efb540296a1cb20b872cc630c23908407ecb5c1c787a617622d664",
         ],
         "linux-libc-dev": [
             "pool/main/l/linux/linux-libc-dev_6.8.0-151.151_amd64.deb",
