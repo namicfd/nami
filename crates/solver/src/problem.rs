@@ -74,8 +74,11 @@ pub trait Combination {
     const COURANT_MAX: f64;
 }
 
-/// The name of a component of a combination, as the configuration's `scheme` keys and
-/// `reference::combinations::TABLE` spell it: `PLM MC` for PLM with the MC limiter, say.
+/// The name of a component of a combination.
+///
+/// A reconstruction's or a Riemann solver's is the one that the configuration's `scheme` keys and
+/// `reference::combinations::TABLE` spell, `PLM MC` for PLM with the MC limiter, say. An equation
+/// system's is the one that an output's index records (`crate::output`).
 pub trait Named {
     /// The component's name.
     const NAME: &'static str;
@@ -107,6 +110,14 @@ impl Named for Hlle {
 
 impl Named for ExactBurgers {
     const NAME: &'static str = "exact";
+}
+
+impl Named for Advection {
+    const NAME: &'static str = "advection";
+}
+
+impl Named for Burgers {
+    const NAME: &'static str = "burgers";
 }
 
 /// The components of a combination that a configuration chooses (ADR-0035, point 2), each
@@ -164,6 +175,11 @@ pub type ParametersOf<C> = <SystemOf<C> as EquationSystem>::Parameters;
 pub trait Problem {
     /// The extension points the problem runs with.
     type Combination: Combination;
+
+    /// The problem's name, which every output's index records with the parameters that define the
+    /// problem (`crate::config::Key::defines_problem`), so that a reader knows whether a solution
+    /// it holds is this problem's (ADR-20261217-0001, point 5). One line, not empty.
+    const NAME: &'static str;
 
     /// Every key of the problem's configuration: the solver's keys
     /// (`crate::time_loop::SOLVER_KEYS`) and the problem's own.

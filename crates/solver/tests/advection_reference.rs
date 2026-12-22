@@ -47,8 +47,8 @@ use solver::problem::{
     AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, COMBINATIONS, Combination, Problem,
 };
 use solver::time_loop::{
-    InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
-    KEY_OUTPUT_DIRECTORY, SOLVER_KEYS, Solver,
+    InitError, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT,
+    KEY_END, KEY_RUN_DIRECTORY, SOLVER_KEYS, Solver,
 };
 
 /// The name of a component of a combination, as the table of combinations spells it.
@@ -142,26 +142,39 @@ where
 }
 
 /// The velocity along x.
-const KEY_VELOCITY_X: Key =
-    Key { name: "advection.velocity_x", kind: Kind::Float, meaning: "the velocity along x" };
+const KEY_VELOCITY_X: Key = Key {
+    name: "advection.velocity_x",
+    kind: Kind::Float,
+    meaning: "the velocity along x",
+    defines_problem: true,
+};
 
 /// The velocity along y.
-const KEY_VELOCITY_Y: Key =
-    Key { name: "advection.velocity_y", kind: Kind::Float, meaning: "the velocity along y" };
+const KEY_VELOCITY_Y: Key = Key {
+    name: "advection.velocity_y",
+    kind: Kind::Float,
+    meaning: "the velocity along y",
+    defines_problem: true,
+};
 
 /// The velocity along z.
-const KEY_VELOCITY_Z: Key =
-    Key { name: "advection.velocity_z", kind: Kind::Float, meaning: "the velocity along z" };
+const KEY_VELOCITY_Z: Key = Key {
+    name: "advection.velocity_z",
+    kind: Kind::Float,
+    meaning: "the velocity along z",
+    defines_problem: true,
+};
 
 /// The solver's keys and the velocity.
-const SCHEMA: [Key; 10] = [
+const SCHEMA: [Key; 11] = [
     KEY_CELLS_X,
     KEY_CELLS_Y,
     KEY_CELLS_Z,
+    KEY_BOUNDARY,
     KEY_COURANT,
     KEY_END,
     KEY_BUDGET,
-    KEY_OUTPUT_DIRECTORY,
+    KEY_RUN_DIRECTORY,
     KEY_VELOCITY_X,
     KEY_VELOCITY_Y,
     KEY_VELOCITY_Z,
@@ -198,6 +211,7 @@ impl<C: Combination<System = Advection>> Problem for Averages<C> {
     type Combination = C;
     type Settings = ();
 
+    const NAME: &'static str = "averages";
     const SCHEMA: &'static [Key] = &SCHEMA;
 
     fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
@@ -302,9 +316,10 @@ fn configuration(run: &Run<'_>) -> String {
     let [speed_x, speed_y, speed_z] =
         active.map(|is_active| if is_active { run.speed() } else { 0.0 });
     format!(
-        "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\n\
+        "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\
+         boundary = \"periodic\"\n\n\
          [time]\ncourant = {:?}\nend = {END_TIME:?}\n\n[memory]\nbudget_bytes = {BUDGET_BYTES}\n\n\
-         [output]\ndirectory = \".\"\n\n[advection]\nvelocity_x = {speed_x:?}\n\
+         [run]\ndirectory = \".\"\n\n[advection]\nvelocity_x = {speed_x:?}\n\
          velocity_y = {speed_y:?}\nvelocity_z = {speed_z:?}\n",
         run.courant(),
     )
