@@ -106,8 +106,8 @@ struct Partial {
 ///
 /// When the request names no output time, variable or sample; when the output cannot be read;
 /// when the run has not exactly one active axis, or is refined; when the domain is empty along
-/// that axis, or the blocks do not fill it; when the variable lies on faces; or when a value is
-/// so large that a sample's sum might overflow.
+/// that axis, or its width overflows, or the blocks do not fill it; when the variable lies on
+/// faces; or when a value is so large that a sample's sum might overflow.
 pub fn profile(request: &ProfileRequest) -> anyhow::Result<Profile> {
     let ProfileRequest { run, output: name, number, variable: _, samples } = request;
     if *samples == 0 {
@@ -195,7 +195,12 @@ fn active_line(output: &Output) -> anyhow::Result<Line> {
         upper: along(mesh.upper, axis),
     };
     if line.lower >= line.upper {
-        bail!("the domain along {} is empty: {} to {}", axis.name(), line.lower, line.upper);
+        let Line { lower, upper, .. } = line;
+        bail!("the domain along {} is empty: {lower:e} to {upper:e}", axis.name());
+    }
+    if !(line.upper - line.lower).is_finite() {
+        let Line { lower, upper, .. } = line;
+        bail!("the domain along {} is too wide for an f64: {lower:e} to {upper:e}", axis.name());
     }
     let block_values = mesh.values(Centring::Centre);
     let ordered = (0_u32..).zip(&output.records).all(|(block, record)| {
@@ -340,6 +345,7 @@ fn edges(line: Line, sampling: Sampling) -> Box<[f64]> {
         })
         .collect();
     assert_eq!(edges.last().map(|edge| edge.to_bits()), Some(upper.to_bits()), "the upper bound");
+    assert!(edges.iter().all(|edge| edge.is_finite()), "a finite width gives finite edges");
     edges
 }
 
@@ -463,7 +469,9 @@ mod tests {
     // Goal: a sample across blocks is the tree-order sum of the blocks' partials, not one flat
     // sum. In one block the compensated sum of these values is 2. In blocks of two cells each
     // partial loses its 1 to rounding, and the partials 1e16 and -1e16 sum to 0. In blocks of
-    // one cell the partials are the values, whose sum is 2 again.
+    // one cell the partials are the values, whose sum is 2 again. The order counts too: the
+    // partials -1, 1e16, 1, -1e16 and 0.1 sum to 0.1 in the tree's order, and to
+    // 0.10000000000000009 in reverse.
     #[test]
     fn a_sample_across_blocks_sums_the_partials_in_tree_order() {
         let run = scratch("a_sample_across_blocks");
@@ -472,10 +480,13 @@ mod tests {
             let answer = profile_of(&run.0, &values, CellCount::new(block_cells), 1);
             assert_eq!(bits(&answer.values), bits(&[total / 4.0]), "blocks of {block_cells}");
         }
+        let ordered = [-1.0, 1.0e16, 1.0, -1.0e16, 0.1];
+        let answer = profile_of(&run.0, &ordered, CellCount::new(1), 1);
+        assert_eq!(bits(&answer.values), bits(&[0.1 / 5.0]), "the tree's order");
         // Blocks of three cells and samples of two: the middle sample has a cell of each block.
         let ramp = [1.0, 2.0, 3.0, 5.0, 8.0, 13.0];
-        let answer = profile_of(&run.0, &ramp, CellCount::new(3), 3);
-        assert_eq!(bits(&answer.values), bits(&[1.5, 4.0, 10.5]));
+        let across = profile_of(&run.0, &ramp, CellCount::new(3), 3);
+        assert_eq!(bits(&across.values), bits(&[1.5, 4.0, 10.5]));
     }
 
     // Goal: with fewer samples than cells the answer has the samples asked for, each the
@@ -591,7 +602,8 @@ mod tests {
 
     // Goal: a damaged `[mesh]` is an error that says what is wrong, not a panic: blocks of more
     // cells than a 64-bit count holds, which `ndf` refuses, for the run's listing too; and a
-    // mesh that its blocks do not fill and an empty domain, which only a profile minds.
+    // mesh that its blocks do not fill, an empty domain and one whose width overflows, though
+    // its bounds are finite, which only a profile minds.
     #[test]
     fn a_damaged_mesh_is_an_error() {
         let run = scratch("a_damaged_mesh");
@@ -613,6 +625,12 @@ mod tests {
         let empty = damage(&[("\nupper.x = 1e0\n", "\nupper.x = 0e0\n")]);
         assert!(empty.contains("the domain along x is empty"), "{empty}");
         assert!(Run::open(&run.0).is_ok(), "the listing does not read the bounds");
+        let wide = damage(&[
+            ("\nlower.x = 0e0\n", "\nlower.x = -1e308\n"),
+            ("\nupper.x = 1e0\n", "\nupper.x = 1e308\n"),
+        ]);
+        assert!(wide.contains("along x is too wide for an f64: -1e308 to 1e308"), "{wide}");
+        assert!(Run::open(&run.0).is_ok(), "the listing does not take the domain's width");
         let vast = damage(&[
             ("\nblock_cells.x = 2\n", "\nblock_cells.x = 4294967295\n"),
             ("\nblock_cells.y = 1\n", "\nblock_cells.y = 4294967295\n"),

@@ -87,6 +87,8 @@ impl Run {
         let mut outputs = Vec::with_capacity(listed.outputs.len());
         for output in &listed.outputs {
             let known = self.output(&output.name).map_or(&[][..], |before| &before.times);
+            let ordered = known.is_sorted_by(|before, after| before.number < after.number);
+            assert!(ordered, "the known times are in number order");
             let read = output.times.iter().map(|time| time_read(time, known));
             let times = read.collect::<Result<Box<[RunTime]>, Error>>()?;
             assert_eq!(times.len(), output.times.len(), "every listed output time is read");
@@ -129,9 +131,8 @@ impl Run {
 }
 
 /// The output time `listed`: the one in `known` if its directory is still the same, or else as
-/// its index says.
+/// its index says. `known` is in number order, which [`Run::poll`] asserts once per output.
 fn time_read(listed: &OutputTime, known: &[RunTime]) -> Result<RunTime, Error> {
-    assert!(known.is_sorted_by_key(|time| time.number), "the known times are in number order");
     let refused = |refusal| Error::system(&listed.path, &refusal, FIX_READ);
     let metadata = fs::metadata(&listed.path).map_err(refused)?;
     let modified = metadata.modified().map_err(refused)?;
@@ -304,6 +305,7 @@ pub(crate) mod support {
 
 #[cfg(test)]
 mod tests {
+    use ndf::names::INDEX_FILE;
     use ndf::write::Values;
 
     use super::support::{Written, scratch, write};
@@ -362,6 +364,29 @@ mod tests {
         write(&directory.0, &Written { number: 1, time: 0.75, ..field });
         assert!(run.poll().expect("the run can be polled"), "an output time was written again");
         assert_eq!(times(&run, "field"), [(0, 0.0), (1, 0.75)]);
+    }
+
+    // Goal: a poll opens only the output times that are new or were written again. The index of
+    // an output time is damaged in place, which leaves its directory's inode and modification
+    // time alone: polls do not notice, also when they read a new output time, until a run opened
+    // afresh reads it. Written again, it is read again.
+    #[test]
+    fn a_poll_opens_only_new_and_rewritten_output_times() {
+        let directory = scratch("a_poll_opens_only");
+        let field = Written::new(Values::F64(&[1.0, 2.0]));
+        write(&directory.0, &field);
+        let mut run = Run::open(&directory.0).expect("the run can be opened");
+        let index = directory.0.join("field").join("000000.ndf").join(INDEX_FILE);
+        fs::write(&index, "damaged").expect("the index can be written over");
+        assert!(!run.poll().expect("the known time is not opened"), "nothing changed");
+        write(&directory.0, &Written { number: 1, time: 0.5, ..field });
+        assert!(run.poll().expect("only the new time is opened"), "an output time was finished");
+        assert_eq!(times(&run, "field"), [(0, 0.0), (1, 0.5)]);
+        let error = Run::open(&directory.0).expect_err("a run opened afresh reads every time");
+        assert!(error.message.contains("000000.ndf"), "the damaged time is named: {error}");
+        write(&directory.0, &Written { time: 0.25, ..field });
+        assert!(run.poll().expect("the rewritten time is sound"), "it was written again");
+        assert_eq!(times(&run, "field"), [(0, 0.25), (1, 0.5)]);
     }
 
     // Goal: a poll that meets a damaged output time fails with its path, and leaves the run as
