@@ -94,15 +94,15 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The pinned Claude Code release, the model and the budget of one review run. The budget is
-  # 10 USD so that large PRs get a verdict (ADR-20261217-0951). Claude Code checks it after
-  # each turn. A run over it is no verdict, and the PR falls back to a code owner. On
+  # The pinned Claude Code release, the model, its effort and the budget of one review run. The
+  # budget is 10 USD so that large PRs get a verdict (ADR-20261217-0951). Claude Code checks it
+  # after each turn. A run over it is no verdict, and the PR falls back to a code owner. On
   # federation it caps API spend. On the subscription no run is billed: Claude Code still
   # enforces the cap, but against its own estimate of the run's cost at API prices
   # (`error_max_budget_usd`), so there it bounds a run's size, not money.
   #
-  # The maintainer chose the model and its effort. ADR-20261222-1109 has the reasons, and the
-  # least release that has the model.
+  # The maintainer chose the model and its effort (ADR-20261222-1109). The pinned release is the
+  # one tested with them; the least release that has the model is 2.1.354.
   CLAUDE_CODE_VERSION: 2.1.355
   REVIEW_MODEL: claude-sonnet-5-6
   REVIEW_EFFORT: medium
