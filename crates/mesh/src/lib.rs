@@ -4,6 +4,13 @@
 //! so that a second mesh kind can share the kernels. [`block`] holds a block's layout, geometry
 //! and state views, [`pool`] the fixed-capacity storage of every block's state, and [`ghost`] how
 //! the ghost cells are filled.
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+#![doc(test(attr(deny(warnings))))]
 
 pub mod block;
 pub mod ghost;
