@@ -219,8 +219,9 @@ strace -f -e trace=openat,newfstatat,statx -o trace.txt <test binary> --exact <t
 ```
 
 and declare what it opened: a file, or a file group of the root `BUILD.bazel` (`tooling`,
-`walked`, `ruled_documents`, `checkout`, `workflows`, `toolchains`). The smaller the set, the
-fewer edits rerun the test.
+`documents`, `walked`, `ruled_documents`, `checkout`, `workflows`, `toolchains`). The smaller
+the set, the fewer edits rerun the test. An xtask unit test that reads a document goes in
+`UNIT_DOCUMENTS` in `xtask/BUILD.bazel`, and one that reads the crates' code in `UNIT_TREE`.
 
 ## Tidy
 
@@ -388,8 +389,9 @@ or a pin changes:
     that the test's files do not hold: a known gap (#617; ADR-20261206-1406, point 4). The wrapper fails when the compiler
     is no executable file.
 
-`unit_test` runs all but 6 unit tests over the tooling files, never crate code;
-`unit_test_tree` runs those 6, which read the whole checkout. `xtask/tests/bazel_hermetic.rs`
+`unit_test` runs most unit tests over the tooling files, never crate code or a document;
+`unit_test_documents` runs those that read `docs/`, `AGENTS.md` or `.claude/`, and
+`unit_test_tree` those that read the whole checkout. `xtask/tests/bazel_hermetic.rs`
 tests the wrappers themselves, on Linux, with fake trees and links to only base programs on
 `PATH`. On Linux and macOS it also holds the guard of ADR-20261207-0215,
 `no_test_reads_the_host_environment`: no rule, flag or tag lets a test read the host's
@@ -517,7 +519,8 @@ Cargo reruns every check every time; its floor is tidy and nextest themselves. A
 leaves `tidy_sources` and `tidy_documents` cached (the file is in neither), and a crate edit
 leaves `tidy_documents` cached. The table predates the guard of ADR-20261207-0215: since then
 `bazel_hermetic` reads the whole checkout, so a crate or docs edit reruns it too, which takes
-about a second. Before the hermetic environment, the first row reran
+about a second. It also predates `unit_test_documents`, which a docs edit now reruns in place
+of `unit_test`. Before the hermetic environment, the first row reran
 `task_passes_rustup`, which was never cached. On 2026-12-04, `bazel/check-full.sh`, warm, took
 11 s for check and deny and 2 s for dylint; release-checked from cold, 181 s. A fresh output
 base resolves the crates and fetches the toolchains first: about half a minute with warm shared
