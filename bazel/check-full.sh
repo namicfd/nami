@@ -14,8 +14,8 @@
 # 3. `just test-checked`: the tests of crates/ and apps/ again in the release-checked
 #    profile;
 # 4. `just test-release`: the same tests in the release profile, debug assertions off
-#    (ADR-0004). What lies outside the two directories, such as the tools' tests, tidy and
-#    //bazel:bare_metal, runs in the dev profile only, in part 1 (ADR-20261222-1807).
+#    (ADR-0004). What parts 3 and 4 leave out of `//...`, such as the tools' tests, tidy and
+#    //bazel:bare_metal, part 1 runs or builds in the dev profile (ADR-20261222-1807).
 #
 # Each part reports its own failures; the script runs all four and fails if any failed. The
 # extra flags, such as --config=ci, go to each invocation. BAZEL names the bazel to run,
