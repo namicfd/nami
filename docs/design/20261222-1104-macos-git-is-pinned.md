@@ -2,10 +2,10 @@
 
 - Date: 2026-12-22
 - Deciders: maintainer
-- Amends: ADR-20261206-1406 (Summary, last sentence; point 5; Enforcement, Rule 5, "and on
-  Linux without `--tools`"; Consequences, the macOS bullet); ADR-20261207-0215 (Consequences,
-  the known gap on macOS's git and base); ADR-20261208-1041 (point 2, "and its git, base and
-  clang")
+- Amends: ADR-20261206-1406 (Summary, last sentence; point 5 and its heading; Enforcement,
+  Rule 5, "and on Linux without `--tools`"; Consequences, the macOS bullet); ADR-20261207-0215
+  (Consequences, the known gap on macOS's git and base); ADR-20261208-1041 (point 2, "and its
+  git, base and clang")
 - Summary: On the macOS jobs, the hermetic wrappers give a test git from conda-forge's osx-arm64
   packages, each pinned by sha256, as on Linux from Ubuntu's; only the base programs and clang
   stay the image's.
@@ -23,7 +23,7 @@ programs find their libraries through an `@rpath` relative to themselves (`@load
 for `bin/git`, `@loader_path/../../lib` for `libexec/git-core/git`), so they can run from the
 unpacked tree unmodified, as signed when they were built. The `git` binary
 loads four libraries beyond macOS's own: libiconv, libintl, pcre2 and zlib, each a package of
-its own with no further dependency but the system.
+its own, whose libraries load only macOS's and each other (libintl loads libiconv).
 
 ## Decision
 
@@ -39,7 +39,8 @@ its own with no further dependency but the system.
    coreutils stay the machine's on Linux, and clang stays the image's (#617).
 
 So ADR-20261206-1406's Summary now ends: on the macOS jobs' host, the Rust tools and git are
-pinned as on Linux, and the base is the image's. Its point 5's "git, `sh` and the rest of the
+pinned as on Linux, and the base is the image's. Its point 5's heading reads: macOS: the Rust
+tools and git pinned, the base the image's. Its point 5's "git, `sh` and the rest of the
 base come from the runner image, as base programs. For git that is a known gap, #606." reads:
 git comes from the pinned conda-forge packages of `test_tools_macos`; `sh` and the rest of the
 base come from the runner image, as base programs. Its "plus `sha256sum` on Linux and `shasum`
