@@ -1605,6 +1605,8 @@ const PATH_EXPANSIONS_MAX: u32 = 256;
 pub(super) struct Alias<'ast> {
     /// The names of its type parameters, in order.
     pub(super) parameters: Vec<String>,
+    /// Its generic parameters, as `callbacks-last` binds a path's arguments to them.
+    pub(super) generics: &'ast syn::Generics,
     /// The type it stands for.
     pub(super) aliased: &'ast syn::Type,
     /// The modules around it, inside the file, outermost first.
@@ -1766,7 +1768,8 @@ impl<'ast> Visit<'ast> for AliasFinder<'ast> {
         let path = [module.as_slice(), &[node.ident.to_string()]].concat().join("::");
         let parameters = names.collect();
         let gated = is_gated(&node.attrs);
-        let alias = Alias { parameters, aliased: &node.ty, module, repeated: false, gated };
+        let (generics, aliased) = (&node.generics, &node.ty);
+        let alias = Alias { parameters, generics, aliased, module, repeated: false, gated };
         match self.aliases.by_path.entry(path) {
             btree_map::Entry::Vacant(first) => _ = first.insert(alias),
             btree_map::Entry::Occupied(mut earlier) => {
@@ -3276,8 +3279,9 @@ mod tests {
     // Goal: `callbacks-last` reads an alias's type parameter as the type argument that the path
     // naming the alias binds to it, read where that path is written: a callback, a generic of
     // the function or an alias of the function's module passed as an argument is a callback,
-    // through a chain of aliases too; an argument that is no callback, or a count of type
-    // arguments that differs from the alias's type parameters, binds no callback.
+    // through a chain of aliases too, and so is one that a path leaving a parameter to its
+    // default binds; an argument that is no callback, or one that a const parameter takes,
+    // binds no callback.
     #[test]
     fn callbacks_last_rule_reads_an_alias_s_type_arguments() {
         let second = [("callbacks-last", 2)];
@@ -3302,10 +3306,10 @@ mod tests {
         assert_eq!(fires(other), none, "a callback bound to a parameter that is not read");
         let shifted = "type Hold<const N: usize, T> = Box<T>;\n\
                        fn walk<F: Fn()>(visit: Hold<F, u32>, depth: u32) {}";
-        assert_eq!(fires(shifted), none, "more type arguments than type parameters bind none");
+        assert_eq!(fires(shifted), none, "the const parameter takes the callback, `T` takes u32");
         let defaulted = "type Hold<T, U = u32> = Box<T>;\n\
                          fn walk<F: Fn()>(visit: Hold<F>, depth: u32) {}";
-        assert_eq!(fires(defaulted), none, "fewer type arguments than type parameters bind none");
+        assert_eq!(fires(defaulted), second, "a path that leaves a later parameter to its default");
     }
 
     // Goal: where Rust's reading of a name is not certain, `callbacks-last` reads no alias, so

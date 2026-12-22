@@ -1161,6 +1161,8 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
 
+    use reference::combinations::{Row, TABLE};
+
     use super::{
         Build, DIAGNOSTICS_NAME, FNV_OFFSET, Fnv, GATE_BUILD, Hashed, MIRI_PROBLEM, MIRI_TARGET,
         Mode, PROBLEMS, Problem, compare, compare_build, hash_outputs, hash_twice, hashes_text,
@@ -1720,39 +1722,107 @@ mod tests {
         })
     }
 
-    // Goal: the canonical set runs every component that M0b adds, each in a problem named after
-    // it, so that the determinism hash covers them all; and every other problem runs M0's
-    // combination, as its line in the hashes file was written for. Method: read the `scheme`
-    // table of each problem.
+    /// The word that names a component in a canonical problem's name, such as `plm-van-leer` in
+    /// `advection-plm-van-leer-...` for `PLM van Leer`, as `reference::combinations::TABLE`
+    /// names the component.
+    const COMPONENT_WORDS: [(&str, &str); 6] = [
+        ("HLLE", "hlle"),
+        ("PLM minmod", "plm-minmod"),
+        ("PLM van Leer", "plm-van-leer"),
+        ("PLM MC", "plm-mc"),
+        ("SSP-RK2", "ssp-rk-two"),
+        ("SSP-RK3", "ssp-rk-three"),
+    ];
+
+    /// The scheme components that `row` of the table chooses (reconstruction, Riemann solver and
+    /// integrator), in the order of [`SCHEME_KEYS`].
+    const fn scheme_of_row(row: &Row) -> [&'static str; 3] {
+        let combination = row.combination;
+        [combination.reconstruction, combination.riemann_solver, combination.integrator]
+    }
+
+    /// The scheme components of the advection rows of `reference::combinations::TABLE` that M0's
+    /// row, the table's first, does not choose, each once with its position in [`SCHEME_KEYS`],
+    /// and M0's scheme. Fails for an advection row whose coordinates or boundaries are not M0's:
+    /// a canonical problem cannot choose those, since its configuration has no key for them.
+    fn components_beyond_m0() -> (Vec<(usize, &'static str)>, [&'static str; 3]) {
+        let m0_row = TABLE.first().expect("the table starts with M0's row");
+        let m0_scheme = scheme_of_row(m0_row);
+        let advection =
+            TABLE.iter().filter(|row| row.combination.system == m0_row.combination.system);
+        let mesh_of = |row: &Row| (row.combination.coordinates, row.combination.boundaries);
+        for row in advection.clone() {
+            assert_eq!(
+                mesh_of(row),
+                mesh_of(m0_row),
+                "{}: no canonical problem can run other coordinates or boundaries than M0's; \
+                 give the configuration a key for them, a problem that runs the row, and this \
+                 test a check of them",
+                row.combination
+            );
+        }
+        let chosen = advection.flat_map(|row| scheme_of_row(row).into_iter().enumerate());
+        let mut components = Vec::new();
+        for (position, component) in chosen {
+            let in_m0 = m0_scheme.get(position) == Some(&component);
+            if !in_m0 && !components.contains(&(position, component)) {
+                components.push((position, component));
+            }
+        }
+        assert!(!components.is_empty(), "the table has advection components beyond M0's");
+        (components, m0_scheme)
+    }
+
+    // Goal: the canonical set runs every scheme component (reconstruction, Riemann solver and
+    // integrator) of the advection rows of `reference`'s table of combinations beyond M0's
+    // row, each in a problem named after it, so that the determinism hash covers them all; and
+    // every other problem runs M0's combination, as its line in the hashes file was written
+    // for. A component that the table gains fails until it has a word in `COMPONENT_WORDS` and
+    // a canonical problem; an advection row with other coordinates or boundaries than M0's
+    // fails, since no problem can choose them. Method: read the table, and the `scheme` table
+    // of each problem.
     #[test]
     fn the_canonical_set_covers_every_m0b_component() {
-        let m0b_components = [
-            ("riemann_solver", "HLLE", "hlle"),
-            ("reconstruction", "PLM minmod", "plm-minmod"),
-            ("reconstruction", "PLM van Leer", "plm-van-leer"),
-            ("reconstruction", "PLM MC", "plm-mc"),
-            ("integrator", "SSP-RK2", "ssp-rk-two"),
-            ("integrator", "SSP-RK3", "ssp-rk-three"),
-        ];
-        for (key, component, word) in m0b_components {
-            let position = SCHEME_KEYS.iter().position(|known| *known == key).expect("a key");
+        let (components, m0_scheme) = components_beyond_m0();
+        let word_of = |component: &str| {
+            let found = COMPONENT_WORDS.iter().find(|(named, _)| *named == component);
+            let word = found.map(|&(_, word)| word);
+            word.unwrap_or_else(|| {
+                panic!(
+                    "{component}, in reference::combinations::TABLE, has no word in \
+                     COMPONENT_WORDS: add one, and a canonical problem named after it that runs it"
+                )
+            })
+        };
+        let words: Vec<&str> =
+            components.iter().map(|&(_, component)| word_of(component)).collect();
+        let stale: Vec<&str> = COMPONENT_WORDS
+            .iter()
+            .map(|&(named, _)| named)
+            .filter(|named| !components.iter().any(|&(_, component)| component == *named))
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "COMPONENT_WORDS names {stale:?}, which no advection row of the table chooses beyond \
+             M0's: drop them"
+        );
+        for (&(position, component), word) in components.iter().zip(&words) {
             let named = PROBLEMS.iter().filter(|problem| {
                 let runs = scheme_of(problem).get(position) == Some(&component);
                 runs && problem.name.starts_with(&format!("advection-{word}-"))
             });
             assert_eq!(named.count(), 1, "one problem is named after {component} and runs it");
         }
-        let is_m0b = |problem: &&Problem| {
+        let names_a_component = |problem: &&Problem| {
             let prefix = |word: &str| format!("advection-{word}-");
-            m0b_components.iter().any(|(_, _, word)| problem.name.starts_with(&prefix(word)))
+            words.iter().any(|word| problem.name.starts_with(&prefix(word)))
         };
-        let m0b_count = PROBLEMS.iter().filter(is_m0b).count();
-        assert_eq!(m0b_count, m0b_components.len(), "one problem per M0b component");
-        let m0_scheme = ["donor cell", "LLF", "forward Euler"];
-        for problem in PROBLEMS.iter().filter(|problem| !is_m0b(problem)) {
+        let named_count = PROBLEMS.iter().filter(names_a_component).count();
+        assert_eq!(named_count, components.len(), "one problem per component beyond M0's");
+        for problem in PROBLEMS.iter().filter(|problem| !names_a_component(problem)) {
             assert_eq!(scheme_of(problem), m0_scheme, "{} runs M0's combination", problem.name);
         }
-        assert!(m0b_count < PROBLEMS.len(), "M0's combination keeps problems of its own");
+        assert!(named_count < PROBLEMS.len(), "M0's combination keeps problems of its own");
     }
 
     /// A [`super::HASHES_FILE`] with two problems, as a base holds it.

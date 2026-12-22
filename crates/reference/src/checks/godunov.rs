@@ -43,9 +43,9 @@ pub(crate) enum Defect {
     ReflectsWithoutNegating,
     /// Reports the wave-speed bound max |ū| / 2 and otherwise steps correctly.
     SpeedUnderestimated,
-    /// Steps at twice the problem's Courant number, ν = 0.9 for 0.45, still monotone.
+    /// Steps at twice the problem's Courant number, ν = 3/5 for 3/10, still monotone.
     LargeStep,
-    /// Steps at 8/9 of the problem's Courant number, ν = 0.4 for 0.45.
+    /// Steps at 8/9 of the problem's Courant number, ν = 4/15 for 3/10.
     ShortStep,
     /// Computes every step from the initial max |ū⁰|, not from the state the step starts from.
     StaleSpeed,

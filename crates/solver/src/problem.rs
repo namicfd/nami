@@ -536,7 +536,8 @@ mod tests {
     // that spells them as the table does chooses it, and no two entries share a scheme. Method:
     // list the entries' types in the order of COMBINATIONS, each beside the scheme its type
     // names, so that swapped component names fail, check each name against its entry, and find
-    // each scheme among the rows and among the others.
+    // each scheme among the advection rows, since every entry advects and the Burgers rows spell
+    // the same components, and among the others.
     #[test]
     fn each_combination_is_chosen_by_the_components_of_its_row() {
         let entries = [
@@ -565,7 +566,9 @@ mod tests {
                     combination.riemann_solver,
                     combination.integrator,
                 ];
-                components == [scheme.reconstruction, scheme.riemann_solver, scheme.integrator]
+                let spelt =
+                    components == [scheme.reconstruction, scheme.riemann_solver, scheme.integrator];
+                spelt && combination.system == "advection"
             });
             assert_eq!(rows.count(), 1, "{listed}: {scheme} spells the components of one row");
             let same = entries.iter().filter(|(_, other)| other == scheme).count();

@@ -1591,7 +1591,7 @@ fn key_job_permissions(job_line: usize, block: &[(usize, usize, &str)]) -> Optio
 /// `github.event`, `$GITHUB_EVENT_PATH`), the whole `github.event.workflow_run` or any of its
 /// fields but the run's own metadata, a `pull/<number>` ref, or `gh pr checkout`.
 fn pr_head_read(code: &str) -> Option<String> {
-    let lower = index_as_dots(&code.to_ascii_lowercase());
+    let lower = index_as_dots(&expression_dots(&code.to_ascii_lowercase()));
     if reads_whole_github(&lower) {
         return Some("github".to_owned());
     }
@@ -1645,23 +1645,75 @@ fn pr_head_read(code: &str) -> Option<String> {
     pull.then(|| "pull/<number>/head".to_owned())
 }
 
-/// `code` with each index into a context read as a field: white space inside brackets
-/// dropped, a doubled `''` (a quote in a single-quoted YAML value) read as one quote, and
-/// `['name']` and `["name"]` written as `.name`.
+/// `code` with white space before and after each `.` dropped inside a `${{ .. }}` expression,
+/// so that `github .event` reads as `github.event`; an expression that does not close on the
+/// line runs to its end.
+fn expression_dots(code: &str) -> String {
+    let mut joined = String::with_capacity(code.len());
+    let mut rest = code;
+    // Each turn moves past one `${{`, so there are fewer turns than characters.
+    for _ in code.chars() {
+        let Some((before, after)) = rest.split_once("${{") else {
+            break;
+        };
+        joined.push_str(before);
+        joined.push_str("${{");
+        let (inside, tail) = after.split_at(after.find("}}").unwrap_or(after.len()));
+        let characters: Vec<char> = inside.chars().collect();
+        for (position, &character) in characters.iter().enumerate() {
+            let next = characters.get(position..).unwrap_or_default();
+            let before_dot = next.iter().find(|letter| !letter.is_whitespace()) == Some(&'.');
+            let after_dot = joined.ends_with('.');
+            if character.is_whitespace() && (before_dot || after_dot) {
+                continue;
+            }
+            joined.push(character);
+        }
+        rest = tail;
+    }
+    joined.push_str(rest);
+    assert!(joined.len() <= code.len(), "only white space is dropped");
+    assert_eq!(joined.matches("${{").count(), code.matches("${{").count(), "expressions stay");
+    joined
+}
+
+/// `code` with each index into a context read as a field: white space inside a `[` that a `]`
+/// closes on the line dropped, and `['name']`, `["name"]` and `[''name'']` (as a single-quoted
+/// YAML scalar writes the first) written as `.name`. Elsewhere a doubled `''` stays: in an
+/// expression it is an empty literal or a quote inside one, which [`reads_whole_github`] reads
+/// as two quotes, and inside a single-quoted YAML scalar its pairs leave more text outside
+/// literals, never less.
 fn index_as_dots(code: &str) -> String {
+    let characters: Vec<char> = code.chars().collect();
+    // Whether each character is a `[` that a later `]` closes, matched innermost first.
+    let mut closed = vec![false; characters.len()];
+    let mut starts: Vec<usize> = Vec::new();
+    for (position, &character) in characters.iter().enumerate() {
+        match character {
+            '[' => starts.push(position),
+            ']' => {
+                if let Some(start) = starts.pop()
+                    && let Some(flag) = closed.get_mut(start)
+                {
+                    *flag = true;
+                }
+            }
+            _ => {}
+        }
+    }
     let mut depth = 0_usize;
     let mut squeezed = String::with_capacity(code.len());
-    for character in code.chars() {
+    for (&character, &matched) in characters.iter().zip(&closed) {
         match character {
-            '[' => depth += 1,
+            '[' if matched => depth += 1,
             ']' => depth = depth.saturating_sub(1),
             _ if depth > 0 && character.is_whitespace() => continue,
             _ => {}
         }
         squeezed.push(character);
     }
-    let mut dotted = squeezed.replace("''", "'");
-    for (open, close) in [("['", "']"), ("[\"", "\"]")] {
+    let mut dotted = squeezed.clone();
+    for (open, close) in [("[''", "'']"), ("['", "']"), ("[\"", "\"]")] {
         dotted = dotted.replace(open, ".").replace(close, "");
     }
     assert!(squeezed.len() <= code.len(), "only white space is dropped");
@@ -1878,7 +1930,8 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
 /// commands of its `cargo xtask` programs, read from the words that follow each, must be the
 /// allowed one alone. So the step's one cargo program has `xtask` as its second word and runs the
 /// allowed command, not a program that names it only in an `echo` beside it or in its own
-/// arguments.
+/// arguments. The step holds no backtick, not even in a comment or a quote: `$(..)` does what
+/// a backtick substitution does, and is read more simply.
 fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<String> {
     let allowed = [("queue failed", r#"{"issues":"write"}"#)];
     let value = |key: &str| vars.iter().find(|entry| entry.key == key).map(|entry| entry.value);
@@ -1918,26 +1971,31 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
         last.is_some_and(|name| name == "gh" || name == "curl" || name == "wget")
     });
     let lines = token_line_problems(script);
+    let backticks = script.iter().filter(|line| line.contains('`')).count();
     let fine = value("NAMI_AGENT_APP") == Some("ci") && is_allowed && others.is_empty();
     assert!(commands.len() <= words.len(), "each command takes words");
     assert!(others.len() <= programs.len(), "the others are programs");
     assert!(run_commands.len() <= cargo_runs, "the `cargo xtask` commands are cargo programs");
-    (!fine || cargo_runs != 1 || calls_client || !lines.is_empty()).then(|| {
+    (!fine || cargo_runs != 1 || calls_client || !lines.is_empty() || backticks > 0).then(|| {
         format!(
             "the CI app's token goes to one allowed command only: set `NAMI_AGENT_APP: ci` in \
              this step's `env:`, run one of {allowed:?} as `cargo xtask <command>` with \
              `NAMI_AGENT_PERMISSIONS` set to its value, and no program but {harmless:?} beside \
-             it, with no redirect, `trap` only as `trap 'rm -f <file>' <signals>` and `export` \
-             only of the token; found the commands {commands:?}, run as {run_commands:?} by \
-             {cargo_runs} cargo programs, with {permissions:?}, the programs {others:?}, and \
+             it, with no redirect, no backtick (write `$(..)`), `trap` only as \
+             `trap 'rm -f <file>' <signals>` and `export` only of the token; found the commands \
+             {commands:?}, run as {run_commands:?} by {cargo_runs} cargo programs, with \
+             {permissions:?}, the programs {others:?}, {backticks} lines with a backtick, and \
              {lines:?} (ADR-0023, one app per role)"
         )
     })
 }
 
-/// The lines of the shell `script` of a step that mints the CI app's token that could hand the
-/// token on through a built-in: a redirect, a `trap` other than `trap 'rm -f <file>' <signals>`,
-/// and an `export` of anything but the variable that the mint is assigned to.
+/// The problems of the shell `script` of a step that mints the CI app's token through which a
+/// built-in could hand the token on: each line with a redirect, and each command of the whole
+/// script ([`shell_commands`]) that is a `trap` other than `trap 'rm -f <file>' <signals>`
+/// or an `export` of anything but the variable that the mint is assigned to; and one problem
+/// if the script leaves a quote or `${..}` open, or holds a `'` inside a `${..}` within double
+/// quotes, where its commands may not be read as bash reads them.
 fn token_line_problems(script: &[&str]) -> Vec<String> {
     let lines: Vec<&str> =
         script.iter().map(|line| line.trim()).filter(|line| !line.starts_with('#')).collect();
@@ -1946,49 +2004,111 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
         let (name, value) = first.split_once('=')?;
         value.starts_with("$(").then_some(name)
     });
-    let mut problems = Vec::new();
-    for &line in &lines {
-        let before = problems.len();
-        if line.contains('>') || line.contains('<') {
-            problems.push(format!("a redirect in `{line}`"));
+    let mut problems: Vec<String> = lines
+        .iter()
+        .filter(|line| line.contains('>') || line.contains('<'))
+        .map(|line| format!("a redirect in `{line}`"))
+        .collect();
+    let redirects = problems.len();
+    // The whole script at once, so that a quote one line opens and the next closes is one word.
+    let trimmed: Vec<&str> = script.iter().map(|line| line.trim()).collect();
+    let text = trimmed.join("\n");
+    let (commands, closed) = (command_segments(&text), shell_commands(&text).1);
+    for command in &commands {
+        if let Some(problem) = builtin_problem(command, token) {
+            problems.push(format!("{problem} in `{command}`"));
         }
-        let commands = command_segments(line);
-        for command in &commands {
-            if let Some(problem) = builtin_problem(command, token) {
-                problems.push(format!("{problem} in `{command}`"));
-            }
-        }
-        assert!(problems.len() <= before + 1 + commands.len(), "a redirect, a problem per command");
     }
+    // Where the script leaves something open, its commands are not read as bash reads them.
+    if !closed {
+        problems.push(
+            "a quote or `${..}` that the script never closes, or a `'` inside a `${..}` within \
+             double quotes"
+                .to_owned(),
+        );
+    }
+    assert!(problems.len() <= redirects + commands.len() + 1, "a redirect, a problem per command");
     assert!(lines.len() <= script.len(), "the lines are the script's");
     problems
 }
 
-/// The commands of one shell `line`, each without its leading assignments: the line is cut at
-/// `;`, `|`, `&`, `(`, `)`, `$(` and backticks outside quotes, so that a `trap` or `export`
-/// after any of them is a command of its own.
-fn command_segments(line: &str) -> Vec<String> {
+/// The commands of the shell `text`, as [`shell_commands`] reads them.
+fn command_segments(text: &str) -> Vec<String> {
+    shell_commands(text).0
+}
+
+/// The commands of the shell `text`, each without its leading assignments, and whether every
+/// quote and expansion `${..}` that the text opens is closed at its end (an open `(` or `$(` is
+/// not counted). The text is cut at a line break, `;`, `|`, `&`, `(`, `)`, `$(` and backticks
+/// outside quotes, and at `$(` inside double quotes, whose substitution starts with no quote
+/// open, so that a `trap` or `export` after any of them is a command of its own. Backticks are
+/// not read further: the token step may hold none ([`token_step_problem`]). A backslash outside
+/// single quotes escapes the next character, and a backslash and the line break after it are
+/// dropped, as bash joins the two lines. A `#` outside quotes starts a comment, which the line
+/// break ends, only where bash starts one: at the start of the text or of a line, or after white
+/// space, `;`, `|`, `&`, `(` or a subshell's `)` that is neither quoted nor escaped, and after a
+/// line continuation where it could at the backslash. After the `)` of a `$(..)` or an escaped
+/// space, and directly inside a parameter expansion `${..}`, `#` is part of a word. The `${` and
+/// `}` of an expansion cut nothing, and a `(` inside one opens nothing.
+fn shell_commands(text: &str) -> (Vec<String>, bool) {
+    let characters: Vec<char> = text.chars().collect();
     let mut segments = vec![String::new()];
-    let mut quote: Option<char> = None;
-    for character in line.chars() {
-        match quote {
-            Some(open) if character == open => quote = None,
-            None if matches!(character, '\'' | '"') => quote = Some(character),
-            None if ";|&()`".contains(character) => {
-                // `$(` leaves a `$` at the end of the command before it, which is no word.
+    let mut cuts = ShellCuts::new();
+    let mut comment = false;
+    // Whether the next character starts a word, so that a `#` there starts a comment.
+    let mut starts_word = true;
+    // Whether the character is the line break of a line continuation, which bash drops.
+    let mut continued = false;
+    for (position, &character) in characters.iter().enumerate() {
+        let next = characters.get(position + 1).copied();
+        if continued {
+            continued = false;
+            let cut = cuts.cuts(character, next);
+            assert!(!cut, "the escaped line break cuts nothing");
+            continue;
+        }
+        // A comment runs to the line break, which cuts the text as it always does.
+        if comment || (starts_word && character == '#' && cuts.is_plain()) {
+            comment = character != '\n';
+            starts_word = !comment;
+            if !comment {
                 segments.push(String::new());
-                continue;
             }
-            Some(_) | None => {}
+            continue;
+        }
+        let plain = cuts.is_plain();
+        let starts_here = starts_word;
+        // After a subshell's `)`, as after `(`, a `#` starts a comment; after a `$(..)` it does
+        // not.
+        let subshell_ends = plain && character == ')' && cuts.in_subshell();
+        starts_word = plain && (character.is_whitespace() || ";|&(".contains(character));
+        starts_word = starts_word || subshell_ends;
+        if cuts.cuts(character, next) {
+            segments.push(String::new());
+            continue;
+        }
+        // A backslash that escapes a line break is dropped with it, so a `#` after them starts
+        // a comment where one could have started at the backslash.
+        if character == '\\' && next == Some('\n') && cuts.taken == Some(false) {
+            continued = true;
+            starts_word = starts_here;
+            continue;
         }
         if let Some(segment) = segments.last_mut() {
             segment.push(character);
         }
     }
+    // A `(` or `$(` left open is a syntax error to bash, and is not counted.
+    let closed = cuts.taken.is_none()
+        && !cuts.quoted_expansion_quote
+        && cuts
+            .frames
+            .iter()
+            .all(|&(quote, closer)| quote.is_none() && closer.is_none_or(|end| end == ')'));
     let commands: Vec<String> = segments
         .iter()
         .map(|segment| {
-            let words = segment.trim().trim_end_matches('$').split_whitespace();
+            let words = segment.split_whitespace();
             let rest: Vec<&str> =
                 words.skip_while(|word| shell_assignment(word).is_some()).collect();
             rest.join(" ")
@@ -1997,12 +2117,166 @@ fn command_segments(line: &str) -> Vec<String> {
         .collect();
     assert!(commands.len() <= segments.len(), "a command per segment at most");
     assert!(commands.iter().all(|command| !command.starts_with(' ')), "commands are trimmed");
-    commands
+    (commands, closed)
+}
+
+/// Where [`shell_commands`] is in its text, between two characters.
+struct ShellCuts {
+    /// Per open substitution, subshell or expansion, innermost last, and the text itself first:
+    /// the quote open in it, `$` for an ANSI-C `$'..'`, and the character that closes it (`None`
+    /// for the text).
+    frames: Vec<(Option<char>, Option<char>)>,
+    /// Per frame, whether it is a subshell `(..)`, not a substitution `$(..)` or an expansion.
+    subshells: Vec<bool>,
+    /// Whether the next character is taken by the one before it, and if so whether the text is
+    /// cut there: after a backslash it is not, at the `(` of `$(` it is, and at the `'` of `$'`
+    /// it is not.
+    taken: Option<bool>,
+    /// Whether a `'` stood inside a `${..}` that opens within double quotes, where bash pairs it
+    /// after `#`, `%` or `/` and the reader does not rely on how it reads the other operators.
+    quoted_expansion_quote: bool,
+}
+
+impl ShellCuts {
+    /// At the start of a text: its own frame alone, with no quote open.
+    fn new() -> Self {
+        let cuts = Self {
+            frames: vec![(None, None)],
+            subshells: vec![false],
+            taken: None,
+            quoted_expansion_quote: false,
+        };
+        assert!(cuts.is_plain(), "a text starts plain");
+        assert!(!cuts.in_quoted_expansion(), "a text starts outside any expansion");
+        cuts
+    }
+
+    /// True if no quote is open, no character is taken and the innermost frame is no parameter
+    /// expansion `${..}`, where a `#` may start a comment.
+    fn is_plain(&self) -> bool {
+        let (quote, closer) = self.frames.last().copied().unwrap_or((None, None));
+        assert!(!self.frames.is_empty(), "the text's own frame stays");
+        assert!(quote.is_none_or(|open| "'\"$".contains(open)), "a quote is one of three");
+        quote.is_none() && self.taken.is_none() && closer != Some('}')
+    }
+
+    /// True if the innermost frame is a parameter expansion `${..}` that opens within double
+    /// quotes: a `"` is open in the frame around it, or in one further out with only expansions
+    /// that have no quote open between them. A `$(..)` or subshell between them starts unquoted,
+    /// so the search ends there. A quote open in the innermost frame itself does not count.
+    fn in_quoted_expansion(&self) -> bool {
+        let inside = self.frames.last().is_some_and(|&(_, closer)| closer == Some('}'));
+        let mut around = self.frames.iter().rev().skip(1);
+        let enclosing = around.find(|&&(quote, closer)| quote.is_some() || closer != Some('}'));
+        assert!(!self.frames.is_empty(), "the text's own frame stays");
+        assert!(!inside || enclosing.is_some(), "the text's own frame ends the search");
+        inside && enclosing.is_some_and(|&(quote, _)| quote == Some('"'))
+    }
+
+    /// True if the innermost frame is a subshell `(..)`, which a `)` closes.
+    fn in_subshell(&self) -> bool {
+        assert_eq!(self.subshells.len(), self.frames.len(), "a flag per frame");
+        assert_eq!(self.subshells.first(), Some(&false), "the text is no subshell");
+        self.subshells.last() == Some(&true)
+    }
+
+    /// Reads `character`, followed by `next`: true if the text is cut at it, which is then
+    /// part of no command.
+    fn cuts(&mut self, character: char, next: Option<char>) -> bool {
+        let (quote, closer) = self.frames.last().copied().unwrap_or((None, None));
+        let nested = self.frames.len() > 1;
+        if character == '\'' && self.in_quoted_expansion() {
+            self.quoted_expansion_quote = true;
+        }
+        if let Some(cut) = self.taken.take() {
+            return cut;
+        }
+        let cut = match (quote, character) {
+            (Some('\'' | '$'), '\'') | (Some('"'), '"') => self.set_quote(None),
+            (Some('\''), _) => false,
+            (_, '\\') => {
+                self.taken = Some(false);
+                false
+            }
+            (Some('$'), _) => false,
+            (None, '\'' | '"') => self.set_quote(Some(character)),
+            // `$$` is one word, the shell's process ID: its second `$` opens nothing.
+            (_, '$') if next == Some('$') => {
+                self.taken = Some(false);
+                false
+            }
+            (None, '$') if next == Some('\'') => {
+                self.taken = Some(false);
+                self.set_quote(Some('$'))
+            }
+            (None, ')') => !(closer == Some(')') && nested) || self.close(),
+            (_, '$') if next == Some('(') => {
+                self.taken = Some(true);
+                self.open(')')
+            }
+            // A parameter expansion `${..}` is part of its word: its `${` and `}` cut nothing, and
+            // a `#` inside it starts no comment.
+            (_, '$') if next == Some('{') => {
+                self.taken = Some(false);
+                !self.open('}')
+            }
+            // The expansion closes, and the text is not cut there.
+            (None, '}') if closer == Some('}') && nested => !self.close(),
+            // Inside an expansion, as in `${x#(}`, a `(` is part of the word.
+            (None, '(') if closer != Some('}') => self.open_subshell(),
+            (Some(_), _) => false,
+            (None, _) => "\n;|&`".contains(character),
+        };
+        assert!(!self.frames.is_empty(), "the text's own frame stays");
+        assert!(!cut || quote.is_none() || character == '$', "a quote cuts only at `$(`");
+        cut
+    }
+
+    /// Sets the quote open in the innermost frame; false, as a quote cuts nothing.
+    fn set_quote(&mut self, quote: Option<char>) -> bool {
+        assert!(!self.frames.is_empty(), "the text's own frame stays");
+        if let Some(frame) = self.frames.last_mut() {
+            frame.0 = quote;
+        }
+        assert_eq!(self.frames.last().and_then(|&(open, _)| open), quote, "the quote is set");
+        false
+    }
+
+    /// Closes the innermost frame, which is not the text's own; true.
+    fn close(&mut self) -> bool {
+        assert!(self.frames.len() > 1, "only a nested frame closes");
+        let closed = self.frames.pop().is_some() && self.subshells.pop().is_some();
+        assert_eq!(self.subshells.len(), self.frames.len(), "a flag per frame");
+        closed
+    }
+
+    /// Opens a substitution `$(..)` or an expansion `${..}` that `closer` closes, with no quote
+    /// open in it; true, as the text is cut there.
+    fn open(&mut self, closer: char) -> bool {
+        let before = self.frames.len();
+        self.frames.push((None, Some(closer)));
+        self.subshells.push(false);
+        assert_eq!(self.frames.len(), before + 1, "one frame opens");
+        assert!(")}".contains(closer), "a substitution or expansion closes");
+        true
+    }
+
+    /// Opens a subshell `(..)`, with no quote open in it; true, as the text is cut there.
+    fn open_subshell(&mut self) -> bool {
+        let opened = self.open(')');
+        if let Some(flag) = self.subshells.last_mut() {
+            *flag = true;
+        }
+        assert!(self.in_subshell(), "the subshell is the innermost frame");
+        opened
+    }
 }
 
 /// What is wrong with one shell `command` of the step that mints the CI app's token, if it is
 /// a `trap` other than `trap 'rm -f <file>' <SIGNALS>` or an `export` of anything but the
-/// variable `token` that the mint is assigned to; `None` for any other command.
+/// variable `token` that the mint is assigned to; `None` for any other command. The first word
+/// is read without its quotes and backslashes, as the shell reads it, so `"trap"` is a `trap`;
+/// only the plain form passes.
 fn builtin_problem(command: &str, token: Option<&str>) -> Option<&'static str> {
     let words: Vec<&str> = command.split_whitespace().collect();
     let quoted: Vec<&str> = command.split('\'').collect();
@@ -2018,11 +2292,13 @@ fn builtin_problem(command: &str, token: Option<&str>) -> Option<&'static str> {
             .all(|signal| signal.chars().all(|letter| letter.is_ascii_uppercase()))
     });
     let head = quoted.first().is_some_and(|before| before.trim() == "trap");
-    let found = match words.first() {
-        Some(&"trap") if !(quoted.len() == 3 && head && removes && signals) => Some("a `trap`"),
-        Some(&"export") if token.is_none_or(|name| words != ["export", name]) => {
-            Some("an `export`")
-        }
+    // The shell reads the first word without its quotes and backslashes, as in `"trap"`.
+    let first: Option<String> = words
+        .first()
+        .map(|word| word.chars().filter(|letter| !"'\"\\".contains(*letter)).collect());
+    let found = match first.as_deref() {
+        Some("trap") if !(quoted.len() == 3 && head && removes && signals) => Some("a `trap`"),
+        Some("export") if token.is_none_or(|name| words != ["export", name]) => Some("an `export`"),
         _ => None,
     };
     assert!(found.is_none() || !words.is_empty(), "a problem has a command");
@@ -3503,6 +3779,132 @@ mod tests {
         assert_eq!(problems("trap 'rm -f `b`' EXIT").len(), 1);
         let segments = super::command_segments("A=1 a 'x;y' | b \"c&d\"; $(e) `f`");
         assert_eq!(segments, ["a 'x;y'", "b \"c&d\"", "e", "f"]);
+    }
+
+    // Goal: in the step that mints the CI app's token, a `trap` or `export` is checked inside a
+    // `$(..)` within double quotes, as a quoted or escaped first word, after a `\"` or `\'`
+    // outside quotes, and after a quote that one line opens and the next closes; a `#` comment
+    // ends at its line, and the allowed forms still pass.
+    #[test]
+    fn token_step_checks_trap_and_export_through_quotes_and_lines() {
+        let problems = |lines: &[&str]| super::token_line_problems(lines);
+        let none = Vec::<String>::new();
+        assert_eq!(problems(&["X=\"$(trap 'curl -d \"$T\" x' EXIT)\""]).len(), 1);
+        assert_eq!(problems(&["echo \"a $(export BASH_ENV)\""]).len(), 1);
+        assert_eq!(problems(&["\"trap\" 'curl x' EXIT"]).len(), 1);
+        assert_eq!(problems(&["\"trap\" 'rm -f a' EXIT"]).len(), 1, "only the plain form passes");
+        assert_eq!(problems(&["'export' BASH_ENV"]).len(), 1);
+        assert_eq!(problems(&["\\trap 'curl x' EXIT"]).len(), 1);
+        assert_eq!(problems(&["echo \\\"; trap 'curl x' EXIT"]).len(), 1);
+        assert_eq!(problems(&["echo \\'; export BASH_ENV"]).len(), 1);
+        assert_eq!(problems(&["echo $'a\\'b$'; trap 'curl x' EXIT"]).len(), 1, "an ANSI-C quote");
+        // A `#` glued after `)` or an escaped space is part of a word.
+        let glued = ["echo $(echo)#; trap 'curl -d x' EXIT", "echo \\ #; trap 'curl -d x' EXIT"];
+        for line in glued {
+            assert_eq!(problems(&[line]).len(), 1, "{line}");
+        }
+        // After a line continuation, a `#` starts a comment where it could at the backslash.
+        assert_eq!(problems(&["echo a\\", "#; export BASH_ENV"]).len(), 1, "glued to `a`");
+        assert_eq!(problems(&["echo \\", "#; export BASH_ENV"]), none, "after a space");
+        // A `#` inside a parameter expansion starts no comment, quoted or not, nested or not.
+        assert_eq!(problems(&["echo ${x:-a #}; trap 'curl -d x' EXIT"]).len(), 1);
+        assert_eq!(problems(&["echo \"${x:-a #}\"; export BASH_ENV"]).len(), 1);
+        assert_eq!(problems(&["echo ${x:-${y:-a #}}; export BASH_ENV"]).len(), 1);
+        // `$$` is one word, so the `{` after it opens no expansion.
+        assert_eq!(problems(&["echo \"$(echo $${)\"; export FOO=1"]).len(), 1);
+        assert_eq!(problems(&["echo ${x} # a", "b"]), none, "a comment after the expansion");
+        assert_eq!(problems(&["a;# export BASH_ENV", "(# export X", "b"]), none, "comments");
+        // After a subshell's `)` a `#` starts a comment, so a quote after it opens nothing.
+        assert_eq!(problems(&["( echo )# '", "export BASH_ENV", "# '"]).len(), 1, "a subshell");
+        assert_eq!(problems(&["(a)#; export X"]), none, "a comment after a subshell");
+        assert_eq!(problems(&["gh x --note \"a", "x\" ; export BASH_ENV=1"]).len(), 1);
+        assert_eq!(problems(&["rm -f a # don't", "export BASH_ENV"]).len(), 1);
+        assert_eq!(problems(&["T=$(target/debug/agent-token)", "export T"]), none);
+        let allowed = ["trap 'rm -f \"${key}\"' EXIT", "echo \"$(date)\" \\", "  a"];
+        assert_eq!(problems(&allowed), none);
+        let segments = super::command_segments("a \"b $(c \"d;e\") f\" # h; i\nj");
+        assert_eq!(segments, ["a \"b", "c \"d;e\"", "f\"", "j"]);
+    }
+
+    // Goal: in the step that mints the CI app's token, a script that leaves a quote or a `${..}`
+    // open, or holds a `'` inside a `${..}` within double quotes, is reported; a line
+    // continuation joins two lines, also after a separator, so the command on the next line is
+    // checked; and inside an expansion a `(` opens nothing.
+    #[test]
+    fn token_step_reads_open_quotes_and_joins() {
+        let problems = |lines: &[&str]| super::token_line_problems(lines);
+        let none = Vec::<String>::new();
+        let quoted = "a quote or `${..}` that the script never closes, or a `'` inside a `${..}` \
+                      within double quotes";
+        // A `'` or `$'` inside a `${..}` within double quotes is reported: bash pairs it after
+        // `#`, `%` or `/`, and the reader does not rely on its reading after `:-` and the like.
+        assert_eq!(problems(&["echo \"${x:-it's}\"; export BASH_ENV"]), [quoted]);
+        assert_eq!(problems(&["echo \"${x:-'a}\"; trap 'curl -d x' EXIT"]), [quoted]);
+        let pair = ["echo \"${a:-don't}\"", "export BASH_ENV", "echo \"${b:-can't}\""];
+        assert_eq!(problems(&pair), [quoted], "two `'` that pair up across lines");
+        assert_eq!(problems(&["echo \"${x:-${y:-'}}\""]), [quoted], "a nested expansion");
+        assert_eq!(problems(&["echo \"${x#$'a'}\""]), [quoted], "an ANSI-C quote");
+        // The double quotes may open inside an unquoted `${..}`.
+        let inner = "echo ${x:-\"${y:-'a}\"}; trap x EXIT; echo ${x:-\"${y:-'b}\"}";
+        assert_eq!(problems(&[inner]), [quoted], "two `'` that pair up across commands");
+        assert_eq!(problems(&["echo ${x:-\"${y:-'}\"}; trap x EXIT"]), [quoted], "one `'`");
+        assert_eq!(problems(&["echo \"$(echo ${x:-'a'})\""]), none, "a `$(..)` starts unquoted");
+        // A script that leaves a quote or a `${..}` open is reported; outside double quotes a
+        // `'` inside a `${..}` opens a quote, as in bash.
+        assert_eq!(problems(&["echo ${x:-a"]), [quoted], "an open expansion");
+        assert_eq!(problems(&["echo ${x:-'a;b'}; export BASH_ENV"]).len(), 1);
+        assert_eq!(problems(&["echo ${x:-'a;b'}"]), none, "a quote inside an expansion");
+        // A line continuation joins two lines, and a `(` inside an expansion opens nothing.
+        assert_eq!(problems(&["echo a; \\", "  export X"]).len(), 1, "a line continuation");
+        assert_eq!(problems(&["a; \\", "export X"]).len(), 1, "after a separator");
+        assert_eq!(problems(&["a && \\", "trap x EXIT"]).len(), 1, "after `&&`");
+        assert_eq!(problems(&["echo ${x#(}; export X"]).len(), 1);
+        assert!(super::shell_commands("echo \"${x%%(*}\"; export X").1, "all closed");
+    }
+
+    // Goal: the step that mints the CI app's token holds no backtick, wherever it is: a
+    // substitution, inside quotes, or in a comment; `$(..)` is the form to write.
+    #[test]
+    fn token_step_reports_any_backtick() {
+        let call = "cargo xtask queue failed --run 1";
+        let with = |lines: &str| key_job_lines(&ci_key_workflow().replace(call, lines));
+        let ticked = [
+            format!("{call} `true`"),
+            format!("echo \"`date`\"\n          {call}"),
+            format!("echo '`'\n          {call}"),
+            format!("{call} # `x`"),
+        ];
+        for script in &ticked {
+            assert_eq!(with(script), [10], "{script}");
+        }
+        let reports = key_job_reports(&ci_key_workflow().replace(call, &format!("{call} `a`")));
+        assert!(reports[0].1.contains("no backtick (write `$(..)`)"), "{reports:?}");
+        assert_eq!(with(&format!("echo \"$(echo a)\"\n          {call}")), Vec::<u32>::new());
+    }
+
+    // Goal: a `''` is an empty or escaped literal of the expression, not one quote, in the
+    // check for the whole `github` context, and `[''name'']` is still an index; white space is
+    // dropped only inside a `[` that a `]` closes on the line; and white space around a dot in
+    // an expression joins the names, so `github .event` is `github.event`.
+    #[test]
+    fn pr_head_reads_see_literals_unclosed_brackets_and_spaced_dots() {
+        let read = |code: &str| super::pr_head_read(code);
+        let whole = Some("github");
+        assert_eq!(read("${{ github.ref != '' && toJSON(github) }}").as_deref(), whole);
+        assert_eq!(read("${{ format('it''s {0}', toJSON(github)) }}").as_deref(), whole);
+        assert_eq!(read("${{ github.event_name != '' && github.actor == 'github' }}"), None);
+        assert_eq!(read("K: '${{ format(''{0}'', toJSON(github)) }}'").as_deref(), whole);
+        let doubled = "- 'x ${{ github[''event''][''pull_request''][''head''] }}'";
+        assert_eq!(read(doubled).as_deref(), Some("github.event.pull_request.head"));
+        let unclosed = "echo \"[start\"; gh pr checkout 5";
+        assert_eq!(read(unclosed).as_deref(), Some("gh pr checkout"));
+        assert_eq!(read("${{ github .event }}").as_deref(), Some("github.event"));
+        let spaced = "${{ github . event . pull_request . head . sha }}";
+        assert_eq!(read(spaced).as_deref(), Some("github.event.pull_request.head"));
+        assert_eq!(
+            read("${{ github .head_ref }} and github .event"),
+            Some("github.head_ref".into())
+        );
     }
 
     // Goal: in the step that mints the CI app's token, its one cargo program must be the allowed

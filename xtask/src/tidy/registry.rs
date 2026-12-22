@@ -341,10 +341,14 @@ pub const RULES: &[Rule] = &[
                  alias: the function's, in a parameter's type, and the alias's own, in an alias's \
                  type, which names no parameter of the function. An alias's type parameter stands \
                  for the type argument that the path to the alias binds to it, read where that \
-                 path is written, so `Hold<fn()>` with `type Hold<T> = Box<T>;` is a callback; \
-                 the arguments are bound only if they are as many types as the alias has type \
-                 parameters. An alias is read only where nothing else can take its name, as far \
-                 as the file shows. Outside function bodies and its test \
+                 path is written, so `Hold<fn()>` with `type Hold<T> = Box<T>;` is a callback, \
+                 or for its default if the path leaves it out, read where the alias is written \
+                 (`Hold<u32>` with `type Hold<T, U = fn()> = Box<U>;`). The path's type and \
+                 const arguments take the alias's type and const parameters in order, as in \
+                 Rust, so a const argument written as a path takes its const parameter's place; \
+                 a path with more arguments than the alias has parameters, or fewer than it has \
+                 without a default, binds none. An alias is read only where nothing else can \
+                 take its name, as far as the file shows. Outside function bodies and its test \
                  modules, those whose attributes are exactly `#[cfg(test)]` and doc comments, the \
                  file holds no glob `use`, no `mod` item with an attribute other than a doc \
                  comment, and no `use` of the alias's name or of a module's on its path, with a \
@@ -366,12 +370,7 @@ pub const RULES: &[Rule] = &[
                  in another file, or imported from one, is not resolved, because the rule reads \
                  one file; nor is an alias that is not read above. The workspace rule \
                  `callbacks-last-imported` reads the first through the crate's aliases, and a \
-                 `crate::` path and a `use` that the first leads to, as far as its row says. And \
-                 a path that gives more or \
-                 fewer types than its alias has type parameters, as a const argument written as \
-                 a path does or one that leaves a parameter to its default (`Hold<u32>` with \
-                 `type Hold<T, U = fn()> = Box<U>;`), binds none of them, so a callback passed \
-                 as one of its type arguments, or given as a default, is not seen.",
+                 `crate::` path and a `use` that the first leads to, as far as its row says.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
@@ -1551,11 +1550,15 @@ pub const RULES: &[Rule] = &[
                  `NAMI_AGENT_PERMISSIONS:`, `\"NAMI_AGENT_PERMISSIONS\":` or \
                  `NAMI_AGENT_PERMISSIONS=`, unless every secret it names is \
                  `CLAUDE_CODE_OAUTH_TOKEN`, in any case (ADR-20261205-0519); a line reads, in \
-                 any case and with an index read as a field (white space inside brackets \
-                 dropped, `''` read as a quote, `['name']` as `.name`), \
+                 any case and with an index read as a field (white space inside a `[` that a \
+                 `]` closes on the line dropped, `['name']`, `[''name'']` and `[\"name\"]` \
+                 read as `.name`) and white space around a `.` in a `${{ }}` expression \
+                 dropped (so `github .event` is `github.event`), \
                  `github.event.pull_request.head`, `github.head_ref`, \
                  `$GITHUB_HEAD_REF`, the whole `github` context in a `${{ }}` expression \
-                 outside a quoted literal (as in `toJSON(github)` or a computed index), the \
+                 outside a quoted literal, where each `'` opens or closes one (so `''` is an \
+                 empty literal or a quote inside one), as in `toJSON(github)` or a computed \
+                 index, the \
                  whole `github.event` or \
                  `$GITHUB_EVENT_PATH`, the whole `github.event.workflow_run` or any of its \
                  fields but `conclusion`, `event`, `id`, `name`, `path`, `run_attempt`, \
@@ -1580,14 +1583,31 @@ pub const RULES: &[Rule] = &[
                  but the mint (`target/debug/agent-token`, \
                  or `xtask/agent-token.sh`, a path that no file has, ADR-20261206-1451 point 5), \
                  `rm`, `export`, `trap` and `echo`, and no word `gh`, \
-                 `curl` or `wget` after a separator or `/`; has no redirect; has a `trap` only \
+                 `curl` or `wget` after a separator or `/`; has no redirect; has no backtick, \
+                 not even in a quote or a comment (write `$(..)`); has a `trap` only \
                  as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, backtick or separator in \
-                 the action; and exports only the variable that the mint is assigned to. A \
-                 `trap` or `export` is checked at every command start: the line is cut at \
-                 `;`, a pipe, `&`, `(`, `)`, `$(` and backticks outside quotes, and leading \
-                 assignments are skipped. A program is the first word of a shell command: at the \
-                 start of a line that no `\\` joins to the one above, after a separator (glued \
-                 to a word or not) or after assignments, and inside `$(..)` and backticks; \
+                 the action; exports only the variable that the mint is assigned to; and \
+                 leaves no quote or `${..}` open at its end; and has no `'` inside a `${..}` \
+                 within double quotes, also where those open inside another `${..}` (a `$(..)` \
+                 starts unquoted). A \
+                 `trap` or `export` is checked at every command start, with its first word \
+                 read without quotes and backslashes (so `\"trap\"` is a `trap`): the whole \
+                 script is cut at a line break, `;`, a pipe, `&`, `(`, `)`, `$(` and backticks \
+                 outside quotes, and at `$(` inside double quotes; \
+                 the `${` and `}` of an expansion cut nothing, and a `(` inside one opens \
+                 nothing; a backslash \
+                 outside single quotes escapes the next character (inside an ANSI-C `$'..'` \
+                 too), and with a line break after it both are dropped; a `#` starts a \
+                 comment up to the line break only at the start of a line or after white \
+                 space, `;`, a pipe, `&`, `(` or a subshell's `)` that is neither quoted nor \
+                 escaped, or after a \
+                 line continuation where it could at the backslash (as in bash, `$(a)#`, \
+                 `\\ #` and `${x:-a #}` are words), and leading assignments are \
+                 skipped. A \
+                 program is the first word of a shell command: at the start of a line that \
+                 no `\\` joins to the one above, \
+                 after a separator (glued to a word or not) or after assignments, and inside \
+                 `$(..)` and backticks; \
                  separators inside quotes count too. Not seen: whether the environment is \
                  named after the app (rule 1); whether the job's `if:` also checks the \
                  triggering workflow's path (rule 4); whether the key's step does nothing else \
@@ -1595,20 +1615,17 @@ pub const RULES: &[Rule] = &[
                  by default without a `cache:` input; a local action or script that restores \
                  a cache or checks out a PR; and the reviewer app's commands, which no \
                  allow-list narrows; and a whole-`github` read in an `if:` written without \
-                 `${{ }}`, which yields only a boolean. Known limits, tracked in issue #397, \
-                 which also evaluates a pinned workflow linter instead of more text rules: a \
-                 `''` outside an index shifts the literal quoting of the whole-`github` check \
-                 (as in `github.ref != '' && toJSON(github)`); a `$(` or backtick inside double \
-                 quotes is not a command start, so a `trap` or `export` there is not checked; \
-                 a word after a leading `$( )`, as in `$(echo) cargo run`, is read as an \
-                 argument, not a program; \
-                 white space after an unclosed `[` is dropped to the end of the line, which \
-                 hides `gh pr checkout` there; a `trap` or `export` in the token's step can \
-                 still hand the token on through such forms, a quoted first word \
-                 (`\"trap\"`), a `\\\"` or `\\'` outside quotes, or a quote that a line opens \
-                 and the next line closes, since each line is cut with no quote open; and \
-                 `github .event`, with white space before the dot, is not read as \
-                 `github.event`.",
+                 `${{ }}`, which yields only a boolean. Known limits: a word after a leading \
+                 `$( )`, as in `$(echo) cargo run`, is read as an argument, not a program. A \
+                 first word built from an expansion, as in `$a trap ..` or `${x:- export X}`, \
+                 is not read as a `trap` or `export`, though as no allowed program it is \
+                 still reported. A contrived nesting of quotes and expansions that hides a \
+                 `trap` or `export` from the token step's reader is an accepted limit; a miss \
+                 in a form that a workflow author would plausibly write is not \
+                 (ADR-20261217-0752, point 5). A \
+                 `''` \
+                 inside a single-quoted YAML scalar is read as two quotes, so \
+                 `'${{ x == ''github'' }}'` is reported, though `github` there is text.",
         reference: "ADR-0023",
     },
 ];

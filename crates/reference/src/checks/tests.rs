@@ -460,7 +460,7 @@ fn burgers_report<F: godunov::Flaw>() -> Report {
     run_burgers_checks::<Godunov<F>>(&select(&MONOTONE_BURGERS), &burgers_cases())
 }
 
-// Goal: the positive control, Godunov's method for Burgers at ν = 0.45, written independently of
+// Goal: the positive control, Godunov's method for Burgers at ν = 3/10, written independently of
 // `kernels`, passes every generic check that a monotone donor-cell row selects, the entropy
 // decay and the step rule included, so none fails a correct scheme (the M1 plan's Controls).
 // Method: run the selection on the smooth profile and the three Riemann problems.
@@ -535,7 +535,7 @@ fn a_burgers_wave_speed_below_the_largest_average_fails_the_bound() {
 }
 
 // Goal: a step longer than ν Δx / max |ū| of the state it starts from fails the step rule
-// (the M1 plan, Checks). Method: Godunov's method at 2ν = 0.9, still monotone, fails the step
+// (the M1 plan, Checks). Method: Godunov's method at 2ν = 3/5, still monotone, fails the step
 // rule and nothing else.
 #[test]
 fn a_burgers_step_longer_than_the_cfl_limit_fails_the_step_rule() {
