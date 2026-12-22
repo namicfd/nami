@@ -4466,3 +4466,43 @@ fn both_build_cache_steps_read_the_same_cache() {
     assert_eq!(key(saving), key(restore), "the same key");
     assert!(key(saving).is_some(), "the build cache has a key");
 }
+
+// Goal: CI's required gate runs rustdoc on every workspace package, private items included, with
+// warnings denied (ADR-0033). Method: follow the path from the job to the flags. The Bazel gate job
+// runs `bazel/check-full.sh`, whose `check` part builds `//...` and which adds no tag filter of
+// its own; `cargo_package`, which makes the targets of every package, documents each library and
+// each binary through `_rustdoc`, whose target denies warnings; `.bazelrc` leaves the tag
+// `rustdoc` out only of the nightly and release builds; and Cargo.toml turns the three rustdoc
+// lints on.
+#[test]
+fn ci_gate_runs_rustdoc_with_warnings_denied() {
+    let job = job_named(&read(".github/workflows/ci.yml"), "gate (bazel)");
+    let gate = "bazel/check-full.sh --config=ci";
+    assert!(job.lines.iter().any(|line| line == gate), "the job runs {gate}: {:?}", job.lines);
+    let script = read("bazel/check-full.sh");
+    let part = "run check \"check and deny\" test //... //bazel:bare_metal --config=check \"$@\"";
+    assert!(script.lines().any(|line| line == part), "the `check` part builds `//...`");
+    let packages = read("bazel/cargo_package.bzl");
+    let count = |line: &str| packages.lines().filter(|found| *found == line).count();
+    let library = "        _rustdoc(name + \"_rustdoc\", \":\" + lib)";
+    let binary = "        _rustdoc(name + \"_bin_rustdoc\", \":\" + name)";
+    assert_eq!(count(library), 1, "each library is documented, directly under `if has_lib:`");
+    assert_eq!(count(binary), 1, "each binary is documented, directly under `if has_bin:`");
+    let rule = "    rust_doc(\n        name = name,\n        crate = crate,\n        \
+                rustdoc_flags = [\"--document-private-items\", \"-Dwarnings\"],\n        \
+                tags = [RUSTDOC],\n    )\n";
+    assert!(packages.contains(rule), "private items included, warnings denied: {rule}");
+    let settings = read(".bazelrc");
+    let filters: Vec<&str> =
+        settings.lines().filter(|line| line.contains("build_tag_filters")).collect();
+    let expected =
+        ["dylint", "release"].map(|config| format!("build:{config} --build_tag_filters=-rustdoc"));
+    assert_eq!(filters, expected, "the default build, which the `check` part is, filters nothing");
+    assert!(!script.contains("tag_filters"), "nor does the script");
+    let manifest = read("Cargo.toml");
+    let table = manifest.split_once("\n[workspace.lints.rustdoc]\n").map_or("", |(_, rest)| rest);
+    let lints: Vec<&str> = table.lines().take_while(|line| !line.is_empty()).collect();
+    let levels = ["missing_crate_level_docs", "unescaped_backticks", "private_doc_tests"]
+        .map(|lint| format!("{lint} = \"warn\""));
+    assert_eq!(lints, levels, "the rustdoc lints of ADR-0033");
+}

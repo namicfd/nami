@@ -101,6 +101,8 @@ crate_universe:
 | the library's unit tests | `:<name>_unit_test` (compiled as `:<name>_unit_test_bin`) |
 | the binary's unit tests | `:<name>_bin_unit_test` (`:<name>_bin_unit_test_bin`) |
 | doctests | `:<name>_doc_test` (`:<name>_doc_test_bin`) |
+| the library's documentation, private items included, warnings denied | `:<name>_rustdoc` |
+| the binary's | `:<name>_bin_rustdoc` |
 | `tests/<test>.rs` | `:<test>_test` (`:<test>_test_bin`) |
 | `build.rs` | `:<name>_build_script` (rules_rust's `cargo_build_script`), and `:<name>_build_script_binary`, which puts the script's binary in `//...` so that clippy, rustfmt and dylint check it |
 
