@@ -170,7 +170,8 @@ impl Render for AppView {
     }
 }
 
-/// The tests that render; on macOS only the main thread renders, so they are not compiled there.
+/// The tests of the view and its window. One renders, which macOS does only on the main thread, so
+/// the module is not compiled there; the others need no renderer.
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use gpui::{TestAppContext, WindowHandle, px, size};
