@@ -17,10 +17,9 @@
 //! read: `[format]` by [`read`], which refuses another name or major version; the variables,
 //! `[mesh]`'s `block_cells`, `[blocks]` and `[files]` by the reader of the records
 //! (`crate::read`), which needs them to find each block's values; the rest by whoever reads an
-//! output. In the plans, those are the viewer, which places blocks with `[mesh]` and picks an
-//! exact solution with `[problem]`, and the solver's restart, which compares `[build]`
-//! (ADR-0041, point 7). Of the two, only the viewer reads an index so far, and it does not pick
-//! an exact solution yet.
+//! output. Those are the viewer, which places blocks with `[mesh]`, and the solver's restart,
+//! which compares `[build]` (ADR-0041, point 7). In the plans, the viewer also picks an exact
+//! solution with `[problem]`, which it does not do yet.
 
 use core::fmt::{self, Write as _};
 
