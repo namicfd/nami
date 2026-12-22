@@ -1,12 +1,13 @@
 //! `cargo xtask determinism`: the determinism hash of the canonical problem set (ADR-0005).
 //!
-//! The command runs each problem of [`PROBLEMS`] with the example problem binary `advection`
-//! (`crates/solver/examples/advection.rs`), then runs the whole set a second time, and hashes
-//! the outputs of each run. nami has no random numbers: a problem's configuration is its seed,
-//! so the second run is the same-seed rerun, and it must give the same bits. It then compares
-//! the hashes with [`HASHES_FILE`], which the gate on Linux (`x86_64`) checked when the commit
-//! merged; on macOS (`aarch64`) the same comparison is the cross-platform one (ADR-0005,
-//! Enforcement). With `--write`, after the rerun, it writes the hashes to that file instead.
+//! The command runs each problem of [`PROBLEMS`] with the example problem binary that it names,
+//! `advection` or `burgers` (`crates/solver/examples/<name>.rs`), then runs the whole set a
+//! second time, and hashes the outputs of each run. nami has no random numbers: a problem's
+//! configuration is its seed, so the second run is the same-seed rerun, and it must give the
+//! same bits. It then compares the hashes with [`HASHES_FILE`], which the gate on Linux
+//! (`x86_64`) checked when the commit merged; on macOS (`aarch64`) the same comparison is the
+//! cross-platform one (ADR-0005, Enforcement). With `--write`, after the rerun, it writes the
+//! hashes to that file instead.
 //!
 //! **The hash** covers the data, not the index, whose commit and dirty flag change with every
 //! commit (ADR-0041, point 8). It covers the data in global order, so that it does not depend on
@@ -81,17 +82,23 @@ const HASHES_HEAD: &str = "\
 # ADR-20261217-0324 amends it).
 ";
 
-/// One problem of the canonical set: a configuration of the example `advection`.
+/// The directory of the example problem binaries, from the workspace root.
+const EXAMPLES: &str = "crates/solver/examples";
+
+/// One problem of the canonical set: a configuration of an example problem binary.
 #[derive(Clone, Copy, Debug)]
 pub struct Problem {
-    /// Its name in [`HASHES_FILE`]: lower-case words joined by dashes.
+    /// Its name in [`HASHES_FILE`]: lower-case words joined by dashes, the first its example's.
     pub name: &'static str,
+    /// The example that runs it, `<example>.rs` in [`EXAMPLES`].
+    pub example: &'static str,
     /// The configuration, without `run.directory`, which the command sets for each run.
     pub configuration: &'static str,
 }
 
 /// The canonical problem set: the example `advection` along each axis, with both profiles,
-/// speeds of either sign and several Courant numbers, each with a few outputs.
+/// speeds of either sign and several Courant numbers, and the example `burgers`, each with a
+/// few outputs.
 ///
 /// The pulse with a negative speed runs along x as well as y, so that a change confined to
 /// the pulse profile or a negative speed along x changes a hash too.
@@ -99,12 +106,21 @@ pub struct Problem {
 /// The first four run M0's combination: donor cell, LLF and forward Euler. Then comes one
 /// problem per component that M0b adds, named after it: HLLE (with donor cell and forward
 /// Euler), PLM with the minmod, van Leer and MC limiters, and SSP-RK2 and SSP-RK3. PLM runs
-/// only under SSP-RK2 or SSP-RK3, and those only with PLM, so each of the five PLM problems
+/// only under SSP-RK2 or SSP-RK3, and those only with PLM, so each of these five PLM problems
 /// covers more than its own component, at a Courant number up to PLM's limit of ½. The six
-/// M0b problems run six of the fourteen combinations, and with M0's, the set runs seven.
-pub const PROBLEMS: [Problem; 10] = [
+/// M0b problems run six of advection's fourteen combinations, and with M0's, the set runs seven
+/// of them.
+///
+/// The last three run Burgers' equation, each as one of the runs of `reference::burgers`: the
+/// smooth profile with LLF, whose speed changes with the state, and the transonic Riemann
+/// problem 2, from −1 to 1, once with the exact Riemann solver, which M1 adds, and once with
+/// HLLE, whose term b⁺b⁻ is zero in every advection problem. The solver's test file
+/// `crates/solver/tests/burgers_example.rs` holds copies of their configurations, and checks
+/// their last outputs against `reference`: change both together.
+pub const PROBLEMS: [Problem; 13] = [
     Problem {
         name: "advection-smooth-x",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
                         boundary = \"periodic\"\n\
                         [time]\ncourant = 0.8\nend = 1.0\n\
@@ -119,6 +135,7 @@ pub const PROBLEMS: [Problem; 10] = [
     },
     Problem {
         name: "advection-pulse-y",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 50\ncells_z = 1\n\
                         boundary = \"periodic\"\n\
                         [time]\ncourant = 0.5\nend = 0.6\n\
@@ -133,6 +150,7 @@ pub const PROBLEMS: [Problem; 10] = [
     },
     Problem {
         name: "advection-smooth-z",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 1\ncells_z = 40\n\
                         boundary = \"periodic\"\n\
                         [time]\ncourant = 0.9\nend = 0.3\n\
@@ -147,6 +165,7 @@ pub const PROBLEMS: [Problem; 10] = [
     },
     Problem {
         name: "advection-pulse-x",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 48\ncells_y = 1\ncells_z = 1\n\
                         boundary = \"periodic\"\n\
                         [time]\ncourant = 0.6\nend = 0.5\n\
@@ -161,6 +180,7 @@ pub const PROBLEMS: [Problem; 10] = [
     },
     Problem {
         name: "advection-hlle-pulse-x",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 48\ncells_y = 1\ncells_z = 1\n\
                         boundary = \"periodic\"\n\
                         [time]\ncourant = 0.9\nend = 0.5\n\
@@ -175,6 +195,7 @@ pub const PROBLEMS: [Problem; 10] = [
     },
     Problem {
         name: "advection-plm-minmod-smooth-y",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 40\ncells_z = 1\n\
                         boundary = \"periodic\"\n\
                         [time]\ncourant = 0.5\nend = 0.5\n\
@@ -189,6 +210,7 @@ pub const PROBLEMS: [Problem; 10] = [
     },
     Problem {
         name: "advection-plm-van-leer-pulse-z",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 1\ncells_z = 50\n\
                         boundary = \"periodic\"\n\
                         [time]\ncourant = 0.45\nend = 0.4\n\
@@ -203,6 +225,7 @@ pub const PROBLEMS: [Problem; 10] = [
     },
     Problem {
         name: "advection-plm-mc-smooth-x",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 32\ncells_y = 1\ncells_z = 1\n\
                         boundary = \"periodic\"\n\
                         [time]\ncourant = 0.4\nend = 0.5\n\
@@ -217,6 +240,7 @@ pub const PROBLEMS: [Problem; 10] = [
     },
     Problem {
         name: "advection-ssp-rk-two-pulse-y",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 36\ncells_z = 1\n\
                         boundary = \"periodic\"\n\
                         [time]\ncourant = 0.5\nend = 0.6\n\
@@ -231,6 +255,7 @@ pub const PROBLEMS: [Problem; 10] = [
     },
     Problem {
         name: "advection-ssp-rk-three-smooth-z",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 1\ncells_z = 30\n\
                         boundary = \"periodic\"\n\
                         [time]\ncourant = 0.35\nend = 0.3\n\
@@ -242,6 +267,51 @@ pub const PROBLEMS: [Problem; 10] = [
                         integrator = \"SSP-RK3\"\n\
                         [advection]\nspeed = 2.0\nprofile = \"smooth\"\n\
                         pulse_start = 0.3\npulse_end = 0.45\n",
+    },
+    Problem {
+        name: "burgers-smooth-x",
+        example: "burgers",
+        configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
+                        [time]\ncourant = 0.3\nend = 0.25\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.125\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM van Leer\"\nriemann_solver = \"LLF\"\n\
+                        integrator = \"SSP-RK2\"\n\
+                        [burgers]\nprofile = \"smooth\"\noffset = 1.0\nbump = 0.5\n\
+                        state_a = -1.0\nstate_b = 1.0\n",
+    },
+    Problem {
+        name: "burgers-exact-transonic-x",
+        example: "burgers",
+        configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
+                        [time]\ncourant = 0.3\nend = 0.25\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.125\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"exact\"\n\
+                        integrator = \"forward Euler\"\n\
+                        [burgers]\nprofile = \"riemann\"\noffset = 1.0\nbump = 0.5\n\
+                        state_a = -1.0\nstate_b = 1.0\n",
+    },
+    Problem {
+        name: "burgers-hlle-transonic-x",
+        example: "burgers",
+        configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
+                        [time]\ncourant = 0.3\nend = 0.25\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.125\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"HLLE\"\n\
+                        integrator = \"forward Euler\"\n\
+                        [burgers]\nprofile = \"riemann\"\noffset = 1.0\nbump = 0.5\n\
+                        state_a = -1.0\nstate_b = 1.0\n",
     },
 ];
 
@@ -365,13 +435,14 @@ impl Build<'_> {
         slice::from_ref(problem)
     }
 
-    /// The invocation of the example for this build's run `number`, counted from 1. Under Miri
-    /// the number is the seed, so that the rerun randomises floats otherwise than the first
-    /// run, and the example runs on `nightly`, the dylint library's pinned nightly, which
+    /// The invocation of the example of `problem` for this build's run `number`, counted from 1.
+    /// Under Miri the number is the seed, so that the rerun randomises floats otherwise than the
+    /// first run, and the example runs on `nightly`, the dylint library's pinned nightly, which
     /// `+<nightly>` alone picks; the other builds run the cargo of [`cargo_program`].
     #[must_use]
-    pub fn invocation(self, nightly: &str, number: u32) -> Invocation {
+    pub fn invocation(self, problem: &Problem, nightly: &str, number: u32) -> Invocation {
         assert!(number > 0, "the runs are counted from 1");
+        assert!(plain(problem.example), "an example is a plain name: {}", problem.example);
         let mut arguments = Vec::new();
         let mut variables = Vec::new();
         let mut removed = Vec::new();
@@ -382,8 +453,8 @@ impl Build<'_> {
         } else {
             cargo_program()
         };
-        let example = ["run", "--locked", "--quiet", "-p", "solver", "--example", "advection"];
-        arguments.extend(example.map(str::to_owned));
+        let run = ["run", "--locked", "--quiet", "-p", "solver", "--example", problem.example];
+        arguments.extend(run.map(str::to_owned));
         match self {
             Self::Gate => {}
             Self::Profile(profile) => arguments.extend(["--profile", profile].map(str::to_owned)),
@@ -693,12 +764,13 @@ fn results_version(named: &str, source: &str) -> Result<u32, String> {
 /// which names a build other than the gate's, and so Miri's two seeds. `nightly` is the
 /// toolchain that Miri runs on ([`Build::invocation`]).
 fn hash_build(root: &Path, build: Build<'_>, nightly: &str) -> Result<Vec<Hashed>, String> {
+    examples_exist(root, build.problems())?;
     let scratch = env::temp_dir().join(format!("nami-determinism-{}", process::id()));
     let shown = scratch_text(&scratch)?;
     let mut number = 0_u32;
     let result = hash_twice(&scratch, build.problems(), &mut |problem, directory| {
         number += 1;
-        run_problem(root, &build.invocation(nightly, number), problem, directory)
+        run_problem(root, &build.invocation(problem, nightly, number), problem, directory)
     });
     if let Err(error) = fs::remove_dir_all(&scratch) {
         eprintln!("determinism: cannot remove {shown}: {error}");
@@ -714,8 +786,30 @@ fn hash_build(root: &Path, build: Build<'_>, nightly: &str) -> Result<Vec<Hashed
     }
 }
 
-/// Runs `problem` with the example `advection` as `invocation` says, from the workspace at
-/// `root`, writing its outputs to `directory`.
+/// Checks that the example of each of `problems` exists in the workspace at `root`, before
+/// anything is built.
+///
+/// # Errors
+///
+/// Names the first problem whose example does not, and the file that would hold it.
+fn examples_exist(root: &Path, problems: &[Problem]) -> Result<(), String> {
+    assert!(!problems.is_empty(), "the set holds a problem");
+    for problem in problems {
+        assert!(plain(problem.example), "an example is a plain name: {}", problem.example);
+        let file = format!("{EXAMPLES}/{}.rs", problem.example);
+        if !root.join(&file).is_file() {
+            return Err(format!(
+                "problem `{}` runs the example `{}`, but {file} does not exist: name an example \
+                 of `solver` in `PROBLEMS`, or add the file",
+                problem.name, problem.example
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Runs `problem` with its example as `invocation` says, from the workspace at `root`, writing
+/// its outputs to `directory`.
 fn run_problem(
     root: &Path,
     invocation: &Invocation,
@@ -1180,9 +1274,9 @@ mod tests {
     use reference::combinations::{Row, TABLE};
 
     use super::{
-        Build, CHECKPOINTS_NAME, DIAGNOSTICS_NAME, FNV_OFFSET, Fnv, GATE_BUILD, Hashed,
-        MIRI_PROBLEM, MIRI_TARGET, Mode, PROBLEMS, Problem, compare, compare_build, hash_outputs,
-        hash_twice, hashes_text, parse, scratch_text,
+        Build, CHECKPOINTS_NAME, DIAGNOSTICS_NAME, EXAMPLES, FNV_OFFSET, Fnv, GATE_BUILD, Hashed,
+        MIRI_PROBLEM, MIRI_TARGET, Mode, PROBLEMS, Problem, compare, compare_build, examples_exist,
+        hash_outputs, hash_twice, hashes_text, parse, scratch_text,
     };
     use crate::tidy::scratch::Scratch;
 
@@ -1689,17 +1783,19 @@ mod tests {
         let with = |extra: &[&str]| -> Vec<String> {
             example.iter().chain(extra).chain(&["--"]).map(|word| (*word).to_owned()).collect()
         };
-        let gate = Build::Gate.invocation("", 1);
+        let found = PROBLEMS.iter().find(|problem| problem.name == MIRI_PROBLEM);
+        let of_miri = found.expect("Miri's problem, of the example `advection`, is in the set");
+        let gate = Build::Gate.invocation(of_miri, "", 1);
         assert_eq!(gate.arguments, with(&[]), "the gate's build: the example's run");
         assert!(gate.variables.is_empty(), "the gate's build sets no variable: {gate:?}");
         assert!(gate.removed.is_empty(), "the gate's build removes no variable: {gate:?}");
-        let release = Build::Profile("release").invocation("", 2);
+        let release = Build::Profile("release").invocation(of_miri, "", 2);
         assert_eq!(release.arguments, with(&["--profile", "release"]), "the release profile");
         assert_eq!(release.program, gate.program, "the cargo that runs the command");
-        let cpu = Build::TargetCpu("x86-64").invocation("", 1);
+        let cpu = Build::TargetCpu("x86-64").invocation(of_miri, "", 1);
         assert_eq!(cpu.arguments, with(&[]), "only the flags change: {cpu:?}");
         assert_eq!(cpu.variables, [("RUSTFLAGS", "-C target-cpu=x86-64".to_owned())], "{cpu:?}");
-        let interpreted = Build::Miri.invocation("nightly-2026-08-20", 2);
+        let interpreted = Build::Miri.invocation(of_miri, "nightly-2026-08-20", 2);
         assert_eq!(interpreted.program, "cargo", "the rustup proxy, which reads `+<nightly>`");
         let mut expected = vec!["+nightly-2026-08-20".to_owned(), "miri".to_owned()];
         expected.extend(with(&["--target", MIRI_TARGET]));
@@ -1794,6 +1890,51 @@ mod tests {
         assert!(!PROBLEMS.iter().any(directory), "no problem sets the output directory");
     }
 
+    // Goal: each canonical problem runs with the example that it names. In every build, the
+    // command names that example once, before the `--`; the problem's name starts with the
+    // example's, and its configuration has the example's own table. The command refuses a problem
+    // whose example has no file, before it builds anything. Method: a scratch tree that holds
+    // each example's file, then lacks one of them at a time. The command makes the same check on
+    // the checkout, where `ci` runs it: Bazel gives this test no crate's code to look in.
+    #[test]
+    fn each_canonical_problem_runs_with_the_example_it_names() {
+        let builds =
+            [Build::Gate, Build::Profile("release"), Build::TargetCpu("x86-64"), Build::Miri];
+        for problem in &PROBLEMS {
+            let (name, example) = (problem.name, problem.example);
+            assert!(name.starts_with(&format!("{example}-")), "{name} is named after {example}");
+            let table = format!("\n[{example}]\n");
+            assert!(problem.configuration.contains(&table), "{name} sets the keys of {example}");
+            for build in builds {
+                let arguments = build.invocation(problem, "nightly-2026-08-20", 1).arguments;
+                let named: Vec<&str> = arguments
+                    .iter()
+                    .skip_while(|argument| *argument != "--example")
+                    .take(2)
+                    .map(String::as_str)
+                    .collect();
+                assert_eq!(named, ["--example", example], "{name}, {build:?}: {arguments:?}");
+                let count = arguments.iter().filter(|argument| *argument == "--example").count();
+                assert_eq!(count, 1, "{name}, {build:?}: one example: {arguments:?}");
+            }
+        }
+
+        let scratch = Scratch::new("determinism-examples");
+        let file = |example: &str| scratch.root().join(EXAMPLES).join(format!("{example}.rs"));
+        fs::create_dir_all(scratch.root().join(EXAMPLES)).expect("the scratch tree is writable");
+        for problem in &PROBLEMS {
+            fs::write(file(problem.example), "").expect("the scratch tree is writable");
+        }
+        assert_eq!(examples_exist(scratch.root(), &PROBLEMS), Ok(()), "every example exists");
+        for example in ["advection", "burgers"] {
+            fs::remove_file(file(example)).expect("the set runs the example, so it was written");
+            let error = examples_exist(scratch.root(), &PROBLEMS).expect_err("no such example");
+            let missing = format!("crates/solver/examples/{example}.rs does not exist");
+            assert!(error.contains(&missing), "names the file: {error}");
+            fs::write(file(example), "").expect("the scratch tree is writable");
+        }
+    }
+
     /// The keys of the `scheme` table, in its order.
     const SCHEME_KEYS: [&str; 3] = ["reconstruction", "riemann_solver", "integrator"];
 
@@ -1863,11 +2004,11 @@ mod tests {
     // Goal: the canonical set runs every scheme component (reconstruction, Riemann solver and
     // integrator) of the advection rows of `reference`'s table of combinations beyond M0's
     // row, each in a problem named after it, so that the determinism hash covers them all; and
-    // every other problem runs M0's combination, as its line in the hashes file was written
-    // for. A component that the table gains fails until it has a word in `COMPONENT_WORDS` and
-    // a canonical problem; an advection row with other coordinates or boundaries than M0's
-    // fails, since no problem can choose them. Method: read the table, and the `scheme` table
-    // of each problem.
+    // every other problem of the example `advection` runs M0's combination, as its line in the
+    // hashes file was written for. A component that the table gains fails until it has a word in
+    // `COMPONENT_WORDS` and a canonical problem; an advection row with other coordinates or
+    // boundaries than M0's fails, since no problem can choose them. Method: read the table, and
+    // the `scheme` table of each problem.
     #[test]
     fn the_canonical_set_covers_every_m0b_component() {
         let (components, m0_scheme) = components_beyond_m0();
@@ -1906,10 +2047,88 @@ mod tests {
         };
         let named_count = PROBLEMS.iter().filter(names_a_component).count();
         assert_eq!(named_count, components.len(), "one problem per component beyond M0's");
-        for problem in PROBLEMS.iter().filter(|problem| !names_a_component(problem)) {
+        let advection = PROBLEMS.iter().filter(|problem| problem.example == "advection");
+        for problem in advection.clone().filter(|problem| !names_a_component(problem)) {
             assert_eq!(scheme_of(problem), m0_scheme, "{} runs M0's combination", problem.name);
         }
-        assert!(named_count < PROBLEMS.len(), "M0's combination keeps problems of its own");
+        assert!(named_count < advection.count(), "M0's combination keeps problems of its own");
+    }
+
+    // Goal: the canonical set runs what M1 adds, so that the determinism hash covers it: Burgers'
+    // equation, with each Riemann solver that it has, and the exact solver in a problem named after
+    // it. The exact solver and HLLE each run the transonic Riemann problem 2, from -1 to 1, where
+    // the one takes the sonic state and the other's term with both signal speeds is not zero; the
+    // third problem runs the smooth profile. Method: read the configuration of each problem.
+    #[test]
+    fn the_canonical_set_covers_every_m1_component() {
+        let transonic = "profile = \"riemann\"\noffset = 1.0\nbump = 0.5\n\
+                         state_a = -1.0\nstate_b = 1.0\n";
+        let m1_problems = [
+            ("burgers-smooth-", "LLF", "profile = \"smooth\"\n"),
+            ("burgers-exact-", "exact", transonic),
+            ("burgers-hlle-", "HLLE", transonic),
+        ];
+        for (prefix, riemann_solver, values) in m1_problems {
+            let named: Vec<&Problem> =
+                PROBLEMS.iter().filter(|problem| problem.name.starts_with(prefix)).collect();
+            let [problem] = named[..] else {
+                panic!("one problem is named `{prefix}...`, not {}", named.len());
+            };
+            assert_eq!(problem.example, "burgers", "{} runs Burgers' equation", problem.name);
+            let [_, chosen, _] = scheme_of(problem);
+            assert_eq!(chosen, riemann_solver, "{}: its Riemann solver", problem.name);
+            let table = problem.configuration.split_once("\n[burgers]\n").map(|(_, table)| table);
+            let held = table.expect("a problem of the example sets its keys");
+            assert!(held.starts_with(values), "{}: its profile: {held}", problem.name);
+        }
+        let burgers = PROBLEMS.iter().filter(|problem| problem.example == "burgers").count();
+        assert_eq!(burgers, m1_problems.len(), "every problem of the example is listed above");
+    }
+
+    // Goal: the canonical set follows `reference`'s table of combinations for each system beyond
+    // advection that has a canonical problem, whose example has the system's name in lower case:
+    // each of its problems runs a scheme that has a row of the system, and each component of its
+    // rows that no advection row chooses, such as Burgers' Riemann solver `exact`, has one problem
+    // named after it that runs it. A system without a canonical problem, whose rows land before the
+    // solver runs it, is not checked. Method: read the table, and each problem's `scheme` table.
+    #[test]
+    fn the_canonical_set_covers_the_components_of_the_other_systems() {
+        let advection: Vec<[&str; 3]> = TABLE
+            .iter()
+            .filter(|row| row.combination.system == "advection")
+            .map(scheme_of_row)
+            .collect();
+        let mut covered = Vec::new();
+        for row in TABLE.iter().filter(|row| row.combination.system != "advection") {
+            let example = row.combination.system.to_lowercase();
+            let problems: Vec<&Problem> =
+                PROBLEMS.iter().filter(|problem| problem.example == example).collect();
+            if problems.is_empty() {
+                continue;
+            }
+            for (position, component) in scheme_of_row(row).into_iter().enumerate() {
+                let is_shared =
+                    advection.iter().any(|scheme| scheme.get(position) == Some(&component));
+                if is_shared || covered.contains(&(example.clone(), component)) {
+                    continue;
+                }
+                let prefix = format!("{example}-{}-", component.to_lowercase().replace(' ', "-"));
+                let named = problems.iter().filter(|problem| {
+                    let runs = scheme_of(problem).get(position) == Some(&component);
+                    runs && problem.name.starts_with(&prefix)
+                });
+                assert_eq!(named.count(), 1, "one problem, `{prefix}...`, runs {component}");
+                covered.push((example.clone(), component));
+            }
+        }
+        assert_eq!(covered, [("burgers".to_owned(), "exact")], "what M1 adds beyond advection");
+        for problem in PROBLEMS.iter().filter(|problem| problem.example != "advection") {
+            let has_row = TABLE.iter().any(|row| {
+                let is_system = row.combination.system.to_lowercase() == problem.example;
+                is_system && scheme_of_row(row) == scheme_of(problem)
+            });
+            assert!(has_row, "{}: its scheme has a row of its system", problem.name);
+        }
     }
 
     /// A [`super::HASHES_FILE`] with two problems, as a base holds it.
