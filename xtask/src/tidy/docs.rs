@@ -388,13 +388,23 @@ mod tests {
         assert!(dated[0].message.contains("its date is no day"), "{}", dated[0]);
         let numberless = check_adr(path, &with(&good.replace("#1061, ", "")));
         assert!(numberless[0].message.contains("another form"), "{}", numberless[0]);
-        // A line wrapped before or right after the colon that follows who ruled.
-        for wrapped in
-            [good.replace(": point", ":\n  point"), good.replace(": point", "\n  : point")]
-        {
-            let early = check_adr(path, &with(&wrapped));
-            assert_eq!(rules(&early), ["adr-changed"], "{wrapped}");
-            assert!(early[0].message.contains("start `<what changed>` on this"), "{}", early[0]);
+    }
+
+    // Goal: a `Changed` line that was wrapped before or right after the colon that follows who
+    // ruled is reported, with the hint to start what changed on that line.
+    #[test]
+    fn changed_lines_wrapped_too_early_say_so() {
+        let path = Path::new("docs/design/0001-x.md");
+        let line = "- Changed: 2026-12-22, #1061, ruled by the maintainer";
+        for rest in [":\n  point 4", "\n  : point 4"] {
+            let text = format!(
+                "# ADR-0001: x\n\n{line}{rest}\n\n## Context\n## Decision\n## Enforcement\n\
+                 ## Consequences\n\n## Alternatives considered\n## Evidence\n"
+            );
+            let violations = check_adr(path, &text);
+            assert_eq!(rules(&violations), ["adr-changed"], "{rest:?}");
+            let message = &violations[0].message;
+            assert!(message.contains("start `<what changed>` on this line"), "{message}");
         }
     }
 
