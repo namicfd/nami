@@ -17,10 +17,18 @@
 //!
 //! Counts are kept per thread, so tests running in parallel threads do not disturb each other.
 //! This is the only crate in nami that may contain `unsafe` code (ADR-0014).
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+#![doc(test(attr(deny(warnings))))]
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
-use std::hint::black_box;
+use core::alloc::{GlobalAlloc, Layout};
+use core::cell::Cell;
+use core::hint::black_box;
+use std::alloc::System;
 use std::thread::LocalKey;
 
 thread_local! {
