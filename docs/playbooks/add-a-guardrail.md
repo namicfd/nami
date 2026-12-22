@@ -151,7 +151,6 @@ not ready: file an issue and leave it out.
 
 - Put the guardrail in a commit of its own (ADR-0015).
 - Under `Rule changes`, say that it tightens, and name the rule.
-- Under `Protected files`, list what `cargo xtask protected` prints.
 - No ADR is needed for a check of a rule that is already written down. A new constraint needs
   its paragraph in the style guide. Reversing or narrowing a decision needs a policy ADR: start
   it with `cargo xtask adr new --policy <slug>`, which names it after the current UTC minute

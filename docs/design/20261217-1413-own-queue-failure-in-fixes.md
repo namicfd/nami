@@ -1,5 +1,6 @@
 # ADR-20261217-1413: The CI review describes a PR's own merge-queue failure
 
+- Status: Superseded by ADR-20261222-2013
 - Date: 2026-12-17
 - Deciders: maintainer
 - Amends: ADR-20261203-1940 (Enforcement for point 7: `fixes.md` calls "a merge-queue failure"

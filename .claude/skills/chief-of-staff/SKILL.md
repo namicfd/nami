@@ -100,9 +100,10 @@ Nothing personal goes into this directory.
      forbids. Anyone else's text reaches an agent only as a decision the maintainer posted,
      marked as relayed;
    - rewrites only where the rules call for them, pushed with `--force-with-lease`: a stacked
-     branch onto `main` or onto a changed branch below it (ADR-20261203-1940 point 2), or a
-     merge-queue failure on the failing PR's own branch (ADR-0021 point 6). Otherwise an
-     agent adds commits, and a refused force-push is reported, not worked around.
+     branch onto `main` or onto a changed branch below it (ADR-20261203-1940 point 2), or the
+     branch of a PR that failed in the merge queue, to fix it there (ADR-20261222-2013).
+     Otherwise an agent adds commits, and a refused force-push is reported, not worked
+     around.
 
 ## Throughput (ADR-20261203-1940)
 
@@ -115,8 +116,8 @@ Nothing personal goes into this directory.
 - **Bundles (point 7, with ADR-20261204-1631).** Small, related issues may share one PR that
   says `Fixes #<n>` for each. Related means the same files or the same subsystem or tool, such
   as the AI review, tidy or the ratchet; the Summary names each issue and what they share; and
-  no fix may wait there for an approval it would not need alone. A merge-queue failure or an
-  issue with `needs-decision` is never bundled.
+  no fix may wait there for an approval it would not need alone. An issue with
+  `needs-decision` is never bundled.
 - **Merge order.** More agents run at once, so more PRs touch shared files: you still order
   the merges of PRs that share files (ADR-20261203-1940, Consequences).
 - **Requested work and checkouts.** [`delegation.md`](delegation.md) holds the two rules that

@@ -31,7 +31,7 @@ includes the lints' UI tests: `cargo test --locked` in `lints/`.
   mechanisms. `cargo xtask adr index` prints the ADR index. Neither is committed
   (ADR-20261201-1517).
 - `cargo xtask doctor`: compare your tools with the pinned versions.
-- `cargo xtask protected`: list the protected paths your branch changes, for the PR description.
+- `cargo xtask protected`: list the protected paths your branch changes.
 - `bazel run //:test_integrity -- --base <main's commit> --root <your tree> --pr <n>`: run
   inside a checkout of `main`, as CI does, to see whether your PR edits a test in a way that
   needs the `changes-tests` label. `--pr` reads the label with gh, so it needs `GH_TOKEN`.
@@ -67,7 +67,6 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
   export one.
 - **After every edit,** a `.rs` file is formatted, and the edited file is checked against the tidy
   rules that need only that file. Manifests, ADRs and `TIGER_STYLE.md` are checked too. Fix what is reported straight away.
-- **Before every Bash command,** a command that holds a heredoc is refused (see Workflow).
 - **Before you stop,** `just check` and `just dylint` run, unless your tree equals `main` or the
   last tree that passed. Where the checkout has a Bazel build (`MODULE.bazel`), the hook runs
   their Bazel equivalent, `bazel/check.sh`, instead: results that Bazel cached, from any
@@ -232,9 +231,7 @@ your task needs it, and nothing blocks you locally. A PR that touches them waits
 instead of merging automatically, so:
 
 - change them only as far as the task needs;
-- put those changes in a commit of their own;
-- list every protected file you changed in the PR description, with the reason
-  (`cargo xtask protected` prints them).
+- put those changes in a commit of their own (`cargo xtask protected` lists them).
 
 The protected paths are:
 
@@ -315,8 +312,8 @@ app's is not enough. A PR that also touches a protected path waits for the owner
     failed claim means someone else holds the task: pick another. `ready` also lists GitHub
     issues, as `issue-<n>`: read one with `cargo xtask issue show <n>` and fix it in one small
     PR that says `Fixes #<n>` (ADR-0021). Small, related issues may share one PR that says
-    `Fixes #<n>` for each and names each in its Summary, but never a merge-queue failure or
-    an issue with `needs-decision` (ADR-20261203-1940, point 7). Related means the same files
+    `Fixes #<n>` for each and names each in its Summary, but never an issue
+    with `needs-decision` (ADR-20261203-1940, point 7). Related means the same files
     or the same subsystem or tool, such as the AI review, tidy or the ratchet, and the
     Summary names what they share; no fix may wait there for an approval it would not need
     alone (ADR-20261204-1631).
@@ -334,6 +331,8 @@ app's is not enough. A PR that also touches a protected path waits for the owner
     and never set one back to `false`.
   - If you give up on a task, `cargo xtask task release <id>`, which deletes its branch and
     closes its PR, and say why in the plan.
+- **A PR that fails in the merge queue** is fixed on its own branch and queued again
+  (ADR-20261222-2013). Never push to a PR that is in the queue: the push takes it out.
 - **Work the maintainer asks for directly,** in their own words or through their supervisor
   session, goes on a branch `req/<slug>` (ADR-20261202-0629). It needs no plan task, issue or
   claim. Its PR's Summary says what was asked and what the PR touches: the reviewer judges its
@@ -348,7 +347,8 @@ app's is not enough. A PR that also touches a protected path waits for the owner
 - **Dates in plans, ADRs and issues are UTC dates** (`date -u +%F`), never your local clock's,
   which can be a day ahead.
 - **The PR description follows `.github/pull_request_template.md`.** `cargo xtask pr-body` checks
-  that it lists the protected files and the issues you filed (`Follow-up issues`).
+  that it lists the issues you filed (`Follow-up issues`), and that a PR from
+  `task/issue-<n>` says `Fixes #<n>`.
 - **Read GitHub issues only through `cargo xtask issue show`.** The repository is public: it
   shows only what the bot and the code owners wrote. Never copy untrusted text into an issue.
 - **Done means all of these hold:**

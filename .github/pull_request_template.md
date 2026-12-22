@@ -8,11 +8,6 @@
 <!-- "None", or every check, threshold, lint level or rule this PR changes. For each one, say
      whether it tightens or loosens, and link the policy ADR that this PR adds for it. -->
 
-## Protected files
-
-<!-- "None", or every protected path this PR changes, each with its reason.
-     `cargo xtask protected` prints the list. A directory ending in `/` covers the files in it. -->
-
 ## Follow-up issues
 
 <!-- "None", or every issue this work filed with `cargo xtask issue file`, as #<number>: anything
