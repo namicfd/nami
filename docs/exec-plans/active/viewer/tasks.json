@@ -121,7 +121,7 @@
         "viewer::snapshot::tests::the_state_round_trips_through_json",
         "viewer::export::tests::the_export_action_writes_the_scenes_svg"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "viewer-window",
