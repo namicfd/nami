@@ -153,10 +153,11 @@ not ready: file an issue and leave it out.
 - Under `Rule changes`, say that it tightens, and name the rule.
 - Under `Protected files`, list what `cargo xtask protected` prints.
 - No ADR is needed for a check of a rule that is already written down. A new constraint needs
-  its paragraph in the style guide. Reversing or narrowing a decision needs a policy ADR: start
-  it with `cargo xtask adr new --policy <slug>`, which names it after the current UTC minute
-  (ADR-20261128-1856). The PR is its proposal, and the maintainer's approval decides it
-  (ADR-20261129-1613).
+  its paragraph in the style guide. To reverse or narrow a decision, edit the policy ADR that
+  holds it in place, with a `- Changed:` line in its header (ADR-20261222-1352). If no ADR
+  holds it, start one with `cargo xtask adr new --policy <slug>`, which names it after the
+  current UTC minute (ADR-20261128-1856). The PR is the proposal, and the maintainer's
+  approval decides it (ADR-20261129-1613).
 
 CI's base gate then shows the code owner what your rule finds in `main`'s tree.
 
