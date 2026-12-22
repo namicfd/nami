@@ -232,9 +232,9 @@ impl Pool {
         let (slot, index) = free.expect("a pool with fewer blocks than slots has a free one");
         assert_eq!(index.value(), taken_before.value(), "the first free slot follows the taken");
         slot.geometry = Some(geometry);
+        let beyond_free = slots.next().is_none_or(|(after, _)| after.geometry.is_none());
+        assert!(beyond_free, "the slot after the new one is free, when there is one");
         self.taken = BlockCount::new(taken_before.value() + 1);
-        let taken_after = self.taken();
-        assert_eq!(taken_after.value(), index.value() + 1, "the taken slots end at the new one");
         Ok(index)
     }
 
