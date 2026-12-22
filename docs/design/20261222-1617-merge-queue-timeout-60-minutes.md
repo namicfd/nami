@@ -38,9 +38,11 @@ ADR-20261206-1739's points 1 and 3 stand, and no job's timeout changes.
 
 - `ratchet (head)` may use its whole 30 minutes, not the 25 to 27 that point 2 left it. A hung
   one is ended by its own timeout, before the queue's.
-- A merge group that waits for a runner can hold the queue for up to 60 minutes, not 30.
+- A merge group that waits for a runner can hold the queue for up to 60 minutes, not 30. This is
+  the cost for which ADR-20261204-0829, Alternatives, did not choose a longer timeout; the ruling
+  keeps the live 60 minutes.
 - **Other ADRs quote the queue's 30 minutes as its setting.** Their rules stand, and the number
-  to read there is 60:
+  to read there is 60, except where they record a past run:
   - ADR-0022, point 5, and ADR-20261204-1926, point 13: the ratchet's budget fits the queue;
   - ADR-20261203-0937, point 8 (the budget fits a GitHub-hosted runner) and Consequences;
   - ADR-20261204-0829, Context and Consequences, and ADR-20261204-1907, Context and
