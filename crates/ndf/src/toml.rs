@@ -841,8 +841,8 @@ mod tests {
     // as text that reads back to the same bits. Method: one text with comments, keys outside any
     // table, dotted keys, a dotted header with blanks, both string forms with every escape, signed
     // integers at the edges of `i64`, floats with a fraction, an exponent or both, negative zero,
-    // the smallest subnormal, a zero with an exponent beyond range, `inf`, booleans, CRLF, and
-    // blanks around every part.
+    // the smallest subnormal, a zero with an exponent beyond range, `inf` and `-inf`, booleans,
+    // CRLF, and blanks around every part.
     #[test]
     fn parses_the_toml_subset() {
         let text = concat!(
@@ -858,6 +858,7 @@ mod tests {
             "least = -9223372036854775808\n",
             "most = 9223372036854775807\n",
             "limit = -inf\n",
+            "bound = inf\n",
             "smallest = 5e-324\n",
             "zero = 0.0e-400\n",
             "on = true\n",
@@ -874,6 +875,7 @@ mod tests {
             ("time.step.least", Value::Integer(i64::MIN)),
             ("time.step.most", Value::Integer(i64::MAX)),
             ("time.step.limit", Value::Float(f64::NEG_INFINITY)),
+            ("time.step.bound", Value::Float(f64::INFINITY)),
             ("time.step.smallest", Value::Float(f64::from_bits(1))),
             ("time.step.zero", Value::Float(0.0)),
             ("time.step.on", Value::Boolean(true)),
