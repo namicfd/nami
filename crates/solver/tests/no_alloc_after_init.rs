@@ -2,8 +2,9 @@
 //! `alloc_guard::assert_no_allocations`, in a binary whose global allocator counts.
 //!
 //! [`steps_without_allocating`] takes the combination as a type parameter, so that a test for
-//! another combination is one more call of it. The counts are per thread, and the test harness
-//! runs each test on a thread of its own, so tests in parallel do not disturb each other.
+//! another combination is one more call of it; [`GuardedSystem`] gives each equation system's
+//! part of the run. The counts are per thread, and the test harness runs each test on a thread of
+//! its own, so tests in parallel do not disturb each other.
 
 use core::any;
 use core::marker::PhantomData;
@@ -12,6 +13,8 @@ use alloc_guard::{CountingAllocator, assert_no_allocations};
 use base::index::{CellIndex, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, VariableIndex};
 use kernels::advection::{Advection, AdvectionParameters};
+use kernels::burgers::{Burgers, BurgersParameters};
+use kernels::system::EquationSystem;
 use mesh::block::BlockMut;
 use reference::contract::Axis;
 use solver::config::{Config, Input, Key, Kind};
@@ -20,7 +23,14 @@ use solver::problem::{
     AdvectionPlmMcHlleSspRk3, AdvectionPlmMcLlfSspRk2, AdvectionPlmMcLlfSspRk3,
     AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
     AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
-    AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, COMBINATIONS, Combination, Problem,
+    AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, BurgersDonorCellExact,
+    BurgersDonorCellHlle, BurgersDonorCellLlf, BurgersPlmMcExactSspRk2, BurgersPlmMcExactSspRk3,
+    BurgersPlmMcHlleSspRk2, BurgersPlmMcHlleSspRk3, BurgersPlmMcLlfSspRk2, BurgersPlmMcLlfSspRk3,
+    BurgersPlmMinmodExactSspRk2, BurgersPlmMinmodExactSspRk3, BurgersPlmMinmodHlleSspRk2,
+    BurgersPlmMinmodHlleSspRk3, BurgersPlmMinmodLlfSspRk2, BurgersPlmMinmodLlfSspRk3,
+    BurgersPlmVanLeerExactSspRk2, BurgersPlmVanLeerExactSspRk3, BurgersPlmVanLeerHlleSspRk2,
+    BurgersPlmVanLeerHlleSspRk3, BurgersPlmVanLeerLlfSspRk2, BurgersPlmVanLeerLlfSspRk3,
+    COMBINATIONS, Combination, ParametersOf, Problem,
 };
 use solver::time_loop::{
     InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
@@ -62,47 +72,138 @@ const _: () = assert!(SCHEMA.len() == SOLVER_KEYS.len() + 3, "the schema adds th
 const CELLS: u32 = 32;
 
 /// The time the guarded run advances to, a quarter of a crossing at speed 1: about 18 steps of
-/// ν Δx = 0.45 / 32.
+/// ν Δx = 0.45 / 32 for linear advection, and about 27 of 0.3 / 32 for Burgers' equation, whose
+/// largest speed starts at 1 and stays close to it.
 const ADVANCE_TO: f64 = 0.25;
 
 /// The steps the guarded run must take at least, so that it is a time loop and not one step.
 const STEPS_MIN: u32 = 10;
 
-/// Linear advection of a step along one axis: 1 in the lower half of its cells, 0 in the upper.
+/// An equation system whose combinations the guarded run steps: its part of the configuration
+/// and the parameters it reads from it.
+trait GuardedSystem: EquationSystem {
+    /// Every key of the run's configuration: the solver's keys and the system's own.
+    const SCHEMA: &'static [Key];
+
+    /// The Courant number of the run, within the Courant limit of every combination of the
+    /// system.
+    const COURANT: f64;
+
+    /// The system's own section of the configuration of a run along `active`, if it has keys.
+    fn section(active: Axis) -> String;
+
+    /// Asserts that `config` reads back the values that [`GuardedSystem::section`] wrote for a
+    /// run along `active`.
+    fn section_holds(config: &Config, active: Axis);
+
+    /// The system's parameters, read from the run's configuration.
+    fn parameters_read(config: &Config) -> Self::Parameters;
+}
+
+impl GuardedSystem for Advection {
+    const COURANT: f64 = 0.45;
+    const SCHEMA: &'static [Key] = &SCHEMA;
+
+    /// The velocity: speed 1 along `active`, none along the other axes.
+    fn section(active: Axis) -> String {
+        let is_active = Axis::ALL.map(|axis| axis == active);
+        let [speed_x, speed_y, speed_z] = is_active.map(|is_on| if is_on { 1.0_f64 } else { 0.0 });
+        let moving = is_active.iter().filter(|is_on| **is_on).count();
+        assert_eq!(moving, 1, "speed 1 along one axis, {active}");
+        format!(
+            "[advection]\nvelocity_x = {speed_x:?}\nvelocity_y = {speed_y:?}\n\
+             velocity_z = {speed_z:?}\n",
+        )
+    }
+
+    /// Each velocity key reads the speed written for its axis: 1 along `active`, 0 along the
+    /// others.
+    fn section_holds(config: &Config, active: Axis) {
+        let velocity_keys = [KEY_VELOCITY_X, KEY_VELOCITY_Y, KEY_VELOCITY_Z];
+        for (key, axis) in velocity_keys.iter().zip(Axis::ALL) {
+            let speed = if axis == active { 1.0_f64 } else { 0.0 };
+            let read = config.float(key.name);
+            assert_eq!(read.to_bits(), speed.to_bits(), "{} reads {read}, not {speed}", key.name);
+        }
+    }
+
+    /// The velocity, which must lie along one axis with speed 1; `section_holds` checks, as the
+    /// configuration is built, that each key reads what [`GuardedSystem::section`] wrote.
+    fn parameters_read(config: &Config) -> AdvectionParameters {
+        let keys = [KEY_VELOCITY_X, KEY_VELOCITY_Y, KEY_VELOCITY_Z];
+        let velocity = keys.map(|key| config.float(key.name));
+        let moving = velocity.iter().filter(|component| **component != 0.0).count();
+        assert_eq!(moving, 1, "the velocity lies along one axis: {velocity:?}");
+        assert!(velocity.iter().all(|component| component.is_finite()), "a finite velocity");
+        let speed = velocity.iter().sum::<f64>();
+        assert_eq!(speed.to_bits(), 1.0_f64.to_bits(), "the velocity reads speed 1: {velocity:?}");
+        AdvectionParameters { velocity }
+    }
+}
+
+impl GuardedSystem for Burgers {
+    /// 0.3, below ⅓, the least Courant limit of a Burgers combination (LLF's).
+    const COURANT: f64 = 0.3;
+    /// Burgers' equation has no key of its own.
+    const SCHEMA: &'static [Key] = &SOLVER_KEYS;
+
+    /// None: Burgers' equation has no key.
+    fn section(_active: Axis) -> String {
+        String::new()
+    }
+
+    /// Nothing to read back: the schema is the solver's keys alone, and the section is empty.
+    fn section_holds(_config: &Config, active: Axis) {
+        assert_eq!(Self::SCHEMA.len(), SOLVER_KEYS.len(), "Burgers' equation has no key");
+        assert!(Self::section(active).is_empty(), "Burgers' equation writes no section");
+    }
+
+    /// None: Burgers' equation has no parameter.
+    fn parameters_read(config: &Config) -> BurgersParameters {
+        let courant = config.float(KEY_COURANT.name);
+        assert_eq!(courant.to_bits(), Self::COURANT.to_bits(), "the run's Courant number");
+        BurgersParameters
+    }
+}
+
+/// A step along one axis, advected or moving as Burgers' equation moves it: 1 in the lower
+/// half of its cells, 0 in the upper. Under Burgers' equation its largest speed starts at 1 and
+/// stays close to it.
 #[derive(Debug)]
 struct StepProfile<C> {
     /// The combination it runs with.
     combination: PhantomData<C>,
 }
 
-impl<C: Combination<System = Advection>> Problem for StepProfile<C> {
+impl<C: Combination> Problem for StepProfile<C>
+where
+    C::System: GuardedSystem,
+{
     type Combination = C;
     type Settings = ();
 
-    const SCHEMA: &'static [Key] = &SCHEMA;
+    const SCHEMA: &'static [Key] = <C::System as GuardedSystem>::SCHEMA;
 
-    fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
-        let keys = [KEY_VELOCITY_X, KEY_VELOCITY_Y, KEY_VELOCITY_Z];
-        let velocity = keys.map(|key| config.float(key.name));
-        let moving = velocity.iter().filter(|component| **component != 0.0).count();
-        assert_eq!(moving, 1, "the velocity lies along one axis: {velocity:?}");
-        assert!(velocity.iter().all(|component| component.is_finite()), "a finite velocity");
-        Ok((AdvectionParameters { velocity }, ()))
+    fn parameters(&self, config: &Config) -> Result<(ParametersOf<C>, ()), InitError> {
+        let keys = [KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z];
+        let cells = keys.map(|key| config.cells(key.name).value());
+        assert!(cells.contains(&CELLS), "the run has {CELLS} cells along one axis: {cells:?}");
+        Ok((<C::System as GuardedSystem>::parameters_read(config), ()))
     }
 
     fn initial_conditions(
         &self,
-        _parameters: &AdvectionParameters,
+        _parameters: &ParametersOf<C>,
         _settings: &(),
         block: &mut BlockMut<'_>,
     ) {
         let layout = block.layout();
-        assert_eq!(layout.variables().value(), 1, "advection has one variable");
+        assert_eq!(layout.variables().value(), 1, "the system has one variable");
         let extents = layout.shape().extents();
         let rows = block.state_mut();
         let mut written = 0_u32;
         for (position, cell, offset) in interior_cells(extents) {
-            let mut row = CellSliceMut::new(rows.row_mut(ADVECTED, position));
+            let mut row = CellSliceMut::new(rows.row_mut(SCALAR, position));
             row[cell] = if offset < CELLS_LOWER { 1.0 } else { 0.0 };
             written += 1;
         }
@@ -137,8 +238,8 @@ fn interior_cells(extents: Extents) -> impl Iterator<Item = (RowPosition, CellIn
         })
 }
 
-/// The one variable of linear advection: the scalar u.
-const ADVECTED: VariableIndex = VariableIndex::new(0);
+/// The one variable of linear advection and of Burgers' equation: the scalar u.
+const SCALAR: VariableIndex = VariableIndex::new(0);
 
 /// The interior cells along an axis with `extent`, as positions within the block.
 fn interior(extent: AxisExtent) -> impl Iterator<Item = CellIndex> + Clone {
@@ -157,38 +258,37 @@ fn offset_of(extent: AxisExtent, cell: CellIndex) -> u32 {
     cell.value() - start
 }
 
-/// The configuration of a run with [`CELLS`] cells and speed 1 along `active`, one cell and no
-/// velocity along the other axes.
-fn configuration(active: Axis) -> Config {
+/// The configuration of a run of the system `S` with [`CELLS`] cells along `active` and one
+/// along the other axes, at `S`'s Courant number, with `S`'s own section.
+fn configuration<S: GuardedSystem>(active: Axis) -> Config {
     let is_active = Axis::ALL.map(|axis| axis == active);
     let [cells_x, cells_y, cells_z] = is_active.map(|is_on| if is_on { CELLS } else { 1 });
-    let [speed_x, speed_y, speed_z] = is_active.map(|is_on| if is_on { 1.0_f64 } else { 0.0 });
     let text = format!(
         "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\n\
-         [time]\ncourant = 0.45\nend = 1.0\n\n[memory]\nbudget_bytes = 1048576\n\n\
-         [output]\ndirectory = \".\"\n\n[advection]\nvelocity_x = {speed_x:?}\n\
-         velocity_y = {speed_y:?}\nvelocity_z = {speed_z:?}\n",
+         [time]\ncourant = {:?}\nend = 1.0\n\n[memory]\nbudget_bytes = 1048576\n\n\
+         [output]\ndirectory = \".\"\n\n{}",
+        S::COURANT,
+        S::section(active),
     );
     let input = Input { file: "no_alloc_after_init.toml", text: &text, overrides: &[] };
-    let config = Config::parse(input, &SCHEMA).expect("the test configuration parses");
+    let config = Config::parse(input, S::SCHEMA).expect("the test configuration parses");
     let cells_keys = [KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z];
     for (key, cells) in cells_keys.iter().zip([cells_x, cells_y, cells_z]) {
         let read = config.cells(key.name).value();
         assert_eq!(read, cells, "{} reads {read}, not the {cells} written", key.name);
     }
-    let velocity_keys = [KEY_VELOCITY_X, KEY_VELOCITY_Y, KEY_VELOCITY_Z];
-    for (key, speed) in velocity_keys.iter().zip([speed_x, speed_y, speed_z]) {
-        let read = config.float(key.name);
-        assert_eq!(read.to_bits(), speed.to_bits(), "{} reads {read}, not {speed}", key.name);
-    }
+    S::section_holds(&config, active);
     config
 }
 
 /// Initialises a solver of the combination `C` along each axis in turn, then advances it
 /// through at least [`STEPS_MIN`] steps inside `assert_no_allocations`.
-fn steps_without_allocating<C: Combination<System = Advection>>() {
+fn steps_without_allocating<C: Combination>()
+where
+    C::System: GuardedSystem,
+{
     for active in Axis::ALL {
-        let config = configuration(active);
+        let config = configuration::<C::System>(active);
         let problem = StepProfile::<C> { combination: PhantomData };
         let mut solver = Solver::init(&config, problem).expect("the test run initialises");
         assert_eq!(solver.steps().value(), 0, "a new solver has taken no step");
@@ -220,82 +320,120 @@ fn type_name_of<C>() -> &'static str {
 /// Runs [`steps_without_allocating`] on `C`, which must be the type that `type_name` names, so
 /// that an arm of [`steps_without_allocating_by_name`] that runs another type than its name
 /// fails instead of running one combination twice and another never.
-fn steps_without_allocating_named<C: Combination<System = Advection>>(type_name: &str) {
+fn guarded<C: Combination>(type_name: &str)
+where
+    C::System: GuardedSystem,
+{
     let running = type_name_of::<C>();
     assert_eq!(running, type_name, "the arm for `{type_name}` runs `{running}`");
+    let courant = <C::System as GuardedSystem>::COURANT;
+    assert!(courant <= C::COURANT_MAX, "`{type_name}`: the run's ν = {courant} keeps its limit");
     steps_without_allocating::<C>();
 }
 
 /// Runs [`steps_without_allocating`] on the combination whose type `type_name` names, through
-/// one `match` arm per entry of `solver::problem::COMBINATIONS`, each through
-/// [`steps_without_allocating_named`]. It fails a name that the list does not hold exactly once,
-/// since an entry listed twice could stand in for a combination the list misses, a name that no
-/// arm has, and an arm that runs another type than its name.
+/// one `match` arm per entry of `solver::problem::COMBINATIONS`, each through [`guarded`]. It
+/// fails a name that the list does not hold exactly once, since an entry listed twice could
+/// stand in for a combination the list misses, a name that no arm has, and an arm that runs
+/// another type than its name.
 fn steps_without_allocating_by_name(type_name: &str) {
     let listed = COMBINATIONS.iter().filter(|other| **other == type_name).count();
     assert_eq!(listed, 1, "`solver::problem::COMBINATIONS` lists `{type_name}` {listed} times");
     match type_name {
-        "AdvectionDonorCellLlf" => {
-            steps_without_allocating_named::<AdvectionDonorCellLlf>(type_name);
-        }
-        "AdvectionDonorCellHlle" => {
-            steps_without_allocating_named::<AdvectionDonorCellHlle>(type_name);
-        }
-        "AdvectionPlmMinmodLlfSspRk2" => {
-            steps_without_allocating_named::<AdvectionPlmMinmodLlfSspRk2>(type_name);
-        }
-        "AdvectionPlmMinmodLlfSspRk3" => {
-            steps_without_allocating_named::<AdvectionPlmMinmodLlfSspRk3>(type_name);
-        }
-        "AdvectionPlmMinmodHlleSspRk2" => {
-            steps_without_allocating_named::<AdvectionPlmMinmodHlleSspRk2>(type_name);
-        }
-        "AdvectionPlmMinmodHlleSspRk3" => {
-            steps_without_allocating_named::<AdvectionPlmMinmodHlleSspRk3>(type_name);
-        }
-        "AdvectionPlmVanLeerLlfSspRk2" => {
-            steps_without_allocating_named::<AdvectionPlmVanLeerLlfSspRk2>(type_name);
-        }
-        "AdvectionPlmVanLeerLlfSspRk3" => {
-            steps_without_allocating_named::<AdvectionPlmVanLeerLlfSspRk3>(type_name);
-        }
-        "AdvectionPlmVanLeerHlleSspRk2" => {
-            steps_without_allocating_named::<AdvectionPlmVanLeerHlleSspRk2>(type_name);
-        }
-        "AdvectionPlmVanLeerHlleSspRk3" => {
-            steps_without_allocating_named::<AdvectionPlmVanLeerHlleSspRk3>(type_name);
-        }
-        "AdvectionPlmMcLlfSspRk2" => {
-            steps_without_allocating_named::<AdvectionPlmMcLlfSspRk2>(type_name);
-        }
-        "AdvectionPlmMcLlfSspRk3" => {
-            steps_without_allocating_named::<AdvectionPlmMcLlfSspRk3>(type_name);
-        }
-        "AdvectionPlmMcHlleSspRk2" => {
-            steps_without_allocating_named::<AdvectionPlmMcHlleSspRk2>(type_name);
-        }
-        "AdvectionPlmMcHlleSspRk3" => {
-            steps_without_allocating_named::<AdvectionPlmMcHlleSspRk3>(type_name);
-        }
+        "AdvectionDonorCellLlf" => guarded::<AdvectionDonorCellLlf>(type_name),
+        "AdvectionDonorCellHlle" => guarded::<AdvectionDonorCellHlle>(type_name),
+        "AdvectionPlmMinmodLlfSspRk2" => guarded::<AdvectionPlmMinmodLlfSspRk2>(type_name),
+        "AdvectionPlmMinmodLlfSspRk3" => guarded::<AdvectionPlmMinmodLlfSspRk3>(type_name),
+        "AdvectionPlmMinmodHlleSspRk2" => guarded::<AdvectionPlmMinmodHlleSspRk2>(type_name),
+        "AdvectionPlmMinmodHlleSspRk3" => guarded::<AdvectionPlmMinmodHlleSspRk3>(type_name),
+        "AdvectionPlmVanLeerLlfSspRk2" => guarded::<AdvectionPlmVanLeerLlfSspRk2>(type_name),
+        "AdvectionPlmVanLeerLlfSspRk3" => guarded::<AdvectionPlmVanLeerLlfSspRk3>(type_name),
+        "AdvectionPlmVanLeerHlleSspRk2" => guarded::<AdvectionPlmVanLeerHlleSspRk2>(type_name),
+        "AdvectionPlmVanLeerHlleSspRk3" => guarded::<AdvectionPlmVanLeerHlleSspRk3>(type_name),
+        "AdvectionPlmMcLlfSspRk2" => guarded::<AdvectionPlmMcLlfSspRk2>(type_name),
+        "AdvectionPlmMcLlfSspRk3" => guarded::<AdvectionPlmMcLlfSspRk3>(type_name),
+        "AdvectionPlmMcHlleSspRk2" => guarded::<AdvectionPlmMcHlleSspRk2>(type_name),
+        "AdvectionPlmMcHlleSspRk3" => guarded::<AdvectionPlmMcHlleSspRk3>(type_name),
+        "BurgersDonorCellLlf" => guarded::<BurgersDonorCellLlf>(type_name),
+        "BurgersDonorCellHlle" => guarded::<BurgersDonorCellHlle>(type_name),
+        "BurgersDonorCellExact" => guarded::<BurgersDonorCellExact>(type_name),
+        "BurgersPlmMinmodLlfSspRk2" => guarded::<BurgersPlmMinmodLlfSspRk2>(type_name),
+        "BurgersPlmMinmodLlfSspRk3" => guarded::<BurgersPlmMinmodLlfSspRk3>(type_name),
+        "BurgersPlmMinmodHlleSspRk2" => guarded::<BurgersPlmMinmodHlleSspRk2>(type_name),
+        "BurgersPlmMinmodHlleSspRk3" => guarded::<BurgersPlmMinmodHlleSspRk3>(type_name),
+        "BurgersPlmMinmodExactSspRk2" => guarded::<BurgersPlmMinmodExactSspRk2>(type_name),
+        "BurgersPlmMinmodExactSspRk3" => guarded::<BurgersPlmMinmodExactSspRk3>(type_name),
+        "BurgersPlmVanLeerLlfSspRk2" => guarded::<BurgersPlmVanLeerLlfSspRk2>(type_name),
+        "BurgersPlmVanLeerLlfSspRk3" => guarded::<BurgersPlmVanLeerLlfSspRk3>(type_name),
+        "BurgersPlmVanLeerHlleSspRk2" => guarded::<BurgersPlmVanLeerHlleSspRk2>(type_name),
+        "BurgersPlmVanLeerHlleSspRk3" => guarded::<BurgersPlmVanLeerHlleSspRk3>(type_name),
+        "BurgersPlmVanLeerExactSspRk2" => guarded::<BurgersPlmVanLeerExactSspRk2>(type_name),
+        "BurgersPlmVanLeerExactSspRk3" => guarded::<BurgersPlmVanLeerExactSspRk3>(type_name),
+        "BurgersPlmMcLlfSspRk2" => guarded::<BurgersPlmMcLlfSspRk2>(type_name),
+        "BurgersPlmMcLlfSspRk3" => guarded::<BurgersPlmMcLlfSspRk3>(type_name),
+        "BurgersPlmMcHlleSspRk2" => guarded::<BurgersPlmMcHlleSspRk2>(type_name),
+        "BurgersPlmMcHlleSspRk3" => guarded::<BurgersPlmMcHlleSspRk3>(type_name),
+        "BurgersPlmMcExactSspRk2" => guarded::<BurgersPlmMcExactSspRk2>(type_name),
+        "BurgersPlmMcExactSspRk3" => guarded::<BurgersPlmMcExactSspRk3>(type_name),
         unmatched => panic!(
             "no arm of the `match` of `steps_without_allocating_by_name` runs `{unmatched}`: add \
-             one that calls `steps_without_allocating_named::<{unmatched}>` (ADR-0003)"
+             one that calls `guarded::<{unmatched}>` (ADR-0003)"
         ),
     }
 }
 
-// Goal: every combination that `solver::problem::COMBINATIONS` lists, M0's and M0b's, runs its
-// time loop without allocating, along x, y and z, once `Solver::init` has allocated everything
-// (ADR-0003), so that PLM's wider ghost zone and the multi-stage integrators' registers all come
-// from init. Method: for each entry, in the list's order, run the step profile of
-// `time_loop_does_not_allocate` at ν = 0.45, within every combination's Courant limit, about 18
-// steps inside `assert_no_allocations`; a new entry with no arm fails, and so do an entry
-// listed twice, which could stand in for a combination the list misses, and an arm that runs
-// another type than its name.
+// Goal: every combination that `solver::problem::COMBINATIONS` lists, M0's, M0b's and M1's, runs
+// its time loop without allocating, along x, y and z, once `Solver::init` has allocated
+// everything (ADR-0003), so that PLM's wider ghost zone and the multi-stage integrators'
+// registers all come from init. Method: for each entry, in the list's order, run the step
+// profile of `time_loop_does_not_allocate` within every combination's Courant limit, at
+// ν = 0.45 for advection and 0.3 for Burgers' equation, about 18 and 27 steps inside
+// `assert_no_allocations`; a new entry with no arm fails, and so do an entry listed twice, which
+// could stand in for a combination the list misses, and an arm that runs another type than its
+// name.
 #[test]
 fn every_combination_steps_without_allocating() {
     assert!(!COMBINATIONS.is_empty(), "the solver lists its combinations");
     for type_name in COMBINATIONS {
         steps_without_allocating_by_name(type_name);
     }
+}
+
+/// The type names of the twenty-one combinations that M1 adds for Burgers' equation (the M1
+/// plan, decision 1), built from their components: donor cell under forward Euler, and PLM with
+/// each limiter under SSP-RK2 or SSP-RK3, each with LLF, HLLE and the exact Riemann solver.
+fn burgers_type_names() -> Vec<String> {
+    let solvers = ["Llf", "Hlle", "Exact"];
+    let mut names: Vec<String> =
+        solvers.iter().map(|solver| format!("BurgersDonorCell{solver}")).collect();
+    for limiter in ["Minmod", "VanLeer", "Mc"] {
+        for solver in solvers {
+            for integrator in ["SspRk2", "SspRk3"] {
+                names.push(format!("BurgersPlm{limiter}{solver}{integrator}"));
+            }
+        }
+    }
+    assert_eq!(names.len(), 21, "three donor-cell combinations and eighteen PLM combinations");
+    for (position, name) in names.iter().enumerate() {
+        assert!(!names.iter().take(position).any(|earlier| earlier == name), "{name} is once");
+    }
+    names
+}
+
+// Goal: every combination that M1 adds for Burgers' equation runs its time loop without
+// allocating, along x, y and z, once `Solver::init` has allocated everything (ADR-0003), and
+// none is missing from `solver::problem::COMBINATIONS`. The guarded run computes Burgers' time
+// step from max |ū| in every step, which here starts at 1 and stays close to it. Method: build
+// the twenty-one type names from the plan's components, apart from COMBINATIONS, find each once
+// there, and run each by name: a step of 1 and 0, a shock and a rarefaction, at ν = 0.3, below
+// LLF's limit of ⅓, the least of them, about 27 steps inside `assert_no_allocations`.
+#[test]
+fn every_burgers_combination_steps_without_allocating() {
+    let names = burgers_type_names();
+    for name in &names {
+        assert!(COMBINATIONS.contains(&name.as_str()), "M1's `{name}` is an entry of COMBINATIONS");
+        steps_without_allocating_by_name(name);
+    }
+    let listed = COMBINATIONS.iter().filter(|entry| entry.starts_with("Burgers")).count();
+    assert_eq!(listed, names.len(), "COMBINATIONS lists M1's Burgers combinations and no other");
 }
