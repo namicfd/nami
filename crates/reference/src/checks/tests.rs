@@ -10,11 +10,12 @@
 //!
 //! The Burgers tests do the same for Burgers' contract: Godunov's method (`super::godunov`)
 //! passes every check that a monotone donor-cell row selects, and each of its bad variants fails
-//! the check that targets it, on a smooth profile, its negation and three Riemann problems,
-//! advanced to t = ¼ at N = 32, 64 and 128. These checks compare a scheme's runs with each other
-//! and with the data, so a Burgers scheme that keeps its averages where they are passes them
-//! too, and Godunov's passing them is no evidence that it moves the solution correctly. The
-//! checks against the exact solution that show that come with `m1-reference-exact`.
+//! the check that targets it, on a smooth profile and three Riemann problems, advanced to t = ¼
+//! at N = 32, 64 and 128. These checks compare a scheme's runs with each other and with the
+//! data, so a Burgers scheme that keeps its averages where they are passes them too, and
+//! Godunov's passing them is no evidence that it moves the solution correctly. The checks
+//! against the exact solution that show that come with `m1-reference-exact`. The wrong wraps run
+//! on `crate::burgers::cases` itself, the cases a Burgers row's checks run on.
 
 use super::contracts::Stepped;
 use super::godunov::{self, Godunov};
@@ -412,9 +413,6 @@ const MONOTONE_BURGERS: Properties = Properties {
     boundaries: &[Boundary::Periodic],
 };
 
-/// The label of the negated smooth case of [`burgers_cases`].
-const NEGATED_SMOOTH: &str = "negated smooth";
-
 /// The smooth Burgers data 1 + ½ u₀, with u₀ = 16 x² (1 − x)² the advection runs' smooth
 /// profile, at `cells` cells: in [1, 3/2], it steepens where u₀′ < 0 and breaks first at
 /// t = −1 / min(½ u₀′) = 3√3/8 ≈ 0.65, after the runs end.
@@ -436,30 +434,16 @@ fn riemann(cells: u32, (left, right): (f64, f64)) -> Initial {
     Initial::new(averages)
 }
 
-/// The negation of [`burgers_smooth`], in [−3/2, −1], at `cells` cells: its mirror image, and
-/// the one case that makes the flux at x = 0 depend on the right state of its face
-/// (`crate::burgers::cases` says why the Riemann problems do not).
-fn burgers_smooth_negated(cells: u32) -> Initial {
-    let smooth = burgers_smooth(cells);
-    let averages: Box<[f64]> = smooth.averages().iter().map(|average| -average).collect();
-    assert!(averages.iter().all(|average| *average <= -1.0), "the data is at most −1");
-    Initial::new(averages)
-}
-
-/// The Burgers cases: the smooth profile and its negation, and the Riemann problems 2 | 1 (a
-/// shock moving right at 3/2, a rarefaction at the wrap), −1 | 1 (a transonic rarefaction, a
-/// standing shock at the wrap) and 2 | −1 (a shock moving right at ½, a transonic rarefaction at
-/// the wrap).
-fn burgers_cases() -> [Case; 5] {
+/// The Burgers cases: the smooth profile, and the Riemann problems 2 | 1 (a shock moving right
+/// at 3/2, a rarefaction at the wrap), −1 | 1 (a transonic rarefaction, a standing shock at the
+/// wrap) and 2 | −1 (a shock moving right at ½, a transonic rarefaction at the wrap).
+fn burgers_cases() -> [Case; 4] {
     let smooth: Box<[Initial]> = BURGERS_RESOLUTIONS.into_iter().map(burgers_smooth).collect();
-    let negated: Box<[Initial]> =
-        BURGERS_RESOLUTIONS.into_iter().map(burgers_smooth_negated).collect();
     let jumps = |states: (f64, f64)| -> Box<[Initial]> {
         BURGERS_RESOLUTIONS.into_iter().map(|cells| riemann(cells, states)).collect()
     };
     let cases = [
         Case::new("smooth", BURGERS_END_TIME, smooth),
-        Case::new(NEGATED_SMOOTH, BURGERS_END_TIME, negated),
         Case::new("riemann 2 | 1", BURGERS_END_TIME, jumps((2.0, 1.0))),
         Case::new("riemann -1 | 1", BURGERS_END_TIME, jumps((-1.0, 1.0))),
         Case::new("riemann 2 | -1", BURGERS_END_TIME, jumps((2.0, -1.0))),
@@ -481,7 +465,7 @@ fn burgers_report<F: godunov::Flaw>() -> Report {
 // Goal: the positive control, Godunov's method for Burgers at ν = 3/10, written independently of
 // `kernels`, passes every generic check that a monotone donor-cell row selects, the entropy
 // decay and the step rule included, so none fails a correct scheme (the M1 plan's Controls).
-// Method: run the selection on the smooth profile, its negation and the three Riemann problems.
+// Method: run the selection on the smooth profile and the three Riemann problems.
 #[test]
 fn godunov_burgers_passes_every_generic_check_of_its_properties() {
     let selected = select(&MONOTONE_BURGERS);
@@ -714,17 +698,21 @@ fn wrap_failure<F: godunov::Flaw>(cases: &[Case]) -> String {
     failure.message
 }
 
+/// The label of the negated smooth case of `crate::burgers::cases`.
+const NEGATED_SMOOTH: &str = "negated smooth";
+
 // Goal: a wrong wrap that keeps the mass and reads either state of the face at x = 0 one cell
 // too far fails Burgers' translation invariance, the periodic boundary's check (ADR-0007: each
-// boundary type gets its own reference). The exact flux depends on the left state only where
-// u > 0 and on the right one only where u < 0, so the cases must make the flux at x = 0 depend
-// on each of its states in turn. Method: Godunov's method whose shared flux at x = 0 reads
-// ū_{N−2} for ū_{N−1} fails on the first case, the smooth data; the one that reads ū₁ for ū₀
-// fails on the negated smooth data, and passes on every other case, so only that case catches
-// it. Both keep conservation, which therefore cannot catch them.
+// boundary type gets its own reference), on the cases that a Burgers row's checks run on. The
+// exact flux depends on the left state only where u > 0 and on the right one only where u < 0,
+// so the cases must make the flux at x = 0 depend on each of its states in turn. Method: on
+// `crate::burgers::cases` itself, Godunov's method whose shared flux at x = 0 reads ū_{N−2} for
+// ū_{N−1} fails on the first case, the smooth data; the one that reads ū₁ for ū₀ fails on the
+// negated smooth data, and passes on every other case, so only that case catches it, and a list
+// of cases without it fails this test. Both keep conservation, which therefore cannot catch them.
 #[test]
 fn an_off_by_one_burgers_wrap_fails_translation_invariance() {
-    let cases = burgers_cases();
+    let cases = burgers::cases();
     let left = wrap_failure::<godunov::OffByOneLeftWrap>(&cases);
     assert!(left.starts_with("smooth, N = 32"), "the left state, on the first run: {left}");
     let right = wrap_failure::<godunov::OffByOneRightWrap>(&cases);

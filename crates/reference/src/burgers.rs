@@ -316,6 +316,14 @@ pub(crate) fn evolve<S: BurgersScheme>(run: &Run) -> Result<Box<[f64]>, String> 
 ///   least as near 0 as ū₀. So the flux is ½ ū_{N−1}², whether it reads ū₀ or ū₁;
 /// - the third has its sonic point, where the flux is 0 for every right state that is not negative,
 ///   and ū₀ and ū₁ stay positive.
+///
+/// In the run moved by N/2 cells, x = 0 holds the data of x = ½, and they hide it there too:
+///
+/// - the first has positive data everywhere;
+/// - the second has its sonic point there: ū_{N−1} stays negative and ū₀ and ū₁ positive, so the
+///   flux is 0 whichever it reads;
+/// - the third has its shock there, whose left state ū_{N−1} stays above 1. With such a left state
+///   the flux is ½ ū_{N−1}² for every right state in [−1, 2], the range the run keeps.
 #[must_use]
 pub fn cases() -> Box<[Case]> {
     let profiles = [

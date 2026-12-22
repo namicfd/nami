@@ -171,10 +171,9 @@ impl<S: Scheme> Contract for Advected<S> {
 
     fn translated<'moved>(problem: &Problem<'_>, moved: &'moved Initial) -> Problem<'moved> {
         assert_eq!(moved.cells(), problem.cells(), "the translation keeps the cells");
-        let translated =
-            Problem::new(problem.axis(), problem.speed(), Courant(problem.courant()), moved);
-        assert_eq!(translated.speed().to_bits(), problem.speed().to_bits(), "the speed is kept");
-        translated
+        let largest = (moved.largest(), problem.initial().largest());
+        assert_eq!(largest.0.to_bits(), largest.1.to_bits(), "the translation keeps max |ū|");
+        Problem::new(problem.axis(), problem.speed(), Courant(problem.courant()), moved)
     }
 
     fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial Initial {

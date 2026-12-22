@@ -103,8 +103,15 @@ pub(super) fn translation_invariance<C: Contract>(cases: &[Case]) -> Result<(), 
     each_run::<C, _>(cases, |case, problem| {
         let check = Check::TranslationInvariance;
         let rotation = C::initial(&problem).cells().value().div_euclid(2);
-        assert!(rotation > 0, "half the cells moves the data");
         let initial_moved = C::initial(&problem).rotated(rotation);
+        let start = C::initial(&problem).averages().iter();
+        let moves = initial_moved
+            .averages()
+            .iter()
+            .zip(start)
+            .any(|(moved, average)| moved.to_bits() != average.to_bits());
+        let label = case.label();
+        assert!(moves, "half a period moves the data of {label}, so the second run is another");
         let translated = C::translated(&problem, &initial_moved);
         let forward = run::<C>(&problem, case.end_time(), check, case.label())?;
         let moved = run::<C>(&translated, case.end_time(), check, case.label())?;
