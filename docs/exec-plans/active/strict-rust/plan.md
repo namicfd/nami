@@ -640,8 +640,8 @@ A test is identified by its crate, module path and name, so a renamed test count
 `xtask/src/issue/trust.rs`. CI runs it on every PR as a required check, and the failure message
 lists each finding and says how to ask for the label.
 
-CI runs the base branch's `xtask` on the PR's tree, as the base gate does (ADR-0020), so that a
-PR cannot weaken the check and a test in the same change.
+CI runs the base branch's `xtask` on the PR's tree, so that a PR cannot weaken the check and a
+test in the same change.
 
 This task adds to `xtask/tests/workflows.rs`, or creates it if tracking-view's `taskui-scaffold`
 has left the line: tests that read `.github/workflows/` and check that a job runs a command, so

@@ -766,7 +766,7 @@ pub const RULES: &[Rule] = &[
         identifier: "executable",
         kind: RuleKind::Workspace,
         summary: "Only the scripts that are run directly, which `EXECUTABLES` in \
-                  `xtask/src/tidy.rs` lists, have an executable bit.",
+                  `xtask/src/tidy/executables.rs` lists, have an executable bit.",
         detail: "Reads the mode of every file of the tree walk: every file below the root, \
                  `docs/`, `.claude/` and tidy's fixtures included, but the root's `.git/` \
                  or `.git` file and, unless git tracks the file, nested checkouts and the paths \
