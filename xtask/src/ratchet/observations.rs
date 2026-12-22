@@ -256,9 +256,6 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
         for listed in fs::read_dir(base.join(directory))
             .map_err(|error| format!("cannot read the base's {directory}: {error}"))?
         {
-            // An entry fails only after the directory opened, which no test can arrange; a
-            // failed open is the `?` above, which a missing directory reaches:
-            // #[gamma::skip(try.propagate_to_unwrap, reason = "no test can fail an entry")]
             let entry =
                 listed.map_err(|error| format!("cannot read the base's {directory}: {error}"))?;
             names.push(entry.file_name().to_string_lossy().into_owned());
@@ -279,9 +276,7 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
         hash = dylint::fnv1a(hash, &[0]);
         hash = dylint::fnv1a(hash, bytes);
     }
-    // The conversion fails only with at least 2^32 files in the corpus, which no test can
-    // write; its message exists only on that path:
-    // #[gamma::skip(try, literal, reason = "only 2^32 files fail it")]
+    // The conversion fails only with at least 2^32 files in the corpus.
     let files = u32::try_from(corpus.len()).map_err(|_| "the corpus has too many files")?;
     let paths: BTreeSet<&str> = corpus.iter().map(|(relative, _)| relative.as_str()).collect();
     assert_eq!(paths.len(), corpus.len(), "each file of the corpus is hashed once");

@@ -35,11 +35,11 @@ pub const WAY_OUT: &str = "If the check, the test or the reference is wrong, do 
 
 /// The variable that names the checkout a cargo-gamma run copies from, as an absolute path.
 ///
-/// Every cargo-gamma run that tests mutants sets it to the checkout's root: the `post-merge`
-/// workflow's shards, also those of the lint library, whose tests do not read it. A listing
-/// (`cargo gamma list`) runs no tests and does not need it. In gamma's copy of the checkout, the
-/// tests over the workspace, tidy's and the crate graph's, read that checkout, which holds no
-/// mutant ([`unmutated_root`]).
+/// A local cargo-gamma run that tests mutants of `xtask` sets it to the checkout's root. The
+/// nightly's shards do not: they mutate only `crates/` and `apps/` (ADR-20261222-1311), whose
+/// tests do not read it. A listing (`cargo gamma list`) runs no tests and does not need it. In
+/// gamma's copy of the checkout, the tests over the workspace, tidy's and the crate graph's,
+/// read that checkout, which holds no mutant ([`unmutated_root`]).
 pub const UNMUTATED_ROOT: &str = "NAMI_UNMUTATED_ROOT";
 
 /// Returns the workspace root: the nami checkout around the current directory.

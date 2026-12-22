@@ -106,13 +106,10 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
     let (mut pull_head, mut commits, mut commit) = (None, None, None);
     let (mut head_xtask, mut seed, mut work, mut file) = (None, None, None, None);
     // Each pass reads an option, and its value if it takes one: at most one pass per word, which
-    // a line of one-word options needs. A larger bound, or passes after the last word, which
-    // read nothing, change nothing:
-    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "a larger bound")]
+    // a line of one-word options needs.
     let passes = 0..options.len();
     for _ in passes {
         let Some(option) = rest.next() else {
-            // #[gamma::skip(loop.break_to_continue, reason = "the passes left read nothing")]
             break;
         };
         let mut value = || rest.next().copied().ok_or(format!("`{option}` needs a value; {USAGE}"));

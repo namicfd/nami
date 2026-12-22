@@ -92,10 +92,7 @@ pub(crate) fn parse_tokens(tokens: TokenStream) -> syn::Result<syn::File> {
 /// error names the depth of the first innermost run that is too deep, at its start.
 fn bounded(stream: TokenStream, text: &str) -> syn::Result<()> {
     // The length of the text bounds the steps of the walk, not the depth, which
-    // [`NESTING_MAX`] bounds: the walk ends within `3 * bytes + 1` steps ([`nesting`]), so a
-    // larger bound is never reached. So gamma's `expr.increment` mutant of the line below, which
-    // passes `text.len() + 1` for `text.len()`, cannot be killed:
-    // #[gamma::skip(expr.increment, reason = "`text.len() + 1` only raises the walk's bound")]
+    // [`NESTING_MAX`] bounds: the walk ends within `3 * bytes + 1` steps ([`nesting`]).
     let (depth, too_deep) = nesting(stream, text.len());
     if let Some((start, run)) = too_deep {
         assert!(run > NESTING_MAX, "a run is too deep only if it nests deeper than the bound");
@@ -338,10 +335,8 @@ fn nesting(stream: TokenStream, bytes: usize) -> (u32, Option<(Span, u32)>) {
     // Each step reads one token tree or leaves one sequence. A token takes at least one byte and
     // one step, a group at least two bytes and two steps, and a doc comment, at least three bytes,
     // becomes at most six trees, one of them a group: seven steps. The stream's own end is one
-    // more. `//!` alone takes eight steps of the ten. A larger bound is never reached:
-    // #[gamma::skip(literal.int_increment, reason = "the walk ends before a larger bound")]
+    // more. `//!` alone takes eight steps of the ten.
     let steps_max = 3 * bytes + 1;
-    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "a larger bound")]
     let steps = 0..steps_max;
     for _ in steps {
         let top = sequences.last_mut().expect("the stream is read until it is done");

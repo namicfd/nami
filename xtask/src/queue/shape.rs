@@ -137,10 +137,7 @@ fn steps_of_list(list: &str) -> Option<Vec<String>> {
     let mut steps = Vec::new();
     let mut rest = list;
     // A step takes at least 2 bytes and a separator 2 more, so on a list of 2 bytes or more the
-    // loop returns before its last pass, and a shorter list holds no step. One pass fewer or one
-    // more gives the same answer:
-    // #[gamma::skip(literal.int_increment, reason = "the last pass finds no step")]
-    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "a larger bound")]
+    // loop returns before its last pass, and a shorter list holds no step.
     for _ in 0..list.len() {
         let (step, after) = match rest.strip_prefix("another step") {
             Some(after) => ("", after),
