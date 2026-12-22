@@ -2,4 +2,15 @@
 
 load("//bazel:cargo_package.bzl", "cargo_package")
 
-cargo_package(name = "ndf")
+# The committed fixture's files, which `tests/fixture.rs` compares with what `ndf` writes. An
+# integration test reads only its package's `data` under Bazel.
+cargo_package(
+    name = "ndf",
+    data = [
+        "tests/fixtures/000000.ndf/blocks",
+        "tests/fixtures/000000.ndf/configuration.toml",
+        "tests/fixtures/000000.ndf/data-000",
+        "tests/fixtures/000000.ndf/data-001",
+        "tests/fixtures/000000.ndf/index.toml",
+    ],
+)
