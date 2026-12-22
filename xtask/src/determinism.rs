@@ -66,7 +66,8 @@ const HASHES_HEAD: &str = "\
 # The determinism hashes of the canonical problem set (ADR-0005), one line per problem, as
 # `cargo xtask determinism --write` writes them (xtask/src/determinism.rs). A changed line is a
 # change of output bits or the diagnostics file: CI labels the pull request `changes-results`,
-# and RESULTS_VERSION in crates/solver/src/output.rs goes up by one (ADR-0041, point 6).
+# and RESULTS_VERSION in crates/solver/src/output.rs goes up by one (ADR-0041, point 6, as
+# ADR-20261217-0324 amends it).
 ";
 
 /// One problem of the canonical set: a configuration of the example `advection`.
