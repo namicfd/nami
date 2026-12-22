@@ -869,6 +869,9 @@ mod tests {
         fn new(test: &str) -> Self {
             assert!(!test.is_empty(), "a scratch directory is named after its test");
             let path = env::temp_dir().join(format!("nami-ndf-write-{}-{test}", process::id()));
+            if path.exists() {
+                fs::remove_dir_all(&path).expect("an old scratch directory can be removed");
+            }
             fs::create_dir(&path).expect("the temporary directory is writable");
             Self(path)
         }
