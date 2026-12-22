@@ -401,11 +401,14 @@ fn json_array(values: &[f64]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
 
+    use ndf::names::INDEX_FILE;
     use ndf::write::Values;
 
     use super::*;
+    use crate::run::Run;
     use crate::run::support::{Written, scratch, write};
 
     /// The request for `samples` samples of `density` in the first time of the output `field`.
@@ -584,5 +587,38 @@ mod tests {
         let cells = [1, 1, 1];
         write(&run.0, &Written { centring, cells, block_cells: cells, ..whole });
         assert!(refusal(&asked).contains("lies on faces (`face_x`)"), "the centring is named");
+    }
+
+    // Goal: a damaged `[mesh]` is an error that says what is wrong, not a panic: blocks of more
+    // cells than a 64-bit count holds, which `ndf` refuses, for the run's listing too; and a
+    // mesh that its blocks do not fill and an empty domain, which only a profile minds.
+    #[test]
+    fn a_damaged_mesh_is_an_error() {
+        let run = scratch("a_damaged_mesh");
+        write(&run.0, &Written::new(Values::F64(&[1.0, 2.0])));
+        let index = run.0.join("field").join("000000.ndf").join(INDEX_FILE);
+        let sound = fs::read_to_string(&index).expect("the index can be read");
+        let damage = |changes: &[(&str, &str)]| {
+            let mut text = sound.clone();
+            for (line, damaged) in changes {
+                assert_eq!(text.matches(line).count(), 1, "the index holds {line:?} once");
+                text = text.replace(line, damaged);
+            }
+            fs::write(&index, text).expect("the index can be written");
+            refusal(&request(&run.0, 2))
+        };
+        let unfilled = damage(&[("\ncells.x = 2\n", "\ncells.x = 3\n")]);
+        assert!(unfilled.contains("do not fill the mesh along x"), "{unfilled}");
+        let empty = damage(&[("\nupper.x = 1e0\n", "\nupper.x = 0e0\n")]);
+        assert!(empty.contains("the domain along x is empty"), "{empty}");
+        assert!(Run::open(&run.0).is_ok(), "the listing does not place blocks");
+        let vast = damage(&[
+            ("\nblock_cells.x = 2\n", "\nblock_cells.x = 4294967295\n"),
+            ("\nblock_cells.y = 1\n", "\nblock_cells.y = 4294967295\n"),
+            ("\nblock_cells.z = 1\n", "\nblock_cells.z = 4294967295\n"),
+        ]);
+        assert!(vast.contains("more than a 64-bit count holds"), "{vast}");
+        let listed = Run::open(&run.0).expect_err("the output time is damaged");
+        assert!(listed.message.contains("more than a 64-bit count holds"), "{listed}");
     }
 }
