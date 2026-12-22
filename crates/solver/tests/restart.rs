@@ -809,11 +809,13 @@ fn a_checkpoint_path_with_control_characters_is_shown_escaped() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
-/// What [`damaged_index_refused`] puts in an index: a line break, as the index's TOML escapes it,
-/// and a text-direction override.
+/// What [`damaged_index_refused`] puts in an index: in a string, a line break, as TOML escapes it,
+/// and a text-direction override. A table's header has no escapes: there, the `\n` is a
+/// backslash and an `n`.
 const DAMAGE: &str = "a\\nb\u{202e}";
 
-/// [`DAMAGE`] as an error shows it: both characters escaped.
+/// [`DAMAGE`] as an error shows it: with the string's line break and the override escaped, or with
+/// the header's backslash as written.
 const DAMAGE_SHOWN: &str = "a\\nb\\u{202e}";
 
 /// Puts [`DAMAGE`] after the first `before` in the index of a checkpoint, and asserts that a
@@ -831,7 +833,7 @@ fn damaged_index_refused(test: &str, before: &str, quoting: &str) {
     let (status, report, errors) = command(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
     assert_eq!((status, report.as_str()), (Status::Failure, ""), "the restart is refused");
     assert!(errors.starts_with(&format!("ERROR {checkpoint_path}")), "{errors}");
-    assert!(errors.contains(&format!("{quoting}{DAMAGE_SHOWN}")), "it is escaped: {errors}");
+    assert!(errors.contains(&format!("{quoting}{DAMAGE_SHOWN}")), "as an error shows it: {errors}");
     assert_eq!(errors.lines().count(), 1, "one line: {errors}");
     assert!(!errors.contains('\u{202e}'), "no text-direction override: {errors}");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
@@ -876,7 +878,7 @@ fn a_damaged_different_build_is_shown_escaped() {
     damaged_index_refused("damaged-different-build", before, "different_build names `");
 }
 
-// Goal: a variable's name that holds a line break and U+202E is refused with both escaped. The
+// Goal: a variable's name that holds a backslash and U+202E is refused with U+202E escaped. The
 // parser refuses it, as no bare key, so no message about a variable can quote such a name.
 #[test]
 fn a_damaged_variable_name_is_shown_escaped() {
