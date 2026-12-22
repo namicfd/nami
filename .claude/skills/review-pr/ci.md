@@ -123,7 +123,8 @@ Each reviewer ends with a `FINDINGS … END` block.
      briefly or more fully. Comment history: a comment names a review round, an issue or pull
      request number, or an earlier version ("used to", "no longer"). Both are suggestions.
    - **A wrong claim is not wording, and blocks as before:** the text says something about
-     behaviour, a safeguard, a number, a file, a command or a decision, and the tree says
+     behaviour, a safeguard, a number, a file, a command or a decision, and the tree, git
+     history, the mathematics, a cited source or a tool's documented behaviour says
      otherwise. Quote the sentence and what contradicts it; when nothing does, it is
      wording. Judge a comment's history and its claim apart: "no longer called" on a
      function that is called is a wrong claim. These are not wording either: a loosened

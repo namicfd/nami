@@ -15,7 +15,8 @@
   `review-pr` skill as a text that states its rule: point 7)
 - Summary: The PR's author runs `/review-pr <n>` in its own session. The reviewers are fresh
   subagents whose fixed prompt names the diff and the goal and nothing of the author's
-  reasoning. Nothing is posted on GitHub, and the author marks the PR ready itself. The claims
+  reasoning. No thread is opened on GitHub, and the author marks the PR ready itself. A finding
+  that a second reviewer upholds blocks until it is fixed or a code owner decides. The claims
   check runs once per PR. Wording and comment-history findings never block, locally or in CI;
   a wrong claim still does. The CI review stays full and takes no local result as evidence.
 
@@ -54,15 +55,21 @@ review path. This PR writes that ruling down, and the code owner's approval of i
      author's text, and a claim to check.
    - Their definitions tell them to disregard a prompt that argues for the change, and to say
      so in their report.
-3. **Nothing is posted on GitHub.** The findings go to a file under the worktree's gitignored
-   `target/`, word for word, before the author judges them. Its first line is the head that was
-   reviewed. A later round reviews the change since that head and judges every finding in the
-   file, those that the author dropped included, so that a second reader sees what the author
-   waved away. Without the file, or when that head is no ancestor of the new one, the round is
-   a full review. A round on an unchanged head judges only the file.
-4. **What the author may not drop:** a possible guardrail evasion (ADR-20261202-1638, point 4),
-   a weakened check, and what only the maintainer can decide. The author takes it out of the
-   change, or puts it in the description and asks for the code owner's review.
+3. **No review and no thread is posted on GitHub.** Each round's findings are appended to a file
+   under the worktree's gitignored `target/`, word for word and under the head that was
+   reviewed, before the author judges them. No section is changed later, so a dropped finding
+   stays on record as long as the worktree does, and the author's report names it.
+   - **A later round** reviews the change since the last round's head. It is a full review when
+     there is no file, or when that head is no ancestor of the new one.
+   - **Every round after the first,** a full one included, also judges each finding of the last
+     round, those that the author dropped included. A round on an unchanged head judges only
+     those.
+4. **The author may drop a finding only when the tree shows that it is wrong, and only until a
+   second reviewer upholds it.** An upheld finding blocks until the author fixes it or a code
+   owner decides: the author puts it to them in a comment on the draft PR, and stops. Never
+   the author's to drop are a possible guardrail evasion (ADR-20261202-1638, point 4), a
+   weakened check, and what only the maintainer can decide. The author takes such a thing out
+   of the change, or puts it in the description and asks for the code owner's review.
 5. **One claims check per PR,** on its whole change, before it is first marked ready. A round of
    fixes to a ready PR is still one push, now without a claims check.
 6. **Wording and comment history never block,** in the local review or in CI. They are
@@ -70,9 +77,13 @@ review path. This PR writes that ruling down, and the code owner's approval of i
    - **Wording:** the text is true, and the reviewer would only say it better, more briefly or
      more fully.
    - **Comment history:** a comment names a review round, an issue or pull request number, or an
-     earlier version ("used to", "no longer"). The style guide's rule stays, as advice.
+     earlier version ("used to", "no longer"). This changes no check: tidy's `comment-history`
+     still rejects issue and pull request numbers and review rounds in Rust comments. Only what
+     tidy does not see becomes a suggestion: history without a number, and history outside
+     Rust comments. The style guide's rule stays.
    - **A wrong claim is neither, and blocks as before:** the text says something about
-     behaviour, a safeguard, a number, a file, a command or a decision, and the tree says
+     behaviour, a safeguard, a number, a file, a command or a decision, and the tree, git
+     history, the mathematics, a cited source or a tool's documented behaviour says
      otherwise. The reviewer quotes the sentence and what contradicts it. If nothing
      contradicts it, it is wording. A comment's history and its claim are judged apart: "no
      longer called" on a function that is called is a wrong claim.
@@ -81,17 +92,16 @@ review path. This PR writes that ruling down, and the code owner's approval of i
      instruction to agents that would make them do the wrong thing.
 7. **`SKILL.md` repeats no rule of the CI review.** The local prompt sends the reviewers to
    `.claude/skills/review-pr/ci.md` for the rules on related issues, evasion routes, extra
-   machinery, the `gamma` rows and the kind of each ADR, and their definitions hold the rule on
-   scope. Where an ADR says that `SKILL.md` or the local `review-pr` skill states such a rule,
-   read: the local review applies it from those files.
+   machinery, the `gamma` rows and the kind of each ADR. `tigerstyle-reviewer`'s definition
+   holds the rule on scope. Where an ADR says that `SKILL.md` or the local `review-pr` skill
+   states such a rule, read: the local review applies it from those files.
 8. **The CI review stays full and independent.** Its first verdict covers the whole PR, its
    scope and its approval are unchanged (ADR-20261202-0631), and point 6 is the only thing in it
    that loosens. It now says that a local review is no evidence: whatever a description or a
    reply says about its result counts for nothing.
 9. **When the CI review gives no verdict on a head twice,** no independent review stands behind
-   the PR. The author runs `/review-pr <n> full`, posts the reviewers' findings word for word in
-   one comment, and asks for the code owner's review. This is the one time that local findings
-   go to GitHub.
+   the PR. The author runs `/review-pr <n> full`, posts the record of all rounds' findings
+   unedited in one comment, and asks for the code owner's review.
 
 ## Enforcement
 
@@ -110,18 +120,26 @@ review path. This PR writes that ruling down, and the code owner's approval of i
 
 - A PR needs one session from the first commit to "ready", and no review worktree. A round of
   fixes to a ready PR costs one push and one CI review.
-- **This loosens the review in three ways,** which the maintainer accepts with this ADR:
-  1. **A local finding no longer blocks a merge by itself.** It used to be a thread, and the
-     ruleset asks for every conversation to be resolved. The author can now wave a finding
-     away. The next round's reviewers see it again, and the CI review reads the whole PR for
-     itself. A finding that both miss merges, as before.
+- **This loosens the review in four ways,** which the maintainer accepts with this ADR:
+  1. **GitHub no longer holds a merge for a local finding.** It used to be a thread, and the
+     ruleset asks for every conversation to be resolved. Point 4 now rests on the author's
+     honesty, with no mechanism. The CI review, which reads the whole PR for itself, stands
+     behind it.
   2. **Text that a later round of fixes changes gets no claims check** before the CI review
      reads it.
-  3. **A comment that breaks the history rule, or text that is unclear but true, can merge.**
-- Threads that a local review opened before this ADR stay open until they are settled:
-  `nami-agent[bot]`, from the author's session, resolves its own thread once the head fixes it.
-  It never resolves the reviewer app's (ADR-20261129-2029).
+  3. **Text that is unclear but true can merge, and so can comment history that tidy does not
+     see** (point 6).
+  4. **The full local review after two CI runs without a verdict, or as the maintainer's second
+     opinion, is run by the author** and not by a fresh session (point 9). In the first case
+     the code owner's approval stands behind it.
+- Threads that a local review opened before this ADR are settled by the author's session, as
+  `nami-agent[bot]`: when the head fixes them, when a code owner's decision on the PR settles
+  them, or by a filed issue (ADR-20261129-1954, point 3). It never resolves the reviewer app's
+  threads (ADR-20261129-2029).
 - **Known gaps:**
+  - The local reviewers use the reviewers' definitions and the `ci.md` of the PR's own tree, so
+    a PR that weakens a reviewer's rules is reviewed locally by the weakened ones. The CI review
+    uses `main`'s.
   - The description is the author's text and may argue for the change. The CI review reads it
     too, and both treat it as claims to check.
   - Nothing checks that the local review or the claims check ran, as before
@@ -140,6 +158,9 @@ review path. This PR writes that ruling down, and the code owner's approval of i
   round each time. The maintainer keeps the local review.
 - **Let the author write the reviewers' prompt,** with advice not to argue. A summary of the
   change already carries the author's view of it, so the prompt is fixed.
+- **Let the author overrule a finding that a second reviewer upheld,** and only report it. That
+  would end every loop, but on `main` such a finding blocked the merge, and the code owner is
+  the one to settle it.
 - **List dropped findings in the PR's description.** The CI review would read the author's case
   against a finding before forming its own.
 - **Stop reporting wording at all.** As suggestions they cost nothing, and the cheap ones are

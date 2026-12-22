@@ -356,8 +356,10 @@ The authoritative list is `.github/CODEOWNERS`.
     2. Iterate with the local review until it has no blocking findings: run `/review-pr <n>` in
        your own session, fix, commit, and re-review (ADR-20261222-1459). Its reviewers are
        fresh subagents: send them the skill's fixed prompt, which names the diff and the goal,
-       and nothing of your own reasoning. Nothing is posted on GitHub. Each round after the
-       first reviews only the change since the previous one (ADR-20261217-1057).
+       and nothing of your own reasoning. You may drop a finding that the tree shows to be
+       wrong, but one that the next round's reviewer upholds blocks until you fix it or a code
+       owner decides. The review opens no threads on GitHub. Each round after the first
+       reviews only the change since the previous one (ADR-20261217-1057).
     3. Check the text claims of the whole PR, once per PR: run `/review-pr claims`, fix each
        wrong claim that it reports and you confirm, and push.
     4. Then mark the PR ready yourself, `gh pr ready <n>`, unless something in it must wait for
@@ -384,5 +386,5 @@ The authoritative list is `.github/CODEOWNERS`.
       `review` run. Never resolve the reviewer's threads yourself; it opens them again.
     - A review that says **No verdict** (over its budget, or an answer it could not read)
       approves nothing. Re-run its latest run once. If that gives no verdict either, run
-      `/review-pr <n> full`, post its reviewers' findings unedited as one comment (the skill's
+      `/review-pr <n> full`, post the record of the findings unedited as one comment (the skill's
       "No CI verdict"), and request the code owner's review.

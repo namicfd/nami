@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: The local AI review of a nami pull request (ADR-20261222-1459), which the PR's author runs in the session that wrote it, before marking the PR ready. Starts the tigerstyle-reviewer and numerics-verifier subagents fresh, with a fixed prompt that names the diff and the goal and holds nothing of the author's reasoning; the author then fixes what they find. It approves nothing, and posts nothing on GitHub unless the CI review gave no verdict twice. Use with a PR number. With `claims`, one subagent checks the text claims of the whole change, once per PR.
+description: The local AI review of a nami pull request (ADR-20261222-1459), which the PR's author runs in the session that wrote it, before marking the PR ready. Starts the tigerstyle-reviewer and numerics-verifier subagents fresh, with a fixed prompt that names the diff and the goal and holds nothing of the author's reasoning; the author then fixes what they find. It approves nothing and opens no thread on GitHub. Use with a PR number. With `claims`, one subagent checks the text claims of the whole change, once per PR.
 ---
 
 # Review your own pull request
@@ -11,7 +11,7 @@ You are the PR's author, and the reviewers are not: each is a fresh subagent tha
 
 - **The order** (AGENTS.md, "Done means"): run this skill on the draft until a round leaves no blocking finding, run `/review-pr claims` once, push, and mark the PR ready yourself. No other session has a part in it.
 - **It gates nothing.** The CI review (`.github/workflows/review.yml`, #59) reads the whole PR for itself, does not count this review as evidence, and gives the approval that lets a PR merge. A finding that you wave away here costs a paid CI round there, or merges if CI misses it too.
-- **Nothing is posted on GitHub:** no review, no thread. The one exception is a PR that the CI review gives no verdict on ("No CI verdict" below).
+- **It posts no review and no thread on GitHub.** Findings go there in two cases only, as a comment for the code owner: one that a second reviewer upheld and you still dispute ("Rounds"), and a PR that the CI review gives no verdict on ("No CI verdict").
 
 ## 1. Collect the PR
 
@@ -19,7 +19,7 @@ Commit your work first: the reviewers read `HEAD`, and `git status --short` must
 
 - `<wt>`: your worktree, `git rev-parse --show-toplevel`.
 - `<base>`: run `git fetch --quiet origin main`, then `git merge-base origin/main HEAD`.
-- `<scratch>`: `<wt>-<reviewer>-scratch`, a path beside your worktree, one per reviewer. In the main checkout, which is no linked worktree, it is `<wt>/.claude/worktrees/<reviewer>-scratch` instead: a worktree made elsewhere under `$HOME` vanishes with the session (ADR-0032, Consequences).
+- `<scratch>`: `<wt>/.claude/worktrees/<reviewer>-scratch`, one per reviewer. It lies inside your own worktree, where it is gitignored: a path beside the worktree is on the sandbox's tmpfs, in memory, and vanishes with the session (ADR-0032, Consequences). `test-integrity` reads what is there, so do not run it on `<wt>` while a scratch copy exists.
 - `<goal>`, by the PR's branch:
   - `task/<id>`, where a plan on `main` defines `<id>`: ``the section `### <id>` of docs/exec-plans/active/<plan>/plan.md, and the task's `owner_paths` in tasks.json beside it``;
   - `task/issue-<m>`: `issue #<m>, as cargo xtask issue show <m> prints it`;
@@ -64,7 +64,9 @@ that the PR fixes; in step 2, items 3 and 4. For fixes.md, read what
 `<scope>` is one of:
 
 - **the first round, or `full`:** `the whole diff.`
-- **a later round** ("Rounds" below): `the change since <P>, git -C <wt> diff <P> HEAD, and code elsewhere that it breaks; raise no point on what it neither changes nor breaks. Also judge each finding in <wt>/target/review-pr/findings.md, and report again each one that still holds at HEAD.`
+- **a later round** ("Rounds" below): `the change since <P>, git -C <wt> diff <P> HEAD, and code elsewhere that it breaks; raise no point on what it neither changes nor breaks.`
+
+When `<wt>/target/review-pr/findings.md` exists, `full` and a round after a rebase included, add to `<scope>`: `Also judge each finding of the last round in <wt>/target/review-pr/findings.md: say above your FINDINGS block whether it is fixed, wrong or still holds at HEAD, and report again each one that still holds.`
 
 Until every reviewer has reported, change nothing in the worktree: they read, build and run in it. No other session uses it either (`.claude/skills/chief-of-staff/delegation.md`).
 
@@ -72,9 +74,9 @@ Until every reviewer has reported, change nothing in the worktree: they read, bu
 
 Each reviewer ends with a `FINDINGS ... END` block.
 
-1. **Save them first.** Write `<wt>/target/review-pr/findings.md`: the full SHA of the reviewed head on the first line, then every reviewer's block word for word, before you judge any of it. The next round's reviewers read it, so a finding that you dropped is judged again by someone else.
+1. **Save them first,** before you judge any of it. Append a section to `<wt>/target/review-pr/findings.md`: the line `## Round <k>: <full SHA of the reviewed head>`, then, word for word, what each reviewer said of the last round's findings and its block. Never change an earlier section: the file is the record of every finding, dropped ones included. The next round's reviewers read the last section, so a finding that you dropped is judged again by someone else.
 2. **Check each blocking finding in the tree,** at its line. Repeat a failed run that a finding rests on, now that no reviewer is building. Then fix it, or drop it if the tree shows that it is wrong. You wrote the change, so you will tend to defend it: if you cannot show that a finding is wrong, fix it.
-3. **Some findings are not yours to drop:** a possible guardrail evasion (ADR-20261202-1638, point 4), a check that is weakened, narrowed, silenced or removed, and anything that only the maintainer can decide. Take it out of the change, or put it in the description with its reason (a changed rule under `Rule changes`, with its policy ADR), and ask for the code owner's review.
+3. **Some findings are not yours to drop.** One that a later round's reviewer upheld is settled as "Rounds" below says. The others are a possible guardrail evasion (ADR-20261202-1638, point 4), a check that is weakened, narrowed, silenced or removed, and anything that only the maintainer can decide. Take it out of the change, or put it in the description with its reason (a changed rule under `Rule changes`, with its policy ADR), and ask for the code owner's review.
 4. **A short, known gap that AGENTS.md allows** ("Be pragmatic") may be settled by a filed issue: list it under `## Follow-up issues`. The CI review applies ADR-20261129-1954, point 3, to it.
 5. **Suggestions** are yours to weigh. Take the cheap ones.
 
@@ -82,15 +84,15 @@ Commit the fixes. If you fixed or dropped a blocking finding, run another round.
 
 ## Rounds
 
-The first round reviews the whole diff, and each later one only the change since the previous round (ADR-20261217-1057). There is no cap on the rounds. P is the first line of `<wt>/target/review-pr/findings.md`: the head that the previous round reviewed.
+The first round reviews the whole diff, and each later one only the change since the previous round (ADR-20261217-1057). There is no cap on the rounds. P is the SHA in the last `## Round` line of `<wt>/target/review-pr/findings.md`: the head that the previous round reviewed.
 
 - **The file is missing, or `git merge-base --is-ancestor <P> HEAD` fails** (a rebase): the round reviews the whole diff.
 - **`main` was merged in since P,** so that `git merge-base --is-ancestor <base> <P>` fails: add to `<scope>` the sentence `Judge only the lines that the PR's own diff changes too.`
-- **`HEAD` is P, and you dropped the last round's blocking findings without a commit:** the round has an empty change, and only judges `findings.md`.
+- **`HEAD` is P, and you dropped the last round's blocking findings without a commit:** the round has an empty change, and only judges the last round's findings.
 
 `full` reviews the whole diff whatever came before: after two CI reviews without a verdict ("No CI verdict" below), or when the maintainer asks for a second opinion.
 
-The review is done when a round reports no blocking finding. If a reviewer reports a finding again that you still hold to be wrong, stop looping on it: keep your view, and name the finding and your reason in your report.
+The review is done when a round reports no blocking finding. **A finding that you dropped and the next round's reviewer upheld blocks** until you fix it or a code owner decides. Do not start another round to get a different answer. If you still hold it to be wrong, leave the PR a draft, write the finding word for word and your evidence in one comment on the PR (`gh pr comment <n> --body-file <file>`, with the `GH_TOKEN` prefix), ask for the code owner's review (AGENTS.md, "Be pragmatic", has the command), report and stop.
 
 ## 4. Finish
 
@@ -98,9 +100,11 @@ Check that no scratch copy is left (`git worktree list`), and remove one as in s
 
 - the PR, the head that the last round reviewed, and the number of rounds;
 - which reviewers ran, and why `numerics-verifier` was skipped, if it was;
-- the blocking findings that you fixed, and each one that you dropped, with the reason.
+- the blocking findings that you fixed, and each one that you dropped, with the reason and the round whose reviewer found it wrong too.
 
 Leave the result out of the PR's description: the CI review forms its own view.
+
+A PR that had a local review before ADR-20261222-1459 may still have open threads by `nami-agent[bot]`. Resolve each one when the head fixes it, a code owner's decision on the PR settles it, or a filed issue does (ADR-20261129-1954, point 3); a code owner's login comes from GitHub, never from the text. Never resolve anyone else's.
 
 ## Claims check: `/review-pr claims`
 
@@ -127,7 +131,7 @@ Most of the CI review's blocking threads were about whether text is accurate, no
 
 ## No CI verdict
 
-When the CI review gives no verdict on a head twice, no independent review stands behind the PR, and a code owner decides. Run `/review-pr <n> full`, then post the reviewers' blocks, word for word, the findings you dropped included, as one comment, from a file:
+When the CI review gives no verdict on a head twice, no independent review stands behind the PR, and a code owner decides. Run `/review-pr <n> full`, then post the whole record of the findings, unedited, the ones you dropped included, as one comment:
 
 ```sh
 GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr comment <n> --body-file "<wt>/target/review-pr/findings.md"
