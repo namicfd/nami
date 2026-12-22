@@ -97,12 +97,12 @@ fn run(script: &Path, directory: &Path) -> Result<()> {
     for (step, place) in steps.iter().zip(1_u32..) {
         let base = directory.join(format!("{place:03}"));
         for (extension, content) in
-            [("json", snapshot::to_json(step.state)), ("txt", step.text.clone())]
+            [("json", snapshot::to_json(&step.state)), ("txt", step.text.clone())]
         {
             let file = base.with_extension(extension);
             fs::write(&file, content).with_context(|| format!("write {}", file.display()))?;
         }
-        write_render(step.state, &base.with_extension("png"))?;
+        write_render(step.state.clone(), &base.with_extension("png"))?;
     }
     Ok(())
 }

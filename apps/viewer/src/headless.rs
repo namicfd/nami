@@ -105,7 +105,8 @@ impl Render for Label {
 ///
 /// As [`render`].
 pub fn render_state(state: State) -> anyhow::Result<Shot> {
-    render(AppView::new(state), state.window)
+    let window = state.window;
+    render(AppView::new(state), window)
 }
 
 /// A measurer that uses the text system of the headless renders, so that an SVG exported with
@@ -175,6 +176,37 @@ fn draw<View: Render>(
     let handle =
         headless.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?;
     capture(headless, handle.into(), bounds)
+}
+
+/// Renders `state` as [`render_state`] does, after a left click at each of `clicks`, in order: a
+/// place in the window in logical pixels, from its top-left corner.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn render_clicked(state: State, clicks: &[(f32, f32)]) -> anyhow::Result<Shot> {
+    use gpui::{
+        DispatchEventResult, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
+    };
+    let WindowSize { width, height } = state.window;
+    let bounds = size(px(f32::from(width)), px(f32::from(height)));
+    let mut headless = app();
+    let view = AppView::new(state);
+    let handle =
+        headless.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?.into();
+    for &(left, top) in clicks {
+        // A click lands on what the last frame drew.
+        let frame = capture(&mut headless, handle, bounds)?;
+        assert!(!is_one_colour(&frame.image), "there is something to click");
+        let (button, position) = (MouseButton::Left, gpui::point(px(left), px(top)));
+        let modifiers = Modifiers::default();
+        let press =
+            MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false };
+        let release = MouseUpEvent { button, position, modifiers, click_count: 1 };
+        for event in [PlatformInput::MouseDown(press), PlatformInput::MouseUp(release)] {
+            headless.update_window(handle, |_, window, app| {
+                let _: DispatchEventResult = window.dispatch_event(event, app);
+            })?;
+        }
+    }
+    capture(&mut headless, handle, bounds)
 }
 
 /// The frame of `window`, which `headless` opened with the logical size `bounds`.
