@@ -12,16 +12,23 @@ each add an ADR never conflict over it (ADR-20261201-1517). The files here are n
 IDs, so this directory lists them in order.
 
 The process is defined in ADR-0000, amended by ADR-20261128-1856, ADR-20261129-0742,
-ADR-20261129-1613 and ADR-20261201-1517. Every ADR on `main` is in force: its pull request was
-the proposal, and the merge was the decision. An ADR on `main` is not edited; a new ADR amends or
-supersedes it. The exceptions are a `- Status: Superseded by ADR-…` line, links, and a mechanical
-change that is applied to every ADR and recorded in the ADR that makes it (ADR-0015,
-ADR-20261128-1856, ADR-20261129-1613).
+ADR-20261129-1613, ADR-20261201-1517 and ADR-20261222-1352. Every ADR on `main` is in force: its
+pull request was the proposal, and the merge was the decision.
 
-**A new ADR** starts with `cargo xtask adr new --policy <slug>` or `cargo xtask adr new
---technical <slug>`. Its ID is the UTC minute it was started, `ADR-YYYYMMDD-HHMM`, and its file
-is `YYYYMMDD-HHMM-<slug>.md`. ADRs 0000 to 0043 keep their numbers. An ADR that changes another
-says so in a `- Amends: ADR-…` line.
+**To correct or change an ADR on `main`, edit it in place,** so that it reads true from top to
+bottom, and add one line to the end of its header (ADR-20261222-1352, point 3,
+which also says whom to name and which three edits need no line):
+
+    - Changed: YYYY-MM-DD, #<pull request>, ruled by <who>: <what changed>
+
+An edit here waits for the code owner. One in `docs/decisions/` merges like any change, and never
+changes policy.
+
+**A new ADR is only for a new decision.** It starts with `cargo xtask adr new --policy <slug>` or
+`cargo xtask adr new --technical <slug>`. Its ID is the UTC minute it was started,
+`ADR-YYYYMMDD-HHMM`, and its file is `YYYYMMDD-HHMM-<slug>.md`. ADRs 0000 to 0043 keep their
+numbers. If it also changes a part of an older ADR, it names that part in a `- Amends: ADR-…`
+line, or the same pull request edits the part in place.
 
 Research behind these decisions: [the report](../research/ai-agent-swarm-repo-readiness.md) and
 [its source notes](../research/ai-agent-swarm-repo-readiness-notes/).

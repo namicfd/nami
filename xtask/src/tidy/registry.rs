@@ -136,6 +136,18 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
+        identifier: "adr-changed",
+        kind: RuleKind::Source,
+        summary: "A line that records an edit in place of an ADR is `- Changed: YYYY-MM-DD, \
+                  #<pull request>, ruled by <who>: <what changed>`, in its header.",
+        detail: "Reads every list item whose key is `Changed`, in any case, at any indentation, \
+                 with any bullet, and with or without emphasis, and one with a date after \
+                 `Changed` where the colon is missing. The date must exist. Not checked: that an \
+                 edited ADR has its line, which needs the text on `main` and is left to review, \
+                 and that the number and the name in the line are true.",
+        reference: "ADR-20261222-1352",
+    },
+    Rule {
         identifier: "adr-id",
         kind: RuleKind::Workspace,
         summary: "Every file in `docs/design/` and `docs/decisions/` but their indexes is named \
