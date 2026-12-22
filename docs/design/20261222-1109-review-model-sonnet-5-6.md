@@ -49,8 +49,14 @@ it.
   stands.
 - The review may block or suggest more that is wrong. At high effort, CodeRabbit measured a
   precision of 38.4% for Sonnet 5.6 against 54.9% for Sonnet 5.5, and 18.8 comments a pull
-  request against 10.4. The page gives no precision for either pair compared here (5.6 at
-  medium, 5.5 at xhigh).
+  request against 10.4. For Sonnet 5.6 it gives 41.3% at low and 37.6% at xhigh. It gives no
+  precision for the two settings compared here (5.6 at medium, 5.5 at xhigh). A correct comment
+  that its answer key does not list counts against precision, so the page calls precision a
+  floor; it also says that some of the unmatched comments are noise.
+- **The strongest evidence there against the switch is F1,** which combines precision with the
+  share of known issues found. At equal effort, Sonnet 5.6 leads at low (52.0 against 43.2) and
+  at medium, but Sonnet 5.5 pulls ahead from high. The page gives no F1 for Sonnet 5.5 at xhigh
+  against Sonnet 5.6 at medium.
 - The price of a token does not change. The cost of a review on the new settings is not
   measured.
 - The CI review runs `main`'s `review.yml`, so the old model reviews the pull request that
@@ -98,4 +104,6 @@ it.
   - the requests of the lead and of a reviewer both named `claude-sonnet-5-6` at medium effort;
   - a `CLAUDE.md`, a hook and an MCP server planted in the working directory were ignored.
 - **Not tested:** the real federation sign-in, the real `CLAUDE_CODE_OAUTH_TOKEN`, and a run on
-  GitHub's runner. The first review after the merge shows them.
+  GitHub's runner. The first review after the merge shows the runner and the sign-in in use. A
+  run never tries the other sign-in (ADR-20261205-0519), so that one is first shown when a
+  person switches to it.
