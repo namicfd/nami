@@ -17,13 +17,17 @@
 //! ([`assert_stays_in_workspace`]), a command whose program is wholly an expression, itself or
 //! after a launcher such as `sudo` ([`assert_no_hidden_program`]), a step's command that runs the
 //! tests with an expression among its words, such as `cargo test ${{ matrix.flags }}`, in any
-//! workspace's step ([`assert_no_expression_argument`]), an expression in an action's command
+//! workspace's step ([`assert_no_expression_argument`]), a step's command or a script's line that
+//! runs the tests with a shell variable among its words, such as `cargo test $FLAGS`
+//! ([`assert_no_variable_argument`]), an expression in an action's command
 //! input ([`assert_no_expression_input`]), a script that a step calls and the reader cannot read
 //! in the repository ([`read_script`]), and a composite action of this repository that runs the
 //! tests or whose steps fail any of these checks, which its steps get as a workflow's do
 //! ([`check_action`]). A script that a step calls by a name ending in `.sh` or `.bash`, in a
 //! workflow or in a composite action of this repository, such as `run: ./scripts/test.sh`, is
-//! read, and the step runs the tests when the script does ([`script_runs_tests`]). Among the
+//! read, with the scripts that it calls in turn up to [`SCRIPT_DEPTH`] levels, and the step runs
+//! the tests when one of them does ([`script_runs_tests`]); a script past the last level fails.
+//! Among the
 //! shapes that a test job is not checked through:
 //! - a program partly written as an expression whose file name, without it, does not start with
 //!   `cargo` or `just`, such as `car${{ matrix.rest }}`, is read as one word, so its value is not
@@ -43,11 +47,13 @@
 //! - an expression that stands for the program after a launcher that is not one of [`LAUNCHERS`],
 //!   such as `nix-shell --run ${{ matrix.command }}`, is read as an argument, so its value is not
 //!   seen;
-//! - a shell variable among a command's words, as in `cargo test $FLAGS` or `sudo "$COMMAND"`, is
-//!   read as the word of its name, so its value is not seen;
-//! - a script that a step calls by another name than one ending in `.sh` or `.bash`, such as
-//!   `python3 tools/test.py`, and a script that a script calls in turn, are not read, so the tests
-//!   they run are not counted ([`script_runs_tests`]).
+//! - a shell variable that stands for the program, as in `$CARGO test` or `sudo "$COMMAND"`, is
+//!   read as the word of its name, so its value is not seen; failing it would fail `main`'s own
+//!   steps that run a built binary through a variable, as `taskui.yml` does;
+//! - a script that a step or a script calls by another name than one ending in `.sh` or `.bash`,
+//!   such as `python3 tools/test.py` or `bash scripts/test`, or through a variable other than with
+//!   a default (`${BAZEL:-bazel/bazel.sh}`) or its own directory (`$(dirname "$0")`), is not read,
+//!   so the tests it runs are not counted ([`script_runs_tests`]).
 
 use std::ops::Range;
 use std::path::Path;
@@ -2175,6 +2181,86 @@ fn a_script_out_of_reach_fails_the_reader() {
     assert!(test_jobs(&job(read)).is_empty(), "the scripts are read and run no tests");
 }
 
+// Goal: a step's command that runs the tests, through cargo, cargo's `t`, just or a script it
+// calls, fails the reader when it holds a shell variable among its words, on a `run:` line or a
+// line of a `run: |` block; a shell variable in a command that runs no tests, or on another line
+// of the block, passes, and `cargo t` runs the tests.
+#[test]
+fn a_shell_variable_in_a_test_command_fails_the_reader() {
+    let job = |step: &str| format!("name: x\njobs:\n  a:\n    steps:\n{step}");
+    let failing = [
+        "      - run: cargo test $FLAGS\n",
+        "      - run: cargo nextest run --workspace \"$@\"\n",
+        "      - run: just test ${ARGS}\n",
+        "      - run: cargo t --workspace -p$CRATE\n",
+        "      - run: |\n          echo start\n          cargo test --workspace > \"$LOG\"\n",
+    ];
+    for step in failing {
+        let text = test_jobs_failure(&job(step));
+        assert!(text.contains("runs the tests with a shell variable"), "{step}: {text}");
+    }
+    let passing = concat!(
+        "      - run: cargo build --target $TARGET\n",
+        "      - run: |\n          echo \"$GITHUB_SHA\"\n          cargo t --workspace\n",
+    );
+    assert_eq!(test_jobs(&job(passing)).len(), 1, "the block's test line holds no variable");
+}
+
+// Goal: the scripts that a script calls are read in turn, up to `SCRIPT_DEPTH` levels: by a path
+// from the step's directory, from the calling script's own directory (`$(dirname "$0")` and
+// `$(dirname "${BASH_SOURCE[0]}")`) or as a variable's default; a script that calls itself is
+// read once; a script past the last level fails, and so does a script's test line that holds a
+// shell variable.
+#[test]
+fn scripts_that_scripts_call_are_read() {
+    let temporary = env::temp_dir();
+    let scratch = Scratch::new(&temporary).expect("a scratch directory");
+    let root = scratch.root();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        let parent = path.parent().expect("a script's directory");
+        fs::create_dir_all(parent).expect("the script's directory is made");
+        fs::write(&path, text).expect("the script is written");
+    };
+    write("scripts/test.sh", "#!/bin/sh\ncargo test --workspace\n");
+    write("scripts/build.sh", "#!/bin/sh\ncargo build\n");
+    write("scripts/outer.sh", "#!/bin/sh\nset -eu\nscripts/test.sh\n");
+    write("scripts/inner/own.sh", "#!/bin/sh\n\"$(dirname \"$0\")/test.bash\"\n");
+    write("scripts/inner/test.bash", "#!/bin/bash\n  just test\n");
+    let source = "#!/bin/bash\nrun=\"${RUN:-$(dirname \"${BASH_SOURCE[0]}\")/test.sh}\"\n";
+    write("scripts/default.sh", source);
+    write("scripts/hop.sh", "#!/bin/sh\n./build.sh\n./test.sh\n");
+    write("scripts/loop.sh", "#!/bin/sh\nscripts/loop.sh\nscripts/build.sh\n");
+    write("scripts/flags.sh", "#!/bin/sh\ncargo test --workspace $FLAGS\n");
+    write("scripts/calls-flags.sh", "#!/bin/sh\nscripts/flags.sh\n");
+    for level in 1..=5 {
+        let next = format!("scripts/level{}.sh", level + 1);
+        let call = if level == 5 { "cargo test".to_owned() } else { next };
+        write(&format!("scripts/level{level}.sh"), &format!("#!/bin/sh\n{call}\n"));
+    }
+    let recipes = vec!["test".to_owned()];
+    let runs =
+        |line: &str, directory: Option<&str>| script_runs_tests(line, directory, root, &recipes);
+    assert!(runs("run: scripts/outer.sh", None), "a script that a script calls");
+    assert!(runs("run: scripts/inner/own.sh", None), "from the script's own directory");
+    assert!(runs("run: scripts/default.sh", None), "a variable's default");
+    assert!(runs("run: ./hop.sh", Some("scripts")), "from the step's directory");
+    assert!(runs("run: scripts/level2.sh", None), "the last level");
+    assert!(!runs("run: scripts/loop.sh", None), "a script that calls itself, read once");
+    let fails = |line: &str| {
+        let Err(error) = panic::catch_unwind(|| runs(line, None)) else {
+            panic!("the reader fails on `{line}`");
+        };
+        error.downcast_ref::<String>().cloned().unwrap_or_default()
+    };
+    let deep = fails("run: scripts/level1.sh");
+    assert!(deep.contains("more than 4 levels of scripts"), "past the last level: {deep}");
+    assert!(deep.contains("scripts/level5.sh"), "the script past the last level is named: {deep}");
+    let variable = fails("run: scripts/calls-flags.sh");
+    assert!(variable.contains("script `scripts/flags.sh`"), "the script is named: {variable}");
+    assert!(variable.contains("with a shell variable"), "a variable in a test line: {variable}");
+}
+
 /// The manifests of the composite actions at any depth under `.github/actions/`, relative to
 /// the repository root, sorted. Any other file of an action, such as a script that a step calls,
 /// is not listed.
@@ -2721,7 +2807,8 @@ fn steps_of(job: &Job) -> Vec<Range<usize>> {
 /// ([`assert_no_hidden_program`]) or such an input holds one ([`assert_no_expression_input`]).
 /// A line of the step's command also runs the tests when a script that it calls runs them
 /// ([`script_runs_tests`]), and a line of it that runs the tests fails when it holds an
-/// expression ([`assert_no_expression_argument`]). Cargo's tests in a step of another workspace
+/// expression ([`assert_no_expression_argument`]) or a shell variable
+/// ([`assert_no_variable_argument`]). Cargo's tests in a step of another workspace
 /// fail when the step's commands change the directory or the command could name another workspace
 /// ([`assert_stays_in_workspace`]).
 fn test_lines(job: &Job) -> Vec<bool> {
@@ -2762,6 +2849,7 @@ fn test_lines(job: &Job) -> Vec<bool> {
             }
             if run && runner.is_some() {
                 assert_no_expression_argument(&job.key, line);
+                assert_no_variable_argument(&format!("job `{}`", job.key), line);
             }
             let unread = carries && runner.is_none() && names_tests(line);
             assert!(
@@ -3091,12 +3179,12 @@ enum Runner {
 /// tests at the root are every member's, with or without `--workspace`.
 ///
 /// Known limit: other spellings are not matched, and a job that uses only them is not checked
-/// at all, such as `cargo` split from `test` by a trailing `\`, cargo's aliases such as
-/// `cargo t`, and a word split on purpose by a quote (`c"argo" test`); the module's doc names
-/// more. Such a job still fails when it runs taskui's renders
-/// on a runner without a Vulkan driver, so a missing install shows as a red run; what goes
-/// unchecked for it is an `if:` or `continue-on-error:` that hides its tests. Some commands are
-/// counted that run fewer tests or none of the workspace's: cargo narrowed by `-p`,
+/// at all, such as `cargo` split from `test` by a trailing `\`, an alias of `test` that a
+/// `.cargo/config.toml` sets (cargo's own `cargo t` is read), and a word split on purpose by a
+/// quote (`c"argo" test`); the module's doc names more. Such a job still fails when it runs
+/// taskui's renders on a runner without a Vulkan driver, so a missing install shows as a red run;
+/// what goes unchecked for it is an `if:` or `continue-on-error:` that hides its tests. Some
+/// commands are counted that run fewer tests or none of the workspace's: cargo narrowed by `-p`,
 /// `--manifest-path` or `-C <dir>` (nightly's), `--workspace` in `lints/`, cargo after a `cd`
 /// in the script (`--manifest-path`, `-C` and `cd` in a step of the root workspace: in
 /// another's, [`assert_stays_in_workspace`] fails them), under a `working-directory:` set by
@@ -3124,7 +3212,8 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
         |words| matches!(words, [first, second] if first == "xtask" && second == "test"),
     );
     let cargo = calls_with(|words| match words {
-        [first, ..] if first == "test" => true,
+        // `t` is cargo's own alias of `test`.
+        [first, ..] if first == "test" || first == "t" => true,
         [first, second] => first == "nextest" && second == "run",
         _ => false,
     });
@@ -3301,47 +3390,175 @@ fn assert_no_expression_argument(key: &str, line: &str) {
     );
 }
 
+/// Fails if `line`, a step's command or a script's line that runs the tests ([`test_lines`],
+/// [`script_runs_tests`]) in `place`, such as job `a` or script `bazel/test.sh`, holds a shell
+/// variable, a `$`, as in `cargo test $FLAGS` or `cargo test "$@"`: the reader cannot see its
+/// value, which could narrow the run or keep the tests from running, as an expression's could
+/// ([`assert_no_expression_argument`]). The whole line is read, so a `$` in another of its
+/// commands, or in a quoted argument, fails too, which errs on the strict side.
+fn assert_no_variable_argument(place: &str, line: &str) {
+    let text = command(line);
+    assert!(text.is_some(), "{place}: `{line}` is a command");
+    let written = without_expressions(text.unwrap_or_default());
+    assert!(
+        !written.contains('$'),
+        "{place}: `{line}` runs the tests with a shell variable, `$..`, among its words, whose \
+         value the reader cannot see, so it may narrow the run or keep the tests from running \
+         unseen: write the arguments out, or teach `runs_the_tests` to read the variable's value"
+    );
+}
+
 /// The endings of the file names that [`script_runs_tests`] reads as scripts.
 const SCRIPT_ENDINGS: [&str; 2] = [".sh", ".bash"];
 
+/// How many levels of scripts [`script_runs_tests`] reads: the scripts that a step calls are the
+/// first level, the scripts that those call the second, and so on. A script that a script of
+/// the last level calls, and that is not read already, fails the reader.
+const SCRIPT_DEPTH: usize = 4;
+
+/// The spellings of a script's own directory that [`script_calls`] reads in a script.
+const SCRIPT_DIRECTORIES: [&str; 4] = [
+    "$(dirname \"$0\")",
+    "$(dirname \"${0}\")",
+    "$(dirname \"$BASH_SOURCE\")",
+    "$(dirname \"${BASH_SOURCE[0]}\")",
+];
+
+/// The word that stands for a script's own directory, one of [`SCRIPT_DIRECTORIES`], in a
+/// script's line that [`script_calls`] rewrote. No script writes it.
+const SCRIPT_DIRECTORY: &str = "@script-directory@";
+
+/// A script that a line calls ([`script_calls`]): the line, the directory that the script is
+/// read from, if not the root, and the word that names it.
+struct ScriptCall {
+    caller: String,
+    base: Option<String>,
+    word: String,
+}
+
+/// The scripts that `line`, a step's command or a script's line, calls, with `line` as their
+/// caller: each word of its
+/// commands ([`command_words`]) whose name ends in one of [`SCRIPT_ENDINGS`], without a leading
+/// `NAME:-`, the default of a shell variable `NAME` as in `${BAZEL:-bazel/bazel.sh}`, read from
+/// `step`, the step's directory, as the shell runs a script from there. In a script, whose
+/// directory is `own`, each of [`SCRIPT_DIRECTORIES`] followed by a `/` is read as that
+/// directory, and the script after it from there. Anywhere else, or without the `/`, the word
+/// keeps [`SCRIPT_DIRECTORY`] and fails to read ([`read_script`]).
+fn script_calls(line: &str, own: Option<&str>, step: Option<&str>) -> Vec<ScriptCall> {
+    let mut written = without_expressions(command(line).unwrap_or_default());
+    for spelling in SCRIPT_DIRECTORIES.iter().filter(|_| own.is_some()) {
+        written = written.replace(spelling, SCRIPT_DIRECTORY);
+    }
+    let commands = command_words(&written);
+    let named = |word: &&String| SCRIPT_ENDINGS.iter().any(|ending| word.ends_with(ending));
+    let variable = |name: &str| {
+        !name.is_empty() && name.chars().all(|letter| letter.is_alphanumeric() || letter == '_')
+    };
+    let calls: Vec<ScriptCall> = commands
+        .iter()
+        .flatten()
+        .filter(named)
+        .map(|word| {
+            let defaulted = word.split_once(":-").filter(|(name, _)| variable(name));
+            let path = defaulted.map_or(word.as_str(), |(_, value)| value);
+            let here = path.strip_prefix(SCRIPT_DIRECTORY).and_then(|rest| rest.strip_prefix('/'));
+            let (from, called) = match (own, here) {
+                (Some(directory), Some(rest)) => (Some(directory), rest),
+                _ => (step, path),
+            };
+            let base = from.map(str::to_owned);
+            ScriptCall { caller: line.to_owned(), base, word: called.to_owned() }
+        })
+        .collect();
+    assert!(calls.iter().all(|call| !call.word.is_empty()), "each script has a name");
+    calls
+}
+
+/// Whether `text`, the script at `path` from the root, runs the tests on a line of its own,
+/// outside a comment, in a form [`runs_the_tests`] reads with `recipes`, and the scripts that
+/// its lines call, from `step`, the step's directory, or its own ([`script_calls`]). A line that
+/// runs the tests fails when it holds a shell variable ([`assert_no_variable_argument`]).
+fn read_calls(
+    path: &str,
+    text: &str,
+    step: Option<&str>,
+    recipes: &[String],
+) -> (bool, Vec<ScriptCall>) {
+    let own = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+    let mut runs = false;
+    let mut calls = Vec::new();
+    for script_line in text.lines().map(|line| uncommented(line.trim())) {
+        if runs_the_tests(script_line, recipes).is_some() {
+            assert_no_variable_argument(&format!("script `{path}`"), script_line);
+            runs = true;
+        }
+        let caller = format!("{path}: {script_line}");
+        let called = script_calls(script_line, Some(own), step).into_iter();
+        calls.extend(called.map(|call| ScriptCall { caller: caller.clone(), ..call }));
+    }
+    assert!(!path.is_empty(), "a script has a path");
+    (runs, calls)
+}
+
 /// Whether `line`, a line of a step's command ([`run_lines`]), calls a script that runs the
-/// workspace's tests on a line of its own, outside a comment, in a form [`runs_the_tests`] reads
-/// with `recipes`. A script is a word of the line's commands ([`command_words`]) whose name ends
-/// in one of [`SCRIPT_ENDINGS`], such as `bazel/check-full.sh`. It is read from `root`, the
-/// repository's, below `directory`, the step's `working-directory:` value if it has one
-/// ([`read_script`]). A script that cannot be read so fails. Every such word of the line is read,
-/// not only a program's, so a script named as another command's argument or in a trailing shell
-/// comment, as in `shellcheck scripts/test.sh` or `cargo build # see build.sh`, is read too, and
-/// fails when it is missing, which errs on the strict side. Only the scripts that the step calls
-/// are read, not those that a script calls in turn, and a script by another name, such as
-/// `python3 tools/test.py`, is not read either: known limits (the module's doc).
+/// workspace's tests ([`read_calls`]), itself or through the scripts that it calls, up to
+/// [`SCRIPT_DEPTH`] levels. A script is a word of the line's commands whose name ends in one of
+/// [`SCRIPT_ENDINGS`], such as `bazel/check-full.sh` ([`script_calls`]). It is read from `root`,
+/// the repository's, below `directory`, the step's `working-directory:` value if it has one
+/// ([`read_script`]): a script that a script calls is read from there too, as the shell runs it
+/// from the step's directory, unless it is named from the calling script's own directory, as in
+/// `"$(dirname "$0")/bazel.sh"`. A script is read once, however many scripts call it. A script
+/// that cannot be read so fails. Every such word of a line is read, not only a program's, so a
+/// script named as another command's argument or in a trailing shell comment, as in
+/// `shellcheck scripts/test.sh` or `cargo build # see build.sh`, is read too, and fails when it
+/// is missing, which errs on the strict side. A script by another name, such as
+/// `python3 tools/test.py`, is not read: a known limit (the module's doc).
 fn script_runs_tests(line: &str, directory: Option<&str>, root: &Path, recipes: &[String]) -> bool {
     assert!(root.is_absolute(), "the repository's root is absolute: {}", root.display());
     assert!(!recipes.is_empty(), "the justfile's test recipes are given");
-    let written = without_expressions(command(line).unwrap_or_default());
-    let commands = command_words(&written);
-    let named = |word: &&String| SCRIPT_ENDINGS.iter().any(|ending| word.ends_with(ending));
+    let mut level = script_calls(line, None, directory);
+    let mut read: Vec<String> = Vec::new();
     let mut runs = false;
-    for word in commands.iter().flatten().filter(named) {
-        let script = read_script(line, directory, root, word);
-        let mut lines = script.lines().map(|text| uncommented(text.trim()));
-        runs |= lines.any(|text| runs_the_tests(text, recipes).is_some());
+    for _ in 0..SCRIPT_DEPTH {
+        let mut next = Vec::new();
+        for call in &level {
+            let (path, text) = read_script(&call.caller, call.base.as_deref(), root, &call.word);
+            if !read.contains(&path) {
+                let (running, calls) = read_calls(&path, &text, directory, recipes);
+                runs |= running;
+                next.extend(calls);
+                read.push(path);
+            }
+        }
+        level = next;
     }
+    let deeper = level.iter().find(|call| {
+        let (path, _) = read_script(&call.caller, call.base.as_deref(), root, &call.word);
+        !read.contains(&path)
+    });
+    assert!(
+        deeper.is_none(),
+        "`{}` calls the script `{}`, more than {SCRIPT_DEPTH} levels of scripts below the step, \
+         past what the reader follows, so the tests it runs would go unseen: call fewer levels \
+         of scripts, or raise `SCRIPT_DEPTH`",
+        deeper.map_or("", |call| call.caller.as_str()),
+        deeper.map_or("", |call| call.word.as_str()),
+    );
     runs
 }
 
-/// The text of the script `word` that `line` calls ([`script_runs_tests`]), read below `root`
-/// from `directory`, the step's `working-directory:` value without its comment and quotes, or
-/// from `root` when the step has none, with `.` and `..` resolved by name. Fails when the script
-/// cannot be read there: when `word` or the directory is an absolute path or holds an
-/// expression or a `~`, when the directory holds a shell variable, when the path leaves the
-/// repository, or when it names no file of the repository that can be read; the message gives
-/// the reason, such as the read's error, so a script that is there but unreadable shows as such.
-/// A shell variable in
-/// `word` is not seen as one: [`command_words`] splits at `$`, so `$ROOT/test.sh` comes as
-/// `ROOT/test.sh` and fails as a missing file. Under Bazel, a file is there only if the test's
-/// target lists it among its data.
-fn read_script(line: &str, directory: Option<&str>, root: &Path, word: &str) -> String {
+/// The path from `root`, its parts joined by `/`, and the text of the script `word` that `line`
+/// calls ([`script_runs_tests`]), read below `root` from `directory`, the step's
+/// `working-directory:` value without its comment and quotes or a calling script's own
+/// directory, or from `root` when there is none, with `.` and `..` resolved by name. Fails
+/// when the script cannot be read there: when `word` or the directory is an absolute path or
+/// holds an expression or a `~`, when the directory holds a shell variable, when the path leaves
+/// the repository, or when it names no file of the repository that can be read; the message
+/// gives the reason, such as the read's error, so a script that is there but unreadable shows as
+/// such. A shell variable in `word` is not seen as one: [`command_words`] splits at `$`, so
+/// `$ROOT/test.sh` comes as `ROOT/test.sh` and fails as a missing file. Under Bazel, a file is
+/// there only if the test's target lists it among its data.
+fn read_script(line: &str, directory: Option<&str>, root: &Path, word: &str) -> (String, String) {
     let base = directory.map_or("", |value| uncommented(value).trim().trim_matches(['"', '\'']));
     let plain = |path: &str| !path.starts_with('/') && !path.contains(['$', '{', '}', '@', '~']);
     let mut inside = plain(base) && plain(word);
@@ -3355,19 +3572,20 @@ fn read_script(line: &str, directory: Option<&str>, root: &Path, word: &str) -> 
     }
     assert!(!word.is_empty(), "`{line}` names a script");
     let path = parts.iter().fold(root.to_path_buf(), |path, part| path.join(part));
-    let text = if inside {
+    let read = if inside {
         fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))
     } else {
         Err("not a plain relative path that stays in the repository".to_owned())
     };
-    text.unwrap_or_else(|reason| {
+    let text = read.unwrap_or_else(|reason| {
         panic!(
             "`{line}` calls the script `{word}`, which the reader cannot read in the repository \
              ({reason}; from the step's `working-directory:` if it has one), so the tests it \
              runs would go unseen: call it by a plain relative path to a file of the repository, \
              and under Bazel list it in the data of the `workflows` test (xtask/BUILD.bazel)"
         )
-    })
+    });
+    (parts.join("/"), text)
 }
 
 /// Whether `line`, a step's command or a line of an action's command input, changes the
