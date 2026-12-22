@@ -22,9 +22,9 @@ on:
       # (ADR-20261205-1920).
       only:
         description: >-
-          'macos-gate' runs the macOS gate and Miri, which run on every event, without the
-          nightly's mutants and canonical diffs, as to test a branch on macOS; 'all' runs every
-          job the schedule runs.
+          'macos-gate' runs the macOS gate, Miri and the determinism matrix, which run on every
+          event, without the nightly's mutants and canonical diffs, as to test a branch on
+          macOS; 'all' runs every job the schedule runs.
         type: choice
         options: [all, macos-gate]
         default: all
@@ -36,8 +36,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Cross-platform: the same gate on Apple Silicon, and the determinism hash, which compares
-  # this platform's output bits with Linux's (ADR-0005).
+  # Cross-platform: the same gate on Apple Silicon, and the determinism hash with the `dev` and
+  # the `release` profiles, which compares this platform's output bits with Linux's (ADR-0005).
   # `just check-full` builds gpui three times, for the tests, for `release-checked` and for
   # `release`, and GitHub's macOS runners differ about 2.5 times in speed: with the first two
   # builds it took from 12 to over 19 minutes. The job blocks nothing, so it has room to spare.
@@ -122,6 +122,11 @@ jobs:
       # `bazel-macos` installs. After the gate, so that a failure here leaves the cache saved.
       - name: cargo xtask determinism
         run: cargo xtask determinism
+      # The determinism matrix on `aarch64` (ADR-0005): the hashes with the `release` profile,
+      # compared with those the gate took with `dev` on `x86_64`, after the step above has
+      # compared `dev` on both. On both paths of the switch, as that step.
+      - name: cargo xtask determinism --profile release
+        run: cargo xtask determinism --profile release
 
   # Miri runs the whole test suites of `base`, `kernels` and `alloc-guard`, which holds the
   # repository's only `unsafe` (ADR-0014), on the dylint library's pinned nightly, once under each
@@ -147,6 +152,38 @@ jobs:
             MIRIFLAGS="-Zmiri-seed=${seed}" cargo "+${nightly}" miri test --locked \
               -p base -p kernels -p alloc-guard --features libm/force-soft-floats
           done
+
+  # The determinism matrix on x86_64 (ADR-0005), on every event, as Miri; the macOS gate runs
+  # its `aarch64` part. `crates/solver/determinism.txt` holds the hashes that the gate checked,
+  # on Linux x86_64 with the `dev` profile and `target-cpu=x86-64-v3` (`.cargo/config.toml`).
+  # Each step builds the canonical problem set otherwise than the gate, runs it twice and
+  # compares its hashes with that file, and a difference fails the job with a message that
+  # names the build (`xtask/src/determinism.rs`): `target-cpu=x86-64`, which has no FMA, so
+  # that a multiply and an add fused into one would show; the `release` profile; and, under
+  # Miri, the smallest problem alone, on the dylint library's pinned nightly, as the `miri` job,
+  # and for riscv64gc, where libm has no inline assembly; Miri's seed, 1 and then 2, randomises
+  # the rounding of the float operations that have no guaranteed precision.
+  determinism-x86-64:
+    name: determinism (x86-64)
+    runs-on: ubuntu-latest
+    # Cold builds of the command, of the example with `target-cpu=x86-64` and with the `release`
+    # profile, and of Miri's standard library, and two runs of a problem under Miri, which take
+    # about a minute each locally. The timeout leaves room for GitHub's slower runners.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: cargo xtask determinism --target-cpu x86-64
+        run: cargo xtask determinism --target-cpu x86-64
+      - name: cargo xtask determinism --profile release
+        run: cargo xtask determinism --profile release
+      - name: Install the dylint library's pinned nightly, with Miri
+        run: |
+          nightly="$(sed -n 's/^channel = "\(.*\)"$/\1/p' lints/rust-toolchain.toml)"
+          rustup toolchain install "${nightly}" --profile minimal --component miri,rust-src
+      - name: cargo xtask determinism --miri
+        run: cargo xtask determinism --miri
 
   # The ratchet's two canonical additive diffs end to end (ADR-0022): a new text rule and a new
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real
