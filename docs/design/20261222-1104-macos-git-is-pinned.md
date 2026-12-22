@@ -16,7 +16,7 @@ ADR-20261206-1406, point 5, let the macOS jobs' tests take git from the runner i
 program, and named that a known gap (#606). Within one image nothing pinned it: a new image
 could change the git that xtask's tests run, with no change to any Bazel input. The macOS cache
 is keyed by the image (ADR-20261205-1214, point 6), so a cached result stayed correct, but the
-tests did not run the same git on both systems' gates, or from one image to the next.
+tests could run another git from one image to the next.
 
 conda-forge publishes git for osx-arm64 as a `.conda` file with a sha256 in its index. Its
 programs find their libraries through an `@rpath` relative to themselves (`@loader_path/../lib`
@@ -64,6 +64,9 @@ point 4) are the image's. ADR-20261208-1041's point 2 reads "and its base and cl
 ## Consequences
 
 - A new macOS image no longer changes the git that the tests run.
+- Each system's git is pinned, but not to one version: Linux runs Ubuntu's 2.43.0, macOS
+  conda-forge's 2.56.1. Each is bumped on its own, so a test that differs between the gates
+  may differ by git's version.
 - Bumping git on macOS is a change to `MODULE.bazel`'s pins (`bazel/README.md`, Pinned tools);
   a library that a new git loads needs a package of its own, or the macOS gate fails.
 - The tree costs a download of about 16 MB on a macOS job with an empty repository cache.
@@ -81,12 +84,18 @@ point 4) are the image's. ADR-20261208-1041's point 2 reads "and its base and cl
 
 ## Evidence
 
+The claims below come from the packages' contents, downloaded and read on Linux: nothing of
+them had run on macOS when this was written. The macOS Bazel gate is their first run.
+
 - conda-forge's index (`https://api.anaconda.org/package/conda-forge/git/files`) for
   `osx-arm64/git-2.56.1-pl5440h9d5d2b8_1.conda`: depends on libcurl, libexpat, libiconv,
   libintl, libzlib, openssl, pcre2 and perl; `bin/git`'s load commands name only
   `@rpath/libiconv.2.dylib`, `@rpath/libintl.8.dylib`, `@rpath/libpcre2-8.0.dylib` and
-  `@rpath/libz.1.dylib` beyond macOS's own, with the rpath `@loader_path/../lib/`
-  (`libexec/git-core/git`: `@loader_path/../../lib/`), and carry a code signature. Of
+  `@rpath/libz.1.dylib` beyond macOS's own, and carry a code signature. Each has two rpaths:
+  first the build's own prefix, left unrewritten
+  (`/Users/runner/miniforge3/conda-bld/git_1795001857516/_h_env_placehold.../lib`), which dyld
+  tries first and which no runner has, then `@loader_path/../lib/` (`libexec/git-core/git`:
+  `@loader_path/../../lib/`), which finds the tree's `lib/`. Of
   `libexec/git-core`, only `git-http-fetch`, `git-http-push`, `git-imap-send` and
   `git-remote-http` (with its links `-https`, `-ftp` and `-ftps`) load libcurl, libexpat or
   openssl.
