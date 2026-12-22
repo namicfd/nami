@@ -20,8 +20,12 @@
 //! Euler, Cartesian coordinates, periodic boundaries. M0b adds thirteen, one per row of its
 //! table of combinations (`docs/exec-plans/active/m0b-higher-order/plan.md`, open question 2):
 //! [`AdvectionDonorCellHlle`], and PLM with the minmod, van Leer or MC limiter, with LLF or HLLE,
-//! under SSP-RK2 or SSP-RK3, such as [`AdvectionPlmMinmodLlfSspRk2`]. [`COMBINATIONS`] lists
-//! them all, as it lists every combination declared here.
+//! under SSP-RK2 or SSP-RK3, such as [`AdvectionPlmMinmodLlfSspRk2`]. M1 adds twenty-one for
+//! Burgers' equation, one per Burgers row of `reference::combinations::TABLE`
+//! (`docs/exec-plans/active/m1-burgers/plan.md`, decision 1): donor cell under forward Euler with
+//! LLF, HLLE or the exact Riemann solver, such as [`BurgersDonorCellExact`], and PLM with each
+//! limiter and each of the three under SSP-RK2 or SSP-RK3, such as [`BurgersPlmMcExactSspRk3`].
+//! [`COMBINATIONS`] lists them all, as it lists every combination declared here.
 //!
 //! A problem binary may compile several combinations and run the one that its configuration
 //! chooses at init (ADR-0035, point 2; ADR-0037, point 1): `crate::cli` reads the [`Scheme`] of
@@ -33,6 +37,7 @@ use core::fmt;
 
 use base::rows::{VariableCount, VariableIndex};
 use kernels::advection::{Advection, Scalar};
+use kernels::burgers::{Burgers, ExactBurgers};
 use kernels::coordinates::{Cartesian, Coordinates};
 use kernels::integrator::{FORWARD_EULER, SSP_RK2, SSP_RK3, Table};
 use kernels::limiter::{Minmod, MonotonizedCentral, VanLeer};
@@ -60,9 +65,11 @@ pub trait Combination {
     /// The time integrator: a table of stages in the 3S* form.
     const INTEGRATOR: Table;
     /// The largest Courant number ν at which the scheme keeps the claims of its row in
-    /// `reference::combinations::TABLE`, in (0, 1]: 1 for donor cell under forward Euler, which
-    /// is monotone for ν ≤ 1, and ½ for PLM under SSP-RK2 or SSP-RK3, which is TVD for ν ≤ ½
-    /// (the M0b plan, Numerics). `Solver::init` refuses a larger `time.courant`. It has no
+    /// `reference::combinations::TABLE`, in (0, 1]: the row's `courant_limit`, which the row's
+    /// doc comment derives. For linear advection it is 1 for donor cell under forward Euler,
+    /// which is monotone for ν ≤ 1, and ½ for PLM under SSP-RK2 or SSP-RK3, which is TVD for
+    /// ν ≤ ½ (the M0b plan, Numerics); Burgers' rows derive theirs per Riemann solver (the M1
+    /// plan, Courant limits). `Solver::init` refuses a larger `time.courant`. It has no
     /// default, so that each combination states its own.
     const COURANT_MAX: f64;
 }
@@ -96,6 +103,10 @@ impl Named for LocalLaxFriedrichs {
 
 impl Named for Hlle {
     const NAME: &'static str = "HLLE";
+}
+
+impl Named for ExactBurgers {
+    const NAME: &'static str = "exact";
 }
 
 /// The components of a combination that a configuration chooses (ADR-0035, point 2), each
@@ -234,6 +245,29 @@ impl Variables for Advection {
     }
 }
 
+/// The one variable of Burgers' equation: the scalar u.
+const BURGERS_SCALAR: VariableIndex = VariableIndex::new(0);
+
+impl Variables for Burgers {
+    const COUNT: VariableCount = VariableCount::new(1);
+
+    fn conserved_load<Read: FnMut(VariableIndex) -> f64>(mut value: Read) -> Scalar {
+        Scalar { value: value(BURGERS_SCALAR) }
+    }
+
+    fn primitive_load<Read: FnMut(VariableIndex) -> f64>(mut value: Read) -> Scalar {
+        Scalar { value: value(BURGERS_SCALAR) }
+    }
+
+    fn conserved_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, mut store: Write) {
+        store(BURGERS_SCALAR, state.value);
+    }
+
+    fn primitive_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, mut store: Write) {
+        store(BURGERS_SCALAR, state.value);
+    }
+}
+
 /// A coordinate system that the solver builds for each block from its geometry.
 pub trait BlockCoordinates: Coordinates + Sized {
     /// The coordinates of a block at `geometry`.
@@ -254,11 +288,14 @@ impl BlockCoordinates for Cartesian {
 /// Every selectable combination is verified (ADR-0042, point 1), and this is the list that a new
 /// one cannot avoid: tidy's `combination-listed` rule fails an `impl Combination` in the `src`
 /// of any crate under `crates/`, outside test code, that is not in this file or whose type is
-/// not named here, and `tests/advection_reference.rs` fails an entry that has no line in its list
-/// of the combinations it runs or no row in `reference::combinations::TABLE`, and runs the
-/// checks of each entry's row on it. A row with no entry does not fail, since a reference lands
-/// before the combination it tests.
-pub const COMBINATIONS: [&str; 14] = [
+/// not named here. Each entry's type name starts with its system's, `Advection` or `Burgers`,
+/// and that picks the one test file that runs it: `tests/advection_reference.rs` for linear
+/// advection, `tests/burgers_reference.rs` for Burgers' equation. Each fails an entry of its
+/// system that has no line in its list of the combinations it runs or no row in
+/// `reference::combinations::TABLE`, and an entry that neither file runs, and runs the checks of
+/// each entry's row on it. A row with no entry does not fail, since a reference lands before the
+/// combination it tests.
+pub const COMBINATIONS: [&str; 35] = [
     "AdvectionDonorCellLlf",
     "AdvectionDonorCellHlle",
     "AdvectionPlmMinmodLlfSspRk2",
@@ -273,6 +310,27 @@ pub const COMBINATIONS: [&str; 14] = [
     "AdvectionPlmMcLlfSspRk3",
     "AdvectionPlmMcHlleSspRk2",
     "AdvectionPlmMcHlleSspRk3",
+    "BurgersDonorCellLlf",
+    "BurgersDonorCellHlle",
+    "BurgersDonorCellExact",
+    "BurgersPlmMinmodLlfSspRk2",
+    "BurgersPlmMinmodLlfSspRk3",
+    "BurgersPlmMinmodHlleSspRk2",
+    "BurgersPlmMinmodHlleSspRk3",
+    "BurgersPlmMinmodExactSspRk2",
+    "BurgersPlmMinmodExactSspRk3",
+    "BurgersPlmVanLeerLlfSspRk2",
+    "BurgersPlmVanLeerLlfSspRk3",
+    "BurgersPlmVanLeerHlleSspRk2",
+    "BurgersPlmVanLeerHlleSspRk3",
+    "BurgersPlmVanLeerExactSspRk2",
+    "BurgersPlmVanLeerExactSspRk3",
+    "BurgersPlmMcLlfSspRk2",
+    "BurgersPlmMcLlfSspRk3",
+    "BurgersPlmMcHlleSspRk2",
+    "BurgersPlmMcHlleSspRk3",
+    "BurgersPlmMcExactSspRk2",
+    "BurgersPlmMcExactSspRk3",
 ];
 
 /// The largest Courant number of donor cell under forward Euler, with LLF or HLLE: 1. Both
@@ -499,6 +557,355 @@ impl Combination for AdvectionPlmMcHlleSspRk3 {
     const INTEGRATOR: Table = SSP_RK3;
 }
 
+/// The largest Courant number of Burgers' equation with donor cell, LLF and forward Euler: ⅓,
+/// the `courant_limit` of its row in `reference::combinations::TABLE`, whose doc comment derives
+/// it. LLF's speed, the larger magnitude of the two states, moves with them, so the update's
+/// derivative in a cell's own average falls toward 1 − 3ν at a cell near max |ū| between two
+/// neighbours near −max |ū|: the scheme is monotone for ν ≤ ⅓ and not above.
+const COURANT_MAX_BURGERS_DONOR_CELL_LLF: f64 = 1.0 / 3.0;
+
+/// The largest Courant number of Burgers' equation with donor cell, HLLE and forward Euler: ½,
+/// the `courant_limit` of its row in `reference::combinations::TABLE`, whose doc comment derives
+/// it: the update's derivative in a cell's own average falls to 1 − 2ν, so the scheme is
+/// monotone for ν ≤ ½.
+const COURANT_MAX_BURGERS_DONOR_CELL_HLLE: f64 = 0.5;
+
+/// The largest Courant number of Burgers' equation with donor cell, the exact Riemann solver and
+/// forward Euler, Godunov's method: 1, the `courant_limit` of its row in
+/// `reference::combinations::TABLE`, whose doc comment derives it: the update's derivative in a
+/// cell's own average is at least 1 − ν, so the scheme is monotone for ν ≤ 1.
+const COURANT_MAX_BURGERS_DONOR_CELL_EXACT: f64 = 1.0;
+
+/// The largest Courant number of Burgers' equation with PLM, any of the three limiters, LLF and
+/// SSP-RK2 or SSP-RK3: ⅓, the `courant_limit` of its rows in `reference::combinations::TABLE`,
+/// whose doc comment derives it: the difference quotients of LLF's flux that Harten's form of a
+/// forward-Euler stage takes are at most 3/2 max |ū|, so Harten's lemma makes the stage TVD for
+/// ν ≤ ⅓, which the SSP integrators keep. The row proves ⅓; it does not show it to be sharp.
+const COURANT_MAX_BURGERS_PLM_LLF: f64 = 1.0 / 3.0;
+
+/// The largest Courant number of Burgers' equation with PLM, any of the three limiters, HLLE or
+/// the exact Riemann solver, and SSP-RK2 or SSP-RK3: ½, the `courant_limit` of their rows in
+/// `reference::combinations::TABLE`, whose doc comment derives it: the difference quotients of
+/// either flux that Harten's form of a forward-Euler stage takes are at most max |ū|, so the
+/// stage is TVD for ν ≤ ½, and it keeps the range of its averages there, which the SSP
+/// integrators keep.
+const COURANT_MAX_BURGERS_PLM_HLLE_EXACT: f64 = 0.5;
+
+/// Burgers' equation with donor cell, LLF and forward Euler, in Cartesian coordinates with periodic
+/// boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersDonorCellLlf;
+
+impl Combination for BurgersDonorCellLlf {
+    type Coordinates = Cartesian;
+    type Reconstruction = DonorCell;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_DONOR_CELL_LLF;
+    const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// Burgers' equation with donor cell, HLLE and forward Euler, in Cartesian coordinates with
+/// periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersDonorCellHlle;
+
+impl Combination for BurgersDonorCellHlle {
+    type Coordinates = Cartesian;
+    type Reconstruction = DonorCell;
+    type Riemann = Hlle;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_DONOR_CELL_HLLE;
+    const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// Burgers' equation with donor cell, the exact Riemann solver and forward Euler, in Cartesian
+/// coordinates with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersDonorCellExact;
+
+impl Combination for BurgersDonorCellExact {
+    type Coordinates = Cartesian;
+    type Reconstruction = DonorCell;
+    type Riemann = ExactBurgers;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_DONOR_CELL_EXACT;
+    const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// Burgers' equation with PLM and the minmod limiter, LLF and SSP-RK2, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMinmodLlfSspRk2;
+
+impl Combination for BurgersPlmMinmodLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Burgers' equation with PLM and the minmod limiter, LLF and SSP-RK3, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMinmodLlfSspRk3;
+
+impl Combination for BurgersPlmMinmodLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Burgers' equation with PLM and the minmod limiter, HLLE and SSP-RK2, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMinmodHlleSspRk2;
+
+impl Combination for BurgersPlmMinmodHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hlle;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Burgers' equation with PLM and the minmod limiter, HLLE and SSP-RK3, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMinmodHlleSspRk3;
+
+impl Combination for BurgersPlmMinmodHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hlle;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Burgers' equation with PLM and the minmod limiter, the exact Riemann solver and SSP-RK2, in
+/// Cartesian coordinates with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMinmodExactSspRk2;
+
+impl Combination for BurgersPlmMinmodExactSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = ExactBurgers;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Burgers' equation with PLM and the minmod limiter, the exact Riemann solver and SSP-RK3, in
+/// Cartesian coordinates with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMinmodExactSspRk3;
+
+impl Combination for BurgersPlmMinmodExactSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = ExactBurgers;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Burgers' equation with PLM and the van Leer limiter, LLF and SSP-RK2, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmVanLeerLlfSspRk2;
+
+impl Combination for BurgersPlmVanLeerLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Burgers' equation with PLM and the van Leer limiter, LLF and SSP-RK3, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmVanLeerLlfSspRk3;
+
+impl Combination for BurgersPlmVanLeerLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Burgers' equation with PLM and the van Leer limiter, HLLE and SSP-RK2, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmVanLeerHlleSspRk2;
+
+impl Combination for BurgersPlmVanLeerHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hlle;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Burgers' equation with PLM and the van Leer limiter, HLLE and SSP-RK3, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmVanLeerHlleSspRk3;
+
+impl Combination for BurgersPlmVanLeerHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hlle;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Burgers' equation with PLM and the van Leer limiter, the exact Riemann solver and SSP-RK2, in
+/// Cartesian coordinates with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmVanLeerExactSspRk2;
+
+impl Combination for BurgersPlmVanLeerExactSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = ExactBurgers;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Burgers' equation with PLM and the van Leer limiter, the exact Riemann solver and SSP-RK3, in
+/// Cartesian coordinates with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmVanLeerExactSspRk3;
+
+impl Combination for BurgersPlmVanLeerExactSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = ExactBurgers;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Burgers' equation with PLM and the MC limiter, LLF and SSP-RK2, in Cartesian coordinates with
+/// periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMcLlfSspRk2;
+
+impl Combination for BurgersPlmMcLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Burgers' equation with PLM and the MC limiter, LLF and SSP-RK3, in Cartesian coordinates with
+/// periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMcLlfSspRk3;
+
+impl Combination for BurgersPlmMcLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Burgers' equation with PLM and the MC limiter, HLLE and SSP-RK2, in Cartesian coordinates with
+/// periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMcHlleSspRk2;
+
+impl Combination for BurgersPlmMcHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hlle;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Burgers' equation with PLM and the MC limiter, HLLE and SSP-RK3, in Cartesian coordinates with
+/// periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMcHlleSspRk3;
+
+impl Combination for BurgersPlmMcHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hlle;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Burgers' equation with PLM and the MC limiter, the exact Riemann solver and SSP-RK2, in
+/// Cartesian coordinates with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMcExactSspRk2;
+
+impl Combination for BurgersPlmMcExactSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = ExactBurgers;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Burgers' equation with PLM and the MC limiter, the exact Riemann solver and SSP-RK3, in
+/// Cartesian coordinates with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersPlmMcExactSspRk3;
+
+impl Combination for BurgersPlmMcExactSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = ExactBurgers;
+    type System = Burgers;
+
+    const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
 #[cfg(test)]
 mod tests {
     use core::any::type_name;
@@ -506,6 +913,7 @@ mod tests {
     use base::index::CellIndex;
     use base::rows::{RowPosition, VariableIndex};
     use kernels::advection::{Advection, Scalar};
+    use kernels::burgers::Burgers;
     use kernels::coordinates::{Cartesian, CellPosition, Coordinates as _};
     use kernels::system::Direction;
     use mesh::block::{AxisGeometry, Geometry};
@@ -517,29 +925,53 @@ mod tests {
         AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
         AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
         AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, BlockCoordinates as _,
-        COMBINATIONS, Scheme, Selectable, Variables as _,
+        BurgersDonorCellExact, BurgersDonorCellHlle, BurgersDonorCellLlf, BurgersPlmMcExactSspRk2,
+        BurgersPlmMcExactSspRk3, BurgersPlmMcHlleSspRk2, BurgersPlmMcHlleSspRk3,
+        BurgersPlmMcLlfSspRk2, BurgersPlmMcLlfSspRk3, BurgersPlmMinmodExactSspRk2,
+        BurgersPlmMinmodExactSspRk3, BurgersPlmMinmodHlleSspRk2, BurgersPlmMinmodHlleSspRk3,
+        BurgersPlmMinmodLlfSspRk2, BurgersPlmMinmodLlfSspRk3, BurgersPlmVanLeerExactSspRk2,
+        BurgersPlmVanLeerExactSspRk3, BurgersPlmVanLeerHlleSspRk2, BurgersPlmVanLeerHlleSspRk3,
+        BurgersPlmVanLeerLlfSspRk2, BurgersPlmVanLeerLlfSspRk3, COMBINATIONS, Scheme, Selectable,
+        Variables as _,
     };
 
-    /// The type name of the combination `C` and its scheme, which it checks against `names`:
-    /// the reconstruction, the Riemann solver and the integrator, as `C`'s type names them.
-    fn entry<C: Selectable>(names: [&str; 3]) -> (&'static str, Scheme<'static>) {
+    /// The name of an equation system as `reference::combinations::TABLE` spells it.
+    trait SystemName {
+        /// The system's name in the table's `system` field.
+        const NAME: &'static str;
+    }
+
+    impl SystemName for Advection {
+        const NAME: &'static str = "advection";
+    }
+
+    impl SystemName for Burgers {
+        const NAME: &'static str = "Burgers";
+    }
+
+    /// An entry of COMBINATIONS: its type's name, its system's name in the table, its scheme
+    /// and its Courant limit.
+    type Entry = (&'static str, &'static str, Scheme<'static>, f64);
+
+    /// The entry of the combination `C`, whose scheme it checks against `names`: the
+    /// reconstruction, the Riemann solver and the integrator, as `C`'s type names them.
+    fn entry<C: Selectable>(names: [&str; 3]) -> Entry
+    where
+        C::System: SystemName,
+    {
         let name = type_name::<C>();
         assert!(name.starts_with("solver::problem::"), "a combination of this module: {name}");
         let [reconstruction, riemann_solver, integrator] = names;
         let expected = Scheme { reconstruction, riemann_solver, integrator };
         assert_eq!(C::SCHEME, expected, "{name}: its components are named as its type says");
-        (name, C::SCHEME)
+        let system = <C::System as SystemName>::NAME;
+        assert!(!system.is_empty(), "{name}: its system has a name");
+        (name, system, C::SCHEME, C::COURANT_MAX)
     }
 
-    // Goal: the scheme of each entry of COMBINATIONS names the components its type names, and
-    // spells them as one row of `reference::combinations::TABLE` does, so that a configuration
-    // that spells them as the table does chooses it, and no two entries share a scheme. Method:
-    // list the entries' types in the order of COMBINATIONS, each beside the scheme its type
-    // names, so that swapped component names fail, check each name against its entry, and find
-    // each scheme among the advection rows, since every entry advects and the Burgers rows spell
-    // the same components, and among the others.
-    #[test]
-    fn each_combination_is_chosen_by_the_components_of_its_row() {
+    /// The entries of every combination of this module, in the order of COMBINATIONS, each
+    /// beside the scheme its type names, so that swapped component names fail.
+    fn entries() -> [Entry; 35] {
         let entries = [
             entry::<AdvectionDonorCellLlf>(["donor cell", "LLF", "forward Euler"]),
             entry::<AdvectionDonorCellHlle>(["donor cell", "HLLE", "forward Euler"]),
@@ -555,9 +987,48 @@ mod tests {
             entry::<AdvectionPlmMcLlfSspRk3>(["PLM MC", "LLF", "SSP-RK3"]),
             entry::<AdvectionPlmMcHlleSspRk2>(["PLM MC", "HLLE", "SSP-RK2"]),
             entry::<AdvectionPlmMcHlleSspRk3>(["PLM MC", "HLLE", "SSP-RK3"]),
+            entry::<BurgersDonorCellLlf>(["donor cell", "LLF", "forward Euler"]),
+            entry::<BurgersDonorCellHlle>(["donor cell", "HLLE", "forward Euler"]),
+            entry::<BurgersDonorCellExact>(["donor cell", "exact", "forward Euler"]),
+            entry::<BurgersPlmMinmodLlfSspRk2>(["PLM minmod", "LLF", "SSP-RK2"]),
+            entry::<BurgersPlmMinmodLlfSspRk3>(["PLM minmod", "LLF", "SSP-RK3"]),
+            entry::<BurgersPlmMinmodHlleSspRk2>(["PLM minmod", "HLLE", "SSP-RK2"]),
+            entry::<BurgersPlmMinmodHlleSspRk3>(["PLM minmod", "HLLE", "SSP-RK3"]),
+            entry::<BurgersPlmMinmodExactSspRk2>(["PLM minmod", "exact", "SSP-RK2"]),
+            entry::<BurgersPlmMinmodExactSspRk3>(["PLM minmod", "exact", "SSP-RK3"]),
+            entry::<BurgersPlmVanLeerLlfSspRk2>(["PLM van Leer", "LLF", "SSP-RK2"]),
+            entry::<BurgersPlmVanLeerLlfSspRk3>(["PLM van Leer", "LLF", "SSP-RK3"]),
+            entry::<BurgersPlmVanLeerHlleSspRk2>(["PLM van Leer", "HLLE", "SSP-RK2"]),
+            entry::<BurgersPlmVanLeerHlleSspRk3>(["PLM van Leer", "HLLE", "SSP-RK3"]),
+            entry::<BurgersPlmVanLeerExactSspRk2>(["PLM van Leer", "exact", "SSP-RK2"]),
+            entry::<BurgersPlmVanLeerExactSspRk3>(["PLM van Leer", "exact", "SSP-RK3"]),
+            entry::<BurgersPlmMcLlfSspRk2>(["PLM MC", "LLF", "SSP-RK2"]),
+            entry::<BurgersPlmMcLlfSspRk3>(["PLM MC", "LLF", "SSP-RK3"]),
+            entry::<BurgersPlmMcHlleSspRk2>(["PLM MC", "HLLE", "SSP-RK2"]),
+            entry::<BurgersPlmMcHlleSspRk3>(["PLM MC", "HLLE", "SSP-RK3"]),
+            entry::<BurgersPlmMcExactSspRk2>(["PLM MC", "exact", "SSP-RK2"]),
+            entry::<BurgersPlmMcExactSspRk3>(["PLM MC", "exact", "SSP-RK3"]),
         ];
+        for (position, (name, ..)) in entries.iter().enumerate() {
+            let repeated = entries.iter().take(position).any(|(earlier, ..)| earlier == name);
+            assert!(!repeated, "{name} has one entry");
+        }
+        entries
+    }
+
+    // Goal: the scheme of each entry of COMBINATIONS names the components its type names, and
+    // spells them as one row of its system in `reference::combinations::TABLE` does, so that a
+    // configuration that spells them as the table does chooses it, and no two entries of one
+    // system share a scheme. Advection and Burgers' equation share their schemes' spellings,
+    // and a problem fixes its system, so the scheme chooses among one system's entries. Method:
+    // list the entries' types in the order of COMBINATIONS, each beside the scheme its type
+    // names, so that swapped component names fail, check each name against its entry, and find
+    // each scheme among the rows of its entry's system, and among that system's other entries.
+    #[test]
+    fn each_combination_is_chosen_by_the_components_of_its_row() {
+        let entries = entries();
         assert_eq!(entries.len(), COMBINATIONS.len(), "one entry per combination");
-        for ((name, scheme), listed) in entries.iter().zip(COMBINATIONS) {
+        for ((name, system, scheme, _), listed) in entries.iter().zip(COMBINATIONS) {
             assert_eq!(name.rsplit("::").next(), Some(listed), "the entries follow COMBINATIONS");
             let rows = TABLE.iter().filter(|row| {
                 let combination = row.combination;
@@ -568,15 +1039,84 @@ mod tests {
                 ];
                 let spelt =
                     components == [scheme.reconstruction, scheme.riemann_solver, scheme.integrator];
-                spelt && combination.system == "advection"
+                spelt && combination.system == *system
             });
             assert_eq!(rows.count(), 1, "{listed}: {scheme} spells the components of one row");
-            let same = entries.iter().filter(|(_, other)| other == scheme).count();
+            let same = entries
+                .iter()
+                .filter(|(_, other_system, other, _)| other_system == system && other == scheme)
+                .count();
             assert_eq!(same, 1, "{listed}: no other combination has {scheme}");
         }
         let expected =
             Scheme { reconstruction: "PLM MC", riemann_solver: "HLLE", integrator: "SSP-RK3" };
         assert_eq!(AdvectionPlmMcHlleSspRk3::SCHEME, expected, "spelt as the table spells it");
+        let exact = Scheme {
+            reconstruction: "donor cell",
+            riemann_solver: "exact",
+            integrator: "forward Euler",
+        };
+        assert_eq!(BurgersDonorCellExact::SCHEME, exact, "the exact solver as the table spells it");
+    }
+
+    // Goal: every combination declares as its `COURANT_MAX` the Courant limit of its row in
+    // `reference::combinations::TABLE`, bit for bit, so that `Solver::init` refuses a Courant
+    // number above the one up to which the row proves its claims (the M1 plan, Courant limits:
+    // each Burgers row derives its own). Method: find the one row of each entry's system and
+    // scheme, and compare its `courant_limit` with the entry's limit, by their bits.
+    #[test]
+    fn each_combination_declares_the_courant_limit_of_its_row() {
+        for (name, system, scheme, courant_max) in entries() {
+            let mut rows = TABLE.iter().filter(|row| {
+                let combination = row.combination;
+                let components = [
+                    combination.reconstruction,
+                    combination.riemann_solver,
+                    combination.integrator,
+                ];
+                combination.system == system
+                    && components
+                        == [scheme.reconstruction, scheme.riemann_solver, scheme.integrator]
+            });
+            let row = rows.next().expect("every combination has a row");
+            assert!(rows.next().is_none(), "{name}: one row has its system and scheme");
+            let limit = row.courant_limit;
+            assert!(courant_max > 0.0, "{name}: steps forward at ν ≤ {courant_max}");
+            assert!(courant_max <= 1.0, "{name}: claims no ν above 1, not {courant_max}");
+            assert_eq!(
+                courant_max.to_bits(),
+                limit.to_bits(),
+                "{name}: COURANT_MAX is {courant_max}, its row's limit {limit}"
+            );
+        }
+    }
+
+    // Goal: Burgers' one variable is the scalar, conserved and primitive alike, and loading
+    // reads it from variable 0 while storing writes it there, bit for bit.
+    #[test]
+    fn burgers_maps_its_scalar_onto_variable_zero() {
+        let mut read = Vec::new();
+        let loaded = Burgers::conserved_load(|variable| {
+            read.push(variable);
+            -1.5
+        });
+        assert_eq!(loaded.value.to_bits(), (-1.5_f64).to_bits(), "the conserved value");
+        let primitive = Burgers::primitive_load(|variable| {
+            read.push(variable);
+            2.0
+        });
+        assert_eq!(primitive.value.to_bits(), 2.0_f64.to_bits(), "the primitive value");
+        let zero = VariableIndex::new(0);
+        assert_eq!(read, [zero, zero], "one variable is read each time, variable 0");
+
+        let mut stored = Vec::new();
+        Burgers::conserved_store(Scalar { value: 0.25 }, |variable, value| {
+            stored.push((variable, value.to_bits()));
+        });
+        Burgers::primitive_store(Scalar { value: -3.0 }, |variable, value| {
+            stored.push((variable, value.to_bits()));
+        });
+        assert_eq!(stored, [(zero, 0.25_f64.to_bits()), (zero, (-3.0_f64).to_bits())]);
     }
 
     // Goal: advection's one variable is the scalar, conserved and primitive alike, and loading

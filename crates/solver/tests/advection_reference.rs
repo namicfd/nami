@@ -8,9 +8,13 @@
 //! `ERROR` line. The name a test gives must be the name of the types it runs ([`name_of`]), so a
 //! combination cannot run under another's row.
 //!
-//! [`combinations_listed`] lists every combination that a test here runs, and a test fails
-//! unless that list is `solver::problem::COMBINATIONS`, both ways, and each of its lines has a
-//! row in `reference::combinations::TABLE` (ADR-0042, point 1). That test,
+//! The entries of `solver::problem::COMBINATIONS` are run against their rows by two test files,
+//! split by the system whose type's name starts each entry's ([`RUNNERS`]): this file runs
+//! linear advection's, and `burgers_reference.rs` Burgers'. [`combinations_listed`] lists every
+//! combination that a test here runs, and a test fails unless each entry of `COMBINATIONS`
+//! starts with the name of exactly one system of [`RUNNERS`], that list is the advection entries
+//! of `COMBINATIONS`, both ways, and each of its lines has a row in
+//! `reference::combinations::TABLE` (ADR-0042, point 1). That test,
 //! [`every_combination_of_the_solver_is_run_against_its_row`], also runs the checks of every
 //! line itself, through one `match` arm per type name in [`run_against_its_row`], so a
 //! combination is verified even if the test of its own is ignored; a line with no arm fails. A
@@ -88,6 +92,33 @@ impl Named for Cartesian {
 /// The boundaries of every run: the solver fills ghost cells periodically and has no other
 /// boundary condition (`solver::time_loop`).
 const BOUNDARIES: &str = "periodic";
+
+/// This file, as [`RUNNERS`] names it.
+const THIS_FILE: &str = "tests/advection_reference.rs";
+
+/// The test files that run the entries of `solver::problem::COMBINATIONS` against their rows,
+/// each with the name of the system whose combinations it runs: the last segment of the path of
+/// the system's type, with which each of its combinations' type names starts. A new system's
+/// combinations need a test file of their own and a line here and in the other files' copies.
+const RUNNERS: [(&str, &str); 2] =
+    [("Advection", THIS_FILE), ("Burgers", "tests/burgers_reference.rs")];
+
+/// The test file of [`RUNNERS`] that runs the entry `type_name` of
+/// `solver::problem::COMBINATIONS`: the one whose system's name starts it. It fails an entry
+/// that no file runs, or more than one.
+fn runner_of(type_name: &str) -> &'static str {
+    let mut runners = RUNNERS.iter().filter(|(system, _)| type_name.starts_with(system));
+    let Some(&(system, runner)) = runners.next() else {
+        panic!(
+            "`{type_name}` starts with the name of no system of `RUNNERS`, so no test file runs \
+             it against its row: start it with its system's name, and give a new system a test \
+             file and a line in `RUNNERS` (ADR-0042, point 1)"
+        );
+    };
+    assert!(runners.next().is_none(), "`{type_name}` is run by one test file");
+    assert!(type_name.len() > system.len(), "`{type_name}` names its components after {system}");
+    runner
+}
 
 /// The name of the combination `C` in the table of combinations, from the types it runs.
 fn name_of<C>() -> CombinationName<'static>
@@ -402,7 +433,8 @@ fn type_name_of<C>() -> &'static str {
     last
 }
 
-/// The combination `C` under `name`, which must be the name of the types it runs.
+/// The combination `C` under `name`, which must be the name of the types it runs, and whose
+/// type's name must start with its system's, as [`RUNNERS`] has it.
 fn listed<C>(name: CombinationName<'static>) -> Listed
 where
     C: Combination<System = Advection>,
@@ -412,7 +444,10 @@ where
 {
     let running = name_of::<C>();
     assert_eq!(name, running, "the list names {name} but runs {running}");
-    Listed { type_name: type_name_of::<C>(), name }
+    let type_name = type_name_of::<C>();
+    let system = type_name_of::<Advection>();
+    assert!(type_name.starts_with(system), "`{type_name}` starts with its system's `{system}`");
+    Listed { type_name, name }
 }
 
 /// The name in the table of combinations of linear advection with `reconstruction`,
@@ -482,19 +517,28 @@ fn combinations_listed() -> [Listed; 14] {
     entries
 }
 
-// Goal: every combination of the solver is listed here, has a row in the table, and is run
-// against it by this test, whatever attributes the other tests carry, so that a new combination
-// of the solver cannot go unverified (ADR-0042, point 1). A row may wait for its combination,
-// since a reference lands first. Method: find each entry of `solver::problem::COMBINATIONS`
-// once among the type names of `combinations_listed`, and each of those among the entries; look
-// each listed name up in `reference::combinations`; and run the checks of each listed
-// combination through the arm of its type's name in `run_against_its_row`, which fails a name
-// that no arm has.
+// Goal: every combination of the solver is run against its row by exactly one of the two
+// reference test files, so that a new combination of the solver cannot go unverified (ADR-0042,
+// point 1): an entry that neither file runs fails. Every advection combination of the solver is
+// listed here, has a row in the table, and is run against it by this test, whatever attributes
+// the other tests carry. A row may wait for its combination, since a reference lands first.
+// Method: give each entry of `solver::problem::COMBINATIONS` its one test file of `RUNNERS`, by
+// the system's name that starts it; find each of this file's entries once among the type names
+// of `combinations_listed`, and each of those among the entries; look each listed name up in
+// `reference::combinations`; and run the checks of each listed combination through the arm of
+// its type's name in `run_against_its_row`, which fails a name that no arm has.
 #[test]
 fn every_combination_of_the_solver_is_run_against_its_row() {
+    let system = type_name_of::<Advection>();
+    assert!(RUNNERS.contains(&(system, THIS_FILE)), "this file runs {system}'s combinations");
     let entries = combinations_listed();
     for type_name in COMBINATIONS {
+        let runner = runner_of(type_name);
         let found = entries.iter().filter(|entry| entry.type_name == type_name).count();
+        if runner != THIS_FILE {
+            assert_eq!(found, 0, "`{type_name}` is {runner}'s to run, so not listed here");
+            continue;
+        }
         assert_eq!(
             found, 1,
             "`solver::problem::COMBINATIONS` lists `{type_name}`: give it one line in \
