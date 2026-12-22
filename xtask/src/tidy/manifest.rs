@@ -372,23 +372,17 @@ fn check_dev_dependencies(relative: &Path, text: &str, apps: &[String]) -> Vec<V
     let mut violations: Vec<Violation> = Vec::new();
     let mut section = Section::Other;
     let mut header: Vec<String> = Vec::new();
-    // #[gamma::skip(literal.bool_flip, reason = "a value's first line sets it before any read")]
     let mut in_dotted = false;
     let lines = text.lines().zip(continuation_lines(text));
     for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
         let line = untrimmed.trim();
         let mut messages: Vec<String> = Vec::new();
-        // Blank lines and comments say nothing about dependencies. Read on, a blank line reports
-        // nothing, and the `in_dotted` that it clears is set again before any read, by the line
-        // that opens the next value.
-        // #[gamma::skip(logical.or_remove_left, reason = "a blank line changes nothing read")]
+        // Blank lines and comments say nothing about dependencies.
         let says_nothing = line.is_empty() || line.starts_with('#');
         if !continues && line.starts_with('[') {
             section = section_of(line, &DEV_TABLES);
             header = header_segments(line);
-            // #[gamma::skip(stmt.delete_assign, literal.bool_flip, reason = "set before any read")]
-            // #[gamma::skip(assign_value.default, reason = "the default of a bool is false")]
             in_dotted = false;
             if let Section::Entry(name) = &section {
                 messages = dev_messages(vec![readable_name(name)], apps);

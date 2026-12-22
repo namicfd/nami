@@ -191,8 +191,7 @@ fn is_float_or_fallible_float<'tcx>(tcx: TyCtxt<'tcx>, candidate: Ty<'tcx>) -> b
 /// accumulator: a path to `Add::add` or `Sub::sub`, or a closure that the operand rule reports
 /// and that the selection exemption does not cover.
 fn combines<'tcx>(context: &LateContext<'tcx>, arguments: &'tcx [Expr<'tcx>]) -> bool {
-    // A fold's call always passes its function, so the `else` never runs:
-    // #[gamma::skip(literal.bool_flip, reason = "a fold's call passes its function")]
+    // A fold's call always passes its function, so the `else` never runs.
     let Some(function) = arguments.last() else {
         return false;
     };
@@ -230,8 +229,6 @@ fn arithmetic_method(tcx: TyCtxt<'_>, method: DefId) -> Option<Arithmetic> {
         .trait_of_assoc(method)
         .or_else(|| tcx.trait_impl_of_assoc(method).map(|block| tcx.impl_trait_id(block)))?;
     let lang_items = tcx.lang_items();
-    // The four traits are distinct, so `find` matches the same one in any order:
-    // #[gamma::skip(collection.reverse_array, reason = "the traits are distinct")]
     let traits = [
         (lang_items.add_trait(), Arithmetic::Add),
         (lang_items.sub_trait(), Arithmetic::Sub),
@@ -288,10 +285,6 @@ struct Found<'tcx> {
 ///
 /// The walk is finite: `hir_parent_iter` climbs one parent at a time and ends at the crate
 /// root, so it takes at most as many steps as the HIR is deep.
-// Every call is inside an assertion that holds on every crate that compiles, so returning true
-// changes no result. Testing `!=` also returns true: every `hir_id` passed is a binding or an
-// expression, so it has a parent, and of two distinct nodes at least one is not `ancestor`:
-// #[gamma::skip(fn_value.bool_true, relational.eq_to_ne, reason = "assertions that hold")]
 fn lies_within(tcx: TyCtxt<'_>, hir_id: HirId, ancestor: HirId) -> bool {
     let parents = tcx.hir_parent_iter(hir_id).map(|(parent, _)| parent);
     std::iter::once(hir_id).chain(parents).any(|node| node == ancestor)
@@ -366,8 +359,7 @@ impl<'tcx> AdditionFinder<'_, 'tcx> {
             ExprKind::MethodCall(_, receiver, arguments, _) => {
                 let method = self.context.typeck_results().type_dependent_def_id(expression.hir_id);
                 let operands = std::iter::once(receiver).chain(arguments).collect();
-                // Typeck resolves every method call in a crate that compiles:
-                // #[gamma::skip(try.propagate_to_unwrap, reason = "typeck resolves every method")]
+                // Typeck resolves every method call in a crate that compiles.
                 return self.call_combination(method?, operands);
             }
             _ => return None,

@@ -18,9 +18,8 @@
 //! run at another, clean tree. A gamma copy without the variable fails them too: gamma sets no
 //! variable in the tests' environment that names the checkout.
 //!
-//! Known limits, none of them reachable from CI, where the variable is always the root of the
-//! checkout that the nightly run copies from (all of it, or only `lints/` in the shards of the
-//! lint library, whose tests do not read the variable) and no run passes `--cache-dir`:
+//! Known limits, none of them reachable from CI, whose nightly run mutates no tool and does not
+//! set the variable (ADR-20261222-1311):
 //! - a copy is told by its path only, so a checkout at `.../cargo-gamma/<hex>/workspace` with the
 //!   variable set reads the tree it names;
 //! - any checkout's root is accepted, so a local run that names another worktree, or a symlink to
