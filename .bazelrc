@@ -1,4 +1,4 @@
-# Bazel settings shared by every checkout. bazel/README.md maps each config to its `just` recipe.
+# Bazel settings shared by every checkout. bazel/README.md lists the commands and configs.
 # Machine-local settings (caches, job limits) go in the gitignored .bazelrc.local, which
 # bazel/bazel.sh writes, or in ~/.bazelrc.
 
@@ -49,23 +49,23 @@ build --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assert
 build --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
 build --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
 
-# --config=clippy: the clippy aspect on every target, warnings denied, as `just clippy`.
+# --config=clippy: the clippy aspect on every target, warnings denied.
 build:clippy --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
 build:clippy --output_groups=+clippy_checks
 build:clippy --@rules_rust//rust/settings:clippy_flag=-Dwarnings
 
-# --config=rustfmt: rustfmt --check on every target, as `just fmt-check` for the workspace.
+# --config=rustfmt: rustfmt --check on every target; //:fmt_check covers the whole tree.
 build:rustfmt --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
 build:rustfmt --output_groups=+rustfmt_checks
 
-# --config=check: `bazel test //... --config=check` is `just check`: formatting, clippy, tidy
-# (//:tidy_*), rustdoc on every workspace crate with warnings denied (the `_rustdoc` targets) and
-# every test and doctest. It also runs cargo deny (//:deny_*).
+# --config=check: `bazel test //... --config=check` runs formatting, clippy, tidy (//:tidy_*),
+# cargo deny (//:deny_*), rustdoc on every workspace crate with warnings denied (the `_rustdoc`
+# targets) and every test and doctest.
 build:check --config=clippy
 build:check --config=rustfmt
 
-# --config=dylint: the dylint library on every target, as `just dylint`. The driver links
-# against the nightly compiler, so the whole build switches to the nightly.
+# --config=dylint: the dylint library on every target. The driver links against the nightly
+# compiler, so the whole build switches to the nightly.
 build:dylint --@rules_rust//rust/toolchain/channel=nightly
 build:dylint --aspects=//bazel/dylint:dylint.bzl%dylint_aspect
 build:dylint --output_groups=+dylint_checks
@@ -73,8 +73,7 @@ build:dylint --output_groups=+dylint_checks
 # toolchain, and once: not here, nor in the release builds below.
 build:dylint --build_tag_filters=-rustdoc
 # Clippy denies warnings in it, so that //lints:clippy, which bazel/check.sh and
-# bazel/check-full.sh build with this config, checks the dylint library and its test code as
-# `just clippy` does in lints/.
+# bazel/check-full.sh build with this config, checks the dylint library and its test code.
 build:dylint --@rules_rust//rust/settings:clippy_flag=-Dwarnings
 
 # --config=release: Cargo.toml's release profile: opt-level 3 everywhere, overflow checks on and
@@ -86,8 +85,7 @@ build:release --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebu
 build:release --@rules_rust//rust/settings:extra_rustc_flag=-Coverflow-checks=on
 build:release --@rules_rust//rust/settings:extra_exec_rustc_flag=-Coverflow-checks=on
 
-# --config=release-checked: Cargo.toml's profile, release with debug assertions, as
-# `just test-checked`.
+# --config=release-checked: Cargo.toml's profile, release with debug assertions.
 build:release-checked --config=release
 build:release-checked --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=on
 build:release-checked --@rules_rust//rust/settings:extra_rustc_flag=-Cdebug-assertions=on

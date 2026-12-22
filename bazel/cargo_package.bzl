@@ -45,7 +45,8 @@ reads it. Examples: `<example>_example` for `examples/<example>.rs`, built with 
 dev-dependencies, as cargo builds it, and not run. Build script:
 `<name>_build_script`, and `<name>_build_script_binary` for the linting aspects. Documentation:
 `<name>_rustdoc` for the library and `<name>_bin_rustdoc` for the binary (`_rustdoc`). Files:
-`all_files` (see `all_files`), and `sources` for `src/`.
+`all_files` (see `all_files`), `sources` for `src/`, and the manifest and the `.txt` files beside
+it by their names.
 
 A package's BUILD file is only this macro's `load` and one call of it, without `run_tests`,
 `test_env` or `test_tags` (tidy's `build-file-form`, ADR-20261204-1031): those arguments are
@@ -343,8 +344,16 @@ def cargo_package(
             proc_macro_deps = proc_macro_deps,
             data = data,
             lint_config = LINTS,
+            # `//:determinism` runs the solver's (bazel/checks.bzl).
+            visibility = ["//visibility:public"],
         )
-    native.exports_files(["Cargo.toml"], visibility = ["//visibility:public"])
+
+    # The manifest, and the text files beside it, such as the solver's determinism.txt, for the
+    # targets elsewhere that read them.
+    native.exports_files(
+        ["Cargo.toml"] + native.glob(["*.txt"], allow_empty = True),
+        visibility = ["//visibility:public"],
+    )
     all_files()
 
     # The package's sources, for tests that read them (the style guide quotes the kernels).

@@ -310,7 +310,7 @@ pub const RULES: &[Rule] = &[
                  `\"FILE:@@//<path> <sha256>\"`, and reports one whose path is not plain and \
                  relative, whose file cannot be read, or whose file's SHA-256 differs. A stale \
                  lockfile fails every Bazel run with `--config=ci` (`--lockfile_mode=error`), \
-                 and the cargo path never runs Bazel, so this rule is what catches it there. A \
+                 and this rule names the file that went stale. A \
                  tree without `MODULE.bazel` and its lockfile passes; `MODULE.bazel` without a \
                  lockfile is reported. The entries are found by their text, every one on every \
                  line, not by parsing the JSON, so a lockfile that holds no entry in this \
@@ -469,7 +469,7 @@ pub const RULES: &[Rule] = &[
         summary: "Every cargo command in a workflow in `.github/workflows/`, in a composite action \
                   in `.github/actions/` and in the `justfile` passes `--locked`, and every \
                   `cargo mutants` or `cargo gamma` run passes `--cargo-arg=--locked`, so that \
-                  no build in CI or `just` rewrites `Cargo.lock`.",
+                  no build in CI rewrites `Cargo.lock`.",
         detail: "Reads every `.yml` or `.yaml` file directly in `.github/workflows/`, every \
                  `action.yml` or `action.yaml` below `.github/actions/` (the walk enters an \
                  action's directories whatever their names), and the root file named \
@@ -904,8 +904,8 @@ pub const RULES: &[Rule] = &[
         summary: "No `extern crate std` in `crates/kernels` or `crates/base`, which are \
                   `no_std`.",
         detail: "On the host a `#![no_std]` crate still builds `extern crate std;`, and then \
-                 `std::vec::Vec` allocates in the library; only CI's bare-metal build \
-                 (`just bare-metal`) rejects it there. Reads every `extern crate` item of a \
+                 `std::vec::Vec` allocates in the library; only the bare-metal build \
+                 (`//bazel:bare_metal`) rejects it there. Reads every `extern crate` item of a \
                  file under either crate, in nested modules and test code too, and reports \
                  a crate name of `std` or `r#std`, so `extern crate std as other;` and \
                  `extern crate r#std;` are reported. A `std::` path is not: test builds link \
@@ -1982,7 +1982,7 @@ pub const BUILT: &[Built] = &[
                  It misses: a group, such as `pedantic`, is proven by one planted member, not \
                  lint by lint; each lint is proven on one planted form, not on every form it \
                  should catch; the level is not checked, since clippy runs with \
-                 `--cap-lints=warn` and `-D warnings` in `just` and CI is what makes a `warn` \
+                 `--cap-lints=warn` and `-D warnings` in the gate is what makes a `warn` \
                  gate; a lint left at its default level, or set in a crate's own source, such as \
                  `#![warn(..)]` in `lints/src/lib.rs`, is not planted; the settings of \
                  `clippy.toml` other than the ban lists, such as the thresholds, the \
@@ -1994,18 +1994,19 @@ pub const BUILT: &[Built] = &[
     Built {
         identifier: "determinism-hash",
         mechanism: "ci",
-        description: "`cargo xtask determinism` (`xtask/src/determinism.rs`) runs the canonical \
-                      problem set, configurations of the examples `advection` and `burgers`, \
+        description: "The Bazel test `//:determinism` (`xtask/src/determinism.rs`) runs the \
+                      canonical problem set, configurations of the examples `advection` and \
+                      `burgers`, \
                       twice, hashes the \
                       interior cells of every output in global order and the diagnostics file \
                       with FNV-1a 64, and fails when the rerun's hashes differ or when they \
                       differ from `crates/solver/determinism.txt`. `ci`'s gate runs it on Linux \
-                      (`x86_64`) on both of its paths, and the macOS gate (`aarch64`) after \
-                      merging; `ci`'s job `results label` labels a pull request that changes \
+                      (`x86_64`), and the macOS gate (`aarch64`) after merging; `ci`'s job \
+                      `results label` labels a pull request that changes \
                       or removes a hash line that `main`'s file has, or changes the line that \
                       declares `RESULTS_VERSION`, `changes-results` (ADR-20261217-1026). \
-                      `cargo xtask determinism --results-version <base>`, in `ci`'s jobs \
-                      `gate (tests)` and `gate (bazel)` on every event but a push, fails a pull \
+                      `cargo xtask determinism --results-version <base>`, in `ci`'s job \
+                      `gate`, on a pull request and in the merge queue, fails a pull \
                       request or merge group that changes or removes a hash line \
                       that its base's file has unless `RESULTS_VERSION` is the base's plus one \
                       (ADR-20261217-0324).",

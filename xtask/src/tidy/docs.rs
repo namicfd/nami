@@ -274,6 +274,11 @@ const ABSENT_PATHS: &[AbsentPath] = &[
         reason: "planned snapshots of the core (ADR-20261217-0002, point 5)",
     },
     AbsentPath {
+        path: "bazel/measure.sh",
+        cited_in: CitedIn::Records,
+        reason: "removed (ADR-20261222-2121)",
+    },
+    AbsentPath {
         path: "crates/a",
         cited_in: CitedIn::Everywhere,
         reason: "the made-up crate of examples and tests",
@@ -360,6 +365,11 @@ const ABSENT_PATHS: &[AbsentPath] = &[
         reason: "now the crate `xtask/agent-token` (ADR-20261206-1451)",
     },
     AbsentPath {
+        path: "xtask/src/deny.rs",
+        cited_in: CitedIn::Records,
+        reason: "removed (ADR-20261222-2121)",
+    },
+    AbsentPath {
         path: "xtask/src/json.rs",
         cited_in: CitedIn::Records,
         reason: "now `task-model/src/json.rs` (ADR-20261207-0532)",
@@ -389,11 +399,17 @@ const ABSENT_PATHS: &[AbsentPath] = &[
         cited_in: CitedIn::Records,
         reason: "removed (ADR-20261205-1116)",
     },
+    AbsentPath {
+        path: "xtask/tests/ci_gate_recipes.rs",
+        cited_in: CitedIn::Records,
+        reason: "removed (ADR-20261222-2121)",
+    },
 ];
 
 /// The names that a record below `docs/` may cite though no rule or command has them: tidy's rule
-/// for learnings, which ADR-0021 retired, and the command that ADR-20261206-1451 turned down.
-const RECORDED_NAMES: [&str; 2] = ["agent-token", "learning-format"];
+/// for learnings, which ADR-0021 retired, the command that ADR-20261206-1451 turned down, and
+/// the commands `deny`, `test` and `way-out`, which ADR-20261222-2121 deleted.
+const RECORDED_NAMES: [&str; 5] = ["agent-token", "deny", "learning-format", "test", "way-out"];
 
 /// What a file may cite, read from the tree that is judged (`cross-ref`).
 pub(crate) struct Citable {

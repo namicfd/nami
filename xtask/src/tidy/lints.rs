@@ -1,6 +1,6 @@
 //! The lints that the project's dylint library declares (`lints/`, ADR-0006).
 //!
-//! Tidy does not run them; `just dylint` does. Tidy reads their declarations, so that the style
+//! Tidy does not run them; `bazel/check.sh` does. Tidy reads their declarations, so that the style
 //! guide can only name a lint that exists (`doc-tag`) and `cargo xtask rules` can list them.
 
 use std::path::Path;
@@ -16,8 +16,8 @@ pub(crate) const LINT_SOURCES: &str = "lints/src";
 /// The lint levels that rustc knows, as they are written in a declaration.
 const LEVELS: [&str; 4] = ["Allow", "Warn", "Deny", "Forbid"];
 
-/// The levels at which a dylint lint fails the gate. `Warn` is not one of them: `just dylint`
-/// does not deny warnings.
+/// The levels at which a dylint lint fails the gate. `Warn` is not one of them: the
+/// dylint build does not deny warnings.
 const ENFORCED_LEVELS: [&str; 2] = ["Deny", "Forbid"];
 
 /// One lint declared with `declare_late_lint!` or one of its siblings.
@@ -32,7 +32,7 @@ pub struct DylintLint {
 }
 
 impl DylintLint {
-    /// True if a finding of this lint fails `just dylint`.
+    /// True if a finding of this lint fails the dylint build.
     pub fn is_enforced(&self) -> bool {
         ENFORCED_LEVELS.contains(&self.level.as_str())
     }
@@ -224,7 +224,7 @@ mod tests {
         assert_eq!(declarations_in("fn broken( {"), [], "a file that does not lex");
     }
 
-    // Goal: only Deny and Forbid fail the gate; a Warn lint would pass `just dylint`.
+    // Goal: only Deny and Forbid fail the gate; a Warn lint would pass the dylint build.
     #[test]
     fn only_denied_lints_are_enforced() {
         assert!(lint("a", "Deny", "x").is_enforced(), "deny fails the gate");
@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(documented(&crate::workspace_root().join("no-such-dir")).unwrap(), []);
     }
 
-    // Goal: `nami_same_type_params` gates: it is declared, at a level that fails `just dylint`
+    // Goal: `nami_same_type_params` gates: it is declared, at a level that fails the gate
     // (strict-rust task `same-type-params`).
     #[test]
     fn same_type_params_is_declared_at_deny() {
@@ -290,7 +290,7 @@ mod tests {
     }
 
     // Goal: `nami_test_gate_in_body` and `nami_constant_eq` gate: each is declared, at a level
-    // that fails `just dylint` (strict-rust task `test-cheat-lints`).
+    // that fails the gate (strict-rust task `test-cheat-lints`).
     #[test]
     fn test_cheat_lints_are_declared_at_deny() {
         let declared = declared(&crate::workspace_root()).unwrap();

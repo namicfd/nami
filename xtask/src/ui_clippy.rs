@@ -11,10 +11,10 @@
 //!
 //! Every case must compile, except those in [`NOT_COMPILING`], which must fail to: a case that
 //! does not compile hides its names from clippy. The command fails as well on a driver,
-//! manifest, `clippy.toml` or case that is not a file, and on no case at all. `just clippy`
-//! runs it with [`RUSTUP`] in the driver's place, which picks rustup's clippy-driver of the
-//! nightly that `lints/rust-toolchain.toml` pins, and the genrule `//lints:ui_clippy` with the
-//! toolchain's, under `--config=dylint`.
+//! manifest, `clippy.toml` or case that is not a file, and on no case at all. The
+//! genrule `//lints:ui_clippy` runs it with the toolchain's clippy-driver, under
+//! `--config=dylint`; [`RUSTUP`] in the driver's place picks rustup's clippy-driver of the
+//! nightly that `lints/rust-toolchain.toml` pins.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -391,7 +391,7 @@ mod tests {
         assert!(compile_flags("fn main() {}\n").is_empty(), "none without the line");
     }
 
-    // Goal: a bare `clippy.toml`, as `just clippy` passes it, is read from `.`, not from the
+    // Goal: a bare `clippy.toml`, as a run at the root passes it, is read from `.`, not from the
     // empty path, which clippy rejects.
     #[test]
     fn the_config_dir_is_never_empty() {

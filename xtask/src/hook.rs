@@ -4,11 +4,11 @@
 //! authoritative (ADR-0009). Each hook reads the event JSON on stdin. Exit code 2 sends stderr
 //! back to the agent; any other failure is reported to the human as a hook error.
 //!
-//! - `post-edit`: formats an edited Rust file with the rustfmt of the pinned nightly, as `just fmt`
-//!   does ([`crate::fmt`]), and runs on the edited file every tidy rule that needs only that file:
-//!   Rust sources, manifests, ADRs and the style guide.
-//! - `stop`: runs the gate, `bazel/check.sh` or else `just check dylint`, before an agent or
-//!   subagent may finish, unless the working state is the unchanged base or has already passed.
+//! - `post-edit`: formats an edited Rust file with the rustfmt of the pinned nightly, as `cargo
+//!   xtask fmt` does ([`crate::fmt`]), and runs on the edited file every tidy rule that needs only
+//!   that file: Rust sources, manifests, ADRs and the style guide.
+//! - `stop`: runs the gate, `bazel/check.sh`, before an agent or subagent may finish, unless the
+//!   working state is the unchanged base or has already passed.
 //! - `session-start`: exports the session's ID as `NAMI_SESSION_ID`, which a claim records, puts
 //!   `$HOME/.cargo/bin` on the session's `PATH`, and reports tools whose version is not the pinned
 //!   one.
@@ -25,12 +25,11 @@
 //! the exit code. The checkout's own code runs only as a check, a plain command with a deadline
 //! whose process group is killed when the deadline passes:
 //!
-//! - At stop, the gate is the checkout's `bazel/check.sh`, which runs `just check dylint`'s checks
-//!   with Bazel, or `just check dylint` where the checkout has no Bazel build (`MODULE.bazel`) at
-//!   all (`GateRun`). A checkout with a Bazel build but no bazelisk with the pinned sha256 fails
-//!   the gate, with a message that says how to install it; it never falls back to `just`
-//!   (ADR-20261205-1211). Either gate runs the checkout's own code, wherever it came from. A gate
-//!   that fails, cannot start or runs out of time is a failed gate, never a pass.
+//! - At stop, the gate is the checkout's `bazel/check.sh`. Without a bazelisk with the pinned
+//!   sha256 it fails, with a message that says how to install one (`pinned_bazelisk`,
+//!   ADR-20261205-1211), and there is no other gate to fall back to (ADR-20261222-2121). The gate
+//!   runs the checkout's own code, wherever it came from. A gate that fails, cannot start, as in a
+//!   checkout without the script, or runs out of time is a failed gate, never a pass.
 //! - After an edit in another worktree of this repository, the file is formatted by the rustfmt of
 //!   the nightly that worktree pins and checked by its `cargo xtask tidy --file`, so that new rules
 //!   on a branch apply to it. Such a worktree is one whose git toplevel is the checkout, whose git
@@ -96,10 +95,9 @@ const EDIT_BUDGET_SECONDS_MAX: u32 = 80;
 const OWN_WORK_SECONDS_MIN: u32 = 30;
 
 /// Seconds the stop gate may take, its reap after a kill included (hook timeout: 600). A cold
-/// `just` gate took 114 seconds. A cold Bazel gate, a full build with no cache, is not measured
-/// and need not fit: this budget ends the gate whatever it takes, a gate that runs out fails,
-/// and the hook's timeout lies above it. Bazel keeps each action it finished in its caches, so
-/// the gate that runs at the next stop starts from them.
+/// gate, a full build with no cache, is not measured and need not fit: this budget ends the gate
+/// whatever it takes, a gate that runs out fails, and the hook's timeout lies above it. Bazel keeps
+/// each action it finished in its caches, so the gate that runs at the next stop starts from them.
 const GATE_SECONDS_MAX: u32 = 480;
 
 /// Seconds a killed check may take to end before the hook stops waiting for it.
@@ -118,24 +116,20 @@ const FEEDBACK_LINES_MAX: usize = 60;
 /// check the agent cannot fix does not trap it. CI still runs every check.
 pub const STOP_BLOCKS_MAX: u32 = 3;
 
-/// The `just` recipes of the stop gate: the fast gate and the dylint lints (ADR-0006).
-const GATE_RECIPES: [&str; 2] = ["check", "dylint"];
-
-/// The checkout's Bazel stop gate: the same checks as [`GATE_RECIPES`], cached by Bazel.
-const BAZEL_GATE: &str = "bazel/check.sh";
-
-/// The file that makes a checkout a Bazel workspace.
-const BAZEL_MODULE: &str = "MODULE.bazel";
+/// The checkout's stop gate: the fast gate and the dylint lints (ADR-0006), cached by Bazel.
+const GATE: &str = "bazel/check.sh";
 
 /// Where `bazel/bazel.sh` looks for bazelisk after `PATH`, below the checkout. The path is
 /// gitignored, so no diff shows what is there: only [`BAZELISK_SHA256`] makes it count.
 const LOCAL_BAZELISK: &str = "tools-local/bazelisk";
 
-/// The sha256 of the one bazelisk the Bazel gate runs: v1.31.0 for linux-amd64, the same pin
-/// as `bazel/bazel.sh`'s. Another platform has no pin, so there a checkout with a Bazel build
-/// fails the gate. A pin that drifts from the script's fails closed: the hook or the script
-/// refuses.
-const BAZELISK_SHA256: &str = "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1";
+/// The sha256 of the one bazelisk the gate runs.
+///
+/// It is v1.31.0 for linux-amd64, the same pin as `bazel/bazel.sh`'s. Another platform has no pin
+/// here, so there the gate fails. A pin that drifts from the script's fails closed: the hook or the
+/// script refuses.
+pub const BAZELISK_SHA256: &str =
+    "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1";
 
 /// Where the stop gate keeps its state, below the checkout root.
 const GATE_STATE_DIRECTORY: &str = "target/stop-gate";
@@ -176,7 +170,7 @@ pub const TOOLCHAIN_VARIABLES: [&str; 2] = ["RUSTUP_TOOLCHAIN", "RUSTUP_TOOLCHAI
 pub enum Event {
     /// `PostToolUse` for `Edit`, `Write` and `MultiEdit`.
     PostEdit,
-    /// `Stop` and `SubagentStop`: gates an agent's or subagent's finish on the gate (`GateRun`).
+    /// `Stop` and `SubagentStop`: gates an agent's or subagent's finish on the gate (`GATE`).
     Stop,
     /// `SessionStart`: sets up the session's environment and reports wrong tool versions.
     SessionStart,
@@ -483,7 +477,7 @@ pub(crate) fn in_own_process_group(command: &mut Command) -> &mut Command {
     grouped
 }
 
-/// Kills `child`, and on Unix every process in its group: cargo's build or the gate's `just`.
+/// Kills `child`, and on Unix every process in its group: cargo's build or the gate's Bazel client.
 /// The child itself is killed in any case. Returns what went wrong with the group, if anything.
 pub(crate) fn kill_process_group(child: &mut Child) -> Result<(), String> {
     #[cfg(unix)]
@@ -678,15 +672,8 @@ fn stop(root: &Path, payload: &str) -> ExitCode {
         discard(attempts.as_deref());
         return ExitCode::SUCCESS;
     }
-    let (gate, outcome) =
-        match GateRun::choose(root, env::var_os("PATH").as_deref(), BAZELISK_SHA256) {
-            Ok(gate) => {
-                let outcome = run_gate(root, &gate);
-                (gate, outcome)
-            }
-            // A Bazel build without the pinned bazelisk fails the Bazel gate, without running it.
-            Err(missing) => (GateRun::Bazel, Err(missing)),
-        };
+    let ready = pinned_bazelisk(root, env::var_os("PATH").as_deref(), BAZELISK_SHA256);
+    let outcome = ready.and_then(|()| run_gate(root));
     let output = match outcome {
         Ok(()) => {
             if let Some(fingerprint) = tree
@@ -705,16 +692,7 @@ fn stop(root: &Path, payload: &str) -> ExitCode {
         StopHook::Inactive
     };
     let output_tail = tail(&output, FEEDBACK_LINES_MAX);
-    stop_failed(attempts.as_deref(), stop_hook, &gate, &output_tail)
-}
-
-/// How the stop gate runs in a checkout.
-#[derive(Debug, PartialEq, Eq)]
-enum GateRun {
-    /// The checkout's [`BAZEL_GATE`], with Bazel's cache.
-    Bazel,
-    /// `just check dylint`, because the checkout has no Bazel build at all.
-    Just,
+    stop_failed(attempts.as_deref(), stop_hook, &output_tail)
 }
 
 /// Whether `file` is a file that can be run, as `bazel/bazel.sh` needs bazelisk to be: a
@@ -747,72 +725,43 @@ fn sha256_of(file: &Path) -> Option<String> {
     None
 }
 
-impl GateRun {
-    /// Chooses `just` when the checkout at `root` has no Bazel build ([`BAZEL_MODULE`]), and
-    /// Bazel when it has one and the bazelisk that `bazel/bazel.sh` may run has the sha256
-    /// `pinned`: the first on `path` (the `PATH` the gate inherits) or the one in
-    /// [`LOCAL_BAZELISK`]. The script checks the same pin before it runs bazelisk.
-    ///
-    /// # Errors
-    ///
-    /// A Bazel build without the pinned bazelisk: what is missing and how to install it. The
-    /// gate fails then; it never falls back to `just` (ADR-20261205-1211).
-    fn choose(root: &Path, path: Option<&OsStr>, pinned: &str) -> Result<Self, String> {
-        assert_eq!(pinned.len(), 64, "a sha256 is 64 hex digits");
-        if !root.join(BAZEL_MODULE).is_file() {
-            return Ok(Self::Just);
-        }
-        let on_path = path.and_then(|directories| {
-            let mut candidates = env::split_paths(directories).map(|item| item.join("bazelisk"));
-            candidates.find(|file| is_executable(file))
-        });
-        let local = Some(root.join(LOCAL_BAZELISK)).filter(|file| is_executable(file));
-        let found: Vec<PathBuf> = on_path.into_iter().chain(local).collect();
-        if found.iter().any(|file| sha256_of(file).as_deref() == Some(pinned)) {
-            return Ok(Self::Bazel);
-        }
-        let problem = if found.is_empty() { "is" } else { "with the pinned sha256 is" };
-        Err(format!(
-            "The checkout has a Bazel build (`{BAZEL_MODULE}`), so the stop gate is \
-             `{BAZEL_GATE}`, and no bazelisk {problem} on `PATH` or in `{LOCAL_BAZELISK}`. \
-             Install the pinned bazelisk at `~/.cargo/bin/bazelisk` and make it executable: \
-             v1.31.0, `bazelisk-linux-amd64` from github.com/bazelbuild/bazelisk/releases, sha256 \
-             {pinned} (the pin in `bazel/bazel.sh`; no other platform is pinned yet). See \
-             `bazel/README.md`, Setup."
-        ))
+/// Checks that the bazelisk that `bazel/bazel.sh` may run has the sha256 `pinned`: the first on
+/// `path` (the `PATH` the gate inherits) or the one in [`LOCAL_BAZELISK`] below `root`. The
+/// script checks the same pin before it runs bazelisk.
+///
+/// # Errors
+///
+/// No such bazelisk: what is missing and how to install it. The gate fails then
+/// (ADR-20261205-1211).
+fn pinned_bazelisk(root: &Path, path: Option<&OsStr>, pinned: &str) -> Result<(), String> {
+    assert_eq!(pinned.len(), 64, "a sha256 is 64 hex digits");
+    let on_path = path.and_then(|directories| {
+        let mut candidates = env::split_paths(directories).map(|item| item.join("bazelisk"));
+        candidates.find(|file| is_executable(file))
+    });
+    let local = Some(root.join(LOCAL_BAZELISK)).filter(|file| is_executable(file));
+    let found: Vec<PathBuf> = on_path.into_iter().chain(local).collect();
+    if found.iter().any(|file| sha256_of(file).as_deref() == Some(pinned)) {
+        return Ok(());
     }
-
-    /// The gate as its messages name it.
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Bazel => "`bazel/check.sh` (Bazel's `just check dylint`)",
-            Self::Just => "`just check dylint`",
-        }
-    }
-
-    /// The line that says why the gate ran `just`, if it did. A failed gate prints it, so that
-    /// the agent knows that Bazel's cache was not used.
-    fn fallback_note(&self) -> Option<&'static str> {
-        match self {
-            Self::Bazel => None,
-            Self::Just => Some("(Not run with Bazel: the checkout has no `MODULE.bazel`.)"),
-        }
-    }
+    let problem = if found.is_empty() { "is" } else { "with the pinned sha256 is" };
+    Err(format!(
+        "The stop gate is `{GATE}`, which runs Bazel, and no bazelisk {problem} on `PATH` or in \
+         `{LOCAL_BAZELISK}`. Install the pinned bazelisk at `~/.cargo/bin/bazelisk` and make it \
+         executable: v1.31.0, `bazelisk-linux-amd64` from github.com/bazelbuild/bazelisk/releases, \
+         sha256 {pinned} (the pin in `bazel/bazel.sh`; no other platform is pinned yet). See \
+         `bazel/README.md`, Setup."
+    ))
 }
 
-/// Runs the gate `gate` in `root` with the toolchain it pins, within [`GATE_SECONDS_MAX`].
+/// Runs the gate [`GATE`] in `root` with the toolchain it pins, within [`GATE_SECONDS_MAX`].
 /// Returns the output of a gate that did not pass: one that failed, could not start, or ran
 /// out of time. Each of them is a failed gate.
-fn run_gate(root: &Path, gate: &GateRun) -> Result<(), String> {
-    let (program, arguments): (PathBuf, &[&str]) = match gate {
-        GateRun::Bazel => (root.join(BAZEL_GATE), &[]),
-        GateRun::Just => (PathBuf::from("just"), &GATE_RECIPES),
-    };
-    let mut gate_command = Command::new(program);
+fn run_gate(root: &Path) -> Result<(), String> {
+    let mut gate_command = Command::new(root.join(GATE));
     // `bazel/check.sh` runs `$BAZEL` when it is set: an inherited one would skip the bazelisk
     // pin that `bazel/bazel.sh` checks.
     let command = gate_command
-        .args(arguments)
         .current_dir(root)
         .env_remove(TOOLCHAIN_VARIABLES[0])
         .env_remove(TOOLCHAIN_VARIABLES[1])
@@ -821,20 +770,14 @@ fn run_gate(root: &Path, gate: &GateRun) -> Result<(), String> {
     match run_bounded(command, None, &output_log(root, "gate"), &mut budget) {
         Outcome::Exited(0, _) => Ok(()),
         Outcome::Exited(_, printed) => Err(printed.both()),
-        Outcome::CouldNotRun(reason) => Err(format!("{} {reason}", gate.name())),
+        Outcome::CouldNotRun(reason) => Err(format!("`{GATE}` {reason}")),
     }
 }
+
 /// Reports a failed gate: blocks the stop, or gives up once the session has been blocked
 /// [`STOP_BLOCKS_MAX`] times in a row. `attempts` is the session's counter file, if the payload
 /// names a session.
-fn stop_failed(
-    attempts: Option<&Path>,
-    stop_hook: StopHook,
-    gate_run: &GateRun,
-    output_tail: &str,
-) -> ExitCode {
-    let gate = gate_run.name();
-    let note = gate_run.fallback_note();
+fn stop_failed(attempts: Option<&Path>, stop_hook: StopHook, output_tail: &str) -> ExitCode {
     let mut decision = failure_decision(attempts.map(failures_stored), stop_hook);
     if let (Failure::Block { attempt }, Some(file)) = (decision, attempts)
         && let Err(error) = fs::write(file, attempt.to_string())
@@ -846,26 +789,24 @@ fn stop_failed(
     if matches!(decision, Failure::GiveUp) {
         discard(attempts);
     }
-    eprintln!("{}", failure_message(decision, gate, note, output_tail));
+    eprintln!("{}", failure_message(decision, output_tail));
     match decision {
         Failure::Block { .. } => ExitCode::from(EXIT_FEEDBACK),
         Failure::GiveUp => ExitCode::FAILURE,
     }
 }
 
-/// What the stop hook says when the gate `gate` fails with `decision`: the gate's last output
-/// `output_tail`, after the fallback note `note` if any, and the sentence that ends every gate
-/// failure (ADR-0033, point 8) last.
-fn failure_message(decision: Failure, gate: &str, note: Option<&str>, output_tail: &str) -> String {
+/// What the stop hook says when the gate fails with `decision`: the gate's last output
+/// `output_tail`, and the sentence that ends every gate failure (ADR-0033, point 8) last.
+fn failure_message(decision: Failure, output_tail: &str) -> String {
     let mut lines = Vec::new();
     match decision {
         Failure::Block { attempt } => lines.push(format!(
-            "{gate} fails, so the work is not done yet. This is blocked stop {attempt} of \
+            "`{GATE}` fails, so the work is not done yet. This is blocked stop {attempt} of \
              {STOP_BLOCKS_MAX}. Fix these and try again:"
         )),
-        Failure::GiveUp => lines.push(format!("STOP GATE STILL FAILING: {gate} does not pass.")),
+        Failure::GiveUp => lines.push(format!("STOP GATE STILL FAILING: `{GATE}` does not pass.")),
     }
-    lines.extend(note.map(str::to_owned));
     if matches!(decision, Failure::GiveUp) {
         lines.push("The work is NOT done, and CI will reject it.".to_owned());
         lines.push(
@@ -977,7 +918,7 @@ fn is_safe_session_character(character: char) -> bool {
 }
 
 /// Appends [`CARGO_BIN_EXPORT`] to `env_file`, unless the session's `PATH` already lists the
-/// directory, so that `just` and `cargo` are found in the session's later shell commands.
+/// directory, so that `bazelisk` and `cargo` are found in the session's later shell commands.
 ///
 /// The session's `PATH` comes from `NAMI_SESSION_PATH`, which the hook command sets. This
 /// process's own `PATH` cannot tell: the hook command and the rustup proxy both extend it.
@@ -1023,7 +964,7 @@ fn append(env_file: &Path, addition: &str) -> io::Result<()> {
 }
 
 /// True if `session_path`, a `PATH` value, lists `<home>/.cargo/bin`. An unknown `PATH` does
-/// not: a second entry is harmless, a missing one makes `just check` fail.
+/// not: a second entry is harmless, a missing one makes the stop gate fail.
 fn path_lists_cargo_bin(session_path: Option<&str>, home: &str) -> bool {
     let cargo_bin = Path::new(home).join(".cargo/bin");
     session_path.is_some_and(|path| env::split_paths(path).any(|entry| entry == cargo_bin))
@@ -1358,10 +1299,9 @@ mod tests {
     use std::{env, fs, io, process, slice};
 
     use super::{
-        BAZEL_MODULE, BAZELISK_SHA256, EXIT_FEEDBACK, Failure, Gate, GateRun,
-        JSON_STRING_CHARACTERS_MAX, LOCAL_BAZELISK, STOP_BLOCKS_MAX, StopHook, failure_decision,
-        failure_message, format_in_place, gate_decision, json_bool_field, json_string_field,
-        sha256_of,
+        BAZELISK_SHA256, EXIT_FEEDBACK, Failure, Gate, JSON_STRING_CHARACTERS_MAX, LOCAL_BAZELISK,
+        STOP_BLOCKS_MAX, StopHook, failure_decision, failure_message, format_in_place,
+        gate_decision, json_bool_field, json_string_field, pinned_bazelisk, sha256_of,
     };
     use crate::json;
     use crate::json::Value;
@@ -1435,8 +1375,8 @@ mod tests {
 
     // Goal: the edit hook formats with the rustfmt of the nightly that the checkout pins and with
     // the repository's `rustfmt.toml`, both in this process and in a worktree's bounded run, so
-    // that an edited file comes out as `just fmt` writes it. Method: two imports from one module,
-    // which only the nightly's `imports_granularity` merges. The stable rustfmt that
+    // that an edited file comes out as `cargo xtask fmt` writes it. Method: two imports from one
+    // module, which only the nightly's `imports_granularity` merges. The stable rustfmt that
     // `rust-toolchain.toml` pins passes them as they are, so the test tells the two apart.
     #[test]
     fn edit_hook_formats_with_the_pinned_nightly() {
@@ -1726,15 +1666,15 @@ mod tests {
         assert!(unlogged.starts_with("cannot create "), "no log for stderr: {unlogged}");
     }
 
-    // Goal: a Bazel gate that cannot start says which gate it was. Method: a scratch root has
+    // Goal: a gate that cannot start says which gate it was. Method: a scratch root has
     // no `bazel/check.sh`, so the gate's program cannot start, and the error starts with the
     // gate's name.
     #[test]
-    fn a_bazel_gate_that_cannot_start_names_itself() {
+    fn a_gate_that_cannot_start_names_itself() {
         let scratch = Scratch::new("hook-bazel-gate");
-        let gate = super::run_gate(scratch.root(), &GateRun::Bazel);
+        let gate = super::run_gate(scratch.root());
         let error = gate.expect_err("the scratch root has no `bazel/check.sh`");
-        let named = "`bazel/check.sh` (Bazel's `just check dylint`) cannot start: ";
+        let named = "`bazel/check.sh` cannot start: ";
         assert!(error.starts_with(named), "{error}");
     }
 
@@ -1946,28 +1886,25 @@ mod tests {
         assert_eq!(gate_decision(None, base, state), Gate::Run, "no fingerprint, known others");
     }
 
-    // Goal: a checkout with no Bazel build runs `just`; one with a Bazel build runs Bazel only
-    // where an executable bazelisk on PATH or in tools-local/ has the pinned sha256, and
-    // otherwise fails, with a message that names what is missing and the fix: the pinned
-    // version, the sha256 and where to install it. It never falls back to `just`. Method: a
+    // Goal: the gate runs only where an executable bazelisk on PATH or in tools-local/ has the
+    // pinned sha256, and otherwise fails, with a message that names what is missing and the fix:
+    // the pinned version, the sha256 and where to install it (ADR-20261205-1211). Method: a
     // stand-in bazelisk, judged once against the real pin, which it cannot match, and once
     // against a pin of its own bytes.
     #[test]
-    fn the_gate_runs_with_bazel_only_where_it_can() {
+    fn the_gate_runs_only_with_the_pinned_bazelisk() {
         let scratch = Scratch::new("hook-gate-run");
         let root = scratch.root();
         let bin = root.join("bin");
         let path = Some(bin.as_os_str());
         let fails = |directories: Option<&OsStr>, pinned: &str, missing: &str| {
-            let chosen = GateRun::choose(root, directories, pinned);
-            let why = chosen.expect_err("a Bazel build without the pinned bazelisk fails");
+            let checked = pinned_bazelisk(root, directories, pinned);
+            let why = checked.expect_err("the gate fails without the pinned bazelisk");
             assert!(why.contains(missing), "{why} names {missing}");
             for fix in ["v1.31.0", pinned, "~/.cargo/bin/bazelisk", "bazel/README.md"] {
                 assert!(why.contains(fix), "{why} names the fix: {fix}");
             }
         };
-        assert_eq!(GateRun::choose(root, path, BAZELISK_SHA256), Ok(GateRun::Just), "no build");
-        scratch.write(BAZEL_MODULE, "module(name = \"nami\")\n");
         fails(path, BAZELISK_SHA256, "no bazelisk is on `PATH`");
         fails(None, BAZELISK_SHA256, "no bazelisk is on `PATH`");
         scratch.write("bin/bazelisk", "#!/bin/sh\n");
@@ -1976,13 +1913,12 @@ mod tests {
         let own = sha256_of(&bin.join("bazelisk")).expect("sha256sum or shasum runs");
         assert_ne!(own, BAZELISK_SHA256, "the stand-in is not bazelisk");
         fails(path, BAZELISK_SHA256, "with the pinned sha256");
-        assert_eq!(GateRun::choose(root, path, &own), Ok(GateRun::Bazel), "pinned on PATH");
+        assert_eq!(pinned_bazelisk(root, path, &own), Ok(()), "pinned on PATH");
         scratch.write(LOCAL_BAZELISK, "#!/bin/sh\n");
         fails(None, &own, "no bazelisk is on `PATH`");
         fs::set_permissions(root.join(LOCAL_BAZELISK), PermissionsExt::from_mode(0o755)).unwrap();
         fails(None, BAZELISK_SHA256, "with the pinned sha256");
-        let local = GateRun::choose(root, None, &own);
-        assert_eq!(local, Ok(GateRun::Bazel), "tools-local/ counts too");
+        assert_eq!(pinned_bazelisk(root, None, &own), Ok(()), "tools-local/ counts too");
     }
 
     // Goal: the hash is the file's sha256 in lower-case hex, as the pins are written.
@@ -2199,12 +2135,11 @@ mod tests {
     // every gate failure, after the gate's output (ADR-0033, point 8).
     #[test]
     fn stop_hook_block_names_the_way_out() {
-        let block = failure_message(Failure::Block { attempt: 1 }, "`just check`", None, "error");
+        let block = failure_message(Failure::Block { attempt: 1 }, "error");
         assert!(block.ends_with(crate::WAY_OUT), "a block ends with the way out: {block}");
         assert!(block.contains("error\n"), "the gate's output comes before it: {block}");
-        let note = Some("Bazel is missing.");
-        let given_up = failure_message(Failure::GiveUp, "`just check`", note, "error");
+        let given_up = failure_message(Failure::GiveUp, "error");
         assert!(given_up.ends_with(crate::WAY_OUT), "so does giving up: {given_up}");
-        assert!(given_up.contains("Bazel is missing."), "with the note: {given_up}");
+        assert!(given_up.contains("error\n"), "after the gate's output: {given_up}");
     }
 }

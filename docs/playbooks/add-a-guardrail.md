@@ -103,7 +103,7 @@ and lists it (section 7, A deliberate loosening).
 
 1. Add a module in `lints/src/`, declare the lint in `lints/src/lib.rs` at `Deny`, and register
    it and its pass in `register_lints`, with a `register_lints(&[NAME]);` statement of its own.
-   `just dylint` does not deny warnings, so a `Warn` lint gates nothing. Put each new line at its
+   The dylint build does not deny warnings, so a `Warn` lint gates nothing. Put each new line at its
    place by name: the lint's item in the module doc's list, the `mod` line, the lint's block
    (declaration, pass and `impl`) and its two registration lines. Tidy's `lint-library-order`
    checks it, and rustfmt sorts the `mod` lines. Two pull requests that add lints whose names
@@ -111,7 +111,7 @@ and lists it (section 7, A deliberate loosening).
    neighbours still conflict: the second pull request resolves that by hand.
 2. Add `lints/ui/<name>.rs` with the cases that must fire and the ones that must not, and its
    `.stderr`. Read every line of the expected output before you accept it.
-3. Run `cargo test --locked` inside `lints/`, then `just dylint` from the root.
+3. Run `cargo test --locked` inside `lints/`, then `bazel/check.sh` from the root.
 
 The library is tied to the nightly in `lints/rust-toolchain.toml`, and compiler internals move
 between nightlies. The existing lints show which APIs exist.
@@ -144,7 +144,7 @@ rule whose tag you add there makes the PR wait for the owner, since the style gu
 
 ## 6. Check that it does not fire on correct code
 
-Run `just check-full`. If the new rule fires on existing code, fix that code in the same PR.
+Run `bazel/check-full.sh`. If the new rule fires on existing code, fix that code in the same PR.
 Never narrow the rule to make it pass. If the code is right and the rule is wrong, the rule is
 not ready: file an issue and leave it out.
 

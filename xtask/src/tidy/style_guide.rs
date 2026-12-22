@@ -732,8 +732,7 @@ fn named_problem(mechanism: &str, name: &str, mechanisms: &Mechanisms) -> Option
         ),
         "dylint" => (
             lists(&mechanisms.dylint),
-            "is not declared at `Deny` in lints/src/, so `just dylint` does not enforce it"
-                .to_owned(),
+            "is not declared at `Deny` in lints/src/, so the gate does not enforce it".to_owned(),
         ),
         "clippy" => (lists(&mechanisms.clippy), lint_table_advice("clippy")),
         "rustc" => (lists(&mechanisms.rustc), lint_table_advice("rust")),

@@ -199,9 +199,9 @@ fn lints_section(declared: &[lints::DylintLint], documented: &[(String, String)]
         "## Dylint lints".to_owned(),
         String::new(),
         format!(
-            "`just dylint`, part of `just check-full`. Declared in `{}/`, on a pinned nightly. \
-             A lint gates only at `Deny`, because the recipe does not deny warnings. What it sees \
-             and misses is the `### What it does` section of its doc comment.",
+            "Run by `bazel/check.sh`, with `--config=dylint`. Declared in `{}/`, on a pinned \
+             nightly. A lint gates only at `Deny`, because the build does not deny warnings. What \
+             it sees and misses is the `### What it does` section of its doc comment.",
             lints::LINT_SOURCES
         ),
         String::new(),
@@ -219,8 +219,8 @@ fn lints_section(declared: &[lints::DylintLint], documented: &[(String, String)]
         String::new(),
         "The lint tables are `[workspace.lints.rust]` and `[workspace.lints.clippy]` in the root \
          `Cargo.toml`. The workspace lints are pedantic plus selected restriction lints, and \
-         `-D warnings` applies in `just` and CI. The banned methods and types, each with a reason \
-         that names the replacement, are in `clippy.toml`. `just clippy` denies warnings. A lint \
+         `-D warnings` applies in the gate. The banned methods and types, each with a reason \
+         that names the replacement, are in `clippy.toml`. A lint \
          that a tag in `docs/TIGER_STYLE.md` names cannot be removed or set to `allow` without \
          `doc-tag` failing."
             .to_owned(),

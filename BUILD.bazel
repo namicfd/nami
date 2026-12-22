@@ -3,19 +3,20 @@
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//bazel:cargo_package.bzl", "check_workspace_members")
-load("//bazel:checks.bzl", "deny_test", "fmt_test", "tidy_test")
+load("//bazel:checks.bzl", "deny_test", "determinism_hash", "fmt_test", "tidy_test")
 
 package(default_visibility = ["//visibility:public"])
 
 exports_files([
     ".bazelrc",
     ".claude/settings.json",
+    "BUILD.bazel",
     "Cargo.lock",
     "Cargo.toml",
+    "MODULE.bazel",
     "apps/deny.toml",
     "clippy.toml",
     "deny.toml",
-    "justfile",
     "rust-toolchain.toml",
     "rustfmt.toml",
 ])
@@ -80,7 +81,7 @@ tidy_test(name = "tidy_documents", data = [":ruled_documents"], part = "document
 
 tidy_test(name = "tidy_references", data = [":checkout"], part = "references")
 
-# `just fmt-check`: the whole tree with the pinned nightly's rustfmt, `lints/` included, which
+# `xtask fmt --check`: the whole tree with the pinned nightly's rustfmt, `lints/` included, which
 # --config=rustfmt does not reach. It runs that rustfmt through the pinned rustup, over the
 # toolchains of @rustup_toolchains (bazel/rust_tools.bzl), in bazel/hermetic.sh's environment.
 fmt_test(name = "fmt_check", data = [":walked"])
@@ -98,7 +99,6 @@ filegroup(
             "apps/deny.toml",
             "clippy.toml",
             "deny.toml",
-            "justfile",
             "rust-toolchain.toml",
             "rustfmt.toml",
         ],
@@ -146,7 +146,7 @@ filegroup(
     ],
 )
 
-# `cargo xtask deny` (just deny): the workspace against deny.toml, and each app, under apps/,
+# cargo deny: the workspace against deny.toml, and each app, under apps/,
 # against apps/deny.toml: bans, licenses and sources, with no advisory database (ADR-20261204-1031).
 deny_test(
     name = "deny_workspace",
@@ -184,6 +184,18 @@ deny_test(
     config = "apps/deny.toml",
     manifest = "apps/viewer-core/Cargo.toml",
     metadata = "@crate_sources//:viewer-core.json",
+)
+
+# The determinism hash (ADR-0005): `bazel test //:determinism` checks it, and `bazel run
+# //:determinism_write` writes it. In `//...`, so the gate on Linux and on macOS runs it.
+determinism_hash(
+    name = "determinism",
+    examples = [
+        "advection",
+        "burgers",
+    ],
+    examples_package = "crates/solver",
+    hashes = "determinism.txt",
 )
 
 # `cargo xtask ratchet` with both xtask binaries from Bazel's cache: `bazel run //:ratchet --

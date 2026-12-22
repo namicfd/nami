@@ -3,8 +3,7 @@
 //! ADR-20261205-0356, ADR-20261207-0230). Each job of
 //! `.github/workflows/` names its runner on one `runs-on:` line. The jobs that a repository
 //! variable may send home are listed here with their exact line, the event and fork guard
-//! included, except for the Bazel job, whose event and fork guard is its `if:`
-//! ([`BAZEL_RUNS_ON`]); every other job asks for one of GitHub's hosted runners by its label. A
+//! included; every other job asks for one of GitHub's hosted runners by its label. A
 //! job that moves to the home runner, or leaves it, changes this test and an ADR together.
 
 use std::fs;
@@ -24,19 +23,18 @@ const CHECKS_RUNS_ON: &str = "${{ ((github.event_name != 'pull_request' \
 /// the runner, GitHub's `ubuntu-latest` otherwise.
 const NIGHTLY_RUNS_ON: &str = "${{ fromJSON(vars.NAMI_NIGHTLY_RUNNER || '\"ubuntu-latest\"') }}";
 
-/// The `runs-on:` line of the Bazel job: the runner that its own variable `NAMI_BAZEL_RUNNER`
-/// names (ADR-20261204-1907). The job runs only while the variable is set, for a pull request
-/// from this repository or a merge group (ADR-20261205-0356), and never for a fork's pull
-/// request or a push: its `if:` says so, and `ci_gate_recipes` checks that `if:`
-/// to the letter (`BAZEL_PATH_IF`), so the fork guard is there, not here. The fallback to
-/// `ubuntu-latest` only keeps the expression valid while the variable is unset.
-const BAZEL_RUNS_ON: &str = "${{ fromJSON(vars.NAMI_BAZEL_RUNNER || '\"ubuntu-latest\"') }}";
+/// The `runs-on:` line of the gate: GitHub's `ubuntu-latest` for a fork's pull request, and for
+/// every other run the runner that the variable `NAMI_BAZEL_RUNNER` names, or `ubuntu-latest`
+/// while it is unset (ADR-20261204-1907, ADR-20261222-2121).
+const BAZEL_RUNS_ON: &str = "${{ (github.event.pull_request.head.repo.fork \
+                             && 'ubuntu-latest') \
+                             || fromJSON(vars.NAMI_BAZEL_RUNNER || '\"ubuntu-latest\"') }}";
 
-/// The jobs whose `runs-on:` is [`BAZEL_RUNS_ON`]: `gate (bazel)`.
-const BAZEL_JOBS: [(&str, &str); 1] = [("ci.yml", "bazel")];
+/// The jobs whose `runs-on:` is [`BAZEL_RUNS_ON`]: `gate`.
+const BAZEL_JOBS: [(&str, &str); 1] = [("ci.yml", "gate")];
 
 /// The `runs-on:` line of the ratchet's jobs: in a merge group, the runner that
-/// `NAMI_BAZEL_RUNNER` names, as for `gate (bazel)`, or `ubuntu-latest` while it is unset; on
+/// `NAMI_BAZEL_RUNNER` names, as for `gate`, or `ubuntu-latest` while it is unset; on
 /// every other event, [`CHECKS_RUNS_ON`]'s choice (ADR-20261207-0230).
 const RATCHET_RUNS_ON: &str = "${{ (github.event_name == 'merge_group' \
                                && fromJSON(vars.NAMI_BAZEL_RUNNER || '\"ubuntu-latest\"')) \
@@ -48,11 +46,9 @@ const RATCHET_RUNS_ON: &str = "${{ (github.event_name == 'merge_group' \
 const RATCHET_JOBS: [(&str, &str); 2] =
     [("guardrails.yml", "ratchet-head"), ("guardrails.yml", "ratchet")];
 
-/// The jobs, as workflow file and job key, whose `runs-on:` is [`CHECKS_RUNS_ON`]: `gate
-/// (checks)`, `gate (tests)`, `gate (release-checked tests)` and `lints (UI tests)`.
-/// Not the aggregator `gate`, nor `ratchet (pull request head)`.
-const CHECKS_JOBS: [(&str, &str); 4] =
-    [("ci.yml", "checks"), ("ci.yml", "tests"), ("ci.yml", "release-checked"), ("ci.yml", "lints")];
+/// The job, as workflow file and job key, whose `runs-on:` is [`CHECKS_RUNS_ON`]: `lints
+/// (UI tests)`. Not `ratchet (pull request head)`.
+const CHECKS_JOBS: [(&str, &str); 1] = [("ci.yml", "lints")];
 
 /// The jobs whose `runs-on:` is [`NIGHTLY_RUNS_ON`]: `mutants (full) <k>/<n>`.
 const NIGHTLY_JOBS: [(&str, &str); 1] = [("post-merge.yml", "mutants-full")];

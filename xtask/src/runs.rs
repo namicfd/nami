@@ -49,8 +49,7 @@ use crate::json::Value;
 
 /// The required checks of `main`'s ruleset, as `docs/operations/github-setup.md` lists them
 /// (ADR-0022, ADR-0033 point 7, ADR-0003).
-pub const REQUIRED: [&str; 5] =
-    ["gate", "lints (UI tests)", "ratchet", "test integrity", "bare metal"];
+pub const REQUIRED: [&str; 4] = ["gate", "lints (UI tests)", "ratchet", "test integrity"];
 
 /// The app slug of GitHub Actions, the source that the ruleset requires the checks from.
 const ACTIONS: &str = "github-actions";
@@ -500,7 +499,7 @@ mod tests {
 
     /// Passing runs of every required check, with IDs from 1, all in workflow run 1.
     fn all_passing() -> Vec<CheckRun> {
-        let conclusions = ["success", "skipped", "success", "neutral", "success"];
+        let conclusions = ["success", "skipped", "success", "neutral"];
         (1..)
             .zip(REQUIRED.iter().zip(conclusions))
             .map(|(identifier, (name, conclusion))| run(identifier, name, Some(conclusion), 1))
@@ -523,7 +522,7 @@ mod tests {
         assert_eq!(
             line,
             "overall: red (gate success; lints (UI tests) success; ratchet failure; \
-             test integrity not reported; bare metal not reported)"
+             test integrity not reported)"
         );
     }
 
@@ -599,12 +598,12 @@ mod tests {
         assert!(text.starts_with(&format!("head {HEAD}\nadr clashes ")), "{text}");
         assert!(text.ends_with(
             "overall: green (gate success; lints (UI tests) skipped; ratchet success; \
-             test integrity neutral; bare metal success)\n"
+             test integrity neutral)\n"
         ));
 
-        let missing = verdict(&latest(&all[..4]), &[]);
+        let missing = verdict(&latest(&all[..3]), &[]);
         assert_eq!(missing.0, Verdict::Pending);
-        assert!(missing.1.ends_with("bare metal not reported)"), "{}", missing.1);
+        assert!(missing.1.ends_with("test integrity not reported)"), "{}", missing.1);
 
         let mut failed = all.clone();
         failed.push(run(21, "test integrity", Some("failure"), 1));
@@ -835,7 +834,7 @@ mod tests {
             "name: w\njobs: # the jobs\n  plain:\n    name: gate\n    steps: []\n",
             "  # a comment\n  folded:\n    name: >-\n      ${{ a && 'ratchet'\n",
             "      || 'b' }}\n    runs-on: x\n  bare:\n    runs-on: x\n",
-            "# --- a section ---\n\n  double:\n    name: \"bare metal\"\n",
+            "# --- a section ---\n\n  double:\n    name: \"base gate\"\n",
             "  single: # the key's comment\n    name: 'test integrity' # a note\n",
             "  commented:\n    name: lints (UI tests) # a note\n",
             "  'quoted-key':\n    runs-on: x\non: push\n",
@@ -846,7 +845,7 @@ mod tests {
             "gate",
             "${{ a && 'ratchet' || 'b' }}",
             "bare",
-            "bare metal",
+            "base gate",
             "test integrity",
             "lints (UI tests)",
             "quoted-key",

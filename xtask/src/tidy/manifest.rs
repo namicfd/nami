@@ -89,7 +89,7 @@ const RENAME_KEY: &str = "package";
 /// starts with one never acts as a header, so the manifest rules report it.
 const BYTE_ORDER_MARK: char = '\u{feff}';
 
-/// Lint levels that fail the gate. A warning counts, because `just` and CI deny warnings
+/// Lint levels that fail the gate. A warning counts, because the gate denies warnings
 /// (ADR-0006).
 const ENFORCED_LEVELS: [&str; 3] = ["warn", "deny", "forbid"];
 
@@ -221,8 +221,8 @@ pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
 ///
 /// One for each directory under `apps/` that holds a `Cargo.toml`, read from its `[package]`
 /// table (`package_name`). A hidden directory that holds a `Cargo.toml` is an error that
-/// names the file: the shell's `apps/*/Cargo.toml` in `just deny` skips it, so no `cargo deny`
-/// run would check that app with `apps/deny.toml`. A hidden directory without one is no app.
+/// names the file: the target `//:deny_apps` names each app, and a hidden one could go
+/// unchecked by `apps/deny.toml` unseen. A hidden directory without one is no app.
 /// The test
 /// `deny_excludes_exactly_the_apps` reads the apps with this function too, so `deny.toml`'s
 /// exclude list and this rule name the same apps. cargo-deny's check of the nami crates' graph
@@ -252,8 +252,8 @@ pub fn app_crates(root: &Path) -> io::Result<Vec<String>> {
         }
         if hidden {
             let message = format!(
-                "{}: an app in a hidden directory, which `just deny`'s `apps/*/Cargo.toml` skips, \
-                 so no `cargo deny` run checks it with `apps/deny.toml`; rename the directory so \
+                "{}: an app in a hidden directory, which `//:deny_apps` does not hold, so no \
+                 `cargo deny` run checks it with `apps/deny.toml`; rename the directory so \
                  that it does not start with `.`, or remove it",
                 manifest.display()
             );
@@ -1878,7 +1878,7 @@ mod tests {
         hidden.write("apps/a/Cargo.toml", "[package]\nname = \"a-view\"\n");
         hidden.write("apps/.hidden/Cargo.toml", "[package]\nname = \"hidden\"\n");
         let refused = app_crates(hidden.root()).expect_err("a hidden app is an error");
-        let skipped = "apps/.hidden/Cargo.toml: an app in a hidden directory, which `just deny`";
+        let skipped = "apps/.hidden/Cargo.toml: an app in a hidden directory, which `//:deny_apps`";
         assert!(refused.to_string().contains(skipped), "the error names the file: {refused}");
         assert!(refused.to_string().contains("rename the directory"), "the fix: {refused}");
         scratch.write("apps/c/Cargo.toml", "[package]\nversion = \"1\"\n");

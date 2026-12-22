@@ -175,7 +175,7 @@ dylint_linting::declare_lint! {
     /// other crates, which it reads only from what a call passes by value or behind a `&mut`
     /// (`drop(value)` and `Vec::clear` are seen); the module doc of `lints/src/recursion.rs` lists
     /// every known gap. Drops are read from optimized MIR, so its verdict holds for the dev profile
-    /// that `just dylint` uses: the MIR inliner (opt-level 2 or more) puts the bodies of some
+    /// that `--config=dylint` uses: the MIR inliner (opt-level 2 or more) puts the bodies of some
     /// functions of other crates into the MIR, and their drops are read from there.
     ///
     /// ### Why is this bad?
@@ -419,7 +419,7 @@ dylint_linting::declare_lint! {
     /// Errors). Give it a plain name and handle it: propagate it with `?`, `match` on it, or
     /// return it. A later read of the `_name` is not this lint's concern: clippy's
     /// `used_underscore_binding` reports it, a pedantic lint that `Cargo.toml` sets to `warn`
-    /// and `just clippy` denies with `-D warnings`.
+    /// and the gate denies with `-D warnings`.
     pub NAMI_UNDERSCORE_MUST_USE,
     Deny,
     "`#[must_use]` value bound to an `_name` and dropped (TIGER_STYLE.md, Errors)"

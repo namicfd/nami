@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 pub mod adr;
-pub mod deny;
 pub mod determinism;
 pub mod doctor;
 pub mod dylint;
@@ -17,7 +16,6 @@ pub mod review;
 pub mod runs;
 pub mod task;
 pub mod test_integrity;
-pub mod test_run;
 pub mod tidy;
 pub mod ui_clippy;
 
@@ -26,9 +24,8 @@ pub use task_model::json;
 
 /// The sentence that ends every gate failure (ADR-0033, point 8).
 ///
-/// The stop hook, tidy's summary, `just check` and `cargo xtask test-integrity` end with it. It
-/// is defined here once, and `cargo xtask way-out` prints it for the recipes whose failing
-/// command does not print it itself. AGENTS.md, When a check fails, states it too.
+/// The stop hook, tidy's summary and `cargo xtask test-integrity` end with it. AGENTS.md, When a
+/// check fails, states it too.
 pub const WAY_OUT: &str = "If the check, the test or the reference is wrong, do not work around \
                            it: stop, and file it with `cargo xtask issue file --kind bug`.";
 

@@ -1173,7 +1173,7 @@ fn place(examples: &[&Block], file: &str, line: u32) -> String {
 }
 
 /// What `cargo fmt --check` would change in the examples, with the rustfmt of the nightly that
-/// the checkout at `root` pins, as `just fmt-check` formats the code (ADR-0033). The canary is
+/// the checkout at `root` pins, as `cargo xtask fmt` formats the code (ADR-0033). The canary is
 /// unformatted and must be reported, so that a change in rustfmt's output cannot pass every
 /// example silently.
 fn format_problems(root: &Path, directory: &Path, examples: &[&Block]) -> Vec<String> {

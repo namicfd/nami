@@ -6,8 +6,8 @@ use std::env;
 use std::process::ExitCode;
 
 use xtask::{
-    adr, deny, determinism, doctor, dylint, fmt, hook, issue, pull_request, ratchet, review, runs,
-    task, test_integrity, test_run, tidy, ui_clippy,
+    adr, determinism, doctor, dylint, fmt, hook, issue, pull_request, ratchet, review, runs, task,
+    test_integrity, tidy, ui_clippy,
 };
 
 fn main() -> ExitCode {
@@ -24,7 +24,6 @@ fn main() -> ExitCode {
         ["adr", rest @ ..] => adr::run(rest),
         ["ratchet", "snapshot", options @ ..] => ratchet::snapshot::run(options),
         ["ratchet", options @ ..] => ratchet::cli::run(options),
-        ["deny"] => deny::run(&xtask::workspace_root(), &deny::cargo_program()),
         ["determinism", options @ ..] => determinism::run(options),
         ["doctor"] => doctor::run(),
         ["fmt", options @ ..] => fmt::run(options),
@@ -37,9 +36,7 @@ fn main() -> ExitCode {
         ["review", rest @ ..] => review::run(rest),
         ["runs", rest @ ..] => runs::run(rest),
         ["test-integrity", options @ ..] => test_integrity::run(options),
-        ["test", options @ ..] => test_run::run(options),
         ["ui-clippy", options @ ..] => ui_clippy::run(options),
-        ["way-out"] => way_out(),
         _ => {
             eprintln!(
                 "usage: cargo xtask tidy [--file <path> | --part <sources|documents|references>"
@@ -47,7 +44,7 @@ fn main() -> ExitCode {
             eprintln!("       | --root <dir> [--policy <dir>]]");
             eprintln!("       | rules | adr <new <--policy|--technical> <slug> | index>");
             eprintln!("       | ratchet <options> | fmt [--check]");
-            eprintln!("       | deny | doctor | dylint");
+            eprintln!("       | doctor | dylint");
             eprintln!(
                 "       | determinism [--write | --profile <profile> | --target-cpu <cpu> | --miri"
             );
@@ -57,10 +54,9 @@ fn main() -> ExitCode {
             eprintln!("       | hook <post-edit|stop|session-start> | task <command>");
             eprintln!("       | issue <command> | review <command>");
             eprintln!("       | runs latest --head <sha> [--pr <n>] | runs latest --pr <n>");
-            eprintln!("       | test-integrity --base <ref> [--root <dir>] [--pr <number>] | test");
+            eprintln!("       | test-integrity --base <ref> [--root <dir>] [--pr <number>]");
             eprintln!("       | ui-clippy <clippy-driver | --rustup> <Cargo.toml> <clippy.toml>");
             eprintln!("         <case.rs>...");
-            eprintln!("       | way-out");
             ExitCode::FAILURE
         }
     }
@@ -84,12 +80,4 @@ fn run_tidy() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// Prints the sentence that ends every gate failure (ADR-0033, point 8), for a `justfile`
-/// recipe whose failing command does not print it itself. It fails, so that the recipe still
-/// does.
-fn way_out() -> ExitCode {
-    eprintln!("{}", xtask::WAY_OUT);
-    ExitCode::FAILURE
 }

@@ -269,8 +269,8 @@ pub fn rustfmt_finding(channel: &str, listed: Option<&str>) -> Option<String> {
         return None;
     }
     Some(format!(
-        "error[doctor]: the rustfmt of {channel} is not installed, and `just fmt`, `just \
-         fmt-check` and the edit hook format with it; {install}"
+        "error[doctor]: the rustfmt of {channel} is not installed, and `cargo xtask \
+         fmt` and the edit hook format with it; {install}"
     ))
 }
 
@@ -295,13 +295,13 @@ mod tests {
     }
 
     // Goal: the real setup action still has the format the doctor reads. Method: parse the file
-    // in the repository and look for every tool that `just check-full` and CI need.
+    // in the repository and look for every tool that CI's jobs on cargo need.
     #[test]
     fn real_action_file_pins_the_tools() {
         let action = fs::read_to_string(crate::workspace_root().join(super::ACTION_FILE))
             .expect("the setup action is readable");
         let pins = pinned_tools(&action).expect("the setup action pins its tools");
-        for tool in ["just", "cargo-nextest", "cargo-deny", "cargo-gamma", "cargo-dylint"] {
+        for tool in ["cargo-gamma", "cargo-dylint"] {
             let found = pins.iter().filter(|pin| pin.name == tool).count();
             assert_eq!(found, 1, "{tool} is pinned exactly once in {pins:?}");
         }
@@ -361,13 +361,13 @@ mod tests {
     #[test]
     fn versions_are_read_from_tool_output() {
         assert_eq!(reported_version("just 1.59.0\n", "just").as_deref(), Some("1.59.0"));
-        let nextest = "cargo-nextest 0.9.152 (26ebeda79 2026-11-13)\nrelease: 0.9.152\n";
-        assert_eq!(reported_version(nextest, "cargo-nextest").as_deref(), Some("0.9.152"));
+        let gamma = "cargo-gamma 0.8.0 (26ebeda79 2026-11-13)\nrelease: 0.8.0\n";
+        assert_eq!(reported_version(gamma, "cargo-gamma").as_deref(), Some("0.8.0"));
         let list = "cargo-dylint v6.4.0:\n    cargo-dylint\ndylint-link v6.4.0:\n    dylint-link\n";
         assert_eq!(reported_version(list, "dylint-link").as_deref(), Some("6.4.0"));
         assert_eq!(reported_version(list, "just"), None);
         assert_eq!(reported_version("just\n", "just"), None);
-        assert_eq!(reported_version("error: no such command: `nextest`\n", "cargo-nextest"), None);
+        assert_eq!(reported_version("error: no such command: `gamma`\n", "cargo-gamma"), None);
     }
 
     // Goal: a command's output comes back only if the command runs and succeeds. Method: git,
@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn version_commands_follow_the_tool_kind() {
         assert_eq!(version_command("just"), ["just", "--version"]);
-        assert_eq!(version_command("cargo-nextest"), ["cargo", "nextest", "--version"]);
+        assert_eq!(version_command("cargo-gamma"), ["cargo", "gamma", "--version"]);
         assert_eq!(version_command("dylint-link"), ["cargo", "install", "--list"]);
     }
 
@@ -472,9 +472,9 @@ mod tests {
         assert_eq!(
             rustfmt_finding(channel, Some(without)).as_deref(),
             Some(
-                "error[doctor]: the rustfmt of nightly-2026-08-20 is not installed, and `just \
-                 fmt`, `just fmt-check` and the edit hook format with it; run `rustup component \
-                 add rustfmt --toolchain nightly-2026-08-20`"
+                "error[doctor]: the rustfmt of nightly-2026-08-20 is not installed, and \
+                 `cargo xtask fmt` and the edit hook format with it; run `rustup component add \
+                 rustfmt --toolchain nightly-2026-08-20`"
             )
         );
         let lookalike = "rustfmt_preview-x86_64-unknown-linux-gnu\n";

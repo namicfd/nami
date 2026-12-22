@@ -55,8 +55,8 @@ rust_library(
     ],
 )
 
-# Clippy on the library and its test code, warnings denied, as `just clippy` runs it in
-# lints/ with `--all-targets`: on the nightly, so only --config=dylint builds it
+# Clippy on the library and its test code, warnings denied: on the nightly, so only
+# --config=dylint builds it
 # (bazel/check.sh, bazel/check-full.sh).
 rust_clippy(
     name = "clippy",
@@ -68,7 +68,7 @@ rust_clippy(
 )
 
 # The lints of Cargo.toml's `[lints.clippy]` table on the UI cases, which no Rust target here
-# holds, as the last line of `just clippy` runs them (`cargo xtask ui-clippy`): with the
+# holds, run by `xtask ui-clippy`: with the
 # clippy-driver of the toolchain, so on the nightly under --config=dylint (bazel/check.sh,
 # bazel/check-full.sh).
 filegroup(

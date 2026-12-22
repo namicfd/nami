@@ -95,7 +95,6 @@ INTEGRATION = {
     # Runs a copy of bazel/bazel.sh in a scratch git checkout.
     "bazel_sh": ["//bazel:bazel.sh"],
     "checkout": [],
-    "ci_gate_recipes": ["//:workflows", "//:justfile", "//bazel:check-full.sh"],
     # Every test runs cargo clippy on the fixtures.
     "clippy_fixtures": [":fixtures", "//:style_guide", "//:toolchains"],
     # Runs `cargo metadata` on the workspace, so it reads every manifest and the layout that cargo
@@ -106,26 +105,25 @@ INTEGRATION = {
     "style_guide_kernel": STYLE_GUIDE_DATA,
     "task_claims": [],
     "task_commands": ["//:workflows"],
-    "task_passes": ["//:rust-toolchain.toml"],
+    "task_passes": [],
     "workflow_runners": ["//:workflows"],
     "workflows": [
         "//:workflows",
-        "//:justfile",
+        # The targets of cargo deny and the determinism hash, and the graphs that they read.
+        "//:BUILD.bazel",
+        "//:MODULE.bazel",
         "//:deny.toml",
         "//:apps/deny.toml",
         "//apps/taskui:Cargo.toml",
         "//apps/viewer:Cargo.toml",
         "//apps/viewer-core:Cargo.toml",
-        # `in_root_workspace` reads it to tell `lints/`'s own workspace from the root's.
-        "//lints:Cargo.toml",
         # `ci_gate_builds_the_no_std_crates_for_bare_metal` checks that the toolchain lists no target.
         "//:rust-toolchain.toml",
-        # It also checks that the Bazel path builds //bazel:bare_metal and what that builds.
+        # It also checks that the gate builds //bazel:bare_metal and what that builds.
         "//bazel:BUILD.bazel",
         "//bazel:bare_metal.bzl",
-        # `script_runs_tests` reads the scripts that the workflows' steps call.
-        "//bazel:bazel.sh",
         "//bazel:check-full.sh",
+        "//bazel:checks.bzl",
         # `ci_gate_runs_rustdoc_with_warnings_denied` follows the gate to the flags of rustdoc.
         "//:.bazelrc",
         "//bazel:cargo_package.bzl",
@@ -143,14 +141,10 @@ check_integration_tests(INTEGRATION.keys())
     for test in INTEGRATION
 ]
 
-# The tests whose cargo links a binary: `cargo nextest` builds a fixture's tests.
-LINKING = ["task_passes"]
-
 [
     xtask_test(
         name = test,
         binary = test + "_bin",
-        cc = test in LINKING,
         data = data,
     )
     for test, data in INTEGRATION.items()

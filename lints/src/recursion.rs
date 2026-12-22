@@ -111,8 +111,8 @@
 //! MIR, and its drops are read from that body instead of from the call. So the verdict can
 //! differ between profiles wherever reading the call differs from reading the body: where the
 //! call over-approximates, and where a known gap below misses a drop that the body shows, as for
-//! a value that the function reaches through a `static`. `just dylint` checks in the dev profile,
-//! which does not inline.
+//! a value that the function reaches through a `static`. `bazel/check.sh` checks in the dev
+//! profile, which does not inline.
 //!
 //! The lint also reports a struct or enum of this crate that holds itself, such as
 //! `struct Node(Option<Box<Node>>)`, two types that hold each other, or a `Tree<T>` with a

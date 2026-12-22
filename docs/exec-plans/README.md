@@ -49,7 +49,7 @@ The JSON holds only what tools read. That gives agents little reason to edit it,
 
 ## Rules
 
-`cargo xtask tidy` (and therefore `just check` and CI) checks every plan:
+`cargo xtask tidy` (and therefore `bazel/check.sh` and CI) checks every plan:
 
 - **Files and schema:** each plan directory has both files; the schema is exact; every task has its section in `plan.md`.
 - **IDs and dependencies:**
@@ -72,8 +72,6 @@ cargo xtask task release <id>    # give it back: delete `task/<id>`, which close
 cargo xtask task test <id>       # run its acceptance tests as check-pr does (this checkout's list)
 cargo xtask task validate        # the plan checks on their own
 ```
-
-`just task <command>` is the same.
 
 A task, or an issue, is claimed while the remote has the branch `task/<id>` (ADR-20261129-1827).
 - **Claiming:** `claim` builds an empty claim commit on your `HEAD` and pushes it as `task/<id>`, with a lease that the branch must not exist yet. Git creates a branch only once, so when two agents claim the same task at once, exactly one push wins. Every claim commit carries a nonce, and a claim counts only if, after the push, the remote's branch holds that commit, whatever git push printed or returned. `claim` then points your local branch `task/<id>` at the claim commit: work on it, and push to it with `git push origin task/<id>`. If you are on that branch already, it moves with the claim.
@@ -98,7 +96,7 @@ A finding that the current task does not need fixed is a GitHub issue, not a not
 
 ## What happened
 
-`for step in 0_u32.. { ... }` with a `break` passed `just check`. Tidy's `unbounded-loop` rule
+`for step in 0_u32.. { ... }` with a `break` passed `bazel/check.sh`. Tidy's `unbounded-loop` rule
 matched only `loop` and `while`.
 
 ## Proposed fix
@@ -138,7 +136,7 @@ It posts a comment in a fixed form, checks that the comment counts, and only the
 A task's own PR sets its `passes` from `false` to `true`, in the same PR as the work (ADR-20261129-1827). Before you set it, run `cargo xtask task test <id>`. `check-pr`, in the required `gate` job, lets a change to `passes` through only when all of these hold:
 
 - **Its own task only.** The PR's branch is `task/<id>` in this repository, and `<id>` is the only task whose `passes` the change sets. In a PR, the branch comes from the event; in the merge queue, GitHub is asked for the PR's head, for every entry (ADR-20261201-2013). Each queue entry is judged on its own squashed commit.
-- **Its tests pass in this run.** `check-pr` runs the tests that the base names as the task's acceptance tests, each by its exact name, so that a branch cannot swap in other names. The test code is the change's own: review guards a weakened test, and for tests in `crates/` and `apps/` the nightly mutation testing after merge is evidence for it (ADR-20261222-1311). A name that matches no test fails, as does a test that is ignored or fails. They run in the PR and again in the merge queue.
+- **Its tests pass in this run.** `check-pr` runs the tests that the base names as the task's acceptance tests, through Bazel, in the gate's configuration (those of `lints/` through cargo), and looks up each by its exact name in the logs, so that a branch cannot swap in other names (ADR-20261222-2121). The test code is the change's own: review guards a weakened test, and for tests in `crates/` and `apps/` the nightly mutation testing after merge is evidence for it (ADR-20261222-1311). A name that matches no test fails, as does a test that is ignored or fails. They run in the PR and again in the merge queue.
 - **The task existed before.** A task that is new in the change starts with `passes` false.
 - **Never back to `false`.** No change sets a passing task's `passes` back to `false`, removes it or renames it, from any branch. The maintainer reopens or removes a done task in a PR merged with the admin bypass. Moving a plan from `active/` to `completed/` keeps its tasks, and passes.
 
@@ -146,7 +144,7 @@ A task's own PR sets its `passes` from `false` to `true`, in the same PR as the 
 
 tidy's `task-graph` rule adds that no task passes before its dependencies. So a stacked task's PR can set its `passes` only once the PR below it has merged.
 
-An acceptance name is `<crate>::<module path>::<test>`, such as `xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture`, or `<crate>::<test file>::<test>` for a file under `tests/`, such as `xtask::task_passes::check_pr_lets_a_task_set_only_its_own_passes`. `<crate>` is the package name with `-` written `_`. `cargo nextest list` shows each test's binary and name.
+An acceptance name is `<crate>::<module path>::<test>`, such as `xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture`, or `<crate>::<test file>::<test>` for a file under `tests/`, such as `xtask::task_passes::check_pr_lets_a_task_set_only_its_own_passes`. `<crate>` is the package name with `-` written `_`. `cargo xtask task test <id>` fails on a name that no test has.
 
 ## Writing a plan
 

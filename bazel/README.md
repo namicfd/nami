@@ -34,25 +34,25 @@ result by its declared inputs, so it reruns only what an edit can change.
 
 ## Commands
 
-Each `just` check recipe has a Bazel equivalent; the configs are in `.bazelrc`.
+The configs are in `.bazelrc`.
 
-| `just` | Bazel |
+| What | Command |
 |---|---|
-| `just check` | `bazel test //... --config=check` (it also runs cargo deny) |
-| `just check dylint` (the stop hook) | `bazel/check.sh` |
-| `just fmt-check` | `bazel test //:fmt_check` and `bazel build //... --config=rustfmt` |
-| `just clippy` | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy` |
-| `just doc` | `bazel build //...`, which builds the `_rustdoc` targets |
-| `just tidy` | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
-| `just test` | `bazel test //...` |
-| `just test-checked` | `bazel test //crates/... //apps/... --config=release-checked` |
-| `just test-release` | `bazel test //crates/... //apps/... --config=release` |
-| `just dylint` | `bazel build --config=dylint -- //... -//apps/taskui/... -//apps/viewer/...` |
-| `just deny` | `bazel test //:deny_workspace //:deny_apps` |
-| `just bare-metal` | `bazel build //bazel:bare_metal` (also in `//...`) |
-| `just check-full` | `bazel/check-full.sh` |
-| `cargo xtask ratchet ...` | `bazel run //:ratchet -- ...` |
-| `cargo xtask test-integrity ...` | `bazel run //:test_integrity -- ...` |
+| The stop gate: formatting, clippy, rustdoc, tidy, cargo deny, every test and doctest, the determinism hash, the bare-metal build, dylint | `bazel/check.sh` |
+| The whole gate, CI's: the stop gate, and the tests of `crates/` and `apps/` in both release profiles | `bazel/check-full.sh` |
+| Formatting | `bazel test //:fmt_check`; `cargo xtask fmt` formats |
+| Clippy | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy //lints:ui_clippy` |
+| Rustdoc | `bazel build //...`, which builds the `_rustdoc` targets |
+| Tidy | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
+| Tests | `bazel test //...` |
+| Tests, release-checked | `bazel test //crates/... //apps/... --config=release-checked` |
+| Tests, release | `bazel test //crates/... //apps/... --config=release` |
+| dylint | `bazel build --config=dylint -- //... -//apps/taskui/... -//apps/viewer/...` |
+| cargo deny | `bazel test //:deny_workspace //:deny_apps` |
+| The bare-metal build | `bazel build //bazel:bare_metal` |
+| The determinism hash | `bazel test //:determinism`; `bazel run //:determinism_write` writes the file |
+| The ratchet | `bazel run //:ratchet -- ...` |
+| test-integrity | `bazel run //:test_integrity -- ...` |
 
 CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 
@@ -74,13 +74,14 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/c_tool.sh` | Each tool of that C toolchain, as `bin/<tool>`: the pinned gcc and binutils over the packages' own libraries and sysroot |
 | `bazel/rust_tools.bzl` | `rustup_toolchains`: rules_rust's toolchains laid out for a rustup home |
 | `bazel/xtask.bzl`, `bazel/xtask_test.sh` | xtask's tests, each run over its declared files with the pinned tools |
-| `bazel/checks.bzl`, `bazel/checkout_test.sh` | Tidy's three parts, `xtask fmt --check` and cargo deny as tests |
+| `bazel/checks.bzl`, `bazel/checkout_test.sh` | Tidy's three parts, `xtask fmt --check`, cargo deny and the determinism hash as tests |
 | `bazel/deny/` | The inputs of cargo deny (`crate_sources.bzl`) and its test script |
 | `bazel/dylint/` | The dylint aspect, driver and the driver's checked-in build output |
 | `bazel/ratchet.sh` | `bazel run //:ratchet` |
 | `bazel/test_integrity.sh` | `bazel run //:test_integrity` |
 | `bazel/workspace_status.sh`, `bazel/build_info_stamped.env`, `bazel/build_info_unstamped.env` | The commit and dirty flag, and the two sets of values a build script's library gets with and without `--stamp` |
-| `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh`, `bazel/sweep.sh` | Wrapper, the stop hook's gate, full gate, timings, stale output bases |
+| `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/sweep.sh` | Wrapper, the stop hook's gate, full gate, stale output bases |
+| `bazel/determinism_write.sh` | `bazel run //:determinism_write` |
 
 `MODULE.bazel`, `MODULE.bazel.lock` and `bazel/dylint/Cargo.lock` are protected
 (`.github/CODEOWNERS`): they pin the modules and crates. The other files above have no code
@@ -249,9 +250,8 @@ skip at the root like `target/`.
 ## cargo deny
 
 `//:deny_workspace` checks the workspace against `deny.toml` with all features;
-`//:deny_apps` checks each app, taskui, viewer and viewer-core, against `apps/deny.toml`, as
-`just deny` does. Both run the
-cargo-deny release binary offline: bans, licenses and sources, which need no advisory database.
+`//:deny_apps` checks each app, taskui, viewer and viewer-core, against `apps/deny.toml`.
+Both run the cargo-deny release binary offline: bans, licenses and sources, which need no advisory database.
 The advisories check is dropped (ADR-20261204-1031, point 5); GitHub's Dependabot alerts on
 `Cargo.lock` report vulnerabilities instead, and gate nothing.
 
@@ -262,7 +262,7 @@ manifests. A source edit reruns neither test; a manifest or lockfile edit refetc
 minutes cold, less with the crates in the repository cache) and reruns both.
 
 The test has no crates.io index and no cargo, so cargo deny logs two errors about them;
-`deny_test.sh` expects exactly those and fails on any other. The verdicts are `just deny`'s.
+`deny_test.sh` expects exactly those and fails on any other.
 
 ## Same results as cargo
 
@@ -277,9 +277,18 @@ release configs. crate_universe unifies features across the workspace, as
 changes no code.
 
 `crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. The
-gates run it under cargo and Bazel in the dev, release-checked and release profiles. If it
-fails under one build only, a flag or feature differs, so compare `cargo build -vv` with
-`bazel aquery 'mnemonic("Rustc", ...)'`.
+gate runs it in the dev, release-checked and release profiles. To see whether cargo's build gives
+the same bits, run `cargo test --locked -p kernels --test determinism`; if only one build fails, a
+flag or feature differs, so compare `cargo build -vv` with `bazel aquery
+'mnemonic("Rustc", ...)'`.
+
+## The determinism hash
+
+`//:determinism` (`determinism_hash` in `bazel/checks.bzl`) runs `xtask determinism` over the
+examples that `cargo_package` builds: the canonical problem set twice, compared with
+`crates/solver/determinism.txt` (ADR-0005). It lies in `//...`, so both gates run it, in the dev
+profile, and the macOS gate runs it again with `--config=release`. When a change moves the bits on
+purpose, `bazel run //:determinism_write` runs the same program and writes the file.
 
 ## The ratchet
 
@@ -335,21 +344,20 @@ fingerprint; and it would need a cache per trust level. Nothing of it was built.
 
 ## The stop hook
 
-The Claude Code stop hook (`xtask/src/hook.rs`) runs `bazel/check.sh` in place of
-`just check dylint` when the checkout has `MODULE.bazel`. Without the pinned bazelisk (by
-sha256) on `PATH` or in `tools-local/`, the gate fails, and its message says how to install it
-(Setup above); it never falls back to `just` (ADR-20261205-1211). Its skip rules (the merge
-base's tree, the last tree that passed) and its three blocks are unchanged. A checkout without
-`MODULE.bazel` runs `just check dylint`, and its block message says why Bazel did not run.
+The Claude Code stop hook (`xtask/src/hook.rs`) runs `bazel/check.sh`. Without the pinned
+bazelisk (by sha256) on `PATH` or in `tools-local/`, the gate fails, and its message says how to
+install it (Setup above); there is no other gate to fall back to (ADR-20261205-1211,
+ADR-20261222-2121). It skips the merge base's tree and the last tree that passed, and blocks a
+stop at most three times in a row.
 
 Timings at a load of 12 to 15: a tree the hook has not recorded but whose checks Bazel has
-cached (an undone edit, or a tree another worktree passed) 4.4 to 6.7 s, against 13.8 to
-14.1 s for a warm `just check dylint`; a tree that passed last time 0.18 s, skipped as before.
+cached (an undone edit, or a tree another worktree passed) 4.4 to 6.7 s; a tree that passed
+last time 0.18 s, skipped.
 
 ## xtask's tests
 
 xtask's tests find the root from the current directory, walk the tree and reject symlinks, and
-they assume nextest's process per test. `xtask_test.sh` copies the test's declared data into a
+they assume a process per test. `xtask_test.sh` copies the test's declared data into a
 real tree and runs each test in a process of its own. It and `checkout_test.sh` copy with
 `find`, `mkdir -p` and `cp -p` alone, file by file (`hermetic_copy`), the same way for every
 target, so they need no `cpio`. A declared file whose link points nowhere fails the copy, naming
@@ -392,8 +400,8 @@ or a pin changes:
     rules_rust pins for the host, 1.100.0 (the default) and nightly-2026-08-20
     (`@rustup_toolchains`, `@rustup_toolchains_macos`, `bazel/rust_tools.bzl`). rustup cannot
     install another: `RUSTUP_AUTO_INSTALL=0`, and its download addresses do not resolve;
-  - cargo-nextest (`@cargo_nextest`, `@cargo_nextest_macos`);
-  - for `task_passes` alone, whose nextest links a fixture crate, `cc`. On Linux it is the
+  - cargo-nextest (`@cargo_nextest`, `@cargo_nextest_macos`), which no test runs any more;
+  - for a test whose cargo links a binary (`xtask_test`'s `cc`; none does now), `cc`. On Linux it is the
     gcc of the pinned C toolchain, `@c_toolchain`'s `bin/gcc`, which the build links every
     crate with (see Pins). On macOS it is the image's
     `/usr/bin/clang`, since rules_cc's compiler there is a relative path to a wrapper script
@@ -418,14 +426,14 @@ Starlark file, script or workflow without an edit of `xtask/BUILD.bazel`.
 place). The whole build switches to nightly-2026-08-20 with rustc-dev, because the driver is
 that nightly's rustc. The library is an input of every check, so a lint change reruns all of
 them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018). taskui and viewer are
-left out (`-//apps/taskui/... -//apps/viewer/...`), as `just dylint` leaves them out;
+left out (`-//apps/taskui/... -//apps/viewer/...`), since gpui does not build on the nightly;
 viewer-core, which has no gpui, is linted.
 
 `--config=dylint` also passes `-Dwarnings` to clippy, so that `//lints:clippy`, which
 `bazel/check.sh` and `bazel/check-full.sh` build in their dylint step, runs clippy on the
 library and on its test code (`:nami_lints_test_code`, a `manual` `rust_library` of the same
 sources compiled with `--test`, which no `bazel test` runs), with the `[lints]` table of
-`lints/Cargo.toml`, as `just clippy` does in `lints/`. The test code needs `dylint_testing`, so
+`lints/Cargo.toml`. The test code needs `dylint_testing`, so
 `MODULE.bazel` gives `dylint` its `__driver_from_crates_io` feature, with which its build script
 skips its check for a `../driver` directory, and `dylint_testing` the `RUSTUP_TOOLCHAIN` it
 reads at compile time.
@@ -443,10 +451,10 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | Rust toolchains | `MODULE.bazel` (`versions`, `RUST_SHA256S`) | the version, and `static.rust-lang.org/dist/<archive>.sha256` for each archive rules_rust's table lacks; a wrong sha256 fails the fetch |
 | Crates | `Cargo.lock`, then `MODULE.bazel.lock` | `cargo update`; the next build updates the lock |
 | dylint driver | `MODULE.bazel` (`crate.spec`), `bazel/dylint/Cargo.lock`, `bazel/dylint/out_dir/extra_symbols.rs` | the versions; the lock pins the driver's transitive crates, and `bazel/bazel.sh build --nobuild //...` rewrites it to the new specs, moving only the crates they need: commit it with `MODULE.bazel.lock`, which records its SHA-256 (`bazel-lockfile-fresh` fails otherwise). To move other transitive crates, write the lock from a scratch directory: a `[workspace]` package `direct-cargo-bazel-deps` 0.0.1 whose dependencies are the specs, `cargo generate-lockfile` (or `cargo update -p <crate> --precise <version>` from the old lock), and copy its `Cargo.lock`. Then regenerate the file: build once with the annotation's `gen_build_script = "off"` removed and copy `OUT_DIR/extra_symbols.rs` |
-| cargo-deny | `MODULE.bazel` (`cargo_deny`, `cargo_deny_macos`) | each release URL and its `.sha256`, the version `.github/actions/setup` installs |
+| cargo-deny | `MODULE.bazel` (`cargo_deny`, `cargo_deny_macos`) | each release URL and its `.sha256` |
 | rustup | `MODULE.bazel` (`rustup`, `rustup_macos`) | the version in each URL, and the `rustup-init.sha256` beside it |
 | The tests' rustup toolchains | `MODULE.bazel` (`rustup_toolchains`, `rustup_toolchains_macos`) | follow the Rust toolchains above; a component archive that replaces rules_rust's programs (today 1.100.0's rustfmt) needs its version and its sha256 in `RUST_SHA256S` |
-| cargo-nextest | `MODULE.bazel` (`cargo_nextest`, `cargo_nextest_macos`) | each release URL (macOS's is `universal-apple-darwin`), the version `.github/actions/setup` installs; the release publishes no sha256, so download the archive twice, check that both sha256s agree, and pin that one |
+| cargo-nextest | `MODULE.bazel` (`cargo_nextest`, `cargo_nextest_macos`) | each release URL (macOS's is `universal-apple-darwin`); the release publishes no sha256, so download the archive twice, check that both sha256s agree, and pin that one |
 | git and its libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `test_tools`) | a newer snapshot, then each package's `Filename` and `SHA256` from that snapshot's `dists/noble-updates/main/binary-amd64/Packages.xz` (or `noble`'s, `noble-security`'s); a library git newly loads (`readelf -d`, `NEEDED`) gets a package of its own |
 | git and its libraries on macOS | `MODULE.bazel` (`test_tools_macos`) | git's newest `osx-arm64` `.conda` file and its `sha256` from `https://api.anaconda.org/package/conda-forge/<name>/files`, then for each library a file whose version lies within the range that git's `depends` gives; a library that a program of the tree newly loads (an `@rpath/` name in the load commands, `otool -L`, of `bin/git*`, of `libexec/git-core`'s programs and of the dylibs) gets a package of its own, or the program goes into `exclude` |
 | taskui's and viewer's driver, fonts and their libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `taskui_tools`) | as for git; the packages are the Depends closure of `mesa-vulkan-drivers`, `libvulkan1`, `libegl1`, `libglvnd0` and `fonts-dejavu-core` but `libc6`, each at its highest version in the snapshot, `libegl-dev` alone for its link `libEGL.so`, and `libxkbcommon0`, which both apps link, without the `xkb-data` it depends on, as no test reads that; the tree's own `lvp_icd.json` (`files`) copies `api_version` from the new package's `usr/share/vulkan/icd.d/lvp_icd.json`; a driver or layer that a new `mesa-vulkan-drivers` adds is excluded by name |
@@ -461,10 +469,12 @@ That ADR lists what stays on cargo, and why: the manifests and the lockfile, car
 nami's own tools that check no code, the Claude Code hooks' driver, rust-analyzer and editors,
 and, until the stop hook pins darwin-arm64, macOS where Bazel is not there yet. It also lists
 the checks that still run on cargo until their Bazel forms exist, and the order in which their
-cargo forms go. Today these are the lints' UI tests (`cargo test --locked` in `lints/`), the
-determinism hash, CI's test-integrity job, check-pr, the ratchet and its
-canonical diffs (locally, `bazel run //:ratchet` supplies only the xtask binaries), and a
-fork's gate.
+cargo forms go. Today these are the lints' UI tests (`cargo test --locked` in `lints/`), which
+check-pr runs through cargo too when they are a task's acceptance tests, the post-merge job
+`determinism (x86-64)`, whose builds differ from the gate's on purpose, CI's test-integrity
+job, and the ratchet with the canonical diffs (locally, `bazel run //:ratchet`
+supplies only the xtask binaries). The gate itself, a fork's included, runs on Bazel alone
+(ADR-20261222-2121).
 
 ## Known limits
 
@@ -474,7 +484,7 @@ fork's gate.
   example instead. Also the git fetches of `@crate_sources` (the
   host's `git`; integrity from the commit hash), the base, which comes from the machine
   (`bazel/hermetic.sh`), and on macOS the image's C toolchain, which rules_cc detects there,
-  clang as `task_passes`'s `cc` included (#617; ADR-20261206-1406, point 4).
+  clang as a test's `cc` included (#617; ADR-20261206-1406, point 4).
 - **The C toolchain on Linux runs the base and loads glibc.** `bazel/c_tool.sh`, the pinned
   gcc's and binutils' wrapper, runs the base's `env`, `bash` and `realpath`, which load
   libraries of the host's; gcc, collect2, `as` and `ld` load the packages' own libraries
@@ -483,7 +493,7 @@ fork's gate.
   machine has, as before.
 - **The guard reads text.** `no_test_reads_the_host_environment` (ADR-20261207-0215) scans the
   Starlark files (`*.bzl`, `BUILD.bazel`, `BUILD`), the bazelrcs (`.bazelrc`, `*.bazelrc`), the
-  scripts here and below `.github/`, the `justfile`, the workflows and the composite actions,
+  scripts here and below `.github/`, a root `justfile`, the workflows and the composite actions,
   so a form assembled from pieces gets past it: a tag or flag built by concatenation, a rule
   loaded under another name, a wrapper's label in a variable, a package reached through a link
   to a directory. Each takes a deliberate act (ADR-20261202-1638). A `rust_test` or
@@ -515,20 +525,17 @@ fork's gate.
 
 ## Timings
 
-Taken with `bazel/measure.sh` on the agents' machine (32 cores, shared), 2026-12-06, with every
-test in the hermetic environment: cargo is `just check` (fmt-check, tidy, clippy, nextest,
-doctests, with sccache), Bazel is `bazel test //... --config=check` (the same plus cargo deny),
-both limited to 8 jobs. Median of three, warm, each run started at a 1-minute load under 32 (it
-was 4 to 23; one run that started at 34 was taken again).
+`bazel test //... --config=check` on the agents' machine (32 cores, shared), 2026-12-06, limited
+to 8 jobs: the median of three, warm, each run started at a 1-minute load under 32.
 
-| Change | `just check` | Bazel | Bazel tests rerun |
-|---|---|---|---|
-| none | 19.6 s | 0.8 s | 0 of 48 |
-| a comment in `xtask/src/tidy/text.rs` | 41.9 s | 20.7 s | 23 of 48: every xtask test but agent-token's, tidy's three parts, `fmt_check`, and taskui's doc test (taskui depends on `xtask_lib`) |
-| a line in `docs/ARCHITECTURE.md` | 21.0 s | 5.6 s | 3 of 48: `tidy_references`, xtask's `unit_test` and `unit_test_tree` |
-| a comment in `crates/kernels/src/update.rs` | 26.5 s | 6.6 s | 13 of 48 (11 in one run, which found the kernels' unit and determinism tests cached): the kernels' and the solver's tests, `fmt_check`, `tidy_sources`, `tidy_references`, `unit_test_tree`, `crate_graph`, the style guide's examples |
+| Change | Time | Tests rerun |
+|---|---|---|
+| none | 0.8 s | 0 of 48 |
+| a comment in `xtask/src/tidy/text.rs` | 20.7 s | 23 of 48: every xtask test but agent-token's, tidy's three parts, `fmt_check`, and taskui's doc test (taskui depended on `xtask_lib` then) |
+| a line in `docs/ARCHITECTURE.md` | 5.6 s | 3 of 48: `tidy_references`, xtask's `unit_test` and `unit_test_tree` |
+| a comment in `crates/kernels/src/update.rs` | 6.6 s | 13 of 48 (11 in one run, which found the kernels' unit and determinism tests cached): the kernels' and the solver's tests, `fmt_check`, `tidy_sources`, `tidy_references`, `unit_test_tree`, `crate_graph`, the style guide's examples |
 
-Cargo reruns every check every time; its floor is tidy and nextest themselves. A docs edit
+A docs edit
 leaves `tidy_sources` and `tidy_documents` cached (the file is in neither), and a crate edit
 leaves `tidy_documents` cached. The table predates the guard of ADR-20261207-0215: since then
 `bazel_hermetic` reads the whole checkout, so a crate or docs edit reruns it too, which takes

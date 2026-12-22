@@ -9,6 +9,13 @@
 //! cross-platform one (ADR-0005, Enforcement). With `--write`, after the rerun, it writes the
 //! hashes to that file instead.
 //!
+//! **The gate's build is Bazel's.** `--examples <directory>` names the directory that holds the
+//! example problem binaries that Bazel built, `<example>_example`, and the command runs those and
+//! builds nothing. `bazel test //:determinism` runs it so, in every run of `//...` and with
+//! `--config=release` too, and `bazel run //:determinism_write` writes the file
+//! (`bazel/checks.bzl`, ADR-20261222-2121). Without `--examples`, only the builds of the matrix
+//! that have no Bazel form run, through cargo.
+//!
 //! **The hash** covers the data, not the index, whose commit and dirty flag change with every
 //! commit (ADR-0041, point 8). It covers the data in global order, so that it does not depend on
 //! how the domain is cut into blocks, or the blocks into record files. Each checkpoint adds, in
@@ -22,7 +29,7 @@
 //! other change but with a chance of 2^-64.
 //!
 //! **A change of the hashes** is a change of output bits or the diagnostics file. The pull
-//! request that makes it runs `cargo xtask determinism --write` and commits the file. When it
+//! request that makes it runs `bazel run //:determinism_write` and commits the file. When it
 //! changes or removes a hash line that `main`'s file has, or changes `RESULTS_VERSION`, CI
 //! labels it `changes-results`, and it waits for a human (ADR-0005, point 8; ADR-0008). A new
 //! problem's line or an edited comment alone is not labelled (ADR-20261217-1026).
@@ -32,7 +39,7 @@
 //! or removes a hash line that the base has, it fails unless `RESULTS_VERSION` in
 //! [`RESULTS_VERSION_FILE`] is the base's plus one (ADR-20261217-0324). A new problem's line or
 //! an edited comment needs no increment, and the `changes-results` label plays no part. `ci`'s
-//! gate runs it on both of its paths, with the base that `check-pr` takes.
+//! gate runs it, with the base that `check-pr` takes.
 //!
 //! **The matrix.** With `--target-cpu`, `--profile` or `--miri`, the command builds and runs
 //! the example otherwise than the gate does, and compares its hashes with the same file, which
@@ -42,10 +49,11 @@
 //! `release`. `--miri` runs [`MIRI_PROBLEM`] alone under Miri, on the dylint library's pinned
 //! nightly and for [`MIRI_TARGET`]; Miri's seed randomises the rounding of the float
 //! operations that have no guaranteed precision and the payloads of NaNs, and the rerun takes
-//! another seed. The post-merge workflow runs each of them on Linux `x86_64`, and its macOS
-//! gate runs the command without options and with `--profile release` on `aarch64` (ADR-0005,
-//! ADR-0009). A difference fails the run, and its message names the build: against the gate's
-//! when it differs from the file, or for a rerun that gives other bits, with Miri's two seeds.
+//! another seed. The post-merge workflow runs each of them on Linux `x86_64`, through cargo, and
+//! its macOS gate runs `//:determinism` on `aarch64`, with the `dev` and the `release` profile
+//! (ADR-0005, ADR-0009). A difference fails the run, and its message names the build: against the
+//! gate's when it differs from the file, or for a rerun that gives other bits, with Miri's two
+//! seeds.
 //!
 //! This command reads `.ndf` checkpoints of major version [`FORMAT_MAJOR`] from the bytes that
 //! ADR-20261217-0003 documents, and the blocks' Morton keys of ADR-0038, with a reader of its own,
@@ -76,7 +84,7 @@ pub const DIAGNOSTICS_NAME: &str = "log.jsonl";
 /// The comment at the top of [`HASHES_FILE`], which `--write` writes.
 const HASHES_HEAD: &str = "\
 # The determinism hashes of the canonical problem set (ADR-0005), one line per problem, as
-# `cargo xtask determinism --write` writes them (xtask/src/determinism.rs). A changed line is a
+# `bazel run //:determinism_write` writes them (xtask/src/determinism.rs). A changed line is a
 # change of output bits or the diagnostics file: CI labels the pull request `changes-results`,
 # and RESULTS_VERSION in crates/solver/src/output.rs goes up by one (ADR-0041, point 6, as
 # ADR-20261217-0324 amends it).
@@ -337,8 +345,10 @@ pub const MIRI_TARGET: &str = "riscv64gc-unknown-linux-gnu";
 
 /// The command's usage, which a run with other options prints.
 const USAGE: &str = "usage: cargo xtask determinism \
-                     [--write | --profile <profile> | --target-cpu <cpu> | --miri \
-                     | --results-version <base>]";
+                     <--examples <directory> [--write | --profile <profile>] \
+                     | --profile <profile> | --target-cpu <cpu> | --miri \
+                     | --results-version <base>>; the gate's hashes are `bazel test \
+                     //:determinism`, and `bazel run //:determinism_write` writes them";
 
 /// The file that declares `RESULTS_VERSION`, from the workspace root.
 pub const RESULTS_VERSION_FILE: &str = "crates/solver/src/output.rs";
@@ -356,6 +366,17 @@ pub enum Mode<'option> {
     /// Run nothing: compare the tree's [`HASHES_FILE`] and `RESULTS_VERSION` with those of the
     /// commit that it names, the base of a pull request ([`check_results_version`]).
     ResultsVersion(&'option str),
+}
+
+/// What the command is asked to do, and where its examples come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Request<'option> {
+    /// What to do.
+    pub mode: Mode<'option>,
+    /// The directory that holds the example binaries that Bazel built ([`built_example`]), from
+    /// the workspace root; `None` for the builds that cargo makes, and for
+    /// [`Mode::ResultsVersion`], which runs nothing.
+    pub examples: Option<&'option str>,
 }
 
 /// How the command builds and runs the example: as the gate does, or otherwise, for one pair
@@ -385,9 +406,9 @@ pub enum Build<'option> {
 /// example's own, and the variables it sets and removes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
-    /// The cargo to run.
+    /// The cargo to run, or the example that Bazel built.
     pub program: OsString,
-    /// Its arguments, up to the `--` before the example's own.
+    /// Its arguments before the example's own: cargo's end with a `--`.
     pub arguments: Vec<String>,
     /// The variables it sets, with their values.
     pub variables: Vec<(&'static str, String)>,
@@ -395,7 +416,30 @@ pub struct Invocation {
     pub removed: Vec<&'static str>,
 }
 
-/// The mode that the command's `options` ask for, or `None` for options that it does not take.
+/// What the command's `options` ask for, or `None` for options that it does not take.
+///
+/// The gate's hashes are those of Bazel's build, so checking or writing them needs `--examples`;
+/// `--target-cpu` and `--miri` build otherwise than Bazel's targets, so they refuse it.
+#[must_use]
+pub fn request<'option>(options: &[&'option str]) -> Option<Request<'option>> {
+    let (examples, rest) = match options {
+        ["--examples", directory, rest @ ..] => (Some(*directory), rest),
+        _ => (None, options),
+    };
+    let mode = parse(rest)?;
+    let taken = match mode {
+        Mode::Write | Mode::Check(Build::Gate) => examples.is_some(),
+        Mode::Check(Build::Profile(_)) => true,
+        Mode::Check(Build::TargetCpu(_) | Build::Miri) | Mode::ResultsVersion(_) => {
+            examples.is_none()
+        }
+    };
+    let named = examples.is_none_or(|directory| !directory.is_empty());
+    (taken && named).then_some(Request { mode, examples })
+}
+
+/// The mode that `options`, without `--examples`, ask for, or `None` for options that it does not
+/// take.
 #[must_use]
 pub fn parse<'option>(options: &[&'option str]) -> Option<Mode<'option>> {
     let mode = match *options {
@@ -435,7 +479,8 @@ impl Build<'_> {
         slice::from_ref(problem)
     }
 
-    /// The invocation of the example of `problem` for this build's run `number`, counted from 1.
+    /// The invocation, through cargo, of the example of `problem` for this build's run `number`;
+    /// the runs are counted from one. Bazel makes the gate's build, which [`built_example`] runs.
     /// Under Miri the number is the seed, so that the rerun randomises floats otherwise than the
     /// first run, and the example runs on `nightly`, the dylint library's pinned nightly, which
     /// `+<nightly>` alone picks; the other builds run the cargo of `cargo_program`.
@@ -443,6 +488,7 @@ impl Build<'_> {
     pub fn invocation(self, problem: &Problem, nightly: &str, number: u32) -> Invocation {
         assert!(number > 0, "the runs are counted from 1");
         assert!(plain(problem.example), "an example is a plain name: {}", problem.example);
+        assert_ne!(self, Self::Gate, "Bazel makes the gate's build, not cargo");
         let mut arguments = Vec::new();
         let mut variables = Vec::new();
         let mut removed = Vec::new();
@@ -493,6 +539,16 @@ impl Build<'_> {
         assert_ne!(named.0, GATE_BUILD, "a build other than the gate's names itself otherwise");
         Some(named)
     }
+}
+
+/// The invocation of the example of `problem` that Bazel built, in the directory `examples`: the
+/// binary of `cargo_package`'s target `<example>_example` (`bazel/cargo_package.bzl`).
+#[must_use]
+pub fn built_example(examples: &Path, problem: &Problem) -> Invocation {
+    assert!(plain(problem.example), "an example is a plain name: {}", problem.example);
+    assert!(examples.is_absolute(), "the program runs from any directory: {}", examples.display());
+    let program = examples.join(format!("{}_example", problem.example)).into_os_string();
+    Invocation { program, arguments: Vec::new(), variables: Vec::new(), removed: Vec::new() }
 }
 
 /// FNV-1a 64's offset basis.
@@ -584,7 +640,7 @@ impl Shape {
 
 /// Runs `cargo xtask determinism` with `options`, as `USAGE` lists them.
 pub fn run(options: &[&str]) -> ExitCode {
-    let Some(mode) = parse(options) else {
+    let Some(Request { mode, examples }) = request(options) else {
         eprintln!("{USAGE}");
         return ExitCode::FAILURE;
     };
@@ -596,7 +652,8 @@ pub fn run(options: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
     let nightly = if build == Build::Miri { pinned_nightly(&root) } else { Ok(String::new()) };
     let outcome = nightly.and_then(|toolchain| {
-        let hashes = hash_build(&root, build, &toolchain)?;
+        let built = examples.map(|directory| root.join(directory));
+        let hashes = hash_build(&root, build, built.as_deref(), &toolchain)?;
         let text = hashes_text(&hashes);
         print!("{}", text.strip_prefix(HASHES_HEAD).expect("the text starts with its head"));
         let path = root.join(HASHES_FILE);
@@ -731,7 +788,7 @@ pub fn check_results_version(
          RESULTS_VERSION in {RESULTS_VERSION_FILE} must go up by one, from {before} to \
          {bumped}, but the tree has {after} (ADR-20261217-0324). If the change is meant, set \
          RESULTS_VERSION to {bumped} and explain the change in the pull request; if it is not, \
-         find what changed the bits, and run `cargo xtask determinism --write` once it is fixed"
+         find what changed the bits, and run `bazel run //:determinism_write` once it is fixed"
     ))
 }
 
@@ -761,16 +818,28 @@ fn results_version(named: &str, source: &str) -> Result<u32, String> {
 
 /// Runs the problems of `build` twice with it, from the workspace at `root`, in a scratch
 /// directory that it removes after, and returns their hashes ([`hash_twice`]), or the error,
-/// which names a build other than the gate's, and so Miri's two seeds. `nightly` is the
-/// toolchain that Miri runs on ([`Build::invocation`]).
-fn hash_build(root: &Path, build: Build<'_>, nightly: &str) -> Result<Vec<Hashed>, String> {
-    examples_exist(root, build.problems())?;
+/// which names a build other than the gate's, and so Miri's two seeds. `examples` is the
+/// directory of the binaries that Bazel built ([`built_example`]), or `None` for cargo's build,
+/// and `nightly` the toolchain that Miri runs on ([`Build::invocation`]).
+fn hash_build(
+    root: &Path,
+    build: Build<'_>,
+    examples: Option<&Path>,
+    nightly: &str,
+) -> Result<Vec<Hashed>, String> {
+    if examples.is_none() {
+        examples_exist(root, build.problems())?;
+    }
     let scratch = env::temp_dir().join(format!("nami-determinism-{}", process::id()));
     let shown = scratch_text(&scratch)?;
     let mut number = 0_u32;
     let result = hash_twice(&scratch, build.problems(), &mut |problem, directory| {
         number += 1;
-        run_problem(root, &build.invocation(problem, nightly, number), problem, directory)
+        let invocation = examples.map_or_else(
+            || build.invocation(problem, nightly, number),
+            |built| built_example(built, problem),
+        );
+        run_problem(root, &invocation, problem, directory)
     });
     if let Err(error) = fs::remove_dir_all(&scratch) {
         eprintln!("determinism: cannot remove {shown}: {error}");
@@ -833,7 +902,7 @@ fn run_problem(
         .arg(format!("run.directory=\"{shown}\""))
         .current_dir(root)
         .output()
-        .map_err(|error| format!("cannot run cargo: {error}"))?;
+        .map_err(|error| format!("cannot run {}: {error}", invocation.program.display()))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("problem `{}` failed: {}", problem.name, stderr.trim_end()));
@@ -860,7 +929,7 @@ fn scratch_text(directory: &Path) -> Result<&str, String> {
 
 /// The cargo that runs this command (`$CARGO`, when it is set and not empty), or `cargo` on
 /// the `PATH`. An empty `CARGO` is the environment's, so it falls back rather than failing an
-/// assertion, as `deny::cargo_program` would.
+/// assertion.
 fn cargo_program() -> OsString {
     let set = env::var_os("CARGO").filter(|program| !program.is_empty());
     let program = set.unwrap_or_else(|| OsString::from("cargo"));
@@ -1222,7 +1291,7 @@ pub fn compare(found: &str, computed: &str) -> Result<(), String> {
         "the hashes differ from {HASHES_FILE}:{differ} on the gate this is a change of output \
          bits or the diagnostics file, and on another platform than the gate's linux x86_64 \
          (this run is on {platform}) it may also be a difference between the two platforms \
-         (ADR-0005). If the change is meant, run `cargo xtask determinism --write`; if it \
+         (ADR-0005). If the change is meant, run `bazel run //:determinism_write`; if it \
          changes or removes a line that the file has on main, increment RESULTS_VERSION in \
          crates/solver/src/output.rs and explain the change in the pull request, which CI \
          labels `changes-results` (a new problem's line alone needs neither, \
@@ -1258,7 +1327,7 @@ pub fn compare_build(found: &str, hashes: &[Hashed], build: Build<'_>) -> Result
     }
     Err(format!(
         "the pair that differs: {named} gives other hashes than {GATE_BUILD}, whose hashes \
-         {HASHES_FILE} holds:{differ} if `cargo xtask determinism` without options passes on \
+         {HASHES_FILE} holds:{differ} if `bazel test //:determinism` passes on \
          this tree, as the gate made it pass on main, the two builds give other bits, which \
          ADR-0005 rules out: find the operation whose result depends on {depends}"
     ))
@@ -1275,8 +1344,8 @@ mod tests {
 
     use super::{
         Build, CHECKPOINTS_NAME, DIAGNOSTICS_NAME, EXAMPLES, FNV_OFFSET, Fnv, GATE_BUILD, Hashed,
-        MIRI_PROBLEM, MIRI_TARGET, Mode, PROBLEMS, Problem, compare, compare_build, examples_exist,
-        hash_outputs, hash_twice, hashes_text, parse, scratch_text,
+        MIRI_PROBLEM, MIRI_TARGET, Mode, PROBLEMS, Problem, built_example, compare, compare_build,
+        examples_exist, hash_outputs, hash_twice, hashes_text, parse, request, scratch_text,
     };
     use crate::tidy::scratch::Scratch;
 
@@ -1739,7 +1808,7 @@ mod tests {
         let error = compare(&edited, &text).expect_err("a changed hash fails");
         assert!(error.contains("the run gives `advection-smooth-x fnv1a64:"), "{error}");
         assert!(error.contains("the file holds `advection-smooth-x fnv1a64:0"), "{error}");
-        assert!(error.contains("cargo xtask determinism --write"), "{error}");
+        assert!(error.contains("bazel run //:determinism_write"), "{error}");
         assert!(error.contains("`changes-results`"), "{error}");
         assert!(error.contains("RESULTS_VERSION"), "{error}");
         assert_eq!(usize::try_from(runs).expect("small"), 2 * PROBLEMS.len(), "two runs");
@@ -1771,8 +1840,40 @@ mod tests {
         }
     }
 
-    // Goal: each build runs the example as it says, and otherwise as the gate does: the gate's
-    // with cargo's locked run of the example and nothing else; a profile with `--profile`; a
+    // Goal: the gate's hashes come from Bazel's build alone: `--examples <directory>` comes first
+    // and goes with no option, `--write` or a profile. Without it, the command neither checks nor
+    // writes the gate's hashes, and with it, it refuses a build that Bazel does not make and an
+    // empty directory.
+    #[test]
+    fn the_gate_s_hashes_need_bazel_s_examples() {
+        fn asked<'option>(options: &[&'option str]) -> Option<(bool, Mode<'option>)> {
+            request(options).map(|found| (found.examples.is_some(), found.mode))
+        }
+        assert_eq!(asked(&["--examples", "d"]), Some((true, Mode::Check(Build::Gate))));
+        assert_eq!(asked(&["--examples", "d", "--write"]), Some((true, Mode::Write)));
+        let release = Mode::Check(Build::Profile("release"));
+        assert_eq!(asked(&["--examples", "d", "--profile", "release"]), Some((true, release)));
+        assert_eq!(asked(&["--profile", "release"]), Some((false, release)), "cargo's release");
+        assert_eq!(asked(&["--miri"]), Some((false, Mode::Check(Build::Miri))), "cargo's Miri");
+        assert_eq!(asked(&["--results-version", "b"]), Some((false, Mode::ResultsVersion("b"))));
+        let refused: [&[&str]; 8] = [
+            &[],
+            &["--write"],
+            &["--examples"],
+            &["--examples", ""],
+            &["--write", "--examples", "d"],
+            &["--examples", "d", "--miri"],
+            &["--examples", "d", "--target-cpu", "x86-64"],
+            &["--examples", "d", "--results-version", "b"],
+        ];
+        for options in refused {
+            assert_eq!(asked(options), None, "refused: {options:?}");
+        }
+    }
+
+    // Goal: each build runs the example as it says: the gate's runs the binary that Bazel built,
+    // `<example>_example`, with no argument or variable of its own; the others run cargo's locked
+    // run of the example, a profile with `--profile`; a
     // target CPU through `RUSTFLAGS`, which replaces the flags of `.cargo/config.toml`; and
     // Miri on the pinned nightly, which only `+<nightly>` picks, for `MIRI_TARGET`, with
     // isolation off, so that the example can read its configuration and write its outputs,
@@ -1785,14 +1886,15 @@ mod tests {
         };
         let found = PROBLEMS.iter().find(|problem| problem.name == MIRI_PROBLEM);
         let of_miri = found.expect("Miri's problem, of the example `advection`, is in the set");
-        let gate = Build::Gate.invocation(of_miri, "", 1);
-        assert_eq!(gate.arguments, with(&[]), "the gate's build: the example's run");
+        let gate = built_example(Path::new("/bazel/crates/solver"), of_miri);
+        assert_eq!(gate.program, "/bazel/crates/solver/advection_example", "Bazel's binary");
+        assert!(gate.arguments.is_empty(), "the binary takes only the run's own: {gate:?}");
         assert!(gate.variables.is_empty(), "the gate's build sets no variable: {gate:?}");
         assert!(gate.removed.is_empty(), "the gate's build removes no variable: {gate:?}");
         let release = Build::Profile("release").invocation(of_miri, "", 2);
         assert_eq!(release.arguments, with(&["--profile", "release"]), "the release profile");
-        assert_eq!(release.program, gate.program, "the cargo that runs the command");
         let cpu = Build::TargetCpu("x86-64").invocation(of_miri, "", 1);
+        assert_eq!(release.program, cpu.program, "the cargo that runs the command");
         assert_eq!(cpu.arguments, with(&[]), "only the flags change: {cpu:?}");
         assert_eq!(cpu.variables, [("RUSTFLAGS", "-C target-cpu=x86-64".to_owned())], "{cpu:?}");
         let interpreted = Build::Miri.invocation(of_miri, "nightly-2026-08-20", 2);
@@ -1863,7 +1965,7 @@ mod tests {
         assert!(error.contains(held), "the file's line: {error}");
         assert!(error.contains("FMA"), "says what to look for: {error}");
         let gate = compare_build(&file, &other, Build::Gate).expect_err("the gate's text differs");
-        assert!(gate.contains("cargo xtask determinism --write"), "as `compare` says: {gate}");
+        assert!(gate.contains("bazel run //:determinism_write"), "as `compare` says: {gate}");
         let mut changed = one;
         changed.get_mut(0).expect("Miri's problem").hash ^= 1;
         let seeds = compare_build(&file, &changed, Build::Miri).expect_err("Miri's hash differs");
@@ -1890,21 +1992,22 @@ mod tests {
         assert!(!PROBLEMS.iter().any(directory), "no problem sets the output directory");
     }
 
-    // Goal: each canonical problem runs with the example that it names. In every build, the
-    // command names that example once, before the `--`; the problem's name starts with the
-    // example's, and its configuration has the example's own table. The command refuses a problem
-    // whose example has no file, before it builds anything. Method: a scratch tree that holds
-    // each example's file, then lacks one of them at a time. The command makes the same check on
-    // the checkout, where `ci` runs it: Bazel gives this test no crate's code to look in.
+    // Goal: each canonical problem runs with the example that it names. In the gate's build, the
+    // command runs that example's binary; in every other, cargo's command line names the example
+    // once, before the `--`. The problem's name starts with the example's, and its configuration
+    // has the example's own table. Before cargo builds anything, the command refuses a problem
+    // whose example has no file. Method: a scratch tree that holds each example's file, then
+    // lacks one of them at a time: Bazel gives this test no crate's code to look in.
     #[test]
     fn each_canonical_problem_runs_with_the_example_it_names() {
-        let builds =
-            [Build::Gate, Build::Profile("release"), Build::TargetCpu("x86-64"), Build::Miri];
+        let builds = [Build::Profile("release"), Build::TargetCpu("x86-64"), Build::Miri];
         for problem in &PROBLEMS {
             let (name, example) = (problem.name, problem.example);
             assert!(name.starts_with(&format!("{example}-")), "{name} is named after {example}");
             let table = format!("\n[{example}]\n");
             assert!(problem.configuration.contains(&table), "{name} sets the keys of {example}");
+            let built = built_example(Path::new("/bazel"), problem);
+            assert_eq!(built.program, *format!("/bazel/{example}_example"), "{name}: the gate's");
             for build in builds {
                 let arguments = build.invocation(problem, "nightly-2026-08-20", 1).arguments;
                 let named: Vec<&str> = arguments

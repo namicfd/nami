@@ -3,8 +3,8 @@
 //! The options that fix import layout, item order and comment width are all unstable, so the
 //! tree is formatted with a nightly rustfmt (ADR-0033, point 6). It is the nightly that the dylint
 //! library already pins in `lints/rust-toolchain.toml`, read from there so that the pin is never
-//! written twice. `just fmt`, `just fmt-check`, CI (through `just check`) and the edit hook all
-//! format with it, and `cargo xtask doctor` reports it if it is missing.
+//! written twice. The gate (`//:fmt_check`, which runs `--check`) and the edit hook format with
+//! it too, and `cargo xtask doctor` reports it if it is missing.
 
 use std::fs;
 use std::path::Path;
@@ -91,9 +91,9 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     }
     if failed {
         eprintln!(
-            "fmt: a formatter run failed. Run `just fmt` for files that are not formatted; shorten \
-             or split a line that rustfmt cannot fit; run `cargo xtask doctor` if the pinned \
-             nightly or its rustfmt is missing"
+            "fmt: a formatter run failed. Run `cargo xtask fmt` for files that are not formatted; \
+             shorten or split a line that rustfmt cannot fit; run `cargo xtask doctor` if the \
+             pinned nightly or its rustfmt is missing"
         );
     }
     if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }

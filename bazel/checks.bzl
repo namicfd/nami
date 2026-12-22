@@ -1,8 +1,9 @@
-"""Checks of the checkout as tests: tidy's parts and cargo deny."""
+"""Checks of the checkout as tests: tidy's parts, cargo deny and the determinism hash."""
 
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":cargo_package.bzl", "HERMETIC", "by_host")
-load(":xtask.bzl", "PINNED_TOOLS", "hermetic_options")
+load(":xtask.bzl", "PINNED_TOOLS", "ROOT_MARKERS", "hermetic_options")
 
 def checkout_test(name, data, args, size = "small"):
     """Runs `xtask <args>` in a copied tree that holds only `data`, with the pinned tools of
@@ -33,7 +34,7 @@ def tidy_test(name, part, data):
     checkout_test(name = name, data = data, args = ["tidy", "--part", part])
 
 def fmt_test(name, data):
-    """Runs `cargo xtask fmt --check` over `data`, as `just fmt-check`: the workspace, `lints/`
+    """Runs `cargo xtask fmt --check` over `data`: the workspace, `lints/`
     and its UI cases, with the rustfmt of the nightly that `lints/rust-toolchain.toml` pins,
     through the pinned rustup (bazel/rust_tools.bzl).
 
@@ -42,6 +43,39 @@ def fmt_test(name, data):
         data: the files the formatter reads: every Rust source and manifest, and the pins.
     """
     checkout_test(name = name, data = data, args = ["fmt", "--check"])
+
+def determinism_hash(name, examples_package, examples, hashes):
+    """The determinism hash of the canonical problem set (ADR-0005, `xtask/src/determinism.rs`).
+
+    The test `name` runs the set twice with the examples that Bazel built and compares both runs'
+    hashes with `hashes`. `bazel run` of `<name>_write` writes that file with the same program.
+
+    With --config=release the test says so to the program, whose message then names the profile.
+    It lies in no package that --config=release-checked tests, so the program never meets that
+    profile, which it would call `release` too.
+
+    Args:
+        name: the test's name.
+        examples_package: the package of the examples, as a path from the root.
+        examples: the names of the examples that the set runs (`PROBLEMS`). One that is missing
+            fails the first problem that names it.
+        hashes: the file that holds the hashes, in that package.
+    """
+    binaries = ["//{}:{}_example".format(examples_package, example) for example in examples]
+    checkout_test(
+        name = name,
+        args = ["determinism", "--examples", examples_package] + select({
+            "//bazel:optimised": ["--profile", "release"],
+            "//conditions:default": [],
+        }),
+        data = ROOT_MARKERS + binaries + ["//{}:{}".format(examples_package, hashes)],
+    )
+    sh_binary(
+        name = name + "_write",
+        srcs = ["//bazel:determinism_write.sh"],
+        args = ["$(rootpath //xtask:xtask)", examples_package],
+        data = ["//xtask:xtask"] + binaries,
+    )
 
 def deny_test(name, metadata, manifest, config):
     """Runs `cargo deny --offline check bans licenses sources` on a graph of crate_sources.

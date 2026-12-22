@@ -37,7 +37,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
 
-use acceptance::Nextest;
+use acceptance::{Gate, Runner};
 use claims::{Claim, ClaimCommit};
 use passes::Services;
 use plan::{Stage, Task};
@@ -60,10 +60,11 @@ pub fn run(arguments: &[&str]) -> ExitCode {
         // tests behave alike under Claude Code and in CI.
         Some(&"claim") => claim_session(session_variable().as_deref(), harness())
             .and_then(|_| execute(&root, &remote, &github, arguments)),
-        Some(&("test" | "check-pr")) => {
+        Some(command @ &("test" | "check-pr")) => {
             let process = pulls::GhProcess::new(&root);
             let pulls = pulls::GitHubPulls::new(&process);
-            let tests = Nextest::new(&root);
+            let gate = if *command == "check-pr" { Gate::Full } else { Gate::Local };
+            let tests = Runner::new(&root, gate);
             passes::execute(&root, Services { pulls: &pulls, tests: &tests }, arguments)
         }
         _ => execute(&root, &remote, &github, arguments),

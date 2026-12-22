@@ -1,4 +1,4 @@
-"""Libraries built for a target with no `std`, the crates and target of `just bare-metal`.
+"""Libraries built for a target with no `std`: CI's bare-metal build (ADR-0003).
 
 `bare_metal` builds its `libraries` for the platform //bazel:x86_64-unknown-none, on the stable
 toolchain whatever channel the build selects, so that a dependency or a `cfg` that pulls in
