@@ -88,7 +88,10 @@
       ],
       "owner_paths": [
         "apps/taskui/src",
-        "apps/taskui/tests"
+        "apps/taskui/tests",
+        "apps/taskui/BUILD.bazel",
+        ".github/CODEOWNERS",
+        "xtask/src/pull_request.rs"
       ],
       "acceptance": [
         "taskui::script::tests::a_script_runs_its_actions_in_order",

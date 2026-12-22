@@ -63,7 +63,8 @@ strict-rust's line, as on 2026-12-02 before the port existed:
   (`naming-rules`, `assertion-comment-shape`, `test-integrity`, `miri`, `bans-and-file-rules`,
   `rustdoc-gate` and `determinism-matrix`), M0's `m0-scaffold` (`Cargo.lock`), and guardrails'
   `determinism-hash` (`ci.yml`, `xtask/tests/workflows.rs`).
-- **The taskui tasks after the scaffold** own only `apps/taskui/src` and `apps/taskui/tests`.
+- **The taskui tasks after the scaffold** own only `apps/taskui/src` and `apps/taskui/tests`,
+  and `taskui-agent-driver` also the three files that its golden test needs (its section).
   The strict-rust tasks whose rules check code, `naming-rules` to `rustdoc-gate` except
   `test-integrity`, `miri` and the two dylint tasks (whose lints skip `taskui` until the port),
   own those paths too, to fix their rules' firings there, so `taskui-model` waits for the last
@@ -90,8 +91,9 @@ strict-rust's line, as on 2026-12-02 before the port existed:
 **Who approves.** `lints-nightly-port` waits for the code owner: it changes the lints' toolchain,
 manifests, source and expected outputs. `taskui-scaffold` waits for the code owner: it changes
 manifests, `deny.toml`, CI and policy (its ADR). The source under `apps/taskui/` has no code owner, so the later tasks merge
-on the AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden directory
-`apps/taskui/tests/golden/` alone. The scaffold therefore adds every dependency the plan needs.
+on the AI review, as long as they leave `apps/taskui/Cargo.toml`, the golden images in
+`apps/taskui/tests/golden/` and their comparison, `apps/taskui/tests/golden.rs`, alone. The
+scaffold therefore adds every dependency the plan needs.
 
 | # | Task | What it adds | Approval |
 |---|---|---|---|
@@ -237,15 +239,24 @@ Out of scope: drawing.
   bounds, for example `card rustfmt-nightly "claimed 5 h" at 56,124 472x116`.
 - A golden image of a fixture board on Linux with software Vulkan, under
   `apps/taskui/tests/golden/`, compared with `GOLDEN_PIXEL_TOLERANCE` (the largest per-channel
-  difference of a pixel that counts as equal) and `GOLDEN_MAX_DIFFERING_PIXELS`, both in
-  `apps/taskui/tests/golden/tolerance.rs`. A failure writes the expected, actual and difference
-  images. macOS keeps no golden images.
-- The golden test is the integration test `golden`, `apps/taskui/tests/golden/main.rs`, which
-  Cargo finds without a manifest entry, with its comparison and the two constants beside it.
-- The golden images, the comparison and the two constants are test expectations.
-  `apps/taskui/tests/golden/` has a code owner (CODEOWNERS, from `taskui-scaffold`), so a PR that
-  rewrites an image or loosens the comparison waits for the owner, as ADR-0033 point 7 asks for
-  tests. `UPDATE_GOLDEN=1` rewrites the images locally; the PR says why the picture changed and
+  difference of a pixel that counts as equal) and `GOLDEN_MAX_DIFFERING_PIXELS`. A failure
+  writes the expected, actual and difference images. macOS keeps no golden images.
+- The golden test is the integration test `golden`, the one file `apps/taskui/tests/golden.rs`,
+  which holds the comparison and the two constants. Cargo and Bazel's `cargo_package` both find
+  it there; `cargo_package` refuses `tests/<dir>/main.rs` (`UNMODELLED`; ADR-20261204-1031,
+  Enforcement, point 1). `apps/taskui/BUILD.bazel` lists each image in `cargo_package`'s `data`,
+  so that the test finds it under Bazel. The viewer's golden tests have the same layout (plan
+  `viewer`, `viewer-scaffold`).
+- The golden images, the comparison and the two constants are test expectations, so a PR that
+  rewrites an image or loosens the comparison waits for the code owner, as ADR-0033 point 7 asks
+  for tests. `.github/CODEOWNERS` has a line for `apps/taskui/tests/golden/` (from
+  `taskui-scaffold`), which does not cover the file beside it. So this task adds the line
+  `/apps/taskui/tests/golden.rs @cxkoda` in the PR that creates the file, and a file under each
+  of the two lines to `real_codeowners_protects_the_documented_paths`
+  (`xtask/src/pull_request.rs`), so that a lost line fails a test. ADR-20261217-0002, point 5,
+  puts the comparison inside `tests/golden/`; `viewer-scaffold` adds the policy ADR that moves it
+  to `tests/golden.rs`, and comes before this task (through `taskui-model` and `rustdoc-gate`).
+- `UPDATE_GOLDEN=1` rewrites the images locally; the PR says why the picture changed and
   shows both images.
 
 Acceptance: `a_script_runs_its_actions_in_order`, `an_unknown_action_names_the_known_ones`,
