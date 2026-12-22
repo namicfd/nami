@@ -81,7 +81,7 @@ Go to Settings → Rules → Rulesets → New ruleset → New branch ruleset, an
 | | conversation resolution: on | Blocking AI-review comments must be resolved. |
 | | merge methods: squash | |
 | Required status checks | `gate`, `lints (UI tests)`, `ratchet`, `test integrity`, `bare metal`; "up to date" is off | The merge queue tests the combined result anyway. `ratchet` is what lets rule paths merge without the code owner; it is added in step 10 (ADR-0022). `test integrity` is added in step 13 (ADR-0033, point 7), `bare metal` in step 14 (ADR-0003). |
-| Merge queue | squash; build 5; group of 1–5; wait 5 min; all green; timeout 30 min | ADR-0009. In a merge group the ratchet's two jobs have 30 and 10 minutes; the queue's 30 bound the chain, which leaves `ratchet (head)` about 27 beside the judge's 2, or about 25 when the judge installs dylint for a change to `lints/` or `xtask/src/dylint.rs` (ADR-20261206-1739). Neither they nor the ratchet's pull-request run do mutation testing (ADR-20261204-2002, amending ADR-0022, point 5, which amends ADR-0009 for them). |
+| Merge queue | squash; build 2; group of 1–5; wait 5 min; all green; timeout 60 min | ADR-0009. In a merge group the timeouts of the ratchet's three jobs add to at most 42 minutes, within the queue's 60 (ADR-20261222-1617). None of these jobs does mutation testing, on a pull request either (ADR-20261204-2002, amending ADR-0022, point 5, which amends ADR-0009 for them). |
 | Bypass | Repository admin, **pull requests only** | The maintainer can merge PRs past the rules: their own, since GitHub never allows approving your own PR, and, as an exception, a PR that reopens a task by setting its `passes` back to `false`, which `check-pr` refuses (ADR-20261129-1827). Nobody can push to `main` directly, not even with the maintainer's credentials. In an emergency, open a PR and merge it with the bypass. |
 
 To check the live ruleset against this table, print it with `gh api "repos/$REPO/rulesets"`, then `gh api "repos/$REPO/rulesets/<id>"`.
@@ -541,7 +541,7 @@ Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-t
 
 ## 13. The test-integrity check
 
-`test integrity`, a job of `.github/workflows/ci.yml`, runs `cargo xtask test-integrity` on every pull request and merge group: it fails a pull request that removes a test or an assertion, adds or re-gates a skip (a new test may carry a bare `ignore` or `should_panic`, ADR-20261205-1811), weakens a `should_panic`, or changes a test's float literal or a tolerance, unless a code owner added the label `changes-tests` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046). Some findings, such as a new mention of Miri outside the one allowed skip, fail even with the label. It runs the base's `xtask`, so a pull request cannot weaken the check and a test at once.
+`test integrity`, a job of `.github/workflows/ci.yml`, runs `cargo xtask test-integrity` on every pull request and merge group: it fails a pull request that removes a test or an assertion, adds or re-gates a skip (a new test may carry a bare `ignore` or `should_panic`, ADR-20261205-1811), weakens a `should_panic`, or changes a test's float literal or a tolerance, unless a code owner added the label `changes-tests` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046). In the repository's own tools, `xtask/`, `task-model/` and `lints/`, such a change is only a note in the job's log and needs no label (ADR-20261222-1326). Some findings, such as a new mention of Miri outside the one allowed skip, fail even with the label. It runs the base's `xtask`, so a pull request cannot weaken the check and a test at once.
 
 ### Set it up, once the pull request that adds the job has merged
 
@@ -555,7 +555,7 @@ Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-t
 
 ### Using the label
 
-A pull request that changes tests on purpose fails `test integrity`, and its log lists each finding. If you agree with the change, add `changes-tests` to the pull request yourself, then re-run the job: it reads the labels when it runs. A label that an agent or anyone outside `.github/CODEOWNERS` added, or that you removed, lifts nothing.
+A pull request that changes tests outside the repository's own tools on purpose fails `test integrity`, and its log lists each finding. If you agree with the change, add `changes-tests` to the pull request yourself, then re-run the job: it reads the labels when it runs. A label that an agent or anyone outside `.github/CODEOWNERS` added, or that you removed, lifts nothing.
 
 ### Check it
 

@@ -40,10 +40,11 @@
 //!   change since that head; the review's body says which scope it had. It posts a `COMMENT` that
 //!   says there is no verdict, and approves nothing, when the review ran over its budget or stopped
 //!   early, met the subscription's usage limit, could not reach the model (an API error or a failed
-//!   sign-in), gave an answer that cannot be read in the schema's shape, did not run
-//!   `numerics-verifier` although files under `crates/` or `tools/` changed, has a blocking finding
-//!   that no line of the diff can hold, or names in `--since` a head on which the reviewer app gave
-//!   no verdict.
+//!   sign-in), had a request that a safeguard flagged or a reviewer that failed, or no count of
+//!   either (ADR-20261222-1109), gave an answer that cannot be read in the schema's shape, did not
+//!   run `numerics-verifier` although files under `crates/` or `tools/` changed, has a blocking
+//!   finding that no line of the diff can hold, or names in `--since` a head on which the reviewer
+//!   app gave no verdict.
 //!
 //! A head that moved since `ci` ran is never reviewed or approved: the newer head's run does
 //! it. The reviewer app's login comes from `NAMI_REVIEWER_LOGIN`. Every read acts as
@@ -99,7 +100,7 @@ const REVIEWER_LOGIN: &str = "NAMI_REVIEWER_LOGIN";
 /// The only base branch whose pull requests are reviewed.
 const MAIN: &str = "main";
 
-/// The paths whose change needs `numerics-verifier` (ADR-0008, the `review-pr` skill):
+/// The paths whose change needs `numerics-verifier` in the CI review (ADR-0008, [`LEAD_PROMPT`]):
 /// numerical code with its references and reference data, and the reference tools.
 const NUMERICAL_PATHS: [&str; 2] = ["crates/", "tools/"];
 

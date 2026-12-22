@@ -636,6 +636,9 @@ base and of the head with `syn` and fails if the head:
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
 
+In the repository's own tools (`xtask/`, `task-model/` and `lints/`) a finding that the label
+would lift is a note, which fails nothing (ADR-20261222-1326).
+
 A test is identified by its crate, module path and name, so a renamed test counts as removed. A
 `changes-tests` label lifts the check only if a code owner added it; reuse the trust rule of
 `xtask/src/issue/trust.rs`. CI runs it on every PR as a required check, and the failure message

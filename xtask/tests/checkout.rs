@@ -175,8 +175,8 @@ impl Scratch {
         fs::canonicalize(path).expect("the worktree exists")
     }
 
-    /// A second worktree of the checkout with a detached `HEAD` at `HEAD`, as `review-pr` checks
-    /// out a fork's pull request.
+    /// A second worktree of the checkout with a detached `HEAD` at `HEAD`, as a checkout of a
+    /// fork's pull request has.
     fn detached_worktree(&self, name: &str) -> PathBuf {
         let path = self.directory.join(name);
         let path_text = path.to_str().expect("the path is UTF-8");
@@ -960,8 +960,8 @@ fn a_worktree_check_that_cannot_run_falls_back_to_the_project() {
     assert_eq!(cargo_calls(&worktree).len(), 6, "the worktree's check was tried every time");
 }
 
-// Goal: a worktree of the project's own repository with a detached `HEAD`, as `review-pr`
-// checks out a fork's pull request, runs none of its own code after an edit: it shares the
+// Goal: a worktree of the project's own repository with a detached `HEAD`, as a checkout of a
+// fork's pull request has, runs none of its own code after an edit: it shares the
 // repository, but its `HEAD` is not a local branch, so the project's rules check its files.
 #[test]
 fn a_detached_worktree_gets_the_project_rules() {
