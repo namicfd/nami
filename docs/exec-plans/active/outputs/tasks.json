@@ -58,14 +58,14 @@
         "crates/ndf/BUILD.bazel"
       ],
       "acceptance": [
-        "ndf::container::a_write_reads_back_bitwise_with_one_data_file",
-        "ndf::container::a_write_reads_back_bitwise_with_several_data_files",
+        "ndf::container::a_write_reads_back_bitwise_with_one_record_file",
+        "ndf::container::a_write_reads_back_bitwise_with_several_record_files",
         "ndf::container::a_wrong_magic_is_refused",
         "ndf::container::a_record_size_below_32_is_refused",
         "ndf::container::a_block_count_that_differs_from_the_table_is_refused",
         "ndf::container::a_file_count_that_differs_from_the_table_is_refused",
         "ndf::container::a_record_length_that_differs_from_its_variables_is_refused",
-        "ndf::container::a_truncated_data_file_is_refused",
+        "ndf::container::a_truncated_record_file_is_refused",
         "ndf::container::unknown_keys_sections_and_record_bytes_are_ignored",
         "ndf::container::an_unknown_required_feature_is_refused_by_name",
         "ndf::container::another_major_version_is_refused",
