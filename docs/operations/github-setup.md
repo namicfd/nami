@@ -540,7 +540,7 @@ Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-t
 
 ## 13. The test-integrity check
 
-`test integrity`, a job of `.github/workflows/ci.yml`, runs `cargo xtask test-integrity` on every pull request and merge group: it fails a pull request that removes a test or an assertion, adds or re-gates a skip (a new test may carry a bare `ignore` or `should_panic`, ADR-20261205-1811), weakens a `should_panic`, or changes a test's float literal or a tolerance, unless a code owner added the label `changes-tests` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046). Some findings, such as a new mention of Miri outside the one allowed skip, fail even with the label. It runs the base's `xtask`, so a pull request cannot weaken the check and a test at once.
+`test integrity`, a job of `.github/workflows/ci.yml`, runs `cargo xtask test-integrity` on every pull request and merge group: it fails a pull request that removes a test or an assertion, adds or re-gates a skip (a new test may carry a bare `ignore` or `should_panic`, ADR-20261205-1811), weakens a `should_panic`, or changes a test's float literal or a tolerance, unless a code owner added the label `changes-tests` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046). In the repository's own tools, `xtask/`, `task-model/` and `lints/`, such a change is only a note in the job's log and needs no label (ADR-20261222-1326). Some findings, such as a new mention of Miri outside the one allowed skip, fail even with the label. It runs the base's `xtask`, so a pull request cannot weaken the check and a test at once.
 
 ### Set it up, once the pull request that adds the job has merged
 
@@ -554,7 +554,7 @@ Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-t
 
 ### Using the label
 
-A pull request that changes tests on purpose fails `test integrity`, and its log lists each finding. If you agree with the change, add `changes-tests` to the pull request yourself, then re-run the job: it reads the labels when it runs. A label that an agent or anyone outside `.github/CODEOWNERS` added, or that you removed, lifts nothing.
+A pull request that changes tests outside the repository's own tools on purpose fails `test integrity`, and its log lists each finding. If you agree with the change, add `changes-tests` to the pull request yourself, then re-run the job: it reads the labels when it runs. A label that an agent or anyone outside `.github/CODEOWNERS` added, or that you removed, lifts nothing.
 
 ### Check it
 

@@ -7,7 +7,7 @@ use std::{fs, slice};
 
 use super::compare::{compare, packages};
 use super::model::model;
-use super::walk::is_rust;
+use super::walk::{is_manifest, is_rust};
 use super::{Finding, Label, Lift, findings, label_of, passes};
 use crate::issue::github::{Comment, Edits, GitHub, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
@@ -1373,4 +1373,123 @@ fn should_panic_expected_changes_keep_assertions() {
     passes_alone("expected lengthened", &with(short), &with(long));
     needs_label("expected shortened", &with(long), &with(short));
     needs_label("expected removed", &with(short), &with("#[should_panic]"));
+}
+
+/// The findings of the whole check for a base that holds `base` and a head that holds `head`,
+/// each a path and a text; the head is written to a scratch tree named `name`.
+fn found_in_trees(name: &str, base: &[(&str, &str)], head: &[(&str, &str)]) -> Vec<Finding> {
+    let scratch = Scratch::new(name);
+    for (path, text) in head {
+        scratch.write(path, text);
+    }
+    let owned = |wanted: fn(&str) -> bool| -> Vec<(String, String)> {
+        let kept = base.iter().filter(|(path, _)| wanted(path));
+        kept.map(|(path, text)| ((*path).to_owned(), (*text).to_owned())).collect()
+    };
+    let base_paths: Vec<String> = base.iter().map(|(path, _)| (*path).to_owned()).collect();
+    findings(scratch.root(), &base_paths, &owned(is_rust), &owned(is_manifest))
+        .expect("the scratch tree is readable")
+}
+
+/// The lifts of `found`, in order.
+fn lifts(found: &[Finding]) -> Vec<Lift> {
+    found.iter().map(|finding| finding.lift).collect()
+}
+
+/// A file with one test, of one assertion.
+const ONE_TEST: &str = "#[test]\nfn a() { assert!(x()); }\n";
+
+// Goal: a removed test, a removed assertion, a changed tolerance, an added `ignore` and a removed
+// file under `tests/` are notes that pass without the label in each of the repository's tools,
+// `agent-token` included, while the same change in `crates/`, in `apps/` and in every path that
+// is in neither group, a file at the root and a directory whose name only begins like a tool's
+// included, fails without the label and passes with a code owner's (ADR-20261222-1326).
+#[test]
+fn only_the_tools_changes_are_notes() {
+    let tolerance = "const MASS_TOLERANCE: f64 = 1e-12;\n";
+    let changes = [
+        ("a removed test", ONE_TEST, Some("")),
+        ("a removed assertion", ONE_TEST, Some("#[test]\nfn a() {}\n")),
+        ("a loosened tolerance", tolerance, Some("const MASS_TOLERANCE: f64 = 1e-6;\n")),
+        ("an ignore", ONE_TEST, Some("#[test]\n#[ignore = \"slow\"]\nfn a() { assert!(x()); }\n")),
+        ("a removed file", "", None),
+    ];
+    let tools = ["xtask/tests/a.rs", "xtask/agent-token/tests/a.rs", "task-model/tests/a.rs"];
+    let guarded = ["crates/a/tests/a.rs", "apps/a/tests/a.rs", "tools/tests/a.rs", "tests/a.rs"];
+    let look_alikes = ["xtask2/tests/a.rs", "docs/xtask/tests/a.rs", "crates/xtask/tests/a.rs"];
+    for (case, before, after) in changes {
+        let found_at = |path: &str| {
+            let head: Vec<(&str, &str)> = after.map(|text| (path, text)).into_iter().collect();
+            found_in_trees("test-integrity-scope", &[(path, before)], &head)
+        };
+        for path in tools.iter().chain(&["lints/tests/a.rs"]) {
+            let found = found_at(path);
+            assert!(!found.is_empty(), "{case} in {path} is still reported");
+            assert!(lifts(&found).iter().all(|lift| *lift == Lift::Note), "{case}: {found:#?}");
+            assert!(passes(&found, &absent()), "{case} in {path} passes without the label");
+        }
+        for path in guarded.iter().chain(&look_alikes) {
+            let found = found_at(path);
+            assert!(!passes(&found, &absent()), "{case} in {path} fails without the label");
+            assert!(passes(&found, &Label::ByOwner), "{case} in {path} passes with a code owner's");
+        }
+    }
+}
+
+// Goal: a test that moves from `crates/` or `apps/` into a tool needs the label for its removal,
+// and one that moves out of a tool leaves only a note, as the new test in `crates/` is guarded
+// from then on (ADR-20261222-1326).
+#[test]
+fn a_test_moved_into_a_tool_needs_the_label() {
+    let moved = |old: &str, new: &str| {
+        found_in_trees("test-integrity-scope-move", &[(old, ONE_TEST)], &[(new, ONE_TEST)])
+    };
+    for old in ["crates/a/tests/a.rs", "apps/a/tests/a.rs", "crates/a/src/lib.rs"] {
+        let found = moved(old, "xtask/tests/a.rs");
+        assert!(!passes(&found, &absent()), "moved from {old}: {found:#?}");
+        assert!(found.iter().all(|finding| finding.path == old), "at its old path: {found:#?}");
+        assert!(passes(&found, &Label::ByOwner), "moved from {old}, with a code owner's label");
+    }
+    let out = moved("xtask/tests/a.rs", "crates/a/tests/a.rs");
+    assert!(!out.is_empty(), "a test that leaves a tool is reported");
+    assert!(lifts(&out).iter().all(|lift| *lift == Lift::Note), "as notes only: {out:#?}");
+}
+
+// Goal: the forms that no label lifts fail in a tool as anywhere else, and a Rust file of a tool
+// that the check cannot parse is a note (ADR-20261222-1326).
+#[test]
+fn the_forms_no_label_lifts_fail_in_the_tools_too() {
+    let forbidden = found_in_trees(
+        "test-integrity-scope-never",
+        &[],
+        &[("xtask/src/a.rs", "#[cfg(miri)]\nfn a() {}\n")],
+    );
+    assert_eq!(lifts(&forbidden), [Lift::Never], "no note: {forbidden:#?}");
+    assert!(!passes(&forbidden, &Label::ByOwner), "it fails even with a code owner's label");
+    let deep = too_deep_after("");
+    let unread = found_in_trees("test-integrity-scope-deep", &[], &[("xtask/src/a.rs", &deep)]);
+    assert_eq!(lifts(&unread), [Lift::Note], "a file that does not parse: {unread:#?}");
+}
+
+// Goal: the check prints its notes both when it passes and when it fails, under a line that says
+// they need no label, apart from the findings that do, and a failed report still ends with the
+// way out (ADR-20261222-1326).
+#[test]
+fn reports_show_the_notes_apart() {
+    let note = Finding::new("xtask/src/a.rs", 3, "tool".to_owned(), Lift::Note);
+    let guarded = Finding::new("crates/a/src/a.rs", 4, "product".to_owned(), Lift::Label);
+    let noted = super::passed(slice::from_ref(&note), "main");
+    let first = "test-integrity: no finding against `main` that fails the check\n";
+    assert!(noted.starts_with(first), "only notes: {noted}");
+    assert!(noted.contains("1 note(s) on the repository's own tools"), "counted: {noted}");
+    assert!(noted.ends_with("\nxtask/src/a.rs:3: tool"), "the note comes last: {noted}");
+    let both = [note, guarded];
+    let lifted = super::passed(&both, "main");
+    let (above, below) = lifted.split_once("1 note(s)").expect("the notes have a line");
+    assert!(above.contains("crates/a/src/a.rs:4: product"), "what the label lifts: {lifted}");
+    assert!(below.contains("xtask/src/a.rs:3: tool"), "then the note: {lifted}");
+    let failed = super::report(&both, &absent());
+    assert!(failed.contains("1 finding(s) that need the"), "one needs the label: {failed}");
+    assert!(failed.contains("1 note(s)"), "and one is a note: {failed}");
+    assert!(failed.ends_with(crate::WAY_OUT), "the way out is last: {failed}");
 }
