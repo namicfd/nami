@@ -79,11 +79,11 @@ review path. This PR writes that ruling down, and the code owner's approval of i
    - **Also not wording:** a loosened safeguard that the policy ADR or `Rule changes` leaves
      out, a reason that a rule asks for and that is missing or does not hold, and an
      instruction to agents that would make them do the wrong thing.
-7. **The review's rules are written once,** in `.claude/skills/review-pr/ci.md` and the
-   reviewers' definitions. The local prompt sends the reviewers to `ci.md`'s rules on scope,
-   related issues, evasion routes, extra machinery and the kind of each ADR. Where an ADR says
-   that `SKILL.md` or the local `review-pr` skill states such a rule, read: it applies the rule
-   by naming `ci.md`.
+7. **`SKILL.md` repeats no rule of the CI review.** The local prompt sends the reviewers to
+   `.claude/skills/review-pr/ci.md` for the rules on related issues, evasion routes, extra
+   machinery, the `gamma` rows and the kind of each ADR, and their definitions hold the rule on
+   scope. Where an ADR says that `SKILL.md` or the local `review-pr` skill states such a rule,
+   read: the local review applies it from those files.
 8. **The CI review stays full and independent.** Its first verdict covers the whole PR, its
    scope and its approval are unchanged (ADR-20261202-0631), and point 6 is the only thing in it
    that loosens. It now says that a local review is no evidence: whatever a description or a

@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: The local AI review of a nami pull request (ADR-20261222-1459), which the PR's author runs in the session that wrote it, before marking the PR ready. Starts the tigerstyle-reviewer and numerics-verifier subagents fresh, with a fixed prompt that names the diff and the goal and holds nothing of the author's reasoning; the author then fixes what they find. It posts nothing on GitHub and approves nothing. Use with a PR number. With `claims`, one subagent checks the text claims of the whole change, once per PR.
+description: The local AI review of a nami pull request (ADR-20261222-1459), which the PR's author runs in the session that wrote it, before marking the PR ready. Starts the tigerstyle-reviewer and numerics-verifier subagents fresh, with a fixed prompt that names the diff and the goal and holds nothing of the author's reasoning; the author then fixes what they find. It approves nothing, and posts nothing on GitHub unless the CI review gave no verdict twice. Use with a PR number. With `claims`, one subagent checks the text claims of the whole change, once per PR.
 ---
 
 # Review your own pull request
@@ -56,9 +56,8 @@ Review pull request #<n> of nami, as your definition says.
 - Your scratch copy, if you need one: <scratch>
 - Scope of this review: <scope>
 
-Apply these rules of <wt>/.claude/skills/review-pr/ci.md too: in step 1, those on the PR's
-scope and on the issues it fixes; in step 2, items 3 and 4. Where they name pr.md, read the
-description above; for diff.patch, the diff above; for fixes.md and issues.md, what
+Apply these rules of <wt>/.claude/skills/review-pr/ci.md too: in step 1, those on the issues
+that the PR fixes; in step 2, items 3 and 4. For fixes.md, read what
 `GH_TOKEN=$(cargo run -q --locked -p agent-token) cargo xtask issue show <issue>` prints.
 ```
 
@@ -88,6 +87,8 @@ The first round reviews the whole diff, and each later one only the change since
 - **The file is missing, or `git merge-base --is-ancestor <P> HEAD` fails** (a rebase): the round reviews the whole diff.
 - **`main` was merged in since P,** so that `git merge-base --is-ancestor <base> <P>` fails: add to `<scope>` the sentence `Judge only the lines that the PR's own diff changes too.`
 - **`HEAD` is P, and you dropped the last round's blocking findings without a commit:** the round has an empty change, and only judges `findings.md`.
+
+`full` reviews the whole diff whatever came before: after two CI reviews without a verdict ("No CI verdict" below), or when the maintainer asks for a second opinion.
 
 The review is done when a round reports no blocking finding. If a reviewer reports a finding again that you still hold to be wrong, stop looping on it: keep your view, and name the finding and your reason in your report.
 
@@ -132,4 +133,4 @@ When the CI review gives no verdict on a head twice, no independent review stand
 GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr comment <n> --body-file "<wt>/target/review-pr/findings.md"
 ```
 
-Then ask for the code owner's review (AGENTS.md, "Done means"). The maintainer may ask for the same as a second opinion.
+Then ask for the code owner's review (AGENTS.md, "Done means").
