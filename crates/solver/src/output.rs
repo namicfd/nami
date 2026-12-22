@@ -34,7 +34,7 @@ use ndf::read::{Output as Opened, Stored};
 use ndf::write::{Layout, Values, Writer};
 
 use crate::build_fields::BuildFields;
-use crate::config::KIND_CHECKPOINT;
+use crate::config::{KIND_CHECKPOINT, echo};
 
 /// The version of the results (ADR-0041, point 6).
 ///
@@ -243,7 +243,7 @@ pub fn read(directory: &Path) -> Result<Output, Error> {
         Error::new(Reason::Damaged, Place { path: directory, line: None }, problem, FIX_KIND)
     };
     if &*held.output.kind != KIND_CHECKPOINT {
-        return Err(refused(&format!("the output is of kind `{}`", held.output.kind)));
+        return Err(refused(&format!("the output is of kind `{}`", echo(&held.output.kind))));
     }
     if let Some(other) = held.variables.iter().find(|variable| !is_centred_double(variable)) {
         let (name, centring) = (&other.name, other.centring.name());

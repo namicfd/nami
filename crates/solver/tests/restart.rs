@@ -809,6 +809,80 @@ fn a_checkpoint_path_with_control_characters_is_shown_escaped() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
+/// What [`damaged_index_refused`] puts in an index: a line break, as the index's TOML escapes it,
+/// and a text-direction override.
+const DAMAGE: &str = "a\\nb\u{202e}";
+
+/// [`DAMAGE`] as an error shows it: both characters escaped.
+const DAMAGE_SHOWN: &str = "a\\nb\\u{202e}";
+
+/// Puts [`DAMAGE`] after the first `before` in the index of a checkpoint, and asserts that a
+/// restart from it is refused as one `ERROR` line that names the checkpoint and holds `quoting`
+/// with [`DAMAGE_SHOWN`] after it. `test` names the scratch directory.
+fn damaged_index_refused(test: &str, before: &str, quoting: &str) {
+    assert!(!before.is_empty(), "the damage has a place in the index");
+    let directory = scratch(test);
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let checkpoint = output_path(&outputs, 2);
+    text_replace(&checkpoint.join("index.toml"), before, &format!("{before}{DAMAGE}"));
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let (status, report, errors) = command(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+    assert_eq!((status, report.as_str()), (Status::Failure, ""), "the restart is refused");
+    assert!(errors.starts_with(&format!("ERROR {checkpoint_path}")), "{errors}");
+    assert!(errors.contains(&format!("{quoting}{DAMAGE_SHOWN}")), "it is escaped: {errors}");
+    assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+    assert!(!errors.contains('\u{202e}'), "no text-direction override: {errors}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: an output's kind that holds a line break and U+202E is refused with both escaped.
+#[test]
+fn a_damaged_output_kind_is_shown_escaped() {
+    damaged_index_refused("damaged-kind", "\nkind = \"", "the output is of kind `");
+}
+
+// Goal: an output's name that holds a line break and U+202E, which no output of the checkpoint's
+// configuration has, is refused with both escaped.
+#[test]
+fn a_damaged_output_name_is_shown_escaped() {
+    let before = "[output]\nname = \"";
+    damaged_index_refused("damaged-name", before, "has no checkpoint output `");
+}
+
+// Goal: a `rustc` that holds a line break and U+202E is refused with both escaped.
+#[test]
+fn a_damaged_rustc_is_shown_escaped() {
+    damaged_index_refused("damaged-rustc", "\nrustc = \"", " rustc is \"");
+}
+
+// Goal: a `cargo_lock` that holds a line break and U+202E is refused with both escaped.
+#[test]
+fn a_damaged_cargo_lock_is_shown_escaped() {
+    damaged_index_refused("damaged-cargo-lock", "\ncargo_lock = \"", " cargo_lock is \"");
+}
+
+// Goal: a `combination` that holds a line break and U+202E is refused with both escaped.
+#[test]
+fn a_damaged_combination_is_shown_escaped() {
+    damaged_index_refused("damaged-combination", "\ncombination = \"", " combination is \"");
+}
+
+// Goal: a `different_build` that holds a line break and U+202E is refused with both escaped.
+#[test]
+fn a_damaged_different_build_is_shown_escaped() {
+    let before = "\ndifferent_build = \"";
+    damaged_index_refused("damaged-different-build", before, "different_build names `");
+}
+
+// Goal: a variable's name that holds a line break and U+202E is refused with both escaped. The
+// parser refuses it, as no bare key, so no message about a variable can quote such a name.
+#[test]
+fn a_damaged_variable_name_is_shown_escaped() {
+    damaged_index_refused("damaged-variable", "\n[variable.", "variable.");
+}
+
 // Goal: a checkpoint whose build differs in a field that affects bits (the results version,
 // the rustc version, the Cargo.lock hash or the combination) is refused, as one `ERROR` line
 // that names the field and the option, before anything is written; one that differs only in
