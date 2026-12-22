@@ -520,8 +520,9 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "Every `impl Combination for T` in the `src` of a crate under `crates/`, \
                   outside test code, is in `crates/solver/src/problem.rs`, whose \
-                  `COMBINATIONS` names `T`, so that the advection reference test checks every \
-                  combination of the solver against `reference::combinations::TABLE`.",
+                  `COMBINATIONS` names `T`, so that the reference test of its system \
+                  (`crates/solver/tests/<system>_reference.rs`) checks every combination of \
+                  the solver against `reference::combinations::TABLE`.",
         detail: "Reads the `impl` blocks of the files under `crates/<crate>/src` at any depth, \
                  but those of a `#[cfg(test)]` module written in the same file or with a \
                  `#[cfg(test)]` of their own; a test module in a file of its own \
@@ -536,8 +537,8 @@ pub const RULES: &[Rule] = &[
                  alone (`Foo` for `Foo<T>`), which the reference test then refuses. A trait \
                  renamed by `use .. as`, an `impl` that a macro generates and one outside \
                  `crates/`, such as in `apps/`, are not seen. The other direction, an entry of \
-                 `COMBINATIONS` with no type or no row, is the test's: \
-                 `crates/solver/tests/advection_reference.rs` fails it.",
+                 `COMBINATIONS` with no type or no row, is left to the reference tests, \
+                 `crates/solver/tests/<system>_reference.rs`, which fail it.",
         reference: "ADR-0042, point 1",
     },
     Rule {
