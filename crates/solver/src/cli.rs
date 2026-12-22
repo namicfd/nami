@@ -626,7 +626,8 @@ struct Times {
     reached: f64,
     /// The end time of the restarted run: positive and finite.
     end: f64,
-    /// Whether the checkpoint's time is the end time of the run that wrote it.
+    /// Whether the run that wrote the checkpoint ended there, at a time that is no multiple of
+    /// a checkpoint output's interval ([`ended_between`]).
     ended: bool,
 }
 
@@ -651,7 +652,8 @@ pub struct Resume<'checkpoint> {
     pub checkpoint: &'checkpoint Checkpoint,
     /// The checkpoint's own number among its output's output times (`checkpoint_number`).
     pub number: u32,
-    /// Whether the checkpoint's time is the end time of the run that wrote it.
+    /// Whether the run that wrote the checkpoint ended there, at a time that is no multiple of
+    /// a checkpoint output's interval, bit for bit (`ended_between`).
     pub ended: bool,
 }
 
@@ -1170,7 +1172,7 @@ where
     let index = &checkpoint.output.index;
     let time_start = index.moment.time;
     let number = checkpoint_number(&recorded, &index.description.output.name, time_start, file)?;
-    let ended = time_start.to_bits() == recorded.float(KEY_END.name).to_bits();
+    let ended = ended_between(&recorded, time_start);
     let input = Input { overrides: &parsed.overrides, ..recorded_input };
     let config = Config::parse(input, P::SCHEMA)?;
     if let Some(key) = key_changed(P::SCHEMA, &recorded, &config) {
@@ -1290,6 +1292,22 @@ fn checkpoint_number(
         )));
     }
     Ok(number)
+}
+
+/// Whether the run of `recorded` that wrote a checkpoint at `time` ended there, between the times
+/// of its checkpoint outputs: `time` is its end time, and no output number times an output's
+/// interval is `time`, bit for bit. A run that goes on stops at each such product, so an end at
+/// one is a time that it passes through, like a time before the end.
+fn ended_between(recorded: &Config, time: f64) -> bool {
+    assert!(time >= 0.0, "the reader refuses a negative time: {time}");
+    if time.to_bits() != recorded.float(KEY_END.name).to_bits() {
+        return false;
+    }
+    assert!(time > 0.0, "the checkpoint's end time is positive, as checked: {time}");
+    !recorded.outputs().iter().any(|table| match table.kind {
+        OutputKind::Checkpoint { time_interval } => Schedule { time_interval }.reaches(time),
+        OutputKind::Scalars { .. } => false,
+    })
 }
 
 /// The first key of `schema` outside [`RESTART_KEYS`] whose value differs between `recorded`,
@@ -1479,12 +1497,21 @@ impl Schedule {
         if time.next_up() >= end { end } else { time }
     }
 
+    /// Whether an output number times the interval is `end`, the end time of a run that this
+    /// schedule was checked for, bit for bit.
+    fn reaches(self, end: f64) -> bool {
+        let last = self.output_first_where(end, |output| output >= end);
+        assert!(last <= NUMBER_MAX, "the end time has a number of six digits: {last}");
+        (f64::from(last) * self.time_interval).to_bits() == end.to_bits()
+    }
+
     /// The number of the first output that a restart from the time reached writes, in a run that
     /// ends later.
     ///
-    /// In the middle of a run, it is the first output of this schedule later than that time, as
-    /// the run that went on writes next. When the time reached is the end of a run that ended
-    /// there, it is the first output more than one float later, or the end time's.
+    /// From a time that the run that went on stops at, it is the first output of this schedule
+    /// later than that time, as that run writes next. That is a time in the middle of a run, or
+    /// the end of a run at a multiple of a checkpoint output's interval. From another end
+    /// ([`ended_between`]), it is the first output more than one float later, or the end time's.
     ///
     /// An output one float after such an end is the one that the end stands for, as
     /// `output_time` folds an output one float below the end time into the end time's: a run
@@ -1499,8 +1526,8 @@ impl Schedule {
     /// stopped between output times, at 0.25, goes on to output 3 at `3 × 0.1`, as the run that
     /// never stopped does.
     ///
-    /// In the middle of a run no output is folded: the outputs of another schedule may lie one
-    /// float after the time reached, and the run that went on stops at each of them.
+    /// From a time that the run that went on stops at, no output is folded: the outputs of another
+    /// schedule may lie one float after it, and that run stops at each of them.
     fn output_after(self, times: Times) -> u32 {
         let Times { reached: time, end, ended } = times;
         assert!(time < end, "a time before the end time has an output after it: {time}");
@@ -1618,9 +1645,9 @@ where
         let outputs = outputs_read(config, solver.end_time()).map_err(configuration_error)?;
         let firsts = vec![0; outputs.checkpoints.len()];
         let start = Start { outputs: &outputs, firsts: &firsts, different_build: "" };
-        let create = |table: &ScalarsTable, path: &str| {
-            assert!(table.step_interval > 0, "a step interval is positive");
-            scalars_create(&mut disk, path)
+        let create = |paths: &[Box<str>]| {
+            assert_eq!(paths.len(), outputs.scalars.len(), "a path per `scalars` output");
+            paths.iter().map(|path| scalars_create(&mut disk, path)).collect()
         };
         Self::assemble(config, solver, start, create)
     }
@@ -1678,23 +1705,21 @@ where
             different_build: &checkpoint.different_build,
         };
         let steps = solver.steps();
-        let reopen = |table: &ScalarsTable, path: &str| {
-            scalars_reopen(&mut disk, path, steps, table.step_interval)
-        };
+        let reopen = |paths: &[Box<str>]| scalars_reopen(&mut disk, &outputs.scalars, paths, steps);
         Self::assemble(config, solver, start, reopen)
     }
 
-    /// Creates the run's directory, opens the file of each `scalars` output of `start` with
-    /// `open`, which is given the output and its file's path, and allocates everything that
+    /// Creates the run's directory, opens the files of the `scalars` outputs of `start` with
+    /// `open`, which is given their paths, in the outputs' order, and allocates everything that
     /// writing the outputs of `solver` needs.
     fn assemble<Open>(
         config: &Config,
         solver: Solver<P>,
         start: Start<'_>,
-        mut open: Open,
+        open: Open,
     ) -> Result<Self, CommandError>
     where
-        Open: FnMut(&ScalarsTable, &str) -> Result<Store::File, CommandError>,
+        Open: FnOnce(&[Box<str>]) -> Result<Vec<Store::File>, CommandError>,
     {
         let directory = solver.run_directory();
         fs::create_dir_all(directory).map_err(|error| {
@@ -1710,18 +1735,24 @@ where
             "one name per variable"
         );
         let checkpoints = checkpoints_make(config, &solver, start);
-        let mut scalars = Vec::with_capacity(start.outputs.scalars.len());
-        for table in &start.outputs.scalars {
-            let path = format!("{directory}/{}{SCALARS_EXTENSION}", table.name).into_boxed_str();
-            let file = open(table, &path)?;
+        let tables = &start.outputs.scalars;
+        let path_of = |table: &ScalarsTable| {
+            format!("{directory}/{}{SCALARS_EXTENSION}", table.name).into_boxed_str()
+        };
+        let paths: Vec<Box<str>> = tables.iter().map(path_of).collect();
+        let files = open(&paths)?;
+        assert_eq!(files.len(), tables.len(), "a file per `scalars` output");
+        let opened = tables.iter().zip(paths).zip(files);
+        let outputs = opened.map(|((table, path), file)| {
             let writer = StepWriter::new(BufWriter::new(file), names, &[]);
-            scalars.push(ScalarsOutput { step_interval: table.step_interval, path, writer });
-        }
+            ScalarsOutput { step_interval: table.step_interval, path, writer }
+        });
+        let scalars: Box<[ScalarsOutput<Store::File>]> = outputs.collect();
         let interior = CellCount::new(cells_of(&solver).iter().product::<u32>());
         Ok(Self {
             solver,
             checkpoints,
-            scalars: scalars.into_boxed_slice(),
+            scalars,
             cells: vec![f64::NAN; interior.to_usize()].into_boxed_slice(),
             totals: vec![f64::NAN; names.len()].into_boxed_slice(),
         })
@@ -1756,7 +1787,9 @@ where
     }
 
     /// The time that the run stops at next: the first time of the checkpoint outputs' next
-    /// ones, or the end time without a checkpoint output.
+    /// ones, or the end time without a checkpoint output. The times of two outputs are not
+    /// folded into one: with intervals of 0.1 and 0.3 the run stops at 0.3 and, a step of one
+    /// float later, at `3 × 0.1 = 0.30000000000000004`.
     fn target(&self) -> f64 {
         let end = self.solver.end_time();
         let mut target = end;
@@ -1931,26 +1964,45 @@ fn scalars_create<Store: Disk>(disk: &mut Store, path: &str) -> Result<Store::Fi
     })
 }
 
-/// Opens the file of a `scalars` output at `path` on `disk` for a restart from a checkpoint after
-/// `steps` steps, with a line every `interval` steps: it keeps the lines of the steps before the
-/// checkpoint's, and that step's own line only when the step falls on `interval`
-/// (`crate::restart::diagnostics_kept`), cuts the rest, and writes after them.
+/// Opens the files of the `scalars` outputs `tables` at `paths` on `disk` for a restart from a
+/// checkpoint after `steps` steps: each keeps the lines that [`scalars_kept`] counts, the rest is
+/// cut, and the restart writes after them. Every file is checked and opened before one is cut, so
+/// that a restart refused for one file leaves the others as they are.
 fn scalars_reopen<Store: Disk>(
     disk: &mut Store,
-    path: &str,
+    tables: &[ScalarsTable],
+    paths: &[Box<str>],
     steps: StepCount,
-    interval: u32,
-) -> Result<Store::File, CommandError> {
+) -> Result<Vec<Store::File>, CommandError> {
+    assert_eq!(tables.len(), paths.len(), "a path per `scalars` output");
+    let mut lengths = Vec::with_capacity(paths.len());
+    for (table, path) in tables.iter().zip(paths) {
+        lengths.push(scalars_kept(path, steps, table.step_interval)?);
+    }
+    let mut files = Vec::with_capacity(paths.len());
+    for path in paths {
+        let opened = disk.open(Path::new(&**path));
+        files.push(opened.map_err(|error| reopening_refused(path, &error))?);
+    }
+    for ((file, length), path) in files.iter_mut().zip(lengths).zip(paths) {
+        let refused = |error: io::Error| reopening_refused(path, &error);
+        file.set_len(length).map_err(refused)?;
+        let end = file.seek(SeekFrom::End(0)).map_err(refused)?;
+        assert_eq!(end, length, "the restart writes after the lines it keeps");
+    }
+    Ok(files)
+}
+
+/// The bytes that a restart from a checkpoint after `steps` steps keeps of the file of a `scalars`
+/// output at `path`, with a line every `interval` steps: the lines of the steps before the
+/// checkpoint's, and that step's own line only when the step falls on `interval`
+/// (`crate::restart::diagnostics_kept`). A file that is not there has none.
+fn scalars_kept(path: &str, steps: StepCount, interval: u32) -> Result<u64, CommandError> {
     assert!(interval > 0, "a step interval is positive");
-    let refused = |error: io::Error| {
-        let message =
-            format!("{}: {error}: check that the directory is readable and writable", echo(path));
-        CommandError::new(CommandReason::Write, message)
-    };
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(refused(error)),
+        Err(error) => return Err(reopening_refused(path, &error)),
     };
     let kept = restart::diagnostics_kept(&text, steps, interval).map_err(|problem| {
         let message = format!(
@@ -1960,12 +2012,17 @@ fn scalars_reopen<Store: Disk>(
         );
         CommandError::new(CommandReason::Read, message)
     })?;
-    let length = u64::try_from(kept.len()).expect("a file's length fits in u64");
-    let mut file = disk.open(Path::new(path)).map_err(refused)?;
-    file.set_len(length).map_err(refused)?;
-    let end = file.seek(SeekFrom::End(0)).map_err(refused)?;
-    assert_eq!(end, length, "the restart writes after the lines it keeps");
-    Ok(file)
+    assert!(kept.len() <= text.len(), "the lines kept are the file's");
+    Ok(u64::try_from(kept.len()).expect("a file's length fits in u64"))
+}
+
+/// The error for the file of a `scalars` output at `path` that a restart could not read, open or
+/// cut, as `error` says.
+fn reopening_refused(path: &str, error: &io::Error) -> CommandError {
+    assert!(path.ends_with(SCALARS_EXTENSION), "the path names a scalars file: {path}");
+    let message =
+        format!("{}: {error}: check that the directory is readable and writable", echo(path));
+    CommandError::new(CommandReason::Write, message)
 }
 
 /// The number of the first output time that a restart writes of each checkpoint output of

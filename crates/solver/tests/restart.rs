@@ -491,6 +491,80 @@ fn an_interrupted_run_matches_an_uninterrupted_one_bitwise() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
+// Goal: with two checkpoint outputs whose times lie one float apart, every 0.1 and every 0.3, a
+// restart from the time 0.3 of the second gives the uninterrupted run's bits, times, step counts
+// and scalars: from the middle of a run, and from a run stopped there by `time.end`. The first
+// output's number 3 is at `3 × 0.1`, one float after 0.3, and the uninterrupted run stops at both;
+// a restart that took 0.3 for the end of a run between its outputs' times would skip number 3, and
+// take one step fewer. Stopped at 0.3, the run wrote its own number 3 at 0.3, which the restart
+// replaces.
+#[test]
+fn a_restart_of_two_checkpoint_outputs_stops_at_each_ones_times() {
+    let directory = scratch("two-outputs");
+    let (whole, stopped, middle) =
+        (directory.join("whole"), directory.join("stopped"), directory.join("middle"));
+    let path = configuration(&directory, &whole);
+    let coarse = "[output.log]\n";
+    let both = format!("[output.coarse]\nkind = \"checkpoint\"\ntime_interval = 0.3\n\n{coarse}");
+    text_replace(Path::new(&path), coarse, &both);
+    succeeds(&["run", &path]);
+    let coarse_path = |outputs: &Path| outputs.join("coarse").join("000001.ndf");
+    let read = output::read(&coarse_path(&whole)).expect("the second output's checkpoint");
+    let next = output_read(&whole, 3);
+    let (time, time_next) = (read.index.moment.time, next.index.moment.time);
+    assert_eq!(time.to_bits(), 0.3_f64.to_bits(), "the second output's time");
+    assert_eq!(time_next.to_bits(), time.next_up().to_bits(), "one float later");
+    assert_eq!(next.index.moment.steps, read.index.moment.steps + 1, "a step joins them");
+
+    for (outputs, end) in [(&middle, "0.5"), (&stopped, "0.3")] {
+        let directory_set = format!("run.directory=\"{}\"", outputs.display());
+        let end_set = format!("time.end={end}");
+        succeeds(&["run", &path, "--set", &directory_set, "--set", &end_set]);
+        let checkpoint = coarse_path(outputs);
+        let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+        succeeds(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+        outputs_match(&whole, outputs, 0..OUTPUTS);
+        assert_eq!(diagnostics(outputs), diagnostics(&whole), "stopped at {end}: the scalars");
+        let ends = [&whole, outputs].map(|run| {
+            output::read(&run.join("coarse").join("000002.ndf")).expect("the end time's checkpoint")
+        });
+        assert_eq!(bits(&ends[0]), bits(&ends[1]), "stopped at {end}: the second output's end");
+    }
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a restart that is refused for the file of one `scalars` output leaves the files of the
+// others as they are, whichever of them comes first. Method: a run with two, and a restart from
+// its middle, which would cut both, with a line that is not diagnostics in one of them.
+#[test]
+fn a_refused_scalars_file_leaves_the_others_uncut() {
+    let directory = scratch("two-scalars");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    let second = "[advection]\n";
+    let both = format!("[output.second]\nkind = \"scalars\"\nstep_interval = 1\n\n{second}");
+    text_replace(Path::new(&path), second, &both);
+    succeeds(&["run", &path]);
+    let checkpoint = output_path(&outputs, 2);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let files = ["log.jsonl", "second.jsonl"].map(|name| outputs.join(name));
+    let read = |file: &Path| fs::read_to_string(file).expect("the scalars can be read");
+    let whole = files.each_ref().map(|file| read(file));
+    for (damaged, other) in [(0, 1), (1, 0)] {
+        let text = format!("not diagnostics\n{}", whole[damaged]);
+        fs::write(&files[damaged], &text).expect("the file is damaged");
+        let (status, _, errors) = command(&["restart", checkpoint_path]);
+        assert_eq!(status, Status::Failure, "the damaged file is refused");
+        assert!(errors.contains(&files[damaged].display().to_string()), "{errors}");
+        assert_eq!(read(&files[other]), whole[other], "the other file is not cut");
+        assert_eq!(read(&files[damaged]), text, "nor is the damaged one");
+        fs::write(&files[damaged], &whole[damaged]).expect("the file is mended");
+    }
+    succeeds(&["restart", checkpoint_path]);
+    assert_eq!(files.each_ref().map(|file| read(file)), whole, "both are the uninterrupted run's");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
 // Goal: a restart into the directory of its own run, from a checkpoint in the middle of it,
 // writes over the later outputs, and leaves that directory as the uninterrupted run left it, byte
 // for byte: every file of every checkpoint, and the scalars. Method: the later checkpoints and the

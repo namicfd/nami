@@ -27,16 +27,23 @@
 //! and step counts as the uninterrupted run's (ADR-0041, point 8), when the checkpoint is one of
 //! the uninterrupted run's outputs, a state that run passes through: an output of the middle of a
 //! run, or the last output of a run stopped by `time.end` at a time that is a whole number of
-//! output intervals in `f64`. A run stopped at another time took a last step shortened to it,
-//! which the uninterrupted run does not take, so it is another run, and the restart goes on from
-//! its state as a run from that state does. Its first output is the one that `output_after` gives,
-//! whose doc states the rule in floats: with an interval of 0.1 and an end time of 1.0, output 4,
-//! at 0.4, after a stop at 0.3, whose output 3 is at `3 × 0.1 = 0.30000000000000004`, one float
-//! later, and output 3, at `3 × 0.1`, after a stop at 0.25. Its outputs are at the uninterrupted
-//! run's times, and their step counts and values may differ from that run's: the values by
-//! rounding after a stop one float before an output time, and by the scheme's truncation error
-//! after a stop between output times. [`diagnostics_kept`] says when a `scalars` file is the
+//! a checkpoint output's intervals in `f64`, unless another checkpoint output has a time one
+//! float before it. A stopped run folds that time into its end time, and the uninterrupted run
+//! stops at both: with intervals of 0.1 and 0.3, a run stopped at `9 × 0.1 = 0.9` does not stop
+//! at `3 × 0.3 = 0.8999999999999999`. A run stopped at another time took a last step shortened
+//! to it, which the uninterrupted run does not take, so it is another run, and the restart goes on
+//! from its state as a run from that state does. Its first output is the one that `output_after`
+//! gives, whose doc states the rule in floats: with an interval of 0.1 and an end time of 1.0,
+//! output 4, at 0.4, after a stop at 0.3, whose output 3 is at `3 × 0.1 = 0.30000000000000004`, one
+//! float later, and output 3, at `3 × 0.1`, after a stop at 0.25. Its outputs are at the
+//! uninterrupted run's times, and their step counts and values may differ from that run's: the
+//! values by rounding after a stop one float before an output time, and by the scheme's truncation
+//! error after a stop between output times. [`diagnostics_kept`] says when a `scalars` file is the
 //! uninterrupted run's, and names the cases where it is not.
+//!
+//! **At the checkpoint's own time** a restart writes no output. A run of several checkpoint
+//! outputs whose times coincide writes them one after another, so one that was killed between
+//! two of them lacks the second, and a restart from the first does not write it.
 //!
 //! **What refuses a restart.** A difference in a field that affects bits ([`COMPARED`]): the
 //! results version, the `rustc` version, the `Cargo.lock` hash and the compiled combination. The
