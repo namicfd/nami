@@ -443,17 +443,17 @@ conda_tree(
     },
 )
 
-# What taskui's tests load on Linux (bazel/cargo_package.bzl, TASKUI_TEST_ENV): Mesa's software
-# Vulkan driver, lavapipe, the Vulkan loader, the DejaVu fonts, and libglvnd's libEGL, which wgpu
-# opens for its GL backend beside Vulkan, as Ubuntu 24.04 packages with every package they depend on
-# but libc6; and libxkbcommon0, which both apps link, without xkb-data, its keyboard layouts, which
-# no test reads. wgpu opens libEGL.so as well as libEGL.so.1, so libegl-dev is pinned for its link
-# libEGL.so alone, without the headers' packages it depends on: without the link, a host with
-# libegl-dev would give the test a second libEGL. Of the drivers and layers that mesa-vulkan-drivers
-# ships, the globs keep only lavapipe's library. Its manifest and the fonts.conf are the tree's own:
-# the manifest names the library by a path relative to it, which the Vulkan loader resolves against
-# the manifest's directory, so that it loads the tree's lavapipe or fails, never the host's; the
-# fonts.conf's font directory is relative to it too.
+# What taskui's and viewer's tests load on Linux (bazel/cargo_package.bzl, TASKUI_TEST_ENV): Mesa's
+# software Vulkan driver, lavapipe, the Vulkan loader, the DejaVu fonts, and libglvnd's libEGL,
+# which wgpu opens for its GL backend beside Vulkan, as Ubuntu 24.04 packages with every package
+# they depend on but libc6; and libxkbcommon0, which both apps link, without xkb-data, its keyboard
+# layouts, which no test reads. wgpu opens libEGL.so as well as libEGL.so.1, so libegl-dev is pinned
+# for its link libEGL.so alone, without the headers' packages it depends on: without the link, a
+# host with libegl-dev would give the test a second libEGL. Of the drivers and layers that
+# mesa-vulkan-drivers ships, the globs keep only lavapipe's library. Its manifest and the fonts.conf
+# are the tree's own: the manifest names the library by a path relative to it, which the Vulkan
+# loader resolves against the manifest's directory, so that it loads the tree's lavapipe or fails,
+# never the host's; the fonts.conf's font directory is relative to it too.
 deb_tree(
     name = "taskui_tools",
     include = [
