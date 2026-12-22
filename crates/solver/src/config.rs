@@ -37,8 +37,8 @@ use ndf::index::Parameter;
 use ndf::names::{
     DIRECTORY_NAME_BYTES_MAX, FILE_NAME_BYTES_MAX, SCALARS_EXTENSION, output_name_holds,
 };
-/// The parser's quoting of the user's text in a message, which `cli`, `output` and `restart`
-/// use too, so that every message escapes alike.
+/// The parser's quoting of the user's text in a message, which `cli` and `restart` use
+/// too, so that every message escapes alike.
 pub(crate) use ndf::toml::echo;
 use ndf::toml::{self, BLANKS, Header, LINES_MAX, Table, Value};
 

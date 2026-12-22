@@ -277,7 +277,7 @@ mod tests {
     use std::{env, fs, process};
 
     use ndf::blocks::{BlockNumber, Key};
-    use ndf::index::{MAJOR, MINOR, Moment, Parameter, ProblemSection, VariableNumber};
+    use ndf::index::{MAJOR, MINOR, Mesh, Moment, Parameter, ProblemSection, VariableNumber};
     use ndf::toml::Value;
 
     use super::{
@@ -364,6 +364,13 @@ mod tests {
         }
     }
 
+    /// The mesh that the tests' outputs record: two blocks beside each other along x.
+    fn mesh() -> Mesh {
+        let mesh = Mesh { cells: [2 * CELLS[0], CELLS[1], CELLS[2]], ..unit_mesh(CELLS) };
+        assert_eq!(mesh.block_cells, CELLS, "a block's cells");
+        mesh
+    }
+
     /// The keys of two blocks beside each other along x.
     fn keys() -> [Key; 2] {
         let keys = [Key::new(0, [0, 0, 0]), Key::new(0, [1, 0, 0])];
@@ -374,12 +381,10 @@ mod tests {
     /// The writer of the output `restart` in the directory `output`, with two variables and two
     /// blocks, made by `build`.
     fn writer(output: &Path, build: &BuildFields) -> CheckpointWriter {
-        let mut mesh = unit_mesh(CELLS);
-        mesh.cells = [8, 3, 1];
         let contents = Contents {
             output: "restart",
             problem: problem(),
-            mesh,
+            mesh: mesh(),
             variables: variables(&["density", "energy"]),
             provenance: Provenance {
                 build,
@@ -505,7 +510,7 @@ mod tests {
         assert_eq!(&*held.build.different_build, "rustc,cargo_lock");
         assert_eq!((&*held.output.name, &*held.output.kind), ("restart", "checkpoint"));
         assert_eq!(held.problem, problem());
-        assert_eq!((held.mesh.cells, held.mesh.block_cells), ([8, 3, 1], CELLS));
+        assert_eq!(held.mesh, mesh());
         assert_eq!(held.variables, variables(&["density", "energy"]));
         assert_eq!(&*output.configuration, CONFIGURATION);
     }

@@ -47,9 +47,9 @@
 //! when it differs from the file, or for a rerun that gives other bits, with Miri's two seeds.
 //!
 //! This command reads `.ndf` checkpoints of major version [`FORMAT_MAJOR`] from the bytes that
-//! ADR-20261217-0003 documents, with a reader of its own, so that the hash does not trust nami's.
-//! An output of another major version fails it: such a change of the format changes this reader
-//! in the same pull request.
+//! ADR-20261217-0003 documents, and the blocks' Morton keys of ADR-0038, with a reader of its own,
+//! so that the hash does not trust nami's. An output of another major version fails it: such a
+//! change of the format changes this reader in the same pull request.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -996,7 +996,8 @@ fn read_blocks(table: &[u8], shape: Shape) -> Result<Vec<Block>, String> {
 /// x, y and z, or `None` for a key of a refined level.
 ///
 /// The lowest five bits hold the level; above them, the 19 bits of each coordinate are
-/// interleaved, x in the lowest bit of each three (ADR-20261217-0003, point 3).
+/// interleaved (ADR-0038, point 2), x in the lowest bit of each three, as the module doc of
+/// `ndf::blocks` says.
 fn corner(key: u64) -> Option<[u64; 3]> {
     if key.trailing_zeros() < 5 {
         return None;
