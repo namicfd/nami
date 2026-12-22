@@ -142,7 +142,8 @@ Most of the CI review's blocking threads were about whether text is accurate, no
    List each claim that the changed text makes about the code, its behaviour, files, commands,
    other documents and ADRs, numbers, dates and decisions. Check each one against the tree and
    its history. Report only the claims that do not hold, each with its file and line, the
-   claim, and what the tree says instead.
+   claim, and what the tree says instead. Change no file in <wt>: whatever you build, run or
+   edit to check a claim goes in the scratch copy.
    ```
 3. **Fix.** Open each reported claim at its line and confirm it yourself. Where it is wrong, fix the text, or the code where the text says what was meant, and commit.
 
