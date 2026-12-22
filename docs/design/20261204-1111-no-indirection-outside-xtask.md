@@ -8,7 +8,7 @@
   except in `#[cfg(test)]` modules, the lints' UI test programs in `lints/ui/`, and the functions
   in tidy's exception table, each of which an ADR names.
 - Changed: 2026-12-22, #1113, ruled by the maintainer: Consequences lists the limit for a `dyn`
-  that a coercion or inference introduces
+  or function pointer that a coercion or inference introduces
 
 ## Context
 
@@ -112,16 +112,18 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   - The count check counts functions, so one change that removes the indirection from one
     excused function and adds it to a new function of the same name keeps the count, and the
     new function is excused. That takes two edits in one change; review catches it.
-- **Known limit: a `dyn` that no source text writes.** Where another crate's signature asks for a
-  trait object, an unsized coercion or inference introduces the `dyn` type at the call site, and
-  the rule, which reads source text, does not see it. `DebugStruct::field`, which takes a
-  `&dyn Debug`, is such a signature in `core`. Both GUI apps meet two in `app()`, in
-  `apps/taskui/src/headless.rs` and `apps/viewer/src/headless.rs`, where they call gpui's
-  `HeadlessAppContext::with_platform`: `Arc::new(())` coerces to `Arc<dyn AssetSource>`, and the
-  return type of the renderer factory, `gpui_platform::current_headless_renderer`, holds a
-  `Box<dyn PlatformHeadlessRenderer>` that only `gpui_platform` writes. gpui calls both values,
-  so a cycle through one would cross crates, as for the exceptions. To rewrite a `dyn` so that it
-  is only inferred, in place of asking for a row, is still a route round the check
+- **Known limit: a `dyn` or function pointer that no source text writes.** Where another crate's
+  signature asks for a trait object, an unsized coercion or inference introduces the `dyn` type
+  at the call site, and the rule, which reads source text, does not see it. The same holds for a
+  function pointer that inference alone introduces (ADR-20261217-0631, Known gaps). The solver's
+  hand-written `Debug` impls meet the limit where they call core's `DebugStruct::field`, which
+  takes a `&dyn Debug`. Both GUI apps meet it twice in `app()`, in `apps/taskui/src/headless.rs`
+  and `apps/viewer/src/headless.rs`, where they call gpui's `HeadlessAppContext::with_platform`:
+  `Arc::new(())` coerces to `Arc<dyn AssetSource>`, and the return type of the renderer factory,
+  `gpui_platform::current_headless_renderer`, holds a `Box<dyn PlatformHeadlessRenderer>` that
+  only `gpui_platform` writes. gpui calls both values, so a cycle through one would cross crates,
+  as for the two `text_system` exceptions (ADR-20261222-0904, point 2). To rewrite a `dyn` so
+  that it is only inferred, in place of asking for a row, is still a route round the check
   (ADR-20261222-0904, Context).
 
 ## Alternatives considered
