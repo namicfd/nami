@@ -13,6 +13,7 @@ pub mod app;
 #[cfg(target_os = "linux")]
 pub mod display;
 pub mod export;
+mod frame;
 pub mod headless;
 pub mod paint;
 pub mod script;

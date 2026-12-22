@@ -17,7 +17,7 @@ use crate::app::{Action, BAR_HEIGHT, FONT_FAMILY, State, ViewKind};
 use crate::display;
 use crate::headless::WindowSize;
 use crate::paint::{self, Measurer};
-use crate::script;
+use crate::{frame, script};
 
 /// The window's title.
 const TITLE: &str = "nami viewer";
@@ -119,6 +119,9 @@ pub fn open(actions: &[Action], app: &mut App) -> Result<WindowHandle<AppView>> 
                     view.fit(resized, view_context);
                 })
                 .detach();
+            // This runs when the desktop starts or stops drawing the frame: gpui
+            // does not redraw then.
+            context.observe_window_appearance(window, |_, _, changed| changed.notify()).detach();
             // The desktop may give the window another size than it was asked for.
             let mut view = AppView::new(state);
             view.fit(window, context);
@@ -131,7 +134,7 @@ pub fn open(actions: &[Action], app: &mut App) -> Result<WindowHandle<AppView>> 
 impl Render for AppView {
     /// Draws the bar, with a tab for each view that switches to it when clicked and the current
     /// one on the scene's background; then the scene, or, in a window too small for it, why
-    /// there is none.
+    /// there is none. Where the desktop draws no frame around the window, it adds one.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.state.view;
         let tabs = ViewKind::ALL.map(|view| {
@@ -145,6 +148,7 @@ impl Render for AppView {
         });
         let height = px(f32::from(BAR_HEIGHT));
         let bar = div().flex().flex_none().h(height).w_full().bg(rgb(BAR)).children(tabs);
+        let framed = frame::is_needed(window);
         let measure = Measurer::new(window.text_system().clone());
         let content = match self.state.scene(&measure) {
             Ok(scene) => paint::element(scene).into_any_element(),
@@ -158,8 +162,11 @@ impl Render for AppView {
             .font_family(FONT_FAMILY)
             .text_sm()
             .text_color(rgb(INK))
-            .child(bar)
+            .child(
+                bar.children(framed.then(frame::handle)).children(framed.then(frame::close_button)),
+            )
             .child(content)
+            .children(framed.then(frame::edges).into_iter().flatten())
     }
 }
 
