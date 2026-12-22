@@ -88,19 +88,33 @@ pub fn list(run: &Path) -> Result<Listing, Error> {
 
 /// The finished output times in the output directory `directory`, in number order.
 fn times_list(directory: &Path) -> Result<Box<[OutputTime]>, Error> {
-    let mut times: Vec<OutputTime> = entries(directory)?
+    let read: Vec<OutputTime> = entries(directory)?
         .into_iter()
         .filter_map(|(name, path)| {
             let number = finished_number(&name)?;
             path.is_dir().then_some(OutputTime { number, path })
         })
         .collect();
-    times.sort_by_key(|time| time.number);
-    let distinct = times.is_sorted_by(|before, after| before.number < after.number);
-    assert!(distinct, "a directory's names are distinct, so its numbers are");
+    let times = each_once(read);
     let inside = times.iter().all(|time| time.path.starts_with(directory));
     assert!(inside, "the output times are in the output's directory");
     Ok(times.into_boxed_slice())
+}
+
+/// The output times `times` of one directory in number order, each once.
+///
+/// One read of a directory may return a name twice: POSIX leaves open whether it returns an
+/// entry that a writer renames into place during the read. Both entries hold the same path.
+fn each_once(mut times: Vec<OutputTime>) -> Vec<OutputTime> {
+    times.sort_by_key(|time| time.number);
+    times.dedup_by(|after, before| {
+        let same = after.number == before.number;
+        assert!(!same || after.path == before.path, "a number names one directory");
+        same
+    });
+    let distinct = times.is_sorted_by(|before, after| before.number < after.number);
+    assert!(distinct, "the output times are in number order, each once");
+    times
 }
 
 /// The names that are UTF-8, and the paths, of the entries of `directory`, at most
@@ -126,4 +140,32 @@ fn entries(directory: &Path) -> Result<Vec<(String, PathBuf)>, Error> {
     let named = found.iter().all(|(name, path)| path.ends_with(name));
     assert!(named, "each path ends in its entry's name");
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The entry of the output time `number` in the output directory `run/<output>`.
+    fn entry(output: &str, number: u32) -> OutputTime {
+        let path = Path::new("run").join(output).join(format!("{number:06}.ndf"));
+        OutputTime { number, path }
+    }
+
+    // Goal: a name that one directory read returns twice, as it may while a writer replaces the
+    // output time, is listed once, and no other output time is lost.
+    #[test]
+    fn a_name_read_twice_is_listed_once() {
+        let read = [2, 1, 0, 1].map(|number| entry("restart", number));
+        let listed = each_once(read.into());
+        assert_eq!(listed, [0, 1, 2].map(|number| entry("restart", number)));
+    }
+
+    // Goal: two different directories with one number are a bug, which an assertion stops
+    // instead of dropping one of them.
+    #[test]
+    #[should_panic(expected = "a number names one directory")]
+    fn two_directories_with_one_number_are_refused() {
+        drop(each_once(vec![entry("restart", 1), entry("cast", 1)]));
+    }
 }
