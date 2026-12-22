@@ -1,12 +1,26 @@
-//! The gpui view of the app: the view switcher's bar, and below it the scene of the state.
+//! The gpui view of the app: the view switcher's bar, and below it the scene of the state; and the
+//! window on the desktop that shows it.
 
+use std::path::Path;
+use std::rc::Rc;
+
+use anyhow::{Context as _, Result};
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
+    App, AppContext as _, Application, Bounds, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, WindowTextSystem, div, px,
+    rgb, size,
 };
 
 use crate::app::{Action, BAR_HEIGHT, FONT_FAMILY, State, ViewKind};
+#[cfg(target_os = "linux")]
+use crate::display;
+use crate::headless::WindowSize;
 use crate::paint::{self, Measurer};
+use crate::script;
+
+/// The window's title.
+const TITLE: &str = "nami viewer";
 
 /// The background of the scene, on which its ink is black.
 const PAPER: u32 = 0x00FF_FFFF;
@@ -30,6 +44,88 @@ impl AppView {
     pub const fn new(state: State) -> Self {
         Self { state }
     }
+
+    /// The state it shows.
+    #[must_use]
+    pub const fn state(&self) -> State {
+        self.state
+    }
+
+    /// Resizes the state to the content of `window`, so that the scene is laid out for it.
+    fn fit(&mut self, window: &Window, context: &mut Context<Self>) {
+        self.state = self.state.after(&Action::Resize(content_size(window)));
+        context.notify();
+    }
+}
+
+/// The size of the content of `window`, in whole logical pixels, rounded down so that a scene of
+/// that size fits.
+fn content_size(window: &Window) -> WindowSize {
+    let viewport = window.viewport_size();
+    let whole = size(viewport.width.floor(), viewport.height.floor()).to_device_pixels(1.0);
+    let side = |length: i32| u16::try_from(length).expect("a window's side is from 0 to 65535");
+    WindowSize { width: side(whole.width.0), height: side(whole.height.0) }
+}
+
+/// The gpui application on this desktop, which has not started yet.
+///
+/// # Errors
+///
+/// On Linux, [`display::check`] finds no Wayland display that answers, without which gpui would
+/// panic.
+#[cfg(target_os = "linux")]
+pub fn application() -> Result<Application> {
+    display::check(&gpui::GraphicalEnvironment::detect())?;
+    Ok(gpui_platform::linux(gpui::WindowingModes::WAYLAND))
+}
+
+/// The gpui application on this desktop, which has not started yet.
+///
+/// # Errors
+///
+/// None on this platform.
+#[cfg(not(target_os = "linux"))]
+pub fn application() -> Result<Application> {
+    Ok(gpui_platform::application())
+}
+
+/// Opens a window on the state that `actions` leave, run from the app's first state. From then on
+/// the state follows the window's size.
+///
+/// The actions run as `viewer run` runs them, but no step files are written, and an export's
+/// relative path is taken from the current directory. The window opens at the state's size.
+///
+/// # Errors
+///
+/// An action fails, and then no window opens; or gpui cannot open the window.
+pub fn open(actions: &[Action], app: &mut App) -> Result<WindowHandle<AppView>> {
+    let measure = Measurer::new(Rc::new(WindowTextSystem::new(app.text_system().clone())));
+    let steps = script::run(State::initial(), actions, Path::new(""), &measure)?;
+    let state = steps.last().map_or_else(State::initial, |step| step.state);
+    let WindowSize { width, height } = state.window;
+    let bounds = Bounds::centered(None, size(px(f32::from(width)), px(f32::from(height))), app);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::from(TITLE)),
+            ..TitlebarOptions::default()
+        }),
+        ..WindowOptions::default()
+    };
+    let opened = app.open_window(options, |window, windows_app| {
+        windows_app.new(|context| {
+            context
+                .observe_window_bounds(window, |view: &mut AppView, resized, view_context| {
+                    view.fit(resized, view_context);
+                })
+                .detach();
+            // The desktop may give the window another size than it was asked for.
+            let mut view = AppView::new(state);
+            view.fit(window, context);
+            view
+        })
+    });
+    opened.context("open a window")
 }
 
 impl Render for AppView {
@@ -70,10 +166,75 @@ impl Render for AppView {
 /// The tests that render; on macOS only the main thread renders, so they are not compiled there.
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
+    use gpui::{TestAppContext, WindowHandle, px, size};
     use image::Rgba;
 
+    use super::{AppView, open};
     use crate::app::{BAR_HEIGHT, State};
-    use crate::headless::render_state;
+    use crate::headless::{WindowSize, render_state};
+    use crate::script;
+
+    /// The size of the content of `window`, as gpui's test platform gives it, and the state that
+    /// its view shows.
+    fn shown(window: WindowHandle<AppView>, context: &mut TestAppContext) -> ((f32, f32), State) {
+        let read = window.update(context, |view, opened, _| {
+            let content = opened.viewport_size();
+            ((f32::from(content.width), f32::from(content.height)), view.state())
+        });
+        read.expect("the window is open")
+    }
+
+    // Goal: the command's window opens at the size of the state that it shows, the initial one
+    // without a script, and leaves that state as it is. gpui's test platform holds the window,
+    // so this shows nothing of a desktop.
+    #[test]
+    fn the_window_opens_at_the_size_of_its_state() {
+        let mut context = TestAppContext::single();
+        let window = context.update(|app| open(&[], app)).expect("the window opens");
+        assert_eq!(context.windows().len(), 1, "one window");
+        assert_eq!(
+            shown(window, &mut context),
+            ((640.0, 480.0), State::initial()),
+            "the first state"
+        );
+    }
+
+    // Goal: the state follows the window's size, in whole logical pixels, so that the scene is
+    // laid out for what the window shows. Method: resize the window on gpui's test platform to a
+    // whole size, then to one with fractions, which round down so that the scene fits.
+    #[test]
+    fn a_resized_window_resizes_the_state() {
+        let mut context = TestAppContext::single();
+        let window = context.update(|app| open(&[], app)).expect("the window opens");
+        for (given, width, height) in [((800.0, 600.0), 800, 600), ((512.75, 300.5), 512, 300)] {
+            context.simulate_window_resize(window.into(), size(px(given.0), px(given.1)));
+            context.run_until_parked();
+            let expected = State { window: WindowSize { width, height }, ..State::initial() };
+            assert_eq!(shown(window, &mut context), (given, expected), "resized to {given:?}");
+        }
+    }
+
+    // Goal: the window opens on the state that a script leaves, and a script that fails opens
+    // none, so that the command never shows a state the script did not reach. Method: a script
+    // that resizes twice, then one whose size has no room for a scene, in an app of its own.
+    #[test]
+    fn a_script_sets_the_state_the_window_opens_with() {
+        let mut context = TestAppContext::single();
+        let actions = script::parse("resize 800 600\nresize 400 300\n").expect("two sizes");
+        let window = context.update(|app| open(&actions, app)).expect("the window opens");
+        let left = State { window: WindowSize { width: 400, height: 300 }, ..State::initial() };
+        assert_eq!(
+            shown(window, &mut context),
+            ((400.0, 300.0), left),
+            "the state the script leaves"
+        );
+
+        let refusing = TestAppContext::single();
+        let small = script::parse("resize 20 20").expect("a size");
+        let error = refusing.update(|app| open(&small, app)).expect_err("no room for a scene");
+        assert!(error.to_string().starts_with("after Resize"), "the script's error: {error:#}");
+        assert!(refusing.windows().is_empty(), "no window is open");
+    }
 
     // Goal: any state renders as the bar, with its view's name, above the scene. Method: render
     // the initial state, and read the bar's colour at its right end, its text's colour inside
