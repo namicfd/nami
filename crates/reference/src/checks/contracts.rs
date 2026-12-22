@@ -43,7 +43,8 @@ pub(crate) trait Contract: Sized {
     /// A run that a check sets up, borrowing its initial averages.
     type Problem<'initial>: Copy;
 
-    /// The runs along x from `initial`, at the reference runs' Courant number.
+    /// The runs along x from `initial`, at the Courant number of the system's reference runs:
+    /// [`COURANT_NUMBER`] for advection and [`BURGERS_COURANT_NUMBER`] for Burgers.
     fn problems(initial: &Initial) -> Box<[Self::Problem<'_>]>;
 
     /// The initial averages of the mirror image of `initial` about x = ½.

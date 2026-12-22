@@ -552,8 +552,8 @@ pub const OVERSHOOT_CONSTANT_BURGERS: f64 = 9.0;
 ///
 /// In all (5 + wν)/2 · ε · M per stage with w = 2k + 2(j + 2ℓ(r + 1)): w = 60 for HLLE, the
 /// largest (j + 2ℓ(r + 1) = 11 + 15 = 26), against 57 for LLF (4.5 + 20) and 29 for the exact
-/// flux (½ + 10). That is 17.5 at ν = ½ (16 at [`COURANT_NUMBER`]). 18 allows one rounding more
-/// in each flux (w = 62: 18), not two (w = 64: 18.5).
+/// flux (½ + 10). That is 17.5 at ν = ½ (11.5 at [`BURGERS_COURANT_NUMBER`]). 18 allows one more
+/// rounding in each flux (w = 62: 18), not two (w = 64: 18.5).
 pub const OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE: f64 = 18.0;
 
 /// The step rule's round-off factor, relative to τ + t.
