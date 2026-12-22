@@ -109,7 +109,9 @@ fn each_once(mut times: Vec<OutputTime>) -> Vec<OutputTime> {
     times.sort_by_key(|time| time.number);
     times.dedup_by(|after, before| {
         let same = after.number == before.number;
-        assert!(!same || after.path == before.path, "a number names one directory");
+        if same {
+            assert_eq!(after.path, before.path, "a number names one directory");
+        }
         same
     });
     let distinct = times.is_sorted_by(|before, after| before.number < after.number);
