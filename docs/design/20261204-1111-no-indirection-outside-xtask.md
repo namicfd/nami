@@ -121,7 +121,7 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   and `apps/viewer/src/headless.rs`, where they call gpui's `HeadlessAppContext::with_platform`:
   `Arc::new(())` coerces to `Arc<dyn AssetSource>`, and the return type of the renderer factory,
   `gpui_platform::current_headless_renderer`, holds a `Box<dyn PlatformHeadlessRenderer>` that
-  only `gpui_platform` writes. gpui calls both values, so a cycle through one would cross crates,
+  no nami source writes. gpui calls both values, so a cycle through one would cross crates,
   as for the two `text_system` exceptions (ADR-20261222-0904, point 2). To rewrite a `dyn` so
   that it is only inferred, in place of asking for a row, is still a route round the check
   (ADR-20261222-0904, Context).
