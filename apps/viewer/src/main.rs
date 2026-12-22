@@ -1,48 +1,105 @@
-//! `viewer render <png>`: renders the fixed label headlessly and writes it to the PNG path given
-//! (ADR-20261217-0004, point 7), until the app has states to render.
+//! The app's headless commands (ADR-20261217-0004, point 7):
+//!
+//! - `viewer render <png>` renders the state that the app starts in to that PNG file;
+//! - `viewer run <script> <directory>` runs a script of actions ([`viewer::script`]). Once all of
+//!   it has run, it writes the state after each action as JSON, its text snapshot and its render to
+//!   the directory, as `<n>.json`, `<n>.txt` and `<n>.png`, where `<n>` is the action's place in
+//!   the script, from `001`. An export with a relative path lands there too.
 //!
 //! It renders on the main thread, which macOS's headless renderer needs. It exits non-zero on
 //! any failure, a render of one colour included, so a run is judged by its exit code.
 
-use std::env;
+use std::path::Path;
 use std::process::ExitCode;
+use std::{env, fs};
 
-use viewer::headless::{FIXED_LABEL, Label, WINDOW, refuse_blank, render};
+use anyhow::{Context as _, Result, anyhow};
+use viewer::app::State;
+use viewer::headless::{measurer, refuse_blank, render_state};
+use viewer::{script, snapshot};
 
-/// The usage message for arguments other than `render` and one path, an empty path aside.
-const USAGE: &str = "usage: viewer render <png>: renders the fixed label to that PNG file";
+/// The usage message for arguments that are no command, an empty PNG path aside.
+const USAGE: &str = "usage: viewer render <png>: renders the app's first state to that PNG file\n\
+                     usage: viewer run <script> <directory>: runs a script of actions, and \
+                     writes each step's state, text and PNG to that directory";
 
 /// The usage message for an empty PNG path.
 const EMPTY_PATH: &str = "usage: viewer render <png>: the PNG path is empty";
 
 fn main() -> ExitCode {
-    let output = match render_path(env::args()) {
-        Ok(output) => output,
-        Err(usage) => {
-            eprintln!("{usage}");
-            return ExitCode::FAILURE;
-        }
+    let done = match run_paths(env::args()) {
+        Some((script, directory)) => run(Path::new(&script), Path::new(&directory)),
+        None => match render_path(env::args()) {
+            Ok(output) => write_render(State::initial(), Path::new(&output)),
+            Err(usage) => {
+                eprintln!("{usage}");
+                return ExitCode::FAILURE;
+            }
+        },
     };
-    let rendered = match render(Label::new(FIXED_LABEL), WINDOW) {
-        Ok(shot) => shot,
-        Err(error) => {
-            eprintln!("viewer: cannot render the label: {error:#}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let shot = match refuse_blank(rendered) {
-        Ok(shot) => shot,
-        Err(reason) => {
-            eprintln!("viewer: {reason}");
-            return ExitCode::FAILURE;
-        }
-    };
-    if let Err(error) = shot.image.save(&output) {
-        eprintln!("viewer: cannot write {output}: {error}");
+    if let Err(error) = done {
+        eprintln!("viewer: {error:#}");
         return ExitCode::FAILURE;
     }
-    println!("wrote {output} ({}x{})", shot.image.width(), shot.image.height());
     ExitCode::SUCCESS
+}
+
+/// Runs the script in the file `script`, and writes each step's files to `directory`, which it
+/// creates if it is missing.
+///
+/// # Errors
+///
+/// A file that cannot be read or written, a script that is refused or fails, or a state that
+/// does not render.
+fn run(script: &Path, directory: &Path) -> Result<()> {
+    let text = fs::read_to_string(script).with_context(|| format!("read {}", script.display()))?;
+    let actions = script::parse(&text)?;
+    fs::create_dir_all(directory).with_context(|| format!("create {}", directory.display()))?;
+    let steps = script::run(State::initial(), &actions, directory, &measurer())?;
+    assert_eq!(steps.len(), actions.len(), "a step for each action");
+    for (step, place) in steps.iter().zip(1_u32..) {
+        let base = directory.join(format!("{place:03}"));
+        for (extension, content) in
+            [("json", snapshot::to_json(step.state)), ("txt", step.text.clone())]
+        {
+            let file = base.with_extension(extension);
+            fs::write(&file, content).with_context(|| format!("write {}", file.display()))?;
+        }
+        write_render(step.state, &base.with_extension("png"))?;
+    }
+    Ok(())
+}
+
+/// Renders `state` and writes it to the PNG file `output`.
+///
+/// # Errors
+///
+/// The state does not render, renders as one colour, or the file cannot be written.
+fn write_render(state: State, output: &Path) -> Result<()> {
+    let rendered = render_state(state).context("render the state")?;
+    let shot = refuse_blank(rendered).map_err(|reason| anyhow!(reason))?;
+    shot.image.save(output).with_context(|| format!("write {}", output.display()))?;
+    println!("wrote {} ({}x{})", output.display(), shot.image.width(), shot.image.height());
+    Ok(())
+}
+
+/// The script's path and the output directory of `viewer run <script> <directory>`, read from
+/// the binary's arguments, the program's path first; `None` for any other arguments, or if
+/// either path is empty.
+fn run_paths<Arguments>(arguments: Arguments) -> Option<(String, String)>
+where
+    Arguments: Iterator<Item = String>,
+{
+    let given: Vec<String> = arguments.skip(1).take(4).collect();
+    let [command, script, directory] = given.as_slice() else {
+        return None;
+    };
+    if command != "run" || script.is_empty() || directory.is_empty() {
+        return None;
+    }
+    assert!(!script.is_empty(), "the script's path is not empty");
+    assert!(!directory.is_empty(), "the directory's path is not empty");
+    Some((script.clone(), directory.clone()))
 }
 
 /// The PNG path of `viewer render <png>`, read from the binary's arguments, the program's path
@@ -65,7 +122,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{EMPTY_PATH, USAGE, render_path};
+    use super::{EMPTY_PATH, USAGE, render_path, run_paths};
 
     /// What `render_path` returns for the arguments of a run, the program's path first.
     fn run(arguments: &[&str]) -> Result<String, &'static str> {
@@ -85,5 +142,25 @@ mod tests {
         assert_eq!(run(&["viewer", "render"]), Err(USAGE), "no path");
         assert_eq!(run(&["viewer", "render", "a", "b"]), Err(USAGE), "two paths");
         assert_eq!(run(&["viewer", "render", ""]), Err(EMPTY_PATH), "an empty path");
+    }
+
+    // Goal: `viewer run <script> <directory>` takes exactly those two paths, in that order, and
+    // no other form is taken for it, so that `viewer render <png>` stays the other command.
+    #[test]
+    fn the_run_command_takes_a_script_and_a_directory() {
+        let paths = |arguments: &[&str]| run_paths(arguments.iter().map(|&one| one.to_owned()));
+        let taken = Some(("steps.txt".to_owned(), "out".to_owned()));
+        assert_eq!(paths(&["viewer", "run", "steps.txt", "out"]), taken, "a script, a directory");
+        for refused in [
+            &["viewer"][..],
+            &["viewer", "render", "out.png"],
+            &["viewer", "render", "steps.txt", "out"],
+            &["viewer", "run", "steps.txt"],
+            &["viewer", "run", "steps.txt", "out", "more"],
+            &["viewer", "run", "", "out"],
+            &["viewer", "run", "steps.txt", ""],
+        ] {
+            assert_eq!(paths(refused), None, "{refused:?}");
+        }
     }
 }
