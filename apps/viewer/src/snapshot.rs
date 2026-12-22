@@ -27,7 +27,8 @@ pub fn to_json(state: State) -> String {
 ///
 /// # Errors
 ///
-/// Text that is not JSON, or a key that is missing or holds another kind of value.
+/// Text that is not JSON, a key that is missing or holds another kind of value, a name that no
+/// view has, or a side that is not a whole number from 0 to 65535.
 pub fn from_json(text: &str) -> Result<State> {
     let document = json::parse(text)
         .map_err(|error| anyhow!("the state's line {}: {}", error.line, error.message))?;
@@ -115,7 +116,7 @@ mod tests {
     // Goal: the JSON holds the whole state: reading back what was written gives the same state,
     // for every view and for sizes whose width and height differ, so that swapped or dropped
     // keys fail; and the text is the documented one. A document that lacks a key, or holds
-    // another kind of value, is an error.
+    // another kind of value, an unknown view or a side past 65535, is an error.
     #[test]
     fn the_state_round_trips_through_json() {
         for view in ViewKind::ALL {

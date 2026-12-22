@@ -143,8 +143,9 @@ mod tests {
     }
 
     // Goal: a line that is no action is refused with its number and every action's form, so
-    // that an agent can correct its script; so are a known action with the wrong number of
-    // words and a script without actions. A view or a size that is none is refused too.
+    // that an agent can correct its script; a known action with the wrong number of words
+    // and a script without actions are refused with those forms. A view or a size that is none is
+    // refused too.
     #[test]
     fn an_unknown_action_names_the_known_ones() {
         let forms = "view <name>, resize <width> <height>, export <file>";
