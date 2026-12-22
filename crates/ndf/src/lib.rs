@@ -8,16 +8,18 @@
 //! the file I/O that the container's writer and reader do. Its reader may allocate: only
 //! readers outside the time loop use it. The solver's writers allocate only at init (ADR-0003).
 //!
-//! [`toml`] reads and writes the subset, and the solver's configuration is read through it
-//! already. The container's modules are declared for the plan tasks that build them
-//! (`ndf-container`, then `outputs-checkpoint` in the solver): [`index`] and [`blocks`] handle
-//! two of a `.ndf` directory's files, the text that says what an output holds and the table
-//! that says where each block's record lies; [`write`] and [`read`] write and read a whole
-//! output, and [`listing`] lists a run's outputs.
+//! [`toml`] reads and writes the subset, and the solver's configuration is read through it. The
+//! container's modules: [`names`] names a run's outputs and the files of an output time;
+//! [`index`] and [`blocks`] handle two of those files, the text that says what an output holds
+//! and the table that says where each block's record lies; [`write`] and [`read`] write and
+//! read a whole output time, [`listing`] lists a run's finished outputs, and [`error`] holds
+//! the errors they all return.
 
 pub mod blocks;
+pub mod error;
 pub mod index;
 pub mod listing;
+pub mod names;
 pub mod read;
 pub mod toml;
 pub mod write;
