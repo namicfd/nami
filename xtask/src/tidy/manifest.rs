@@ -1105,7 +1105,7 @@ const TARGET_TABLES: [&str; 5] = ["lib", "bin", "test", "bench", "example"];
 const LINTS_MANIFEST: &str = "lints/Cargo.toml";
 
 /// True if `relative` is a `Cargo.toml` that [`check_target_tables`] reads: every one below the
-/// root except [`LINTS_MANIFEST`] and those below `bazel/`, whose build files are protected. The
+/// root except [`LINTS_MANIFEST`] and those below `bazel/`, which `cargo_package` never reads. The
 /// path alone decides, so this covers every manifest that `cargo_package` builds: the Bazel
 /// build refuses a `Cargo.toml` with no `BUILD.bazel` of its own.
 pub(crate) fn is_package_manifest(relative: &Path) -> bool {
@@ -1259,7 +1259,7 @@ pub(crate) fn check_features(relative: &Path, text: &str) -> Vec<Violation> {
                            as `fabric` with `infiniband` (ADR-0040), needs this rule changed \
                            first, and the code owner decides: an exception narrows it, a \
                            loosening that needs a policy ADR (ADR-0022, point 8), and gates \
-                           that build the feature change `bazel/`, a protected path";
+                           that build the feature change `bazel/`";
             violations.push(Violation::new(relative, line_number, "cargo-feature", message));
         }
     }
@@ -1292,9 +1292,9 @@ fn open_values(text: &str) -> Vec<Open> {
 /// The rule that holds a package's `BUILD.bazel` to the one-macro form.
 const BUILD_RULE: &str = "build-file-form";
 
-/// The Bazel build files that may hold more than `cargo_package`. Each is protected by
-/// `.github/CODEOWNERS`, so the code owner reviews every target they add, skip or change. An
-/// entry that ends in `/` covers its directory, which must have no unowned path below it.
+/// The Bazel build files that may hold more than `cargo_package`. No check holds what they add,
+/// skip or change, and they have no code owner (ADR-20261222-1353): the reviewer reads it. An
+/// entry that ends in `/` covers its directory.
 pub(crate) const CUSTOM_BUILD_FILES: [&str; 4] =
     ["BUILD.bazel", "bazel/", "lints/BUILD.bazel", "xtask/BUILD.bazel"];
 
@@ -1345,9 +1345,9 @@ pub(crate) fn check_build_file(relative: &Path, text: &str) -> Vec<Violation> {
                 "`{}`: a package's build file is only `load(\"//bazel:cargo_package.bzl\", \
                  \"cargo_package\")` and one `cargo_package(...)` call, whose arguments are \
                  `name` (a string) and `workspace_deps`, `workspace_dev_deps`, `data` or \
-                 `test_data` (lists of strings); found {found}. Then no unprotected build \
+                 `test_data` (lists of strings); found {found}. Then no package's build \
                  file can switch a test off. A target that cargo does not derive belongs in \
-                 `bazel/cargo_package.bzl` or another protected build file \
+                 `bazel/cargo_package.bzl` or a build file that this rule exempts \
                  (ADR-20261204-1031)",
                 relative.display()
             );
@@ -2433,19 +2433,19 @@ mod tests {
         }
     }
 
-    // Goal: the rule reads both names Bazel accepts, everywhere except the protected build
-    // files, which are free to hold more.
+    // Goal: the rule reads both names Bazel accepts, everywhere except the custom build files,
+    // which are free to hold more.
     #[test]
-    fn only_unprotected_build_files_have_the_form() {
+    fn only_package_build_files_have_the_form() {
         for path in ["crates/a/BUILD.bazel", "crates/a/BUILD", "apps/b/BUILD.bazel", "BUILD"] {
             assert!(is_package_build_file(Path::new(path)), "{path} has the form");
         }
         for path in
             ["BUILD.bazel", "bazel/deny/BUILD.bazel", "xtask/BUILD.bazel", "lints/BUILD.bazel"]
         {
-            assert!(!is_package_build_file(Path::new(path)), "{path} is protected");
+            assert!(!is_package_build_file(Path::new(path)), "{path} is custom");
         }
-        // Below the rule paths, which have no owner, the form holds.
+        // Beside the custom files, below the rule paths, the form holds.
         for path in ["lints/src/BUILD.bazel", "xtask/fixtures/tidy/BUILD"] {
             assert!(is_package_build_file(Path::new(path)), "{path} has the form");
         }

@@ -95,7 +95,7 @@ convergence-view → space-time-view
 ```
 
 **Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `bazel/`,
-`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `xtask/`, `.github/`) and
+`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `.github/`) and
 `reference-exact-public` (`crates/reference/`). The rest merge on
 review, except a task that adds or changes a stored expectation under
 `apps/viewer/tests/golden/` or `apps/viewer-core/tests/golden/`, which the scaffold makes
@@ -284,7 +284,7 @@ The viewer renders any state to PNG headlessly (ADR-20261217-0002, point 3), as 
   to a file, and `taskui.yml`'s `viewer (macos)` job runs it and uploads the PNG, exiting
   non-zero on a failure or an image of one colour, as taskui's job does.
 
-Protected: `docs/design/`, `xtask/` and `.github/`; `rust_source.rs` is a rule path, so the
+Protected: `docs/design/` and `.github/`; `rust_source.rs` is a rule path, so the
 change is a ratchet `edit`.
 
 ### viewer-shell

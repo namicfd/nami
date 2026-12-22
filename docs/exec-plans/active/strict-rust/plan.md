@@ -13,9 +13,10 @@ session. The decisions and their reasons are in ADR-0033. The plan does four thi
 
 **Who approves.** Since ADR-0022, a PR that changes only rule paths and only adds to them merges
 on the `ratchet` check's proof, without the code owner. The tidy and dylint tasks are written to
-fit that class wherever their rule's fixes allow; the rest touch the trusted core and wait for the
-owner (ADR-0008, ADR-0015). The table's last column says which, and why. A task that turns out
-to be an edit says so in its PR and asks for the owner's review, as the playbook says.
+fit that class wherever their rule's fixes allow; the rest wait for the owner where they touch a
+protected path (ADR-0008, ADR-0015). The table's last column says which, and why. It predates
+ADR-20261222-1353, which took the owner off most of `xtask/` and `lints/`. A task that turns out
+to be an edit says so in its PR, as the playbook says.
 
 **Tasks are sized to one approval** (maintainer, 2026-11-29: "one task = one branch = one PR
 stays; instead, plans size tasks to one approval"). Adjacent tasks that wait for the owner anyway

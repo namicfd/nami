@@ -415,7 +415,7 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 | `m2-hllc` | none | no |
 | `m2-boundaries` | none | no: periodic runs keep their bits, which the hash checks |
 | `m2-combinations` | none | no: new combinations, no existing output changes |
-| `m2-example` | `xtask/src/determinism.rs` | yes: new lines in `crates/solver/determinism.txt` |
+| `m2-example` | none | yes: new lines in `crates/solver/determinism.txt` |
 
 ### m2-reference-contract
 
