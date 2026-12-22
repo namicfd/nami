@@ -330,8 +330,8 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
 ///
 /// The `match` is exhaustive, so a new [`Boundary`] or [`System`] does not compile without its
 /// checks. A periodic boundary always gets translation invariance, which compares two runs of
-/// the scheme, on the cases it is given, and catches a wrong wrap whose error is too small for a
-/// check against the exact solution, such as one shared flux at x = 0 that reads a cell one off.
+/// the scheme, on the cases it is given, and catches a wrong wrap whose error is too small for
+/// advection's periodic check, such as one shared flux at x = 0 that reads a cell one off.
 /// Linear advection's also gets the periodic check, its pulse moved across x = 0 against its
 /// exact shift (`crate::advection`). Burgers' gets no such check of its own, since its moved
 /// correctly already holds each Riemann problem, each with a wave at x = 0, against its exact
