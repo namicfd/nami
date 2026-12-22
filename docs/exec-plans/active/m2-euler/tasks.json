@@ -1,0 +1,232 @@
+{
+  "tasks": [
+    {
+      "id": "m2-reference-contract",
+      "title": "Euler's contract in reference and the generic checks on it: mirror with the normal velocity negated, rotation of the velocity, conservation of five totals, admissible states, the wave-speed bound and step rule on max |u| + c, and outflow ghost cells",
+      "depends_on": ["m1-reference-rows", "reference-exact-public", "rustdoc-gate"],
+      "owner_paths": [
+        "crates/reference/src/lib.rs",
+        "crates/reference/src/contract.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/advection.rs",
+        "crates/reference/src/burgers.rs",
+        "crates/reference/src/burgers",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/combinations.rs"
+      ],
+      "acceptance": [
+        "reference::thresholds::tests::m2_margins_match_their_derivations",
+        "reference::checks::tests::rusanov_euler_passes_every_generic_check_of_its_properties",
+        "reference::checks::tests::an_euler_mirror_without_negating_the_normal_velocity_fails",
+        "reference::checks::tests::a_scheme_that_ignores_the_face_frame_fails_the_rotation_check",
+        "reference::checks::tests::an_euler_wave_speed_without_the_sound_speed_fails_the_bound",
+        "reference::checks::tests::an_euler_step_longer_than_the_cfl_limit_fails_the_step_rule",
+        "reference::checks::tests::an_update_of_the_primitive_variables_fails_conservation",
+        "reference::checks::tests::a_negative_pressure_fails_admissibility",
+        "reference::checks::tests::a_system_of_several_variables_claiming_tvd_is_refused",
+        "reference::contract::tests::outflow_ghost_cells_copy_the_interior_cell_next_to_each_face"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m2-reference-riemann",
+      "title": "Toro's exact Riemann solver in arithmetic only, anchored to his Table 4.3, the exact cell averages of seven Riemann problems, and the checks against them: moved correctly, shock position and outflow",
+      "depends_on": ["m2-reference-contract"],
+      "owner_paths": [
+        "crates/reference/src/lib.rs",
+        "crates/reference/src/euler.rs",
+        "crates/reference/src/euler",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/thresholds.rs"
+      ],
+      "acceptance": [
+        "reference::euler::tests::the_star_states_of_tests_one_to_four_round_to_toros_table",
+        "reference::euler::tests::test_five_is_the_rounded_collision_of_tests_three_and_four",
+        "reference::euler::tests::the_newton_iteration_converges_within_its_limit",
+        "reference::euler::tests::the_newton_iteration_fails_its_assertion_with_too_few_iterations",
+        "reference::euler::tests::the_roots_fail_their_assertion_with_too_few_iterations",
+        "reference::euler::tests::fan_averages_match_a_quadrature_of_the_sampled_solution",
+        "reference::euler::tests::exact_averages_conserve_every_total",
+        "reference::euler::tests::every_riemann_control_passes_every_check_of_its_properties",
+        "reference::euler::tests::a_no_op_fails_every_moved_correctly_check",
+        "reference::euler::tests::a_control_with_the_wrong_gamma_fails_the_shock_position",
+        "reference::euler::tests::a_non_conservative_scheme_fails_the_shock_position",
+        "reference::euler::tests::periodic_or_reflecting_ghosts_at_either_face_fail_the_outflow_check",
+        "reference::euler::tests::the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_data",
+        "reference::thresholds::tests::m2_riemann_constants_match_their_derivations"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m2-reference-smooth",
+      "title": "The entropy, shear and isentropic simple waves: exact cell averages, observed order, derived order-1 ceilings on the entropy wave and measured order-2 error ceilings",
+      "depends_on": ["m2-reference-riemann"],
+      "owner_paths": [
+        "crates/reference/src/euler.rs",
+        "crates/reference/src/euler",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/thresholds.rs"
+      ],
+      "acceptance": [
+        "reference::euler::tests::the_entropy_and_shear_wave_averages_are_the_translated_profile",
+        "reference::euler::tests::the_simple_wave_feet_converge_within_their_iteration_limit",
+        "reference::euler::tests::the_simple_wave_bisection_fails_its_assertion_with_too_few_iterations",
+        "reference::euler::tests::simple_wave_averages_match_a_quadrature_of_the_characteristic_solution",
+        "reference::euler::tests::every_smooth_control_passes_every_check_of_its_properties",
+        "reference::euler::tests::twice_the_dissipation_fails_each_order_one_ceiling",
+        "reference::euler::tests::a_control_with_the_wrong_gamma_fails_the_simple_wave_ceilings",
+        "reference::euler::tests::the_public_error_ceiling_passes_a_control_and_fails_a_wrong_amplitude",
+        "reference::thresholds::tests::m2_constants_match_their_derivations",
+        "reference::thresholds::tests::the_euler_measured_ceilings_match_their_controls"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m2-reference-rows",
+      "title": "The 21 Euler rows of reference::combinations::TABLE, each with its derived claims, boundaries and Courant limit",
+      "depends_on": ["m2-reference-smooth"],
+      "owner_paths": [
+        "crates/reference/src/combinations.rs",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/euler.rs",
+        "crates/reference/src/euler"
+      ],
+      "acceptance": [
+        "reference::combinations::tests::the_euler_donor_cell_rows_declare_order_one",
+        "reference::combinations::tests::the_euler_plm_rows_declare_order_two",
+        "reference::combinations::tests::every_m2_component_has_a_row",
+        "reference::combinations::tests::every_euler_row_lists_both_boundaries_and_neither_tvd_nor_monotone",
+        "reference::combinations::tests::the_euler_courant_limits_match_their_derivations",
+        "reference::euler::tests::every_euler_row_holds_on_its_control"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m2-math",
+      "title": "kernels::math: pow and cos over libm, asserting their domains on every call as sqrt does (open question 1)",
+      "depends_on": ["convergence-view", "rustdoc-gate"],
+      "owner_paths": [
+        "crates/kernels/src/math.rs"
+      ],
+      "acceptance": [
+        "kernels::math::tests::pow_of_exact_cases_is_exact",
+        "kernels::math::tests::pow_rejects_a_negative_base",
+        "kernels::math::tests::cos_of_exact_cases_is_exact"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m2-euler",
+      "title": "kernels::euler: the Euler equations with the gamma law, admissible states as a trait of every system the solver runs, and Guermond and Popov's fan bounds widened to hold both states' ranges",
+      "depends_on": ["m2-math", "m1-burgers", "rustdoc-gate"],
+      "owner_paths": [
+        "crates/kernels/src/euler.rs",
+        "crates/kernels/src/lib.rs",
+        "crates/kernels/src/system.rs",
+        "crates/kernels/src/advection.rs",
+        "crates/kernels/src/burgers.rs"
+      ],
+      "acceptance": [
+        "kernels::euler::tests::the_conversions_round_trip_on_dyadic_states",
+        "kernels::euler::tests::the_kinetic_energy_is_the_same_for_every_permutation_of_the_velocity",
+        "kernels::euler::tests::the_flux_matches_hand_computed_values_along_every_normal",
+        "kernels::euler::tests::the_signal_range_is_u_minus_c_to_u_plus_c",
+        "kernels::euler::tests::the_fan_bounds_hold_the_wave_speeds_of_toros_tests",
+        "kernels::euler::tests::the_fan_bounds_hold_both_states_ranges",
+        "kernels::euler::tests::the_fan_bounds_are_mirror_symmetric_bitwise",
+        "kernels::euler::tests::a_non_positive_density_or_pressure_is_not_admissible",
+        "kernels::euler::tests::the_parameters_refuse_a_gamma_outside_one_to_five_thirds",
+        "kernels::euler::tests::llf_and_hlle_match_hand_computed_values_on_sod",
+        "kernels::advection::tests::every_finite_state_is_admissible",
+        "kernels::burgers::tests::every_finite_state_is_admissible"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m2-hllc",
+      "title": "kernels::euler::hllc: the HLLC Riemann solver for Euler over the guaranteed fan bounds, with its checks in the row's flag",
+      "depends_on": ["m2-euler"],
+      "owner_paths": [
+        "crates/kernels/src/euler.rs",
+        "crates/kernels/src/euler"
+      ],
+      "acceptance": [
+        "kernels::euler::hllc::tests::the_flux_takes_each_of_the_four_cases",
+        "kernels::euler::hllc::tests::a_stationary_contact_and_shear_get_the_exact_flux",
+        "kernels::euler::hllc::tests::the_flux_is_consistent_and_mirror_symmetric_bitwise",
+        "kernels::euler::hllc::tests::a_contact_speed_outside_the_fan_clears_the_flag",
+        "kernels::euler::hllc::tests::a_face_state_that_is_not_admissible_clears_the_flag"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m2-boundaries",
+      "title": "Outflow ghost cells, a boundary per block face dispatched once per stage, and init's refusal of a boundary that the combination's row does not list",
+      "depends_on": ["outputs-cast", "rustdoc-gate"],
+      "owner_paths": [
+        "crates/mesh/src/ghost.rs",
+        "crates/mesh/src/lib.rs",
+        "crates/solver/src/time_loop.rs",
+        "crates/solver/src/problem.rs",
+        "crates/solver/tests/boundaries.rs"
+      ],
+      "acceptance": [
+        "mesh::ghost::tests::outflow_copies_the_interior_cell_next_to_each_face",
+        "solver::boundaries::an_unknown_boundary_is_refused_with_the_allowed_values",
+        "solver::boundaries::a_boundary_outside_the_combinations_row_is_refused",
+        "solver::boundaries::a_step_fills_each_faces_ghost_cells_by_its_boundary_at_either_speed_sign"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m2-combinations",
+      "title": "The solver's 21 Euler combinations, the per-row admissibility flag and backstop, each combination run against its row and stepped without allocating after init",
+      "depends_on": ["m2-reference-rows", "m2-hllc", "m2-boundaries"],
+      "owner_paths": [
+        "crates/solver/src/problem.rs",
+        "crates/solver/src/time_loop.rs",
+        "crates/solver/tests/advection_reference.rs",
+        "crates/solver/tests/burgers_reference.rs",
+        "crates/solver/tests/euler_reference.rs",
+        "crates/solver/tests/no_alloc_after_init.rs",
+        "crates/solver/tests/restart.rs"
+      ],
+      "acceptance": [
+        "solver::euler_reference::every_euler_combination_passes_the_checks_of_its_row",
+        "solver::euler_reference::a_negative_pressure_is_refused_naming_its_cell",
+        "solver::time_loop::tests::a_cell_that_leaves_the_admissible_set_mid_step_stops_its_row",
+        "solver::no_alloc_after_init::every_euler_combination_steps_without_allocating"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m2-example",
+      "title": "The example problem euler (shock tubes, the entropy and shear waves, Shu-Osher), and the determinism hash's canonical problems for Euler, HLLC and outflow",
+      "depends_on": ["m2-combinations"],
+      "owner_paths": [
+        "crates/solver/examples/euler.rs",
+        "crates/solver/src/lib.rs",
+        "crates/solver/src/euler.rs",
+        "crates/solver/src/cli.rs",
+        "crates/solver/tests/euler_example.rs",
+        "crates/solver/determinism.txt",
+        "xtask/src/determinism.rs"
+      ],
+      "acceptance": [
+        "solver::euler_example::a_missing_or_unknown_key_is_refused_with_its_name",
+        "solver::euler_example::a_gamma_outside_its_range_is_refused_with_the_range",
+        "solver::euler_example::run_selects_the_combination_from_the_scheme_keys",
+        "solver::euler_example::the_sod_problem_moves_correctly",
+        "solver::euler_example::the_entropy_wave_meets_its_rows_error_ceiling",
+        "solver::euler_example::shu_osher_runs_to_its_end_time_with_admissible_states",
+        "xtask::determinism::tests::the_canonical_set_covers_every_m2_component"
+      ],
+      "passes": false
+    }
+  ]
+}
