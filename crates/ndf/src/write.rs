@@ -755,7 +755,7 @@ where
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::{env, process};
+    use std::{env, process, thread};
 
     use super::*;
     use crate::index::{
@@ -888,11 +888,12 @@ mod tests {
     }
 
     impl Drop for Scratch {
-        /// Removes the directory. A removal that fails is reported on stderr, since a panic here
-        /// would abort the process if the test is already panicking.
+        /// Removes the directory. A removal that fails fails the test, unless the test is already
+        /// panicking: a second panic would abort the process.
         fn drop(&mut self) {
-            if let Err(error) = fs::remove_dir_all(&self.0) {
-                eprintln!("cannot remove the scratch directory {}: {error}", self.0.display());
+            let removed = fs::remove_dir_all(&self.0);
+            if !thread::panicking() {
+                removed.expect("the scratch directory can be removed");
             }
         }
     }

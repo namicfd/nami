@@ -57,8 +57,8 @@ pub struct Scalars {
 ///
 /// # Errors
 ///
-/// [`Reason::System`](crate::error::Reason::System) when a directory cannot be read, and
-/// [`Reason::Damaged`](crate::error::Reason::Damaged) when one holds more than
+/// [`Reason::System`] when a directory cannot be read, and
+/// [`Reason::Damaged`] when one holds more than
 /// [`ENTRIES_MAX`] entries.
 pub fn list(run: &Path) -> Result<Listing, Error> {
     let mut outputs: Vec<Listed> = Vec::new();
