@@ -3,7 +3,7 @@
 - Date: 2026-12-22
 - Deciders: maintainer
 - Amends: ADR-20261204-1111 (point 4's row table, as ADR-20261217-0625, point 2, has it, and
-  the sentence under Consequences on its one exception), ADR-20261217-0631 (point 4, the
+  the first item under Consequences, on its exceptions), ADR-20261217-0631 (point 4, the
   sentence on the one row)
 - Summary: `INDIRECTION_EXCEPTIONS` gains a second row, for `text_system` in
   `apps/viewer/src/headless.rs` with the variants `target_os = "linux"` and
