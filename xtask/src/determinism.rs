@@ -250,6 +250,12 @@ pub enum Build<'option> {
     TargetCpu(&'option str),
     /// Under Miri, on the dylint library's pinned nightly, for [`MIRI_TARGET`], with
     /// [`MIRI_PROBLEM`] alone.
+    ///
+    /// nami's one libm function, `sqrt` (`kernels::math`), is computed by libm for this target
+    /// in software, in integer arithmetic and a few basic float operations whose results
+    /// IEEE 754 fixes and Miri does not randomise. So in practice the seed randomises NaN
+    /// payloads and addresses more than rounding: the run catches a result that depends on
+    /// either, and a float operation without a guaranteed precision that got past clippy's bans.
     Miri,
 }
 
@@ -278,7 +284,9 @@ pub fn parse<'option>(options: &[&'option str]) -> Option<Mode<'option>> {
         ["--miri"] => Mode::Check(Build::Miri),
         _ => return None,
     };
-    assert!(options.len() <= 2, "a mode takes at most an option and its value: {options:?}");
+    if let Mode::Check(Build::Profile(value) | Build::TargetCpu(value)) = mode {
+        assert!(plain(value), "a profile or a CPU is a plain name: {value:?}");
+    }
     Some(mode)
 }
 
@@ -358,7 +366,7 @@ impl Build<'_> {
                  payload or an address, which Miri's seed randomises",
             ),
         };
-        assert!(!named.0.is_empty(), "a build has a name");
+        assert_ne!(named.0, GATE_BUILD, "a build other than the gate's names itself otherwise");
         Some(named)
     }
 }
@@ -1468,6 +1476,27 @@ mod tests {
         assert_eq!(names(Build::Miri), [MIRI_PROBLEM], "Miri runs one problem of the set");
         let all: Vec<&str> = PROBLEMS.iter().map(|problem| problem.name).collect();
         assert_eq!(names(Build::TargetCpu("x86-64")), all, "the other builds run the whole set");
+    }
+
+    // Goal: `GATE_BUILD` names the target CPU that `.cargo/config.toml` sets for the gate's
+    // platform, Linux `x86_64`, so that the two cannot drift apart, and the config sets no
+    // other flag there, so that `--target-cpu`, whose `RUSTFLAGS` replace the config's, changes
+    // only the CPU.
+    #[test]
+    fn the_gate_build_names_the_configured_cpu() {
+        let path = crate::workspace_root().join(".cargo/config.toml");
+        let config =
+            fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let table = config.split_once("[target.x86_64-unknown-linux-gnu]\n").map(|(_, rest)| rest);
+        let flags = table.and_then(|rest| {
+            rest.lines().take_while(|line| !line.starts_with('[')).find_map(|line| {
+                line.strip_prefix("rustflags = [\"-C\", \"target-cpu=")?.strip_suffix("\"]")
+            })
+        });
+        let cpu = flags.expect("the gate's target sets only `-C target-cpu=<cpu>`");
+        let named = format!("`target-cpu={cpu}`");
+        assert!(GATE_BUILD.contains(&named), "GATE_BUILD names {named}: {GATE_BUILD}");
+        assert!(!cpu.contains(['"', ',']), "one flag, the target CPU: {cpu}");
     }
 
     // Goal: a build other than the gate's compares the hash of each problem that it ran with
