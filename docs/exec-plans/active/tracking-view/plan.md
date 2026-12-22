@@ -63,15 +63,15 @@ strict-rust's line, as on 2026-12-02 before the port existed:
   (`naming-rules`, `assertion-comment-shape`, `test-integrity`, `miri`, `bans-and-file-rules`,
   `rustdoc-gate` and `determinism-matrix`), M0's `m0-scaffold` (`Cargo.lock`), and guardrails'
   `determinism-hash` (`ci.yml`, `xtask/tests/workflows.rs`).
-- **The taskui tasks after the scaffold** own only `apps/taskui/src` and `apps/taskui/tests`,
-  and `taskui-agent-driver` also the three files that its golden test needs (its section).
-  The strict-rust tasks whose rules check code, `naming-rules` to `rustdoc-gate` except
+- **The taskui tasks after the scaffold** own only `apps/taskui/src` and `apps/taskui/tests`, and
+  `taskui-agent-driver` also the three files that its golden test needs (its section). The
+  strict-rust tasks whose rules check code, `naming-rules` to `rustdoc-gate` except
   `test-integrity`, `miri` and the two dylint tasks (whose lints skip `taskui` until the port),
-  own those paths too, to fix their rules' firings there, so `taskui-model` waits for the last
-  of them, `rustdoc-gate`; the taskui tasks then run beside the rest of strict-rust. Since
-  2026-12-05 `rustdoc-gate` waits for M0's code tasks, and since 2026-12-07 for all of them,
-  `m0-style-guide` included, through guardrails' `determinism-hash` and `alloc-after-init`, so
-  `taskui-model` waits for them too (the strict-rust plan says why).
+  own `apps/taskui/src` and `apps/taskui/tests` too, to fix their rules' firings there, so
+  `taskui-model` waits for the last of them, `rustdoc-gate`; the taskui tasks then run beside the
+  rest of strict-rust. Since 2026-12-05 `rustdoc-gate` waits for M0's code tasks, and since
+  2026-12-07 for all of them, `m0-style-guide` included, through guardrails' `determinism-hash`
+  and `alloc-after-init`, so `taskui-model` waits for them too (the strict-rust plan says why).
 - **`lints-nightly-port` is goal (a),** and stays out of the line: nothing waits for it. It owns
   `lints/src` and `lints/ui`, as do open tasks of strict-rust (`naming-rules`, `same-type-params`,
   `test-cheat-lints`) and guardrails (`usize-alias`, `recursion-cross-crate`), and none of them
@@ -99,7 +99,7 @@ scaffold therefore adds every dependency the plan needs.
 |---|---|---|---|
 | 1 | `taskui-scaffold` | the app, the `deny.toml` split, CI on Linux and macOS, dylint skips `taskui` (policy ADR) | owner |
 | 2 | `taskui-model` | the board model, its JSON state, the layout | AI review |
-| 3 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | owner (its golden image) |
+| 3 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | owner (its golden image and comparison, `.github/CODEOWNERS`, `xtask/src/pull_request.rs`) |
 | 4 | `taskui-board` | the interactive board | AI review |
 | 5 | `taskui-live` | live refresh, the now view, search, the critical path | AI review |
 | 6 | `lints-nightly-port` | one nightly for the lints and the apps, dylint on `taskui` again | owner |
