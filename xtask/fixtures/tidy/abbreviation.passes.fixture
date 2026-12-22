@@ -59,3 +59,43 @@ macro_rules! constants {
 }
 
 constants!(LIMIT = 1; WIDTH = 2;);
+
+// A `$key =>` outside a `match` passes a name that the body only uses, and an arm matches a
+// name that starts with an upper-case letter as a constant, which it does not declare.
+macro_rules! keyed {
+    ($key:ident) => {
+        select!($key => 1)
+    };
+}
+
+macro_rules! arm {
+    ($constant:ident) => {
+        match 1 {
+            $constant => 1,
+            _ => 0,
+        }
+    };
+}
+
+fn picked() -> u32 {
+    keyed!(idx) + arm!(IDX)
+}
+
+// A `|` that starts a repetition with no closing `|` after it in the group is a binary or, not
+// a closure's parameters, and a `,` inside `<` .. `>` in a closure's parameter separates
+// generic arguments, not parameters: neither `$flag` nor `$value` is declared.
+macro_rules! flags {
+    ($($flag:ident),*) => {
+        0 $(| $flag)*
+    };
+}
+
+macro_rules! keyed_map {
+    ($value:ident) => {
+        |map: Map<Key, $value, State>| map
+    };
+}
+
+fn combined() -> u32 {
+    flags!(idx, len) + keyed_map!(idx)
+}
