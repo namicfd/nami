@@ -140,7 +140,7 @@
         "solver::outputs::a_cast_to_f64_is_bitwise_the_checkpoints_values",
         "solver::outputs::a_problems_own_output_kind_is_written_beside_the_built_in_ones"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }
