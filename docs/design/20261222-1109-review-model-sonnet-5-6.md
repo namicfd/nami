@@ -28,7 +28,8 @@ it.
 1. **The CI review runs Claude Sonnet 5.6 (`claude-sonnet-5-6`) at medium effort, for the lead
    and both reviewers.** This replaces Sonnet 5.5 at xhigh in point 1 of ADR-20261215-2115, and
    the xhigh effort of ADR-20261129-0635, Decision 6.
-2. **Claude Code is pinned to 2.1.355.** Sonnet 5.6 needs 2.1.354 or later.
+2. **Claude Code is pinned to 2.1.355,** the release tested (Evidence). Sonnet 5.6 needs 2.1.354
+   or later.
 3. **Nothing else changes:** `REVIEW_BUDGET_USD` stays 10.00 (ADR-20261217-0951), and the
    sign-in (ADR-20261205-0519), the tools and the isolation flags stay as they are.
 4. **It is a switch, with no side-by-side run and no toggle.** Going back is reverting the
@@ -53,10 +54,10 @@ it.
   precision for the two settings compared here (5.6 at medium, 5.5 at xhigh). A correct comment
   that its answer key does not list counts against precision, so the page calls precision a
   floor; it also says that some of the unmatched comments are noise.
-- **The strongest evidence there against the switch is F1,** which combines precision with the
-  share of known issues found. At equal effort, Sonnet 5.6 leads at low (52.0 against 43.2) and
-  at medium, but Sonnet 5.5 pulls ahead from high. The page gives no F1 for Sonnet 5.5 at xhigh
-  against Sonnet 5.6 at medium.
+- **The strongest evidence against the switch in CodeRabbit's tests is F1,** which combines
+  precision with the share of known issues found. At equal effort, Sonnet 5.6 leads at low (52.0
+  against 43.2), but the page says that Sonnet 5.5 pulls ahead from high. It gives no F1 figure
+  for either model above low, so none for the two settings compared here.
 - The price of a token does not change. The cost of a review on the new settings is not
   measured.
 - The CI review runs `main`'s `review.yml`, so the old model reviews the pull request that
@@ -77,7 +78,8 @@ it.
   (<https://platform.claude.com/docs/en/about-claude/pricing>, read on 2026-12-22): Sonnet 5.6
   and Sonnet 5.5 both cost 2 USD per million input tokens, 10 USD per million output tokens,
   2.50 USD (5 minutes) and 4 USD (1 hour) per million tokens written to the cache, and
-  0.10 USD per million read from it.
+  0.10 USD per million read from it. The page prices these reads at 0.05 times the input price
+  for both models, not at its standard 0.1 times.
 - **CodeRabbit's tests:** "Claude Opus 5.6 and Sonnet 5.6 for code review", 2026-12-21
   (<https://www.coderabbit.ai/blog/claude-opus-sonnet-5-6-code-review>, read on 2026-12-22). The
   medium figures are in its chart's data, not in its text. It does not say how many pull
@@ -103,7 +105,14 @@ it.
     token exchange with the identity token's file;
   - the requests of the lead and of a reviewer both named `claude-sonnet-5-6` at medium effort;
   - a `CLAUDE.md`, a hook and an MCP server planted in the working directory were ignored.
-- **Not tested:** the real federation sign-in, the real `CLAUDE_CODE_OAUTH_TOKEN`, and a run on
-  GitHub's runner. The first review after the merge shows the runner and the sign-in in use. A
-  run never tries the other sign-in (ADR-20261205-0519), so that one is first shown when a
-  person switches to it.
+- **Not tested:**
+  - the real federation sign-in, the real `CLAUDE_CODE_OAUTH_TOKEN`, and a run on GitHub's
+    runner. The first review after the merge shows that the runner and the sign-in in use work.
+    A run never tries the other sign-in (ADR-20261205-0519), so that one is first shown when a
+    person switches to it;
+  - which model answers a review. Neither the job's log line, which has only the cost, the
+    turns, `api_error` and the subagent counts, nor the posted review names it, so the first
+    review does not show it there (#1046);
+  - whether Claude Code loads a built-in MCP server on GitHub's runner. None was present in the
+    local runs, and nothing here shows that `--tools` or `--restricted` would cover such a
+    server's tools.
