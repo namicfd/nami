@@ -20,7 +20,8 @@ where no Ubuntu package runs. Each is a `.conda` file of a channel, checked by i
 archive, whose `pkg-*.tar.zst` Bazel unpacks into `root/`, as conda would install it below the
 environment's prefix, without the prefix's rewriting or any script. The programs are left as
 built: conda-forge's find their libraries through an `@rpath` relative to themselves, such as
-`@loader_path/../lib`, so every library they load beyond the system's is a package of the list.
+`@loader_path/../lib`, so every library that the tree's programs load beyond the system's must be
+a package of the list; `include` keeps out programs that load any other.
 
 `deb_c_toolchain`: the C toolchain of the build and of a test that links, from such packages.
 gcc and binutils, with every library they load beyond glibc, go into `root/`; the C library

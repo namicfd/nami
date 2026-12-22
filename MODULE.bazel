@@ -381,8 +381,9 @@ conda_tree = use_repo_rule("//bazel:debs.bzl", "conda_tree")
 conda_tree(
     name = "test_tools_macos",
     channel = "https://conda.anaconda.org/conda-forge/",
+    # git's programs only: pcre2's, such as pcre2grep, load libbz2, which no pin provides.
     include = [
-        "bin/**",
+        "bin/git*",
         "lib/*.dylib",
         "libexec/git-core/**",
         "share/git-core/templates/**",
