@@ -160,7 +160,9 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
   then.
 - A pull request that is queued too early fails in the merge group and leaves the queue. The
   ruleset's approval of the last push and its rule on open conversations stop most of these
-  before the queue.
+  before the queue. `queue.yml` files an issue for one that does fail there, as for any failure
+  (ADR-0021, point 6). The issue advises a rebase, but what is missing is the approval, or an
+  answer to the review.
 - A push dismisses an approval, and a listed cut needs one of the new head. So the last push
   comes before the ask.
 - A retired rule costs its pull request one line in the ADR for each removed id, and one for each

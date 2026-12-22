@@ -724,8 +724,9 @@ fn messages(mode: Mode, report: &SyncReport) -> Vec<String> {
         Mode::UpdateLoosening if report.written => ("warning", "written with `--loosen`"),
         Mode::Check | Mode::Update | Mode::UpdateLoosening => (
             "error",
-            "an update refuses it; if the loosening is deliberate, it needs `--loosen`, an ADR \
-             and the code owner (ADR-0022, point 8)",
+            "an update refuses it; if the loosening is deliberate, it needs `--loosen`, a \
+             policy ADR that lists the cuts, which the ratchet's summary prints, and a code \
+             owner's approval (ADR-20261222-1448, point 2)",
         ),
     };
     lines.extend(
