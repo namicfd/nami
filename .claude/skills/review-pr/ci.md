@@ -157,15 +157,23 @@ Each reviewer ends with a `FINDINGS … END` block.
      are unchanged (ADR-20261204-1959's point 8): failing hard means a check fires, never
      that one is silenced, so a skip or toggle that silences a check, weakens it or skips a
      test still blocks, and a finding that is a blocking case still blocks whatever its fix.
-4. **The kind of each ADR** (ADR-20261129-0742). Read every ADR in `docs/decisions/` that the
-   pull request adds, moves there or changes, yourself (in a delta review, that the delta adds,
-   moves or changes). If it decides policy (review, merging,
-   CI, protected paths, the rules and checks, the agents' workflow, or anything else that could
-   loosen a safeguard), or a change adds policy to it, it belongs in `docs/design/`: a
-   blocking finding. A change to an ADR that is on `main`, in `docs/design/` or
-   `docs/decisions/`, beyond a `Superseded by` line, links and a mechanical change that is
-   applied to every ADR and recorded in the ADR that makes it, is blocking too: a new ADR
-   amends or supersedes it instead (ADR-0000, point 4; ADR-20261129-1613, points 3 and 5).
+4. **Each ADR.** Read every ADR that the pull request adds, moves or changes, yourself (in a
+   delta review, that the delta adds, moves or changes).
+   - **Its kind** (ADR-20261129-0742). If one in `docs/decisions/` decides policy (review,
+     merging, CI, protected paths, the rules and checks, the agents' workflow, or anything
+     else that could loosen a safeguard), or a change adds policy to it, it belongs in
+     `docs/design/`: a blocking finding.
+   - **An edit in place** (ADR-20261222-1352). An ADR on `main`, in either directory, is
+     edited in place, and a new ADR is only for a new decision. An edit blocks when:
+     - its header gains no line `- Changed: YYYY-MM-DD, #<pull request>, ruled by <who>: <what
+       changed>`. Three edits need none: a `Superseded by` line, links and citations of other
+       ADRs, and a mechanical change that is applied to every ADR and recorded in the ADR that
+       makes it;
+     - that line is not true: the number is this pull request's, and who ruled is `the
+       maintainer` for every policy ADR (their approval of the merge is the ruling, so do not
+       ask for it here), and for a technical ADR only if the pull request says where they
+       ruled, otherwise `the review`;
+     - the ADR then contradicts itself, or a technical ADR then contradicts a policy ADR.
 
 ## 3. The earlier threads
 

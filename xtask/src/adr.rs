@@ -8,6 +8,9 @@
 //!   every new ADR is classified on purpose.
 //! - `adr index` prints the index of each kind. It is not committed (ADR-20261201-1517).
 //!
+//! A new ADR is only for a new decision. An ADR on `main` is edited in place, with a
+//! `- Changed:` line that tidy's `adr-changed` reads (ADR-20261222-1352).
+//!
 //! ADRs 0000 to 0043 keep their numbers ([`identifier::LEGACY_NUMBERS`]). Both kinds share one ID
 //! space.
 
@@ -98,7 +101,9 @@ pub fn run(arguments: &[&str]) -> ExitCode {
             "say which kind of ADR: `--policy` for review, merging, CI, protected paths, the \
              rules and checks, the agents' workflow or anything that could loosen a safeguard; \
              `--technical` for numerics, data layout, architecture and interfaces within the \
-             rules (ADR-20261129-0742); {USAGE}"
+             rules (ADR-20261129-0742). A new ADR is only for a new decision: to correct or \
+             change one on `main`, edit it in place and add a `- Changed:` line to its header \
+             (ADR-20261222-1352); {USAGE}"
         )),
         ["index"] => print_index(&root),
         ["index", "--write"] => Err(format!(

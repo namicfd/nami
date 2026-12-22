@@ -45,7 +45,9 @@ includes the lints' UI tests: `cargo test --locked` in `lints/`.
   paths, the rules and checks, the agents' workflow, or anything that could loosen a safeguard.
   **Technical** goes in `docs/decisions/` and merges like any change: numerics, data layout,
   architecture and interfaces, within the rules. When in doubt, it is policy. A technical ADR
-  never amends or supersedes a policy ADR.
+  never amends or supersedes a policy ADR. A new ADR is only for a new decision: to correct
+  or change one on `main`, edit it in place and add a `- Changed:` line to its header
+  (ADR-20261222-1352, point 3).
 - `cargo xtask runs latest --head <sha> [--pr <n>]` (or `--pr <n>` alone): the newest run of
   each check on a pull request's head, and an `overall:` line for the required checks, which
   exits 0 for green, 1 for red, 2 for pending and 3 for an error. To judge a given head, pass
@@ -196,7 +198,8 @@ If the check, the test or the reference is wrong, do not work around it: stop, a
   the output, and never clamp a value to make a test pass.
 - **If your task needs a wrong rule changed, change it openly:**
   - Change the check or configuration in the same PR.
-  - Add a policy ADR (`cargo xtask adr new --policy <slug>`) that explains why. The PR is the
+  - Edit the policy ADR that holds the decision, or add one if none does
+    (`cargo xtask adr new --policy <slug>`), and explain why there. The PR is the
     proposal: the maintainer decides by approving it, or rejects it by closing the PR. An ADR
     on `main` is in force (ADR-20261129-1613).
   - Say so under `Rule changes` in the PR description.
