@@ -302,10 +302,11 @@ What the checks against the exact solutions test (`m2-reference-riemann`,
 - **outflow:** Sod, and Sod mirrored about x = ½, each run past the times its shock and its
   rarefaction's head leave the domain. The L1 distance to the exact solution on the whole line,
   restricted to [0, 1], is at most a fraction derived by separation. Sod's shock leaves through
-  the high face and the mirror's through the low face, so each face has a shock to pass:
-  periodic ghost cells at that face bring the shock back in and reflecting ones reflect it, and
-  both fail on the run whose shock leaves there. This is outflow's own reference (ADR-0007,
-  Rules for writing references);
+  the high face and the mirror's through the low face, so each face has a shock to pass.
+  Reflecting ghost cells at one face reflect it, and fail on the run whose shock leaves there.
+  Periodic ghost cells at one face, with outflow at the other, put the opposite end's state
+  beside it from the first step, a jump that sends a wave in at t = 0, and fail on either run.
+  This is outflow's own reference (ADR-0007, Rules for writing references);
 - **order and error ceiling** on the smooth waves, at N = 64, 128 and 256, as
   ADR-20261215-2128 has it:
   - on the entropy wave, each order-1 ceiling is derived: the error of ρ obeys M0's modified
@@ -474,8 +475,9 @@ and the checks against them (The references).
   candidates), the session stops and reports it: that is open question 3's trigger, and the plan
   then adds a positivity mechanism before `m2-combinations`.
 - **Negative controls:** a no-op fails every moved-correctly check; a non-conservative update
-  fails the shock position; periodic or reflecting ghost cells at either face alone fail the
-  outflow check, on the run whose shock leaves through that face.
+  fails the shock position; reflecting ghost cells at either face alone fail the outflow check
+  on the run whose shock leaves through that face, and periodic ones at either face alone fail
+  it on both runs (Checks).
   - **A control that converts with γ = 5/3** for the problem's 7/5 fails the shock position on
     Sod, from the momentum: the Rusanov control of `m2-reference-contract`, which takes no power
     of the pressure, with that one constant changed. It reads the same conserved data as a 5/3
@@ -614,8 +616,11 @@ change.
 No combination in `COMBINATIONS` lists `outflow` before `m2-combinations`, so the test defines
 its own, whose boundaries list both, as `crates/solver/tests/restart.rs` defines
 `ScaledDonorCellLlf` over its test system `Scaled`: donor cell, LLF and forward Euler over
-advection, one stage per step. LLF on advection is upwind, so only the ghost cells upwind of
-the domain enter an update, and the test runs at a speed of each sign:
+advection, one stage per step. LLF on advection is upwind up to round-off
+(`crates/kernels/src/riemann.rs`): a ghost cell upwind of the domain changes the update next to
+it by ν times the jump across that face, while one downwind changes its update by an ulp or not
+at all. So the test
+runs at a speed of each sign, and at each compares only the cell next to the upwind face:
 
 - at a = +1 the low face's ghost cells feed the first cell's update: that run pins the low face;
 - at a = −1 the high face's feed the last cell's: that run pins the high face.
