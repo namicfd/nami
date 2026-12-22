@@ -3,7 +3,8 @@
 - Date: 2026-12-22
 - Deciders: maintainer
 - Amends: ADR-20261204-1926 (point 5, the lint library; point 6, the rotation; point 9, the
-  tests left out; point 10, `--exclude-file xtask/src/main.rs` and the directives in the tools);
+  tests left out; point 8, the state of `lints/target/`; point 10, `--exclude-file
+  xtask/src/main.rs` and the directives in the tools);
   ADR-20261202-1025 (point 1, the rotation; point 2, the shards a night; point 5, the dispatch
   of one night); ADR-20261208-0623 (points 1, 2, 3 and 5, how shards are sized and counted);
   ADR-20261204-2002 (point 5, the nightly as evidence for `xtask`'s rule code)
@@ -71,7 +72,7 @@ fail a shard on any undetected mutant, the progress lines, the reports, and the 
   variable: no test in `crates/` or `apps/` reads it.
 - #1053's test still fails in gamma's copy if someone mutates `xtask` locally.
 - The nightly stays red while product code has survivors, as before. The four nights measured below
-  reported 267 of them in 42 of 77 shards.
+  reported 267 of them, in 42 of the rotation's 77 shards.
 
 ## Alternatives considered
 
@@ -92,8 +93,8 @@ fail a shard on any undetected mutant, the progress lines, the reports, and the 
   `kernels` 688, `ndf` 583, `taskui` 171, `mesh` 156, `base` 83, `alloc-guard` 24. In four shards
   the product's 5,537 split into 1,418, 1,369, 1,408 and 1,342.
 - **Time, from the JSON reports of the nights of 2026-12-18 to 2026-12-21** (all on `3722025`, home
-  runner, `--jobs 2`): 42 of 77 shards finished, and their 2,518 product mutants took 11,512 s of
-  test time. Scaled by 77/42 that is 21,105 s, or 176 minutes at two at a time, for about 4,600
+  runner, `--jobs 2`): the four nights ran 44 of the rotation's 77 shards, 42 finished, and the
+  2,518 product mutants in those took 11,512 s of test time. Scaled by 77/42 that is 21,105 s, or 176 minutes at two at a time, for about 4,600
   mutants. `solver` takes 94% of it, nearly all in 123 survivors of about 84 s each; a killed
   mutant takes 0.01 to 1 s on average, by crate.
 - **Estimate for one night:** 176 minutes scaled by the count to today's 5,537 mutants is about

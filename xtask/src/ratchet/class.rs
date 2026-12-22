@@ -322,8 +322,8 @@ impl Code {
                 let lines = (line_of(item.span().start().line), line_of(item.span().end().line));
                 class.declarations.entry(self.path.clone()).or_default().push(lines);
             } else {
-                // A new item with code a mutant could change, such as a function or an `impl`:
-                // mutation testing covers it, so its lines are not recorded as a declaration.
+                // A new item with code a mutant could change, such as a function or an `impl`, is
+                // no declaration, so its lines are not recorded as one.
             }
         }
         let Some(base) = &self.base else {
