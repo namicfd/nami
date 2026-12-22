@@ -57,7 +57,7 @@
         "taskui::headless::tests::the_fixed_board_has_three_lanes",
         "xtask::workflows::the_macos_job_runs_the_tests_and_the_binary",
         "xtask::workflows::ci_installs_software_vulkan",
-        "xtask::dylint::tests::the_lints_skip_only_taskui"
+        "xtask::dylint::tests::the_lints_skip_only_taskui_and_viewer"
       ],
       "passes": true
     },
