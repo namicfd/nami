@@ -2085,6 +2085,32 @@ mod tests {
         assert_eq!(burgers, m1_problems.len(), "every problem of the example is listed above");
     }
 
+    /// The scheme components that the rows of the systems beyond advection choose and no advection
+    /// row does, each once, with the example of its system, the system's name in lower case, and
+    /// its position in [`SCHEME_KEYS`]. Only the systems that have a canonical problem count.
+    fn components_beyond_advection() -> Vec<(String, usize, &'static str)> {
+        let advection = TABLE.iter().filter(|row| row.combination.system == "advection");
+        let shared: Vec<(usize, &str)> =
+            advection.flat_map(|row| scheme_of_row(row).into_iter().enumerate()).collect();
+        assert!(!shared.is_empty(), "the table has advection rows");
+        let example_of = |row: &Row| row.combination.system.to_lowercase();
+        let is_run = |row: &&Row| PROBLEMS.iter().any(|problem| problem.example == example_of(row));
+        let mut components: Vec<(String, usize, &str)> = TABLE
+            .iter()
+            .filter(is_run)
+            .flat_map(|row| {
+                let chosen = scheme_of_row(row).into_iter().enumerate();
+                chosen.map(move |(position, component)| (example_of(row), position, component))
+            })
+            .filter(|(_, position, component)| !shared.contains(&(*position, *component)))
+            .collect();
+        components.sort_unstable();
+        components.dedup();
+        let is_position = |entry: &(String, usize, &str)| entry.1 < SCHEME_KEYS.len();
+        assert!(components.iter().all(is_position), "each is one of the scheme's components");
+        components
+    }
+
     // Goal: the canonical set follows `reference`'s table of combinations for each system beyond
     // advection that has a canonical problem, whose example has the system's name in lower case:
     // each of its problems runs a scheme that has a row of the system, and each component of its
@@ -2093,35 +2119,17 @@ mod tests {
     // solver runs it, is not checked. Method: read the table, and each problem's `scheme` table.
     #[test]
     fn the_canonical_set_covers_the_components_of_the_other_systems() {
-        let advection: Vec<[&str; 3]> = TABLE
-            .iter()
-            .filter(|row| row.combination.system == "advection")
-            .map(scheme_of_row)
-            .collect();
-        let mut covered = Vec::new();
-        for row in TABLE.iter().filter(|row| row.combination.system != "advection") {
-            let example = row.combination.system.to_lowercase();
-            let problems: Vec<&Problem> =
-                PROBLEMS.iter().filter(|problem| problem.example == example).collect();
-            if problems.is_empty() {
-                continue;
-            }
-            for (position, component) in scheme_of_row(row).into_iter().enumerate() {
-                let is_shared =
-                    advection.iter().any(|scheme| scheme.get(position) == Some(&component));
-                if is_shared || covered.contains(&(example.clone(), component)) {
-                    continue;
-                }
-                let prefix = format!("{example}-{}-", component.to_lowercase().replace(' ', "-"));
-                let named = problems.iter().filter(|problem| {
-                    let runs = scheme_of(problem).get(position) == Some(&component);
-                    runs && problem.name.starts_with(&prefix)
-                });
-                assert_eq!(named.count(), 1, "one problem, `{prefix}...`, runs {component}");
-                covered.push((example.clone(), component));
-            }
+        let components = components_beyond_advection();
+        let exact = ("burgers".to_owned(), 1, "exact");
+        assert!(components.contains(&exact), "Burgers' exact solver: {components:?}");
+        for (example, position, component) in components {
+            let prefix = format!("{example}-{}-", component.to_lowercase().replace(' ', "-"));
+            let named = PROBLEMS.iter().filter(|problem| {
+                let runs = scheme_of(problem).get(position) == Some(&component);
+                runs && problem.example == example && problem.name.starts_with(&prefix)
+            });
+            assert_eq!(named.count(), 1, "one problem, `{prefix}...`, runs {component}");
         }
-        assert_eq!(covered, [("burgers".to_owned(), "exact")], "what M1 adds beyond advection");
         for problem in PROBLEMS.iter().filter(|problem| problem.example != "advection") {
             let has_row = TABLE.iter().any(|row| {
                 let is_system = row.combination.system.to_lowercase() == problem.example;
