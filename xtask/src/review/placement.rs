@@ -4,8 +4,7 @@
 //! hunks, on the side of the head (`RIGHT`). A finding on such a line stays where it is. A
 //! finding elsewhere in a changed file goes to the nearest such line of that file, and one in
 //! a file the pull request does not change, or in a file without a patch, goes to the first
-//! such line of the pull request. A moved finding names its real place in the comment, as the
-//! `review-pr` skill does.
+//! such line of the pull request. A moved finding names its real place in the comment.
 
 /// The lines of one changed file that a thread may be placed on.
 #[derive(Debug, Clone, PartialEq, Eq)]
