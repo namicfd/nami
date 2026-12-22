@@ -79,9 +79,9 @@ impl Run {
     ///
     /// # Errors
     ///
-    /// `ndf`'s, when the directory or an output time in it cannot be read or is damaged, which
-    /// includes one that a writer replaces during the listing. The run then stays as it was, so
-    /// the next poll starts from it.
+    /// `ndf`'s, when the directory or an output time in it cannot be read or is damaged. The run
+    /// then stays as it was, so the next poll starts from it. An output time that a writer
+    /// replaces during the poll may be such an error, or be missing until the next poll.
     pub fn poll(&mut self) -> Result<bool, Error> {
         let listed = listing::list(&self.directory)?;
         let mut outputs = Vec::with_capacity(listed.outputs.len());

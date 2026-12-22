@@ -1,8 +1,8 @@
 //! Fields of an output: a stored variable, or else a derivation the viewer knows for the run's
 //! equation system, or else unavailable, naming the missing inputs (ADR-20261217-0004, point 4).
 //!
-//! The viewer knows no derivation yet: advection, the only system so far, has none. So a field
-//! that is not stored is unavailable, and its one missing input is the variable of its name.
+//! The viewer knows no derivation yet, for any system; advection needs none. So a field that is
+//! not stored is unavailable, and its one missing input is the variable of its name.
 
 use core::{error, fmt};
 

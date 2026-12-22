@@ -105,8 +105,9 @@ struct Partial {
 /// # Errors
 ///
 /// When the request names no output time, variable or sample; when the output cannot be read;
-/// when the run has not exactly one active axis, or is refined; when the variable lies on faces;
-/// or when its values are too large to sum.
+/// when the run has not exactly one active axis, or is refined; when the domain is empty along
+/// that axis, or the blocks do not fill it; when the variable lies on faces; or when a value is
+/// so large that a sample's sum might overflow.
 pub fn profile(request: &ProfileRequest) -> anyhow::Result<Profile> {
     let ProfileRequest { run, output: name, number, variable: _, samples } = request;
     if *samples == 0 {
@@ -263,12 +264,13 @@ impl Sampling {
         sample
     }
 
-    /// Whether every sum of values as large as those of `values` over a sample's cells is
-    /// finite. A sample of one cell is not summed.
+    /// Whether `values` are small enough that no sum over a sample's cells can overflow: each is
+    /// at most half the largest finite value over the cells of the largest sample. A sample of
+    /// one cell is not summed.
     fn sums_stay_finite(self, values: &[f64]) -> bool {
         assert!(!values.is_empty(), "a block holds values");
         // Half of the largest finite value leaves room for the sum's rounding.
-        let limit = f64::MAX / 2.0 / f64::from(self.cells.value());
+        let limit = f64::MAX / 2.0 / f64::from(self.cells.div_ceil(self.samples).value());
         assert!(limit > 0.0, "a u32 count leaves a positive limit");
         self.samples == self.cells.value() || values.iter().all(|value| value.abs() <= limit)
     }
@@ -545,7 +547,9 @@ mod tests {
         assert_eq!(written.get("values"), Some(&array(["1e-1", "-2.5e0"])));
         let edges = json::Value::Array(["0e0", "5e-1", "1e0"].map(number).to_vec());
         assert_eq!(written.get("edges"), Some(&edges));
-        assert_eq!(written.get("samples"), Some(&number("2")));
+        for (key, value) in [("number", "0"), ("samples", "2"), ("time", "0e0"), ("steps", "0")] {
+            assert_eq!(written.get(key), Some(&number(value)), "{key}");
+        }
         let text = |key: &str| written.get(key).and_then(json::Value::as_str);
         assert_eq!(text("run"), run.0.to_str());
         assert_eq!(text("output"), Some("field"));
@@ -553,6 +557,7 @@ mod tests {
         assert_eq!(text("axis"), Some("x"));
         assert_eq!(text("precision"), Some("f64"));
         assert_eq!(text("hash"), Some("fnv1a64:ac7d5acd2e441510"));
+        assert!(answer.json().ends_with(", \"hash\": \"fnv1a64:ac7d5acd2e441510\"}"), "it is last");
         let other = profile_of(&run.0, &[0.1, 2.5], CellCount::new(1), 2);
         assert_ne!(other.hash(), answer.hash(), "the sign of a value changes the hash");
     }
