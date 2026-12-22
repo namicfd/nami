@@ -90,7 +90,8 @@ forms, and the existing tests and fixtures of `workflow-key-job` still pass unch
   separator on a line. The new trap and export check reads the whole script as bash does, and
   where it cannot be sure of bash's reading it reports the script instead: one that leaves a
   quote or `${..}` open, and one with a `'` inside a `${..}` within double quotes, which bash
-  pairs after `#`, `%` or `/` and, depending on its version, after `:-`, `:=`, `:+` or `:?`.
+  pairs after `#`, `%` or `/`, and whose reading after `:-`, `:=`, `:+` or `:?` the reader
+  does not rely on.
   It does not read a `trap` or `export` whose first word is built from an expansion, as in
   `$()${x:-}\` followed by `trap ..` on the next line; there the program allow-list reports
   the step. It no longer reports a `trap` or `export` that bash never runs as a command: one
