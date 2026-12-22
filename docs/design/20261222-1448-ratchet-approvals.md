@@ -7,7 +7,8 @@
   deliberate loosening; Enforcement; Consequences), ADR-0020 (point 4, the base gate; point 5;
   Enforcement; Consequences), ADR-20261204-1253 (point 3, "and the admin bypass"; point 6, a
   snapshot written with `--loosen`), ADR-20261217-1032 (Summary, Enforcement and Consequences:
-  the count that `base gate` made)
+  the count that `base gate` made), ADR-20261222-1353 (point 1: one path more; Consequences: the
+  ratchet on a mixed pull request)
 - Summary: Supersedes ADR-20261129-2041. On a pull request, `ratchet` passes as `review pending`
   when only a review or an approval is missing, and the merge group enforces it. A deliberate
   loosening merges with a code owner's approval of the exact head when the pull request's policy
@@ -46,9 +47,8 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
 
    Every other finding stays red there, and so does missing evidence, whoever approved. In a
    merge group the judge reads the reviews again and enforces all of it, as before. A local run
-   enforces it too, unless `--review-pending` is given; `--no-review`, on a change to the tooling, still
-   ends in no verdict.
-   No review starts a run of `ratchet` any more.
+   enforces it too, unless `--review-pending` is given; `--no-review`, on a change to the
+   tooling, still ends in no verdict. No review starts a run of `ratchet` any more.
 2. **A listed cut passes with a code owner's approval.** A pull request that loosens a rule on
    purpose lists every cut in its policy ADR, in a fenced block whose opening line is three
    backticks and `ratchet-cuts` at the first column, one cut a line. Blank lines and lines that
@@ -79,8 +79,8 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
    not dismiss an approval. The admin bypass is no longer the way to merge a loosening that the
    ratchet can name.
 3. **`base gate` is gone.** `EXECUTABLES` moves to `xtask/src/tidy/executables.rs`, and CODEOWNERS
-   names that file and keeps owning `xtask/expect-budget.txt`. A line of its own keeps the owner
-   if `/xtask/` ever loses its.
+   names that file and keeps owning `xtask/expect-budget.txt`. The file needs its own line, since
+   ADR-20261222-1353 leaves the rest of tidy's code without an owner.
 4. **`ratchet-review.yml` is gone,** and with it what existed because two workflows reported
    `ratchet`: the 90 days that the observations were kept, and the second workflow file that
    `cargo xtask runs` accepted for that check. The reviewer app still resolves the threads that
@@ -99,6 +99,10 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
   holds each row of `xtask/expect-budget.txt` equal to the suppressions of its file
   (`expect-listed`) and asks each cargo-gamma directive for a reason (`gamma-reason`). That a
   rise is allowed at all is for the code owner, who approves the budget file, and the AI review.
+- With ADR-20261222-1353, which takes the owner off tidy's walk and allow-lists in
+  `xtask/src/tidy.rs`, a pull request that loosens one of them and breaks its rule in the same
+  change is no longer shown red by `base gate`. What is left is the reviewer app's review, and the
+  policy ADR that a loosening needs.
 
 **How the amended ADRs read now.**
 
@@ -118,12 +122,14 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
   request's own tidy, `expect-listed` and `gamma-reason`; for a rise of another row, the code
   owner's approval of `xtask/expect-budget.txt` and the AI review. Tidy's policy mode, which made
   the count against `main`, stays in the tree with its tests, and no workflow runs it.
+- **ADR-20261222-1353.** Point 1 also has `xtask/src/tidy/executables.rs`. In Consequences, the
+  ratchet's "no verdict" on a mixed pull request is `review pending` until the merge group.
 - **Elsewhere,** a mention of `base gate`, of `ratchet-review.yml`, or of the admin bypass for a
   loosening that the ratchet names, is of its time: ADR-0018 (point 8), ADR-20261129-2029,
   ADR-20261201-1517, ADR-20261202-0631, ADR-20261203-0937, ADR-20261203-1958, ADR-20261204-0428,
   ADR-20261204-1111, ADR-20261204-2002, ADR-20261205-0442 (point 4), ADR-20261205-1214,
-  ADR-20261207-0230 and ADR-20261217-0159. The runner tables and the moves to Bazel that name the two jobs lose those
-  entries.
+  ADR-20261207-0230 and ADR-20261217-0159. The runner tables and the moves to Bazel that name the
+  two jobs lose those entries.
 
 ## Enforcement
 
@@ -139,7 +145,9 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
   `an_unlisted_cut_fails_whoever_approved`, `each_loosening_of_a_ban_is_a_line_of_its_own`,
   `a_list_that_names_too_much_fails` and `a_listed_cut_without_evidence_is_no_verdict`.
 - Point 2, that the ADR says why each cut is right: the code owner's review.
-- Point 3: `.github/CODEOWNERS`, and tidy's `executable`, which reads the list.
+- Point 3: `.github/CODEOWNERS`, whose owner of the file
+  `real_codeowners_protects_the_documented_paths` (`xtask/src/pull_request.rs`) checks, and tidy's
+  `executable`, which reads the list.
 - Point 4: `only_the_reporters_define_a_job_of_a_required_check` (`xtask/src/runs.rs`) fails when
   a second workflow defines a job named after a required check.
 - Point 5: the existing tests of the ratchet, whose expected findings this change leaves alone.
