@@ -1929,14 +1929,15 @@ pub const BUILT: &[Built] = &[
                  and the conservation totals. It misses: code that the set does not run, such as \
                  another problem, scheme or equation system, until a problem that runs it joins \
                  the set; the outputs' headers, their time and step count included; a change of \
-                 more than one byte with a chance of 2^-64; every run builds the `dev` profile \
-                 for the target CPU that `.cargo/config.toml` sets, so a difference between \
-                 profiles or target CPUs is not tested (strict-rust's task \
-                 `determinism-matrix` adds them); a difference between the platforms fails the \
-                 macOS gate after the merge, not the pull request. The label: a new problem's \
-                 line or an edited comment alone does not add it, so a new problem's first hash \
-                 is reviewed by no human through the label (ADR-20261217-1026); a pull request \
-                 whose label is removed by hand is still held by the reviewer app when it \
+                 more than one byte with a chance of 2^-64; a difference that only another \
+                 profile, target CPU or platform than the gate's shows fails the post-merge \
+                 workflow, not the pull request, and only for the builds which that workflow \
+                 compares (`xtask/src/determinism.rs`, The matrix); before the merge, the gates \
+                 compare the profiles on the kernels' probe \
+                 (`crates/kernels/tests/determinism.rs`), not on this set. The label: a new \
+                 problem's line or an edited comment alone does not add it, so a new problem's \
+                 first hash is reviewed by no human through the label (ADR-20261217-1026); a pull \
+                 request whose label is removed by hand is still held by the reviewer app when it \
                  changes an existing hash line or `RESULTS_VERSION` (ADR-20261216-1622); a \
                  fork's pull request is not labelled. The increment: it reads the two files' \
                  text and runs nothing, so it trusts the hash check above for the tree's \
