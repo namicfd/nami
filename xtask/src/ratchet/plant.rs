@@ -213,7 +213,7 @@ fn scope_class(directory: &Path) -> Option<String> {
 }
 
 /// One path for the firing `case` in each scope class of the tree of `ground`
-/// ([`scope_class`]).
+/// (`scope_class`).
 ///
 /// Each is a new file with a random name and the case's kind, in a directory of that class drawn
 /// from the tree's files, where tidy's walk reads it and the base's tidy reports the same
