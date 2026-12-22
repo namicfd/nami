@@ -73,14 +73,14 @@ pub(crate) struct Fixture {
     pub text: String,
 }
 
-/// One violation that a tidy run printed, as `path:line: error[rule]: message`.
+/// One violation that a tidy run printed, as `path:line: error[<rule>]: message`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Report {
     /// The path, relative to the tree's root.
     pub path: String,
     /// The line, or 0 for the whole file.
     pub line: u32,
-    /// The id of the rule that fired, as printed in `error[rule]`.
+    /// The id of the rule that fired, as printed in `error[<rule>]`.
     pub rule: String,
 }
 
@@ -840,7 +840,7 @@ mod tests {
         let text = "crates/a.rs:3: error[unbounded-loop]: a `loop`; bound it: x]: y\n\
                     Cargo.toml:0: error[dependency-override]: what; fix\n\
                     tidy: 2 violation(s)\n\
-                    a:b.rs:x: error[rule]: not a line number\n\
+                    a:b.rs:x: error[<rule>]: not a line number\n\
                     a.rs:4: error[no closing bracket\n";
         let report = |path: &str, line: u32, rule: &str| Report {
             path: path.to_owned(),
