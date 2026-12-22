@@ -2657,7 +2657,7 @@ fn a_listed_cut_without_evidence_is_no_verdict() {
 // Goal: on a pull request, what only a review or an approval can settle is pending: the reviewer
 // app's request for changes, its open thread, one that the wrong account resolved, an edit nobody
 // approved and a manifest; in a merge group each still fails or is no verdict. A pull request that
-// the reviewer app opened, and a rule-set finding, fail in both.
+// the reviewer app opened, and a rule whose reports the head loses, fail in both.
 #[test]
 fn an_open_review_is_pending_on_a_pull_request_and_enforced_in_a_merge_group() {
     let case = Case::new("pending");
@@ -2679,7 +2679,8 @@ fn an_open_review_is_pending_on_a_pull_request_and_enforced_in_a_merge_group() {
     assert!(pending.line().starts_with("ratchet: review pending (edit), 2"), "{}", pending.line());
     assert_eq!(pending.pending, enforced.unproven, "{}", pending.summary());
     let tools = case.tools(&FakeXtask { drop: "unbounded-loop", ..HONEST }, &objections[1]);
-    let (_, failing) = enforced_and_pending(&case, &tools);
+    let (loosened, failing) = enforced_and_pending(&case, &tools);
+    assert!(loosened.line().starts_with("ratchet: fail (edit)"), "{}", loosened.summary());
     assert!(failing.line().starts_with("ratchet: fail (edit)"), "{}", failing.summary());
     assert!(failing.findings.iter().all(|finding| finding.check != Check::Review));
     let mut own = case.tools(&HONEST, &REVIEWED);
@@ -2690,8 +2691,11 @@ fn an_open_review_is_pending_on_a_pull_request_and_enforced_in_a_merge_group() {
         head: "head".to_owned(),
         reviewer: Some(REVIEWER_APP.to_owned()),
     });
-    let (_, self_review) = enforced_and_pending(&case, &own);
-    assert!(self_review.findings[0].message.contains("opened this pull request"));
+    let (enforced_own, pending_own) = enforced_and_pending(&case, &own);
+    for verdict in [&enforced_own, &pending_own] {
+        assert!(verdict.line().starts_with("ratchet: fail (edit)"), "{}", verdict.summary());
+        assert!(verdict.findings[0].message.contains("opened this pull request"));
+    }
 }
 
 /// GitHub as [`REVIEWED`] answers it, but the reviewer app opened the pull request.

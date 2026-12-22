@@ -28,8 +28,8 @@
 //! a rule that came back can be cut again by a new ADR.
 //!
 //! Known limit: a rule narrowed only for paths that few placements reach may be found on one head
-//! commit and not on the next, and the list then fails until it is run again on a new head. The
-//! committed snapshots, whose paths are fixed, name such a cut each time.
+//! commit and not on the next, and the list then fails on one of them. The committed snapshots name
+//! such a cut each time only if it shows at one of their fixed paths.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

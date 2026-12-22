@@ -46,7 +46,8 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
 
    Every other finding stays red there, and so does missing evidence, whoever approved. In a
    merge group the judge reads the reviews again and enforces all of it, as before. A local run
-   enforces it too, unless `--review-pending` is given; `--no-review` still ends in no verdict.
+   enforces it too, unless `--review-pending` is given; `--no-review`, on a change to the tooling, still
+   ends in no verdict.
    No review starts a run of `ratchet` any more.
 2. **A listed cut passes with a code owner's approval.** A pull request that loosens a rule on
    purpose lists every cut in its policy ADR, in a fenced block whose opening line is three
@@ -88,9 +89,10 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
   request can enter the merge queue, and the merge group's `ratchet` is what stops it there.
 - A finding that shows a loosening can be lifted by a list and a code owner's approval. Before,
   only the admin bypass did that, which lifted every other check as well.
-- Nothing runs `main`'s tidy on a pull request's tree any more. So no check counts whether a
-  rise of a `gamma` row equals the reasoned directives added (ADR-20261217-1032); the code owner
-  who approves the budget file and the AI review do.
+- Nothing runs `main`'s tidy on a pull request's tree any more. The pull request's own tidy still
+  holds each row of `xtask/expect-budget.txt` equal to the suppressions of its file
+  (`expect-listed`) and asks each cargo-gamma directive for a reason (`gamma-reason`). That a
+  rise is allowed at all is for the code owner, who approves the budget file, and the AI review.
 
 **How the amended ADRs read now.**
 
@@ -106,9 +108,10 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
 - **ADR-20261204-1253.** Point 3: a deliberate loosening needs an ADR that lists it and the code
   owner's approval. Point 6: a snapshot written with `--loosen` fails in CI unless its cuts are
   listed.
-- **ADR-20261217-1032.** Its three points stand. Its Enforcement for the count is now the code
+- **ADR-20261217-1032.** Its three points stand. Its Enforcement for the count is now the pull
+  request's own tidy, `expect-listed` and `gamma-reason`; for a rise of another row, the code
   owner's approval of `xtask/expect-budget.txt` and the AI review. Tidy's policy mode, which made
-  the count, stays in the tree with its tests, and no workflow runs it.
+  the count against `main`, stays in the tree with its tests, and no workflow runs it.
 - **Elsewhere,** a mention of `base gate`, of `ratchet-review.yml`, or of the admin bypass for a
   loosening that the ratchet names, is of its time: ADR-0018 (point 8), ADR-20261129-2029,
   ADR-20261201-1517, ADR-20261202-0631, ADR-20261203-0937, ADR-20261203-1958, ADR-20261204-0428,
@@ -131,14 +134,16 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
   `a_listed_cut_without_evidence_is_no_verdict`.
 - Point 2, that the ADR says why each cut is right: the code owner's review.
 - Point 3: `.github/CODEOWNERS`, and tidy's `executable`, which reads the list.
-- Point 4: nothing keeps a second workflow from reporting `ratchet`; `.github/` has a code owner.
+- Point 4: `only_the_reporters_define_a_job_of_a_required_check` (`xtask/src/runs.rs`) fails when
+  a second workflow defines a job named after a required check.
 - Point 5: the existing tests of the ratchet, whose expected findings this change leaves alone.
 
 ## Consequences
 
 - A red `ratchet` on a pull request means that something has to be fixed or run again.
-- An approval no longer changes the check on the pull request: the line keeps saying `review
-  pending` until the next push. The merge group reads the reviews as they are then.
+- An approval no longer changes the check on the pull request by itself: the line keeps saying
+  `review pending` until the next push or a re-run. The merge group reads the reviews as they are
+  then.
 - A pull request that is queued too early fails in the merge group and leaves the queue. The
   ruleset's approval of the last push and its rule on open conversations stop most of these
   before the queue.
@@ -148,7 +153,8 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
   report of another rule that is lost with it.
 - Known gap: the placements are drawn again for each head commit. A rule narrowed only at paths
   that few placements reach may be found on one head and not on the next, and the list then fails
-  on one of them. The committed snapshots, whose paths are fixed, name such a cut each time.
+  on one of them. The committed snapshots name such a cut each time only if it shows at one of
+  their fixed paths.
 - Known gap: the passing case of `doc-tag` tags `line-length`, `direct-libm` and `nami_recursion`,
   so removing one of these makes `doc-tag` fire on that case of `main`, which no list lifts. An
   earlier pull request, an edit, first makes the case tag something that stays.

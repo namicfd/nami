@@ -377,8 +377,8 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 
 /// Checks the tree at `root` as a foreign gate, which judges another revision's tree.
 ///
-/// CI runs the base branch's tidy on a pull request's tree, so that a pull request cannot pass
-/// by weakening its own gate.
+/// No workflow runs it (ADR-20261222-1448, point 3): it shows by hand whether a pull request
+/// passes only because it weakened its own gate.
 ///
 /// Two things differ from [`check`]:
 ///
