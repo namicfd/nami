@@ -10,6 +10,9 @@
 //! Each slope is written symmetric in Δ⁻ and Δ⁺ and odd under negation, bit for bit, so that the
 //! mirror check holds bitwise.
 //!
+//! [`Registers`] holds a row's averages and stages for any flux of the two face states: [`Plm`]
+//! gives it the LLF flux of a u, and the Burgers controls of `crate::burgers` their own fluxes.
+//!
 //! [`Doubled`] wraps a scheme and doubles its error against the exact solution: the control
 //! whose error ceiling must fail.
 
@@ -148,9 +151,11 @@ struct Weights {
     stage: f64,
 }
 
-/// PLM with the slope `L` and the integrator `I`, the LLF flux, on a periodic row.
+/// The registers of a PLM row on a periodic line, and its stages: the slope `L`, the integrator
+/// `I`, and any flux of the two face states, so that the advection control and the Burgers
+/// controls of `crate::burgers` share them.
 #[derive(Debug)]
-pub(crate) struct Plm<L: Slope, I: Stages> {
+pub(crate) struct Registers {
     /// The cell averages, cell i at position i.
     averages: Box<[f64]>,
     /// The averages at the start of the step, u⁰.
@@ -159,6 +164,91 @@ pub(crate) struct Plm<L: Slope, I: Stages> {
     slopes: Box<[f64]>,
     /// The flux at the left face of each cell in the current stage.
     fluxes: Box<[f64]>,
+}
+
+impl Registers {
+    /// The registers of a row that starts from `averages`.
+    pub(crate) fn new(averages: Box<[f64]>) -> Self {
+        assert!(averages.len() >= 3, "a PLM row reads two neighbours");
+        assert!(averages.iter().all(|average| average.is_finite()), "the averages are finite");
+        let zeros = || vec![0.0; averages.len()].into_boxed_slice();
+        Self { initial: zeros(), slopes: zeros(), fluxes: zeros(), averages }
+    }
+
+    /// The cell averages, cell i at position i.
+    pub(crate) fn averages(&self) -> &[f64] {
+        assert_eq!(self.averages.len(), self.fluxes.len(), "one face per cell");
+        &self.averages
+    }
+
+    /// One step with `ratio` = Δt/Δx: the stages of the integrator `I` in Shu–Osher form, each
+    /// a forward-Euler step with the slope `L` and the flux `flux(left, right)` of the face
+    /// states.
+    pub(crate) fn step<L: Slope, I: Stages, F: Fn(f64, f64) -> f64>(
+        &mut self,
+        ratio: f64,
+        flux: &F,
+    ) {
+        assert!(ratio > 0.0, "a step moves time forward");
+        assert_eq!(self.initial.len(), self.averages.len(), "u⁰ has a value per cell");
+        self.initial.copy_from_slice(&self.averages);
+        // The first stage of both: u⁽¹⁾ = u⁰ + Δt L(u⁰).
+        self.euler::<L, F>(ratio, flux);
+        match I::INTEGRATOR {
+            SspRungeKutta::Two => {
+                // The second stage: u¹ = ½ u⁰ + ½ (u⁽¹⁾ + Δt L(u⁽¹⁾)).
+                self.euler::<L, F>(ratio, flux);
+                self.combine(Weights { initial: 0.5, stage: 0.5 });
+            }
+            SspRungeKutta::Three => {
+                // The second and third: u⁽²⁾ = ¾ u⁰ + ¼ (u⁽¹⁾ + Δt L(u⁽¹⁾)) and
+                // u¹ = ⅓ u⁰ + ⅔ (u⁽²⁾ + Δt L(u⁽²⁾)).
+                self.euler::<L, F>(ratio, flux);
+                self.combine(Weights { initial: 0.75, stage: 0.25 });
+                self.euler::<L, F>(ratio, flux);
+                self.combine(Weights { initial: 1.0 / 3.0, stage: 2.0 / 3.0 });
+            }
+        }
+    }
+
+    /// Replaces the averages u by `weights.initial` u⁰ + `weights.stage` u.
+    fn combine(&mut self, weights: Weights) {
+        let Weights { initial: weight_initial, stage: weight_stage } = weights;
+        assert!(weight_initial > 0.0, "an SSP stage weighs u⁰ positively");
+        assert!(weight_stage > 0.0, "an SSP stage weighs its Euler step positively");
+        for (average, initial) in self.averages.iter_mut().zip(&self.initial) {
+            *average = weight_initial * initial + weight_stage * *average;
+        }
+    }
+
+    /// One forward-Euler step u ← u − (Δt/Δx)(F(i + ½) − F(i − ½)), `ratio` = Δt/Δx.
+    fn euler<L: Slope, F: Fn(f64, f64) -> f64>(&mut self, ratio: f64, flux: &F) {
+        assert!(ratio > 0.0, "the step is positive");
+        let cells = self.averages.len();
+        assert_eq!(self.fluxes.len(), cells, "a periodic row has one face per cell");
+        for cell in 0..cells {
+            let behind = self.averages[cell] - self.averages[(cell + cells - 1).rem_euclid(cells)];
+            let ahead = self.averages[(cell + 1).rem_euclid(cells)] - self.averages[cell];
+            self.slopes[cell] = slope::<L>(behind, ahead);
+        }
+        for face in 0..cells {
+            let upstream = (face + cells - 1).rem_euclid(cells);
+            let left = self.averages[upstream] + 0.5 * self.slopes[upstream];
+            let right = self.averages[face] - 0.5 * self.slopes[face];
+            self.fluxes[face] = flux(left, right);
+        }
+        for cell in 0..cells {
+            let flux_right = self.fluxes[(cell + 1).rem_euclid(cells)];
+            self.averages[cell] -= ratio * (flux_right - self.fluxes[cell]);
+        }
+    }
+}
+
+/// PLM with the slope `L` and the integrator `I`, the LLF flux, on a periodic row.
+#[derive(Debug)]
+pub(crate) struct Plm<L: Slope, I: Stages> {
+    /// The averages and the stage registers.
+    registers: Registers,
     /// The speed a.
     speed: f64,
     /// The Courant number ν.
@@ -175,15 +265,10 @@ pub(crate) struct Plm<L: Slope, I: Stages> {
 
 impl<L: Slope, I: Stages> Scheme for Plm<L, I> {
     fn new(problem: &Problem<'_>) -> Self {
-        let averages: Box<[f64]> = problem.initial().averages().into();
-        assert!(averages.len() >= 3, "a PLM row reads two neighbours");
+        let registers = Registers::new(problem.initial().averages().into());
         assert!(problem.courant() <= 0.5, "PLM with SSP Runge–Kutta is TVD for ν ≤ ½");
-        let zeros = || vec![0.0; averages.len()].into_boxed_slice();
         Self {
-            initial: zeros(),
-            slopes: zeros(),
-            fluxes: zeros(),
-            averages,
+            registers,
             speed: problem.speed(),
             courant: problem.courant(),
             axis: problem.axis(),
@@ -195,7 +280,7 @@ impl<L: Slope, I: Stages> Scheme for Plm<L, I> {
 
     fn advance_to(&mut self, time: f64) {
         assert!(time >= self.time, "a scheme never goes back in time");
-        let cells = f64::from(CellCount::from_usize(self.averages.len()).value());
+        let cells = f64::from(CellCount::from_usize(self.registers.averages().len()).value());
         let step_whole = self.courant / (cells * self.speed.abs());
         for _ in 0..STEP_LIMIT {
             if self.time >= time {
@@ -214,11 +299,11 @@ impl<L: Slope, I: Stages> Scheme for Plm<L, I> {
     }
 
     fn cell_averages(&self) -> &[f64] {
-        &self.averages
+        self.registers.averages()
     }
 
     fn cells_along(&self, axis: Axis) -> CellCount {
-        cells_along(&self.averages, self.axis, axis)
+        cells_along(self.registers.averages(), self.axis, axis)
     }
 
     fn steps(&self) -> u32 {
@@ -231,64 +316,18 @@ impl<L: Slope, I: Stages> Scheme for Plm<L, I> {
 }
 
 impl<L: Slope, I: Stages> Plm<L, I> {
-    /// One step of length `step`: the stages of the integrator in Shu–Osher form.
+    /// One step of length `step`, with the LLF flux of a u, which for a > 0 is the upwind flux.
     fn step(&mut self, step: f64) {
         assert!(step > 0.0, "a step moves time forward");
         assert!(self.steps < STEP_LIMIT, "a run takes at most STEP_LIMIT steps");
         self.steps += 1;
-        let ratio = step * f64::from(CellCount::from_usize(self.averages.len()).value());
-        self.initial.copy_from_slice(&self.averages);
-        // The first stage of both: u⁽¹⁾ = u⁰ + Δt L(u⁰).
-        self.euler(ratio);
-        match I::INTEGRATOR {
-            SspRungeKutta::Two => {
-                // The second stage: u¹ = ½ u⁰ + ½ (u⁽¹⁾ + Δt L(u⁽¹⁾)).
-                self.euler(ratio);
-                self.combine(Weights { initial: 0.5, stage: 0.5 });
-            }
-            SspRungeKutta::Three => {
-                // The second and third: u⁽²⁾ = ¾ u⁰ + ¼ (u⁽¹⁾ + Δt L(u⁽¹⁾)) and
-                // u¹ = ⅓ u⁰ + ⅔ (u⁽²⁾ + Δt L(u⁽²⁾)).
-                self.euler(ratio);
-                self.combine(Weights { initial: 0.75, stage: 0.25 });
-                self.euler(ratio);
-                self.combine(Weights { initial: 1.0 / 3.0, stage: 2.0 / 3.0 });
-            }
-        }
-    }
-
-    /// Replaces the averages u by `weights.initial` u⁰ + `weights.stage` u.
-    fn combine(&mut self, weights: Weights) {
-        let Weights { initial: weight_initial, stage: weight_stage } = weights;
-        assert!(weight_initial > 0.0, "an SSP stage weighs u⁰ positively");
-        assert!(weight_stage > 0.0, "an SSP stage weighs its Euler step positively");
-        for (average, initial) in self.averages.iter_mut().zip(&self.initial) {
-            *average = weight_initial * initial + weight_stage * *average;
-        }
-    }
-
-    /// One forward-Euler step u ← u − (Δt/Δx)(F(i + ½) − F(i − ½)), `ratio` = Δt/Δx.
-    fn euler(&mut self, ratio: f64) {
-        assert!(ratio > 0.0, "the step is positive");
-        let cells = self.averages.len();
-        assert_eq!(self.fluxes.len(), cells, "a periodic row has one face per cell");
-        for cell in 0..cells {
-            let behind = self.averages[cell] - self.averages[(cell + cells - 1).rem_euclid(cells)];
-            let ahead = self.averages[(cell + 1).rem_euclid(cells)] - self.averages[cell];
-            self.slopes[cell] = slope::<L>(behind, ahead);
-        }
+        let ratio =
+            step * f64::from(CellCount::from_usize(self.registers.averages().len()).value());
         let (speed, dissipation) = (self.speed, self.speed.abs());
-        for face in 0..cells {
-            let upstream = (face + cells - 1).rem_euclid(cells);
-            let left = self.averages[upstream] + 0.5 * self.slopes[upstream];
-            let right = self.averages[face] - 0.5 * self.slopes[face];
-            self.fluxes[face] =
-                f64::midpoint(speed * left, speed * right) - 0.5 * dissipation * (right - left);
-        }
-        for cell in 0..cells {
-            let flux_right = self.fluxes[(cell + 1).rem_euclid(cells)];
-            self.averages[cell] -= ratio * (flux_right - self.fluxes[cell]);
-        }
+        let flux = |left: f64, right: f64| {
+            f64::midpoint(speed * left, speed * right) - 0.5 * dissipation * (right - left)
+        };
+        self.registers.step::<L, I, _>(ratio, &flux);
     }
 }
 
