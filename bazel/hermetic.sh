@@ -7,11 +7,11 @@
 # - the base: the programs of HERMETIC_BASE below, which every machine and executor image of its
 #   system has, linked from where the wrapper's own PATH finds them; on Linux also glibc 2.39 or
 #   later, which hermetic_check_glibc checks;
-# - the pinned tools that Bazel downloads by sha256: on Linux, git from the Ubuntu packages of
-#   @test_tools; rustup over the toolchains of @rustup_toolchains; cargo-nextest; and, for a
-#   test that links, a C compiler as `cc`: on Linux the gcc of the pinned C toolchain,
-#   @c_toolchain, which the build itself links with, on macOS the image's /usr/bin/clang
-#   (ADR-20261206-1406, point 4: a known gap).
+# - the pinned tools that Bazel downloads by sha256: git, on Linux from the Ubuntu packages of
+#   @test_tools, on macOS from the conda-forge packages of @test_tools_macos; rustup over the
+#   toolchains of @rustup_toolchains; cargo-nextest; and, for a test that links, a C compiler
+#   as `cc`: on Linux the gcc of the pinned C toolchain, @c_toolchain, which the build itself
+#   links with, on macOS the image's /usr/bin/clang (ADR-20261206-1406, point 4: a known gap).
 #
 # Nothing else: a program outside them is not found, and the test fails, naming it. The
 # variables a pinned tool needs to find its own files point into its tree, and no variable of
@@ -49,11 +49,10 @@ HERMETIC_BASE=(
   sh
 )
 # And each system's own: a sha256 tool, which xtask's hook runs (`sha256sum`, or else macOS's
-# `shasum`, whose `#!/usr/bin/perl` needs no PATH); on macOS, git, the image's, not pinned: a
-# known gap (ADR-20261206-1406).
+# `shasum`, whose `#!/usr/bin/perl` needs no PATH).
 case "$HERMETIC_OS" in
   Linux) HERMETIC_BASE+=(sha256sum) ;;
-  Darwin) HERMETIC_BASE+=(shasum git) ;;
+  Darwin) HERMETIC_BASE+=(shasum) ;;
   *) hermetic_fail "the wrappers run on Linux and Darwin, not on $HERMETIC_OS" ;;
 esac
 
@@ -201,7 +200,8 @@ directory $scratch; move it, or give the wrapper another scratch parent"
 # hermetic_options <arguments...>: reads the wrapper's options up to `--`, into HERMETIC_*:
 #
 #   --scratch-parent <dir>  where the scratch directory goes (required)
-#   --tools <file>          the ROOT marker of @test_tools (required on Linux, refused on macOS)
+#   --tools <file>          the ROOT marker of git's tree: @test_tools on Linux,
+#                           @test_tools_macos on macOS (required)
 #   --toolchains <file>     the ROOT marker of @rustup_toolchains (required)
 #   --rustup <file>         rustup-init (required)
 #   --nextest <file>        cargo-nextest (required)
@@ -231,14 +231,8 @@ hermetic_options() {
   done
   [[ "${1:-}" == -- ]] || hermetic_fail "the options end with --"
   shift
-  local required=(scratch-parent:HERMETIC_SCRATCH_PARENT toolchains:HERMETIC_TOOLCHAINS
-    rustup:HERMETIC_RUSTUP nextest:HERMETIC_NEXTEST) pair variable
-  # git's packages are pinned on Linux only.
-  if [[ "$HERMETIC_OS" == Linux ]]; then
-    required+=(tools:HERMETIC_TOOLS)
-  elif [[ -n "$HERMETIC_TOOLS" ]]; then
-    hermetic_fail "the option --tools is for Linux only, where git is pinned"
-  fi
+  local required=(scratch-parent:HERMETIC_SCRATCH_PARENT tools:HERMETIC_TOOLS
+    toolchains:HERMETIC_TOOLCHAINS rustup:HERMETIC_RUSTUP nextest:HERMETIC_NEXTEST) pair variable
   for pair in "${required[@]}"; do
     variable="${pair#*:}"
     [[ -n "${!variable}" ]] || hermetic_fail "the option --${pair%%:*} is missing"
@@ -257,11 +251,11 @@ hermetic_tools_env() {
   local scratch="$1"
   local bin="$TEST_TMPDIR/bin"
   hermetic_bin "$bin"
-  # git's tree, on Linux: its programs, and the variables that point git and its libraries into
-  # it. On macOS the base's git needs none.
+  # git's tree: its programs, and the variables that point git, and on Linux its libraries, into
+  # it. On macOS git finds its libraries relative to itself (bazel/debs.bzl, conda_tree).
+  local tree="${HERMETIC_TOOLS%/*}/root"
   local git_env=()
   if [[ "$HERMETIC_OS" == Linux ]]; then
-    local tree="${HERMETIC_TOOLS%/*}/root"
     hermetic_link_programs "$bin" "$tree/usr/bin"
     git_env=(
       # git's libraries. Every program of the test loads them first, the base's too: a base
@@ -269,6 +263,12 @@ hermetic_tools_env() {
       "LD_LIBRARY_PATH=$tree/usr/lib/x86_64-linux-gnu"
       "GIT_EXEC_PATH=$tree/usr/lib/git-core"
       "GIT_TEMPLATE_DIR=$tree/usr/share/git-core/templates"
+    )
+  else
+    hermetic_link_programs "$bin" "$tree/bin"
+    git_env=(
+      "GIT_EXEC_PATH=$tree/libexec/git-core"
+      "GIT_TEMPLATE_DIR=$tree/share/git-core/templates"
     )
   fi
   local proxy

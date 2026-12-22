@@ -10,8 +10,8 @@ load(":cargo_package.bzl", "HERMETIC", "LINTS", "RUN_BY_WRAPPER", "by_host")
 ROOT_MARKERS = ["//:Cargo.toml", "//xtask:Cargo.toml"]
 
 # The pinned tools of bazel/hermetic.sh, which every xtask test and checkout test gets, by host:
-# rustup over the toolchains that rules_rust pins, cargo-nextest, and on Linux git. On the macOS
-# jobs' host, git is the base's: a known gap (ADR-20261206-1406).
+# rustup over the toolchains that rules_rust pins, cargo-nextest, and git: on Linux Ubuntu's
+# packages, on the macOS jobs' host conda-forge's.
 _LINUX = struct(
     nextest = "@cargo_nextest//:cargo-nextest",
     rustup = "@rustup//file",
@@ -22,15 +22,14 @@ _MACOS = struct(
     nextest = "@cargo_nextest_macos//:cargo-nextest",
     rustup = "@rustup_macos//file",
     toolchains = "@rustup_toolchains_macos",
-    git = None,
+    git = "@test_tools_macos",
 )
 
 def _pinned(host):
     """The pinned tools' targets: the markers, whose runfiles paths name the trees, and trees."""
     tools = [host.nextest, host.rustup]
     tools += [host.toolchains + "//:ROOT", host.toolchains + "//:toolchains"]
-    if host.git:
-        tools += [host.git + "//:ROOT", host.git + "//:tree"]
+    tools += [host.git + "//:ROOT", host.git + "//:tree"]
     return tools
 
 def _options(host):
@@ -42,9 +41,9 @@ def _options(host):
         "$(rootpath {})".format(host.rustup),
         "--nextest",
         "$(rootpath {})".format(host.nextest),
+        "--tools",
+        "$(rootpath {}//:ROOT)".format(host.git),
     ]
-    if host.git:
-        options += ["--tools", "$(rootpath {}//:ROOT)".format(host.git)]
     return options
 
 PINNED_TOOLS = by_host(_pinned(_LINUX), _pinned(_MACOS))

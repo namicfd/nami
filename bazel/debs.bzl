@@ -15,6 +15,13 @@ absolute links a package ships into `/etc`, which would point into the host.
 such as a `fonts.conf` whose font directory is relative to it: a path into the tree that no
 file outside the repository has to name.
 
+`conda_tree`: the same tree, `:tree` and `:ROOT`, from conda packages, for the macOS jobs,
+where no Ubuntu package runs. Each is a `.conda` file of a channel, checked by its sha256: a zip
+archive, whose `pkg-*.tar.zst` Bazel unpacks into `root/`, as conda would install it below the
+environment's prefix, without the prefix's rewriting or any script. The programs are left as
+built: conda-forge's find their libraries through an `@rpath` relative to themselves, such as
+`@loader_path/../lib`, so every library they load beyond the system's is a package of the list.
+
 `deb_c_toolchain`: the C toolchain of the build and of a test that links, from such packages.
 gcc and binutils, with every library they load beyond glibc, go into `root/`; the C library
 that a link reads, glibc's own shared objects included, into `sysroot/`, apart, so that the
@@ -67,6 +74,10 @@ def _deb_tree_impl(rctx):
         if rctx.path("root/" + path).exists:
             fail("deb_tree {}: a package already ships {}".format(rctx.attr.name, path))
         rctx.file("root/" + path, content, executable = False)
+    _write_tree(rctx)
+
+def _write_tree(rctx):
+    """Writes the ROOT marker and the BUILD file of deb_tree's or conda_tree's root/."""
     rctx.file("ROOT", "The pinned packages' files are in root/, beside this file.\n")
     rctx.file("BUILD.bazel", """\
 TREE = glob({include}, exclude = {exclude})
@@ -104,6 +115,60 @@ deb_tree = repository_rule(
         ),
     },
     doc = "Pinned Ubuntu packages, unpacked into one tree below root/.",
+)
+
+def _conda_tree_impl(rctx):
+    name = rctx.attr.name
+    channel = rctx.attr.channel
+    if not channel.startswith("https://") or not channel.endswith("/"):
+        fail("conda_tree {}: channel must be an https URL ending in /".format(name))
+    if not rctx.attr.packages:
+        fail("conda_tree {}: no packages".format(name))
+    for package, pin in rctx.attr.packages.items():
+        if len(pin) != 2 or not pin[0].endswith(".conda"):
+            fail("conda_tree {}: {} needs [.conda path, sha256], got {}".format(name, package, pin))
+        path, sha256 = pin
+        unpacked = "conda/" + package
+        rctx.download_and_extract(
+            url = channel + path,
+            sha256 = sha256,
+            type = "zip",
+            output = unpacked,
+        )
+        archives = [
+            entry
+            for entry in rctx.path(unpacked).readdir()
+            if entry.basename.startswith("pkg-") and entry.basename.endswith(".tar.zst")
+        ]
+        if len(archives) != 1:
+            fail("conda_tree {}: {} holds {} pkg archives, not one".format(
+                name,
+                package,
+                len(archives),
+            ))
+        rctx.extract(archive = archives[0], output = "root")
+    rctx.delete("conda")
+    _write_tree(rctx)
+
+conda_tree = repository_rule(
+    implementation = _conda_tree_impl,
+    attrs = {
+        "channel": attr.string(
+            doc = "The channel's URL, such as https://conda.anaconda.org/conda-forge/.",
+            mandatory = True,
+        ),
+        "exclude": attr.string_list(doc = "Glob patterns below root/ to leave out."),
+        "include": attr.string_list(
+            doc = "Glob patterns below root/ that the tree holds.",
+            mandatory = True,
+        ),
+        "packages": attr.string_list_dict(
+            doc = "Each package's path below the channel, such as osx-arm64/<file>.conda, " +
+                  "and its sha256.",
+            mandatory = True,
+        ),
+    },
+    doc = "Pinned conda packages, unpacked into one tree below root/.",
 )
 
 # The tools of deb_c_toolchain: each is a copy of bazel/c_tool.sh, as bin/<name>.
