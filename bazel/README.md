@@ -220,8 +220,8 @@ strace -f -e trace=openat,newfstatat,statx -o trace.txt <test binary> --exact <t
 
 and declare what it opened: a file, or a file group of the root `BUILD.bazel` (`tooling`,
 `documents`, `walked`, `ruled_documents`, `checkout`, `workflows`, `toolchains`). The smaller
-the set, the fewer edits rerun the test. An xtask unit test that reads a document goes in
-`UNIT_DOCUMENTS` in `xtask/BUILD.bazel`, and one that reads the crates' code in `UNIT_TREE`.
+the set, the fewer edits rerun the test. An xtask unit test that reads the crates' code goes
+in `UNIT_TREE` in `xtask/BUILD.bazel`, and any other that reads a document in `UNIT_DOCUMENTS`.
 `--test_arg=<name>` cannot pick out a test of these two lists: `unit_test` skips it, and
 the target that lists it fails on the repeated name. Run that whole target.
 
@@ -393,8 +393,8 @@ or a pin changes:
     is no executable file.
 
 `unit_test` runs most unit tests over the tooling files, never crate code or a document;
-`unit_test_documents` runs those that read `docs/`, `AGENTS.md` or `.claude/`, and
-`unit_test_tree` those that read the whole checkout. `xtask/tests/bazel_hermetic.rs`
+`unit_test_tree` runs those that read the whole checkout, and `unit_test_documents` the others
+that read `docs/`, `AGENTS.md` or `.claude/`. `xtask/tests/bazel_hermetic.rs`
 tests the wrappers themselves, on Linux, with fake trees and links to only base programs on
 `PATH`. On Linux and macOS it also holds the guard of ADR-20261207-0215,
 `no_test_reads_the_host_environment`: no rule, flag or tag lets a test read the host's
