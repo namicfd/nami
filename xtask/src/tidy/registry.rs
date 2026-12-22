@@ -311,9 +311,9 @@ pub const RULES: &[Rule] = &[
         summary: "A package's Bazel build file is a `load` of `cargo_package` and one call of \
                   it, with no argument that can switch a test off.",
         detail: "Reads every file named `BUILD.bazel` or `BUILD` that the source walk reads, \
-                 except the protected ones: the root `BUILD.bazel`, everything below \
-                 `bazel/`, `lints/BUILD.bazel` and `xtask/BUILD.bazel` (`CUSTOM_BUILD_FILES`, \
-                 which a test holds to `.github/CODEOWNERS`). The file is tokenized, \
+                 except the custom ones: the root `BUILD.bazel`, everything below \
+                 `bazel/`, `lints/BUILD.bazel` and `xtask/BUILD.bazel` (`CUSTOM_BUILD_FILES`), \
+                 which review reads (ADR-20261222-1353). The file is tokenized, \
                  comments and a docstring dropped, and must be exactly \
                  `load(\"//bazel:cargo_package.bzl\", \"cargo_package\")` and \
                  `cargo_package(...)` with `name` as a string and `workspace_deps`, \
@@ -321,7 +321,7 @@ pub const RULES: &[Rule] = &[
                  `run_tests`, `test_env` or `test_tags`, no other rule or macro, no \
                  expression. A string with a backslash is reported, since tidy does not \
                  decode escapes. Not seen: `.bazelignore`, `.bazelrc` and the `bazel/` macros, \
-                 which are protected instead.",
+                 which are left to review.",
         reference: "ADR-20261204-1031",
     },
     Rule {
@@ -441,10 +441,9 @@ pub const RULES: &[Rule] = &[
                  that needs a feature, such as `fabric` with `infiniband`, which CI and the \
                  tests build without (ADR-0040, point 4), needs this rule changed first, and the \
                  code owner decides: an exception narrows the rule, a loosening that needs a \
-                 policy ADR (ADR-0022, point 8), and gates that build the feature change \
-                 `bazel/`, a protected path. Also reported: a dependency named `optional`, and a \
-                 comment that reads like `a, optional = 1` on a line inside a multi-line array \
-                 or inline table, where a comment is read as keys. Not seen: a key spelled \
+                 policy ADR (ADR-0022, point 8). Also reported: a dependency named `optional`, \
+                 and a comment that reads like `a, optional = 1` on a line inside a multi-line \
+                 array or inline table, where a comment is read as keys. Not seen: a key spelled \
                  with an escape, and a key on a line that starts inside a multi-line string, \
                  after the string's end (`\"\"\", optional = true }`): such a line is read as \
                  text.",

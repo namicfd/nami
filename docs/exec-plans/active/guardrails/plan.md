@@ -98,8 +98,9 @@ the chain sit inside that line instead, before `rustdoc-gate`: M0's `m0-style-gu
 retagged by `tier-tag`. `m0-style-guide` (in `m0-advection`) edits the style guide, so it joins
 the chain; since 2026-12-07 it comes first, before `determinism-hash`.
 
-Every task under `crates/reference/`, `xtask/`, `lints/`, `.github/` or `docs/TIGER_STYLE.md`
-touches protected paths, so its PR waits for the code owner (ADR-0008, ADR-0015). A reference is
+Every task under `crates/reference/`, `.github/` or `docs/TIGER_STYLE.md` touches protected paths,
+so its PR waits for the code owner (ADR-0008, ADR-0015); most of `xtask/` and `lints/` has no owner
+(ADR-20261222-1353). A reference is
 written by a different session from the one that implements the feature it tests (ADR-0007).
 
 ## Tasks

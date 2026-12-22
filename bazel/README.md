@@ -81,11 +81,12 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/workspace_status.sh`, `bazel/build_info_stamped.env`, `bazel/build_info_unstamped.env` | The commit and dirty flag, and the two sets of values a build script's library gets with and without `--stamp` |
 | `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh`, `bazel/sweep.sh` | Wrapper, the stop hook's gate, full gate, timings, stale output bases |
 
-Every file above but the packages' own `BUILD.bazel` is protected (`.github/CODEOWNERS`,
-ADR-20261204-1031): it decides what runs. A package's `BUILD.bazel` is not, and tidy's
-`build-file-form` holds it to the `load` and one `cargo_package` call with `name`,
-`workspace_deps`, `workspace_dev_deps`, `data` or `test_data`, so that it cannot switch a
-test off.
+`MODULE.bazel`, `MODULE.bazel.lock` and `bazel/dylint/Cargo.lock` are protected
+(`.github/CODEOWNERS`): they pin the modules and crates. The other files above have no code
+owner (ADR-20261222-1353), though most of them decide what runs: a change that skips or narrows a
+check is a rule change, with its policy ADR. Tidy's `build-file-form` holds a package's own
+`BUILD.bazel` to the `load` and one `cargo_package` call with `name`, `workspace_deps`,
+`workspace_dev_deps`, `data` or `test_data`, so that it cannot switch a test off.
 
 ## Targets
 

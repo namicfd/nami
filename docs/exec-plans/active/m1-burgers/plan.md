@@ -311,7 +311,7 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 | `m1-signed-speeds` | none | no: exact bounds pass the new checks, and no flux changes |
 | `m1-burgers` | none | no |
 | `m1-combinations` | none | no: new combinations, no existing output changes |
-| `m1-example` | `xtask/src/determinism.rs` | no: only new lines in `crates/solver/determinism.txt` (ADR-20261217-1026) |
+| `m1-example` | none | no: only new lines in `crates/solver/determinism.txt` (ADR-20261217-1026) |
 
 ### m1-reference-contract
 

@@ -42,6 +42,7 @@ The details of a task live in its `### <task-id>` section in `plan.md`:
 - what to build;
 - the interfaces to use or provide;
 - the equations and their sources;
+- the approvals its PR will need, and why (ADR-20261222-1353): the code owner's, for a protected path (AGENTS.md) or a policy ADR; the label `changes-tests` or `changes-results`, which the code owner adds or approves; or only the reviewer app's;
 - what is out of scope.
 
 The JSON holds only what tools read. That gives agents little reason to edit it, and JSON is tampered with less than Markdown.
