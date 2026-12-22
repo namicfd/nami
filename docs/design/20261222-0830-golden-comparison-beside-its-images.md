@@ -3,7 +3,12 @@
 - Date: 2026-12-22
 - Deciders: maintainer
 - Amends: ADR-20261217-0002 (point 5, where an app keeps the code that compares its stored
-  expectations, and its Enforcement)
+  expectations, and its Enforcement: the code moves to `tests/golden.rs`);
+  ADR-20261217-0004 (point 7, where the viewer's golden PNGs' comparison and tolerance live:
+  `apps/viewer/tests/golden.rs`, not `apps/viewer/tests/golden/`, and the code owner owns that
+  file as well as both directories); ADR-20261201-2115 (Enforcement, point 4: the line for
+  `/apps/taskui/tests/golden/` covers taskui's golden images only, and a line for
+  `/apps/taskui/tests/golden.rs` covers their comparison)
 - Summary: An app's stored expectations stay in `apps/<name>/tests/golden/`; the code that
   compares them, tolerance included, is the integration test `apps/<name>/tests/golden.rs`
   beside that directory. `.github/CODEOWNERS` has a line for the directory and one for the
@@ -13,13 +18,16 @@
 
 ADR-20261217-0002, point 5, puts an app's stored expectations, such as golden images and
 snapshots of scenes and SVG, and the code that compares them, tolerance included, in
-`apps/<name>/tests/golden/`. Cargo makes a test target of a directory under `tests/` only
-from its `tests/<dir>/main.rs`, and Bazel's `cargo_package` macro refuses that layout
-(`UNMODELLED` in `bazel/cargo_package.bzl`; ADR-20261204-1031, Enforcement, point 1, kept by
-ADR-20261206-1902). A module under `tests/golden/` that another test includes would not build
-under Bazel either: the macro compiles each integration test from its one file
-`tests/<name>.rs`. So the comparison cannot live in that directory without a change to the
-macro.
+`apps/<name>/tests/golden/`. Cargo makes a test target of a directory under `tests/` only from
+its `tests/<dir>/main.rs`, and Bazel's `cargo_package` macro refuses that layout (`UNMODELLED`
+in `bazel/cargo_package.bzl`; ADR-20261204-1031, Enforcement, point 1, kept by
+ADR-20261206-1902). Two more ADRs in force say the same: ADR-20261217-0004, point 7, puts the
+viewer's golden PNGs and their comparison, tolerance included, in `apps/viewer/tests/golden/`,
+and ADR-20261201-2115's Enforcement, point 4, has the line for `/apps/taskui/tests/golden/` put
+taskui's golden images and their comparison under the code owner. A module under `tests/golden/`
+that another test includes would not build under Bazel either: the macro compiles each
+integration test from its one file `tests/<name>.rs`. So the comparison cannot live in that
+directory without a change to the macro.
 
 The plan `viewer` (`docs/exec-plans/active/viewer/plan.md`, `viewer-scaffold`) weighed two
 routes: amend ADR-20261204-1031 so that the macro models `tests/<dir>/main.rs`, which changes
@@ -35,14 +43,19 @@ next to the directory, which Bazel already builds.
 2. **Both are code-owned.** `.github/CODEOWNERS` has a line for `apps/<name>/tests/golden/`
    and a line for `apps/<name>/tests/golden.rs`, for each app that stores expectations.
    Nothing that point 5 put under the code owner becomes less owned.
-3. **The rest of point 5 stands.** Expectations written in a test's code stay under ADR-0033,
+3. **The same holds where ADR-20261217-0004, point 7, and ADR-20261201-2115, Enforcement,
+   point 4, place a comparison.** The viewer's golden PNGs stay in `apps/viewer/tests/golden/`
+   and their comparison and tolerance go in `apps/viewer/tests/golden.rs`; taskui's golden
+   images stay in `apps/taskui/tests/golden/`, under its line, and their comparison goes in
+   `apps/taskui/tests/golden.rs`, under a line of its own.
+4. **The rest of point 5 stands.** Expectations written in a test's code stay under ADR-0033,
    point 7. A later app that stores expectations adds both lines in the PR that creates it.
    taskui, whose directory line exists and which stores no golden yet, gets its
    `tests/golden.rs` line now, so that its comparison, when it comes, is owned too.
 
 ## Enforcement
 
-- Points 1 to 3: `viewer-scaffold` adds `/apps/taskui/tests/golden.rs`,
+- Points 1 to 4: `viewer-scaffold` adds `/apps/taskui/tests/golden.rs`,
   `/apps/viewer/tests/golden/`, `/apps/viewer/tests/golden.rs`,
   `/apps/viewer-core/tests/golden/` and `/apps/viewer-core/tests/golden.rs`, each for
   `@cxkoda`, to `.github/CODEOWNERS`, which is
@@ -50,7 +63,7 @@ next to the directory, which Bazel already builds.
   (`xtask/src/pull_request.rs`) checks a file in each, so that a lost line fails a test.
 - Point 1's "no other file": review. A tolerance placed in another test file is not owned; the
   code owner's review of the task that adds the first golden checks where it goes.
-- Point 3: the code owner's review of a new app's `Cargo.toml`, as for ADR-20261217-0002,
+- Point 4: the code owner's review of a new app's `Cargo.toml`, as for ADR-20261217-0002,
   point 5.
 - The images reach the test under Bazel through `cargo_package`'s `data`, one line per image in
   the package's `BUILD.bazel`, the form tidy's `build-file-form` allows. The macro and its ADRs

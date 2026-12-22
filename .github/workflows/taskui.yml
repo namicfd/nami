@@ -4,14 +4,15 @@
 #
 # On macOS, gpui's headless renderer (Metal) works only on the main thread, and every test runs
 # on a worker thread (ADR-20261201-2115, point 5 and its Evidence). So the tests that render are
-# compiled only off macOS, and this job renders through the app's binary instead, which renders
-# on its main thread and exits non-zero on a failure or a render of one colour. That is all this
-# job checks of the render: that every label is drawn and that the image has the window's size
-# are checked only by the render tests, on Linux. The job uploads the PNG for a person to look at.
+# compiled only off macOS, and the taskui job renders through the app's binary instead, which
+# renders on its main thread and exits non-zero on a failure or a render of one colour. That is
+# all the taskui job checks of the render: that every label is drawn and that the image has the
+# window's size are checked only by the render tests, on Linux. It uploads the PNG for a person
+# to look at.
 #
 # The viewer has no headless render yet (task `viewer-headless` of the plan `viewer` adds it,
-# with the binary that this workflow will run), so its job runs only the tests and builds the
-# packages.
+# with the binary that this workflow will run), so the viewer job runs only the tests of viewer
+# and viewer-core.
 #
 # It runs when something the apps build from changes, through cargo or Bazel, and is not a
 # required check.
@@ -132,12 +133,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # The setup action installs at least one tool: nextest, as for taskui, whose tools cache
-      # this shares. `cargo test` also runs the doctests, as the Bazel path does.
+      # this shares. `cargo test` also runs the doctests, as the Bazel path does. It restores
+      # the most recent macOS build cache and saves none: a second macOS `target/` with gpui
+      # would not fit in the repository's 10 GB beside the others.
       - if: vars.NAMI_BAZEL_RUNNER == ''
         uses: ./.github/actions/setup
         with:
-          cache: viewer-macos
           tools: cargo-nextest
+          save-build: 'false'
       - name: The tests of viewer and viewer-core
         if: vars.NAMI_BAZEL_RUNNER == ''
         run: cargo test --locked -p viewer -p viewer-core

@@ -799,7 +799,7 @@ deb_c_toolchain(
 
 register_toolchains("//bazel:c_toolchain")
 
-# Every crates.io package of Cargo.lock, and the metadata of the two graphs cargo deny checks:
+# Every crates.io package of Cargo.lock, and the metadata of each graph cargo deny checks:
 # the workspace with all features (deny.toml), and each app with its defaults (apps/deny.toml).
 crate_sources = use_repo_rule("//bazel/deny:crate_sources.bzl", "crate_sources")
 
