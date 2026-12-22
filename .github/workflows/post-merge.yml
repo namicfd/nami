@@ -42,8 +42,8 @@ jobs:
   # replaces `main`'s waiting job.
   # While `NAMI_BAZEL_RUNNER` is set, it runs `bazel/check-full.sh` instead, and is the only
   # writer of the macOS Bazel cache (ADR-20261205-1214, option A); unset, it runs cargo
-  # (point 1 there). A cold Bazel run fetches the toolchains and builds every crate and gpui
-  # three times: its timeout allows for that.
+  # (point 1 there). A cold Bazel run fetches the toolchains and builds the crates, the apps
+  # and gpui three times: its timeout allows for that.
   macos:
     name: gate (macOS arm64)
     runs-on: macos-latest

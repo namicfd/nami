@@ -44,8 +44,8 @@ Each `just` check recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just clippy` | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy` |
 | `just tidy` | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | `just test` | `bazel test //...` |
-| `just test-checked` | `bazel test //... --config=release-checked` |
-| `just test-release` | `bazel test //... --config=release` |
+| `just test-checked` | `bazel test //crates/... //apps/... --config=release-checked` |
+| `just test-release` | `bazel test //crates/... //apps/... --config=release` |
 | `just dylint` | `bazel build --config=dylint -- //... -//apps/taskui/... -//apps/viewer/...` |
 | `just deny` | `bazel test //:deny_workspace //:deny_apps` |
 | `just bare-metal` | `bazel build //bazel:bare_metal` (also in `//...`) |
