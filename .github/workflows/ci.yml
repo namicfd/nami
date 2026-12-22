@@ -478,9 +478,9 @@ jobs:
       # Exactly the environment that the host's cache builder runs Bazel with, so that every
       # action key matches the cached one: Bazel and its repository rules see PATH and HOME,
       # and the deny repository rule's `cargo metadata` sees CARGO_TARGET_DIR
-      # (ADR-20261204-1907, point 6, as ADR-20261208-1041 and ADR-20261212-1616 amend it). The
-      # builder also sets CHECK_FULL_STATUS_FILE, which check-full.sh unsets before Bazel
-      # starts. The image's values pass through; PATH is the builder's.
+      # (ADR-20261204-1907, point 6). The builder also sets CHECK_FULL_STATUS_FILE, which
+      # check-full.sh unsets before Bazel starts. The image's values pass through; PATH is the
+      # builder's.
       - name: bazel/check-full.sh --config=ci
         run: |
           env -i \
