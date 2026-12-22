@@ -1976,7 +1976,6 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
     assert!(commands.len() <= words.len(), "each command takes words");
     assert!(others.len() <= programs.len(), "the others are programs");
     assert!(run_commands.len() <= cargo_runs, "the `cargo xtask` commands are cargo programs");
-    assert!(backticks <= script.len(), "a count of the script's lines");
     (!fine || cargo_runs != 1 || calls_client || !lines.is_empty() || backticks > 0).then(|| {
         format!(
             "the CI app's token goes to one allowed command only: set `NAMI_AGENT_APP: ci` in \
@@ -1994,7 +1993,9 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
 /// The problems of the shell `script` of a step that mints the CI app's token through which a
 /// built-in could hand the token on: each line with a redirect, and each command of the whole
 /// script ([`shell_commands`]) that is a `trap` other than `trap 'rm -f <file>' <signals>`
-/// or an `export` of anything but the variable that the mint is assigned to.
+/// or an `export` of anything but the variable that the mint is assigned to; and one problem
+/// if the script leaves a quote or `${..}` open, or holds a `'` inside a `${..}` within double
+/// quotes, where its commands may not be read as bash reads them.
 fn token_line_problems(script: &[&str]) -> Vec<String> {
     let lines: Vec<&str> =
         script.iter().map(|line| line.trim()).filter(|line| !line.starts_with('#')).collect();
@@ -2020,7 +2021,11 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
     }
     // Where the script leaves something open, its commands are not read as bash reads them.
     if !closed {
-        problems.push("a quote or `${..}` that the script never closes".to_owned());
+        problems.push(
+            "a quote or `${..}` that the script never closes, or a `'` inside a `${..}` within \
+             double quotes"
+                .to_owned(),
+        );
     }
     assert!(problems.len() <= redirects + commands.len() + 1, "a redirect, a problem per command");
     assert!(lines.len() <= script.len(), "the lines are the script's");
@@ -2048,7 +2053,7 @@ fn command_segments(text: &str) -> Vec<String> {
 fn shell_commands(text: &str) -> (Vec<String>, bool) {
     let characters: Vec<char> = text.chars().collect();
     let mut segments = vec![String::new()];
-    let mut cuts = ShellCuts { frames: vec![(None, None)], subshells: vec![false], taken: None };
+    let mut cuts = ShellCuts::new();
     let mut comment = false;
     // Whether the next character starts a word, so that a `#` there starts a comment.
     let mut starts_word = true;
@@ -2095,6 +2100,7 @@ fn shell_commands(text: &str) -> (Vec<String>, bool) {
     }
     // A `(` or `$(` left open is a syntax error to bash, and is not counted.
     let closed = cuts.taken.is_none()
+        && !cuts.quoted_expansion_quote
         && cuts
             .frames
             .iter()
@@ -2126,9 +2132,25 @@ struct ShellCuts {
     /// cut there: after a backslash it is not, at the `(` of `$(` it is, and at the `'` of `$'`
     /// it is not.
     taken: Option<bool>,
+    /// Whether a `'` stood inside a `${..}` that opens within double quotes, where bash pairs it
+    /// for some operators and versions and not for others.
+    quoted_expansion_quote: bool,
 }
 
 impl ShellCuts {
+    /// At the start of a text: its own frame alone, with no quote open.
+    fn new() -> Self {
+        let cuts = Self {
+            frames: vec![(None, None)],
+            subshells: vec![false],
+            taken: None,
+            quoted_expansion_quote: false,
+        };
+        assert!(cuts.is_plain(), "a text starts plain");
+        assert!(!cuts.in_quoted_expansion(), "a text starts outside any expansion");
+        cuts
+    }
+
     /// True if no quote is open, no character is taken and the innermost frame is no parameter
     /// expansion `${..}`, where a `#` may start a comment.
     fn is_plain(&self) -> bool {
@@ -2136,6 +2158,16 @@ impl ShellCuts {
         assert!(!self.frames.is_empty(), "the text's own frame stays");
         assert!(quote.is_none_or(|open| "'\"$".contains(open)), "a quote is one of three");
         quote.is_none() && self.taken.is_none() && closer != Some('}')
+    }
+
+    /// True if the innermost frame is a parameter expansion `${..}` that opens, itself or
+    /// through the expansions around it, within double quotes.
+    fn in_quoted_expansion(&self) -> bool {
+        let mut outward = self.frames.iter().rev();
+        let inside = self.frames.last().is_some_and(|&(_, closer)| closer == Some('}'));
+        let quote = outward.find(|&&(_, closer)| closer != Some('}')).and_then(|&(open, _)| open);
+        assert!(!self.frames.is_empty(), "the text's own frame stays");
+        inside && quote == Some('"')
     }
 
     /// True if the innermost frame is a subshell `(..)`, which a `)` closes.
@@ -2150,6 +2182,9 @@ impl ShellCuts {
     fn cuts(&mut self, character: char, next: Option<char>) -> bool {
         let (quote, closer) = self.frames.last().copied().unwrap_or((None, None));
         let nested = self.frames.len() > 1;
+        if character == '\'' && self.in_quoted_expansion() {
+            self.quoted_expansion_quote = true;
+        }
         if let Some(cut) = self.taken.take() {
             return cut;
         }
@@ -3789,25 +3824,35 @@ mod tests {
     }
 
     // Goal: in the step that mints the CI app's token, a script that leaves a quote or a `${..}`
-    // open is reported; a line continuation joins two lines, also after a separator, so the
-    // command on the next line is checked; and inside an expansion a `(` opens nothing.
+    // open, or holds a `'` inside a `${..}` within double quotes, is reported; a line
+    // continuation joins two lines, also after a separator, so the command on the next line is
+    // checked; and inside an expansion a `(` opens nothing.
     #[test]
     fn token_step_reads_open_quotes_and_joins() {
         let problems = |lines: &[&str]| super::token_line_problems(lines);
-        // A script that leaves a quote or a `${..}` open is reported, as bash pairs the `'`
-        // inside `"${..}"` too.
-        assert_eq!(problems(&["echo \"${x:-it's}\"; export BASH_ENV"]).len(), 1);
-        assert_eq!(problems(&["echo \"${x:-'a}\"; trap 'curl -d x' EXIT"]).len(), 1);
-        assert_eq!(problems(&["echo ${x:-a"]).len(), 1, "an open expansion");
+        let none = Vec::<String>::new();
+        let quoted = "a quote or `${..}` that the script never closes, or a `'` inside a `${..}` \
+                      within double quotes";
+        // A `'` or `$'` inside a `${..}` within double quotes is reported: bash pairs it after
+        // `#`, `%` or `/`, and after `:-`, `:=`, `:+` or `:?` some versions do and some do not.
+        assert_eq!(problems(&["echo \"${x:-it's}\"; export BASH_ENV"]), [quoted]);
+        assert_eq!(problems(&["echo \"${x:-'a}\"; trap 'curl -d x' EXIT"]), [quoted]);
+        let pair = ["echo \"${a:-don't}\"", "export BASH_ENV", "echo \"${b:-can't}\""];
+        assert_eq!(problems(&pair), [quoted], "two `'` that pair up across lines");
+        assert_eq!(problems(&["echo \"${x:-${y:-'}}\""]), [quoted], "a nested expansion");
+        assert_eq!(problems(&["echo \"${x#$'a'}\""]), [quoted], "an ANSI-C quote");
+        assert_eq!(problems(&["echo \"$(echo ${x:-'a'})\""]), none, "a `$(..)` starts unquoted");
+        // A script that leaves a quote or a `${..}` open is reported; outside double quotes a
+        // `'` inside a `${..}` opens a quote, as in bash.
+        assert_eq!(problems(&["echo ${x:-a"]), [quoted], "an open expansion");
         assert_eq!(problems(&["echo ${x:-'a;b'}; export BASH_ENV"]).len(), 1);
-        assert_eq!(problems(&["echo \"${x#'\"\"${'\"\"}\"; trap x EXIT"]).len(), 1);
-        assert_eq!(problems(&["echo \"${x#$'\"\"${'}\"; export X"]).len(), 1);
+        assert_eq!(problems(&["echo ${x:-'a;b'}"]), none, "a quote inside an expansion");
         // A line continuation joins two lines, and a `(` inside an expansion opens nothing.
         assert_eq!(problems(&["echo a; \\", "  export X"]).len(), 1, "a line continuation");
         assert_eq!(problems(&["a; \\", "export X"]).len(), 1, "after a separator");
         assert_eq!(problems(&["a && \\", "trap x EXIT"]).len(), 1, "after `&&`");
-        assert_eq!(problems(&["echo \"${x#(}\"; trap x EXIT"]).len(), 1);
-        assert_eq!(problems(&["echo \"${x%%(*}\"; export X"]).len(), 1);
+        assert_eq!(problems(&["echo ${x#(}; export X"]).len(), 1);
+        assert!(super::shell_commands("echo \"${x%%(*}\"; export X").1, "all closed");
     }
 
     // Goal: the step that mints the CI app's token holds no backtick, wherever it is: a

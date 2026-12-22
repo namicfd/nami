@@ -1503,12 +1503,14 @@ pub const RULES: &[Rule] = &[
                  not even in a quote or a comment (write `$(..)`); has a `trap` only \
                  as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, backtick or separator in \
                  the action; exports only the variable that the mint is assigned to; and \
-                 leaves no quote or `${..}` open at its end. A \
+                 leaves no quote or `${..}` open at its end; and has no `'` inside a `${..}` \
+                 within double quotes, where bash versions read it differently. A \
                  `trap` or `export` is checked at every command start, with its first word \
                  read without quotes and backslashes (so `\"trap\"` is a `trap`): the whole \
                  script is cut at a line break, `;`, a pipe, `&`, `(`, `)`, `$(` and backticks \
-                 outside quotes, and at `$(` inside double quotes; a \
-                 `${..}` cuts nothing, and a `(` inside one opens nothing; a backslash \
+                 outside quotes, and at `$(` inside double quotes; \
+                 the `${` and `}` of an expansion cut nothing, and a `(` inside one opens \
+                 nothing; a backslash \
                  outside single quotes escapes the next character (inside an ANSI-C `$'..'` \
                  too), and with a line break after it both are dropped; a `#` starts a \
                  comment up to the line break only at the start of a line or after white \
