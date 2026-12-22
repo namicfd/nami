@@ -4,6 +4,7 @@
 //! planned in `docs/exec-plans/active/m0-advection/plan.md`.
 
 pub mod build_fields;
+pub mod burgers;
 pub mod cli;
 pub mod config;
 pub mod diagnostics;
