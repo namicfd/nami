@@ -36,6 +36,10 @@ const RULE_WIDTH: f64 = 1.0;
 /// The length of the legend's sample of a series' line.
 const LEGEND_SAMPLE: f64 = 20.0;
 
+/// The largest width or height of a scene, in pixels: far beyond any figure or window, and
+/// small enough that the gaps and margins of a few pixels never round away beside it.
+const SIDE_LIMIT: f64 = 100_000.0;
+
 /// The colour of the frame, the ticks and the text.
 const INK: Colour = Colour { red: 0, green: 0, blue: 0 };
 
@@ -329,10 +333,26 @@ pub struct Figure {
 ///
 /// # Errors
 ///
-/// An axis that cannot cover its series' values ([`Axis::linear`]), or a scene too small to
-/// hold its frame beside the axes' labels.
+/// - a scene wider or higher than 100 000 pixels;
+/// - an axis that cannot cover its series' values ([`Axis::linear`]);
+/// - a scene too small to hold its frame beside the axes' labels;
+/// - an axis's label that does not fit in the scene;
+/// - a legend that does not fit in the frame, for a long name or many series.
+///
+/// # Panics
+///
+/// If the scene's size or the font's size is not finite and positive, if the plot has no
+/// series, if a series has no value or a value that is not finite (NaN is a bug: refuse such a
+/// series before plotting it), if a step series' edges do not increase or are not one more than
+/// its averages, if an axis asks for fewer than 2 or more than 100 intervals, or if `measure`
+/// gives a width that is negative or not finite.
 pub fn lay_out<M: MeasureText>(plot: &Plot, measure: &M) -> Result<Figure> {
     assert_plot(plot);
+    let size = plot.size;
+    ensure!(
+        size.width <= SIDE_LIMIT && size.height <= SIDE_LIMIT,
+        "a scene is at most {SIDE_LIMIT} pixels wide and high, got {size:?}"
+    );
     let frame = frame(plot, measure)?;
     let mut items = Vec::new();
     for series in &plot.series {
@@ -344,8 +364,8 @@ pub fn lay_out<M: MeasureText>(plot: &Plot, measure: &M) -> Result<Figure> {
     items.push(Item::Rectangle(Rectangle { area: frame.area, fill: None, stroke: Some(outline) }));
     push_horizontal_ticks(&mut items, &frame, &plot.font);
     push_vertical_ticks(&mut items, &frame, &plot.font);
-    push_axis_labels(&mut items, &frame, plot);
-    push_legend(&mut items, &frame, plot, measure);
+    push_axis_labels(&mut items, &frame, plot, measure)?;
+    push_legend(&mut items, &frame, plot, measure)?;
     assert!(items.len() > plot.series.len(), "a figure holds more than its series");
     let scene = Scene { size: plot.size, items: items.into() };
     Ok(Figure { scene, frame })
@@ -451,8 +471,10 @@ fn width_of<M: MeasureText>(measure: &M, text: &str, font: &Font) -> f64 {
 }
 
 /// The frame of `plot`: its axes over the series' values, and the rectangle that the margins
-/// leave, wide enough on the left for the widest label of the vertical axis, and on the right
-/// for half the last label of the horizontal axis, which is centred on the frame's right edge.
+/// leave. On the left they leave room for the widest label of the vertical axis, and for half
+/// the first label of the horizontal axis, which is centred on the frame's left edge, whichever
+/// is wider; on the right, for half the last label of the horizontal axis, centred on the
+/// frame's right edge.
 fn frame<M: MeasureText>(plot: &Plot, measure: &M) -> Result<Frame> {
     let horizontal_extent = plot_extent(&plot.series, Side::Horizontal);
     let horizontal = Axis::linear(horizontal_extent, plot.horizontal.intervals)?;
@@ -463,9 +485,11 @@ fn frame<M: MeasureText>(plot: &Plot, measure: &M) -> Result<Frame> {
         .ticks
         .iter()
         .fold(0.0, |widest, tick| math::max(widest, width_of(measure, &tick.label, font)));
+    let first = horizontal.ticks.first().expect("an axis has two ticks at least");
+    let underhang = width_of(measure, &first.label, font) / 2.0;
     let last = horizontal.ticks.last().expect("an axis has two ticks at least");
     let overhang = width_of(measure, &last.label, font) / 2.0;
-    let left = MARGIN + widest + GAP + TICK_LENGTH;
+    let left = math::max(MARGIN + widest + GAP + TICK_LENGTH, MARGIN + underhang);
     // The vertical axis's label, a gap, and half the label of its top tick.
     let top = MARGIN + font.size + GAP + font.size / 2.0;
     let right = MARGIN + overhang;
@@ -499,19 +523,14 @@ fn curve_points(curve: &Curve, frame: &Frame) -> Box<[Point]> {
     points
 }
 
-/// A rule of the frame's ink from `start` to `end`.
-///
-/// # Symmetric
-///
-/// A rule is a straight segment, unfilled and with no markers at its ends, so a rule from `end`
-/// to `start` draws the same pixels; only the order of its two points in the scene differs.
-fn rule(start: Point, end: Point) -> Item {
-    assert!(start.left.is_finite(), "a rule starts at a finite point, got {start:?}");
-    assert!(start.top.is_finite(), "a rule starts at a finite point, got {start:?}");
-    assert!(end.left.is_finite(), "a rule ends at a finite point, got {end:?}");
-    assert!(end.top.is_finite(), "a rule ends at a finite point, got {end:?}");
+/// A rule of the frame's ink between its two `ends`, from the first to the second.
+fn rule(ends: [Point; 2]) -> Item {
+    for end in ends {
+        assert!(end.left.is_finite(), "a rule's ends are finite points, got {ends:?}");
+        assert!(end.top.is_finite(), "a rule's ends are finite points, got {ends:?}");
+    }
     let stroke = Stroke { colour: INK, width: RULE_WIDTH };
-    Item::Polyline(Polyline { points: Box::new([start, end]), stroke })
+    Item::Polyline(Polyline { points: Box::new(ends), stroke })
 }
 
 /// A line of text in ink, `content` in `font`, anchored at `position` by `anchor`.
@@ -530,7 +549,7 @@ fn push_horizontal_ticks(items: &mut Vec<Item>, frame: &Frame, font: &Font) {
     for tick in &frame.horizontal.ticks {
         let left = frame.left_of(tick.value);
         let below = Point { left, top: bottom + TICK_LENGTH };
-        items.push(rule(Point { left, top: bottom }, below));
+        items.push(rule([Point { left, top: bottom }, below]));
         items.push(text(Point { left, top: baseline }, Anchor::Middle, &tick.label, font));
     }
     assert!(baseline > bottom, "the labels lie below the frame");
@@ -543,7 +562,7 @@ fn push_vertical_ticks(items: &mut Vec<Item>, frame: &Frame, font: &Font) {
     assert!(frame.vertical.ticks.len() >= 2, "an axis has two ticks at least");
     for tick in &frame.vertical.ticks {
         let top = frame.top_of(tick.value);
-        items.push(rule(Point { left: left - TICK_LENGTH, top }, Point { left, top }));
+        items.push(rule([Point { left: left - TICK_LENGTH, top }, Point { left, top }]));
         let baseline = top + DIGIT_MIDDLE * font.size;
         items.push(text(Point { left: end, top: baseline }, Anchor::End, &tick.label, font));
     }
@@ -552,21 +571,53 @@ fn push_vertical_ticks(items: &mut Vec<Item>, frame: &Frame, font: &Font) {
 
 /// Pushes the axes' labels: the horizontal one centred below the ticks' labels, the vertical
 /// one at the scene's top left, above its axis.
-fn push_axis_labels(items: &mut Vec<Item>, frame: &Frame, plot: &Plot) {
+///
+/// # Errors
+///
+/// A label that does not fit in the scene's width, the horizontal one centred on the frame.
+fn push_axis_labels<M: MeasureText>(
+    items: &mut Vec<Item>,
+    frame: &Frame,
+    plot: &Plot,
+    measure: &M,
+) -> Result<()> {
     let font = &plot.font;
     let area = frame.area;
+    let scene_width = plot.size.width;
     let baseline = area.bottom() + TICK_LENGTH + GAP + font.size + GAP + font.size;
     let centre = Point { left: area.left + area.width / 2.0, top: baseline };
-    items.push(text(centre, Anchor::Middle, &plot.horizontal.label, font));
+    let across = &plot.horizontal.label;
+    let half = width_of(measure, across, font) / 2.0;
+    ensure!(
+        centre.left - half >= 0.0 && centre.left + half <= scene_width,
+        "the horizontal axis's label {across:?} does not fit in a scene {scene_width} pixels wide"
+    );
+    items.push(text(centre, Anchor::Middle, across, font));
     let corner = Point { left: MARGIN, top: MARGIN + font.size };
-    items.push(text(corner, Anchor::Start, &plot.vertical.label, font));
+    let upward = &plot.vertical.label;
+    ensure!(
+        corner.left + width_of(measure, upward, font) <= scene_width,
+        "the vertical axis's label {upward:?} does not fit in a scene {scene_width} pixels wide"
+    );
+    items.push(text(corner, Anchor::Start, upward, font));
     assert!(baseline <= plot.size.height, "the horizontal label lies inside the scene");
     assert!(corner.top < area.top, "the vertical label lies above the frame");
+    Ok(())
 }
 
 /// Pushes the legend inside the frame's top right corner: a box with a row for each series,
 /// a sample of its line and its name.
-fn push_legend<M: MeasureText>(items: &mut Vec<Item>, frame: &Frame, plot: &Plot, measure: &M) {
+///
+/// # Errors
+///
+/// A legend that does not fit in the frame: too wide for its longest name, or too high for
+/// its number of series.
+fn push_legend<M: MeasureText>(
+    items: &mut Vec<Item>,
+    frame: &Frame,
+    plot: &Plot,
+    measure: &M,
+) -> Result<()> {
     let font = &plot.font;
     let widest = plot
         .series
@@ -590,46 +641,72 @@ fn push_legend<M: MeasureText>(items: &mut Vec<Item>, frame: &Frame, plot: &Plot
     // After the last row, `baseline` stands a row below it: the box ends a gap below that row.
     let height = baseline - font.size - top;
     assert!(height > 0.0, "the legend has a row for each series");
+    assert_eq!(rows.len(), 2 * plot.series.len(), "a sample and a name for each series");
     let area = Rect { left, top, width, height };
+    let inside = frame.area;
+    ensure!(
+        area.left >= inside.left && area.bottom() <= inside.bottom(),
+        "the legend, {width:.1} by {height:.1} pixels, does not fit in the frame, {:.1} by {:.1} \
+         pixels: shorten the series' names, or plot fewer series",
+        inside.width,
+        inside.height
+    );
     let border = Stroke { colour: LEGEND_BORDER, width: RULE_WIDTH };
     items.push(Item::Rectangle(Rectangle { area, fill: Some(PAPER), stroke: Some(border) }));
     items.append(&mut rows);
-    assert!(rows.is_empty(), "the rows move into the scene");
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        AxisSettings, Cells, Colour, Curve, Figure, Font, Item, MeasureText, Plot, Point, Sample,
-        Series, Size, lay_out,
+        Anchor, AxisSettings, Cells, Colour, Curve, DIGIT_MIDDLE, Figure, Font, GAP, INK, Item,
+        LEGEND_SAMPLE, MARGIN, MeasureText, PAPER, Plot, Point, Sample, Series, Size, TICK_LENGTH,
+        Text, lay_out,
     };
 
     /// The colour of the series under test, which no other line of a plot has but its legend's.
     const RED: Colour = Colour { red: 200, green: 30, blue: 30 };
 
-    /// A measurer that gives every character the same advance, 0.6 of the font's size.
-    #[derive(Debug)]
-    struct Monospace;
+    /// The colour of a second series.
+    const BLUE: Colour = Colour { red: 30, green: 30, blue: 200 };
 
-    impl MeasureText for Monospace {
+    /// A measurer that gives every character the same advance, this fraction of the font's size.
+    #[derive(Debug)]
+    struct Advance(f64);
+
+    impl MeasureText for Advance {
         fn width(&self, text: &str, font: &Font) -> f64 {
             let count = u32::try_from(text.chars().count()).expect("a short text");
-            f64::from(count) * 0.6 * font.size
+            f64::from(count) * self.0 * font.size
         }
     }
 
-    /// A plot of one red series, `curve`, in a scene 400 by 300 pixels, at most four intervals on
-    /// each axis.
-    fn plot_of(curve: Curve) -> Plot {
+    /// The measurer of most tests: 0.6 of the font's size a character, 7.2 pixels at 12.
+    const MONOSPACE: Advance = Advance(0.6);
+
+    /// A series named `name`, of colour `colour`, through `samples`.
+    fn line(name: &str, colour: Colour, points: &[(f64, f64)]) -> Series {
+        let samples: Box<[Sample]> =
+            points.iter().map(|&(abscissa, ordinate)| Sample { abscissa, ordinate }).collect();
+        Series { name: name.to_owned(), colour, curve: Curve::Line(samples) }
+    }
+
+    /// A plot of `series` in a scene 400 by 300 pixels, at most four intervals on each axis.
+    fn plot_of(series: Vec<Series>) -> Plot {
         let font = Font { family: "DejaVu Sans".to_owned(), size: 12.0 };
-        let series = Series { name: "run".to_owned(), colour: RED, curve };
         Plot {
             size: Size { width: 400.0, height: 300.0 },
             font,
             horizontal: AxisSettings { label: "x".to_owned(), intervals: 4 },
             vertical: AxisSettings { label: "u".to_owned(), intervals: 4 },
-            series: Box::new([series]),
+            series: series.into(),
         }
+    }
+
+    /// The plot of most tests: one red series `run` through (0, 0), (1, 1) and (2, 4).
+    fn parabola() -> Plot {
+        plot_of(vec![line("run", RED, &[(0.0, 0.0), (1.0, 1.0), (2.0, 4.0)])])
     }
 
     /// The points of the first red polyline of `figure`, the series: its legend's comes later.
@@ -645,16 +722,45 @@ mod tests {
         points
     }
 
-    /// Asserts that `actual` is `expected`, bit for bit, in both coordinates.
-    ///
-    /// # Symmetric
-    ///
-    /// Equality is symmetric: with the two points swapped the assertion holds or fails alike,
-    /// and its message shows both.
-    fn assert_point(actual: Point, expected: Point, what: &str) {
-        let message = format!("{what}: {actual:?}, expected {expected:?}");
-        assert_eq!(actual.left.to_bits(), expected.left.to_bits(), "{message}");
-        assert_eq!(actual.top.to_bits(), expected.top.to_bits(), "{message}");
+    /// The texts of `figure`, in the order they are drawn.
+    fn texts(figure: &Figure) -> Vec<&Text> {
+        let found = figure.scene.items.iter().filter_map(|item| match item {
+            Item::Text(text) => Some(text),
+            Item::Polyline(_) | Item::Markers(_) | Item::Rectangle(_) => None,
+        });
+        found.collect()
+    }
+
+    /// The points of the polylines of `figure` in ink, two each: the ticks.
+    fn ticks(figure: &Figure) -> Vec<&[Point]> {
+        let found = figure.scene.items.iter().filter_map(|item| match item {
+            Item::Polyline(polyline) if polyline.stroke.colour == INK => Some(&*polyline.points),
+            Item::Polyline(_) | Item::Markers(_) | Item::Rectangle(_) | Item::Text(_) => None,
+        });
+        found.collect()
+    }
+
+    /// The bits of `point`'s two coordinates, to compare points exactly.
+    fn bits(point: Point) -> [u64; 2] {
+        [point.left.to_bits(), point.top.to_bits()]
+    }
+
+    /// Asserts that every text of `figure`, measured by `measure`, lies inside its scene: across,
+    /// by its anchor and its width, and down, from a font's size above its baseline to it.
+    fn assert_texts_inside(figure: &Figure, measure: &Advance) {
+        let size = figure.scene.size;
+        for text in texts(figure) {
+            let width = measure.width(&text.content, &text.font);
+            let left = match text.anchor {
+                Anchor::Start => text.position.left,
+                Anchor::Middle => text.position.left - width / 2.0,
+                Anchor::End => text.position.left - width,
+            };
+            assert!(left >= 0.0, "{text:?} starts inside the scene");
+            assert!(left + width <= size.width, "{text:?} ends inside the scene");
+            assert!(text.position.top - text.font.size >= 0.0, "{text:?} is below the top");
+            assert!(text.position.top <= size.height, "{text:?} is above the bottom");
+        }
     }
 
     // Goal: a line plot maps each sample linearly into the frame, the axes' low ends to the
@@ -664,10 +770,7 @@ mod tests {
     // frame's edges and the fractions between them.
     #[test]
     fn a_line_plot_maps_samples_into_the_frame() {
-        let samples = [(0.0, 0.0), (1.0, 1.0), (2.0, 4.0)]
-            .map(|(abscissa, ordinate)| Sample { abscissa, ordinate });
-        let figure =
-            lay_out(&plot_of(Curve::Line(Box::new(samples))), &Monospace).expect("laid out");
+        let figure = lay_out(&parabola(), &MONOSPACE).expect("laid out");
         let frame = &figure.frame;
         let area = frame.area;
         assert!(area.left > 0.0, "the frame lies inside the scene: {area:?}");
@@ -682,9 +785,11 @@ mod tests {
         assert_eq!(points.len(), 3, "a point for each sample");
         let middle =
             Point { left: area.left + 0.5 * area.width, top: area.top + 0.75 * area.height };
-        assert_point(points[0], Point { left: area.left, top: area.bottom() }, "(0, 0)");
-        assert_point(points[1], middle, "(1, 1)");
-        assert_point(points[2], Point { left: area.right(), top: area.top }, "(2, 4)");
+        let low = Point { left: area.left, top: area.bottom() };
+        assert_eq!(bits(points[0]), bits(low), "(0, 0) at the bottom left: {points:?}");
+        assert_eq!(bits(points[1]), bits(middle), "(1, 1) between: {points:?}");
+        let high = Point { left: area.right(), top: area.top };
+        assert_eq!(bits(points[2]), bits(high), "(2, 4) at the top right: {points:?}");
     }
 
     // Goal: a step plot draws each cell as a flat segment over its extent, at the height of its
@@ -696,7 +801,8 @@ mod tests {
         let edges = [0.0, 0.25, 0.5, 0.75, 1.0];
         let averages = [1.0, 3.0, 2.0, 0.0];
         let cells = Cells { edges: Box::new(edges), averages: Box::new(averages) };
-        let figure = lay_out(&plot_of(Curve::Steps(cells)), &Monospace).expect("laid out");
+        let steps = Series { name: "run".to_owned(), colour: RED, curve: Curve::Steps(cells) };
+        let figure = lay_out(&plot_of(vec![steps]), &MONOSPACE).expect("laid out");
         let area = figure.frame.area;
         assert_eq!(figure.frame.horizontal.high.to_bits(), 1.0_f64.to_bits(), "x ends at 1");
         assert_eq!(figure.frame.vertical.high.to_bits(), 3.0_f64.to_bits(), "u ends at 3");
@@ -710,8 +816,173 @@ mod tests {
             let top = area.top + (3.0 - average) / 3.0 * area.height;
             let from = Point { left: area.left + start * area.width, top };
             let until = Point { left: area.left + end * area.width, top };
-            assert_point(first, from, "a cell's segment starts at its left edge");
-            assert_point(second, until, "a cell's segment ends at its right edge, as high");
+            assert_eq!(bits(first), bits(from), "a cell's segment starts at its left edge");
+            assert_eq!(bits(second), bits(until), "a cell's segment ends at its right edge");
         }
+    }
+
+    // Goal: each tick is a rule outside the frame, down from its bottom edge on the horizontal
+    // axis and in to its left edge on the vertical one, with its label beside it: centred below
+    // the horizontal ticks, and ending a gap before the vertical ones; the horizontal axis's
+    // label stands centred below the ticks' labels, the vertical one's at the top left. Method:
+    // lay out the parabola and pin every tick's points in their order, and the text, anchor and
+    // position of every tick's label and of both axes' labels, bit for bit.
+    #[test]
+    fn ticks_and_labels_stand_beside_the_frame() {
+        let figure = lay_out(&parabola(), &MONOSPACE).expect("laid out");
+        let (frame, area) = (&figure.frame, figure.frame.area);
+        let (rules, labels) = (ticks(&figure), texts(&figure));
+        let (horizontal, vertical) = (&frame.horizontal.ticks, &frame.vertical.ticks);
+        assert_eq!(rules.len(), horizontal.len() + vertical.len(), "a rule for each tick");
+        assert_eq!(labels.len(), rules.len() + 3, "a label for each tick, two axes, one name");
+        let baseline = area.bottom() + TICK_LENGTH + GAP + 12.0;
+        for ((rule, label), tick) in rules.iter().zip(&labels).zip(horizontal.iter()) {
+            let left = frame.left_of(tick.value);
+            let ends = [
+                Point { left, top: area.bottom() },
+                Point { left, top: area.bottom() + TICK_LENGTH },
+            ];
+            assert_eq!(
+                rule.iter().map(|&end| bits(end)).collect::<Vec<_>>(),
+                ends.map(bits),
+                "the tick of {tick:?}"
+            );
+            assert_eq!(label.content, tick.label, "the label of {tick:?}");
+            assert_eq!(label.anchor, Anchor::Middle, "a horizontal label is centred");
+            assert_eq!(bits(label.position), bits(Point { left, top: baseline }), "{label:?}");
+        }
+        let contents: Vec<&str> = labels.iter().map(|label| label.content.as_str()).collect();
+        assert_eq!(contents[..5], ["0.0", "0.5", "1.0", "1.5", "2.0"], "the labels of x");
+        assert_eq!(contents[5..], ["0", "1", "2", "3", "4", "x", "u", "run"], "the rest");
+        let later = rules.iter().zip(&labels).skip(horizontal.len()).zip(vertical.iter());
+        for ((rule, label), tick) in later {
+            let top = frame.top_of(tick.value);
+            let ends =
+                [Point { left: area.left - TICK_LENGTH, top }, Point { left: area.left, top }];
+            assert_eq!(
+                rule.iter().map(|&end| bits(end)).collect::<Vec<_>>(),
+                ends.map(bits),
+                "the tick of {tick:?}"
+            );
+            assert_eq!(label.content, tick.label, "the label of {tick:?}");
+            assert_eq!(label.anchor, Anchor::End, "a vertical label ends before its tick");
+            let position = Point { left: ends[0].left - GAP, top: top + DIGIT_MIDDLE * 12.0 };
+            assert_eq!(bits(label.position), bits(position), "{label:?}");
+        }
+        let below = area.bottom() + TICK_LENGTH + GAP + 12.0 + GAP + 12.0;
+        let centre = Point { left: area.left + area.width / 2.0, top: below };
+        assert_eq!(bits(labels[10].position), bits(centre), "the horizontal axis's label");
+        assert_eq!(labels[10].anchor, Anchor::Middle, "the horizontal axis's label is centred");
+        let corner = Point { left: MARGIN, top: MARGIN + 12.0 };
+        assert_eq!(bits(labels[11].position), bits(corner), "the vertical axis's label");
+        assert_eq!(labels[11].anchor, Anchor::Start, "the vertical axis's label starts there");
+        assert_texts_inside(&figure, &MONOSPACE);
+    }
+
+    // Goal: the layout takes every text's width from the measurer that the back end supplies:
+    // the frame leaves room for the widest label of the vertical axis on its left and half the
+    // last horizontal label on its right, and the legend for its longest name. Method: lay out
+    // the parabola with three measurers, and pin the frame's edges and the legend's width to the
+    // widths each measurer gives.
+    #[test]
+    fn the_layout_takes_text_widths_from_the_measurer() {
+        let font = Font { family: "DejaVu Sans".to_owned(), size: 12.0 };
+        for measure in [Advance(0.6), Advance(1.0), Advance(1.5)] {
+            let figure = lay_out(&parabola(), &measure).expect("laid out");
+            let area = figure.frame.area;
+            let left = MARGIN + measure.width("4", &font) + GAP + TICK_LENGTH;
+            assert_eq!(area.left.to_bits(), left.to_bits(), "{measure:?}: room for `4`");
+            let width = 400.0 - left - (MARGIN + measure.width("2.0", &font) / 2.0);
+            assert_eq!(area.width.to_bits(), width.to_bits(), "{measure:?}: half of `2.0`");
+            let found = figure.scene.items.iter().find_map(|item| match item {
+                Item::Rectangle(rectangle) if rectangle.fill == Some(PAPER) => Some(rectangle.area),
+                Item::Polyline(_) | Item::Markers(_) | Item::Rectangle(_) | Item::Text(_) => None,
+            });
+            let legend_width = GAP + LEGEND_SAMPLE + GAP + measure.width("run", &font) + GAP;
+            let legend = found.expect("the legend's box");
+            assert_eq!(
+                legend.width.to_bits(),
+                legend_width.to_bits(),
+                "{measure:?}: room for `run`"
+            );
+            assert_texts_inside(&figure, &measure);
+        }
+    }
+
+    // Goal: the legend lies inside the frame's top right corner, with a row for each series in
+    // its order: a sample of the series' line in its colour and its name, one row a font's size
+    // and a gap below the last. Method: lay out two series and pin the legend's box and rows.
+    #[test]
+    fn the_legend_names_each_series_inside_the_frame() {
+        let exact = line("exact", BLUE, &[(0.0, 0.5), (2.0, 3.5)]);
+        let plot = plot_of(vec![line("run", RED, &[(0.0, 0.0), (2.0, 4.0)]), exact]);
+        let figure = lay_out(&plot, &MONOSPACE).expect("laid out");
+        let area = figure.frame.area;
+        let items = &figure.scene.items;
+        let position = items.iter().position(|item| match item {
+            Item::Rectangle(rectangle) => rectangle.fill == Some(PAPER),
+            Item::Polyline(_) | Item::Markers(_) | Item::Text(_) => false,
+        });
+        let boxed = position.expect("the legend's box");
+        let Some(Item::Rectangle(legend)) = items.get(boxed) else { unreachable!("a rectangle") };
+        let box_area = legend.area;
+        assert!(box_area.left >= area.left, "the legend lies inside the frame: {box_area:?}");
+        assert!(box_area.bottom() <= area.bottom(), "the legend lies inside the frame");
+        let right = area.right() - MARGIN - box_area.width;
+        assert_eq!(box_area.left.to_bits(), right.to_bits(), "at the frame's right, a margin in");
+        assert_eq!(box_area.top.to_bits(), (area.top + MARGIN).to_bits(), "at the top");
+        let (rows, rest) =
+            items.get(boxed + 1..).expect("the rows follow the box").as_chunks::<2>();
+        assert!(rest.is_empty(), "the rows come in pairs");
+        assert_eq!(rows.len(), 2, "a sample and a name for each series");
+        for (index, (pair, (name, colour))) in
+            (0..).zip(rows.iter().zip([("run", RED), ("exact", BLUE)]))
+        {
+            let baseline = box_area.top + GAP + 12.0 + f64::from(index) * (12.0 + GAP);
+            let [Item::Polyline(sample), Item::Text(text)] = pair else { unreachable!("a row") };
+            assert_eq!(sample.stroke.colour, colour, "the sample of {name} has its colour");
+            assert_eq!(text.content, name, "the rows follow the series");
+            assert_eq!(text.position.top.to_bits(), baseline.to_bits(), "row {index}");
+        }
+    }
+
+    // Goal: the first horizontal label, centred on the frame's left edge, stays inside the scene
+    // even when it is wider than the vertical axis's labels, as the last does on the right.
+    // Method: lay out a range whose labels are long (`1000.0001`) beside short ones (`0` to
+    // `4`), pin the frame's left edge to half the first label, and check every text.
+    #[test]
+    fn the_first_horizontal_label_stays_inside_the_scene() {
+        let plot = plot_of(vec![line("run", RED, &[(1000.0001, 0.0), (1000.0005, 4.0)])]);
+        let figure = lay_out(&plot, &MONOSPACE).expect("laid out");
+        let first = figure.frame.horizontal.ticks.first().expect("a tick");
+        assert_eq!(first.label, "1000.0001", "the first label is the long one");
+        let half = MONOSPACE.width(&first.label, &plot.font) / 2.0;
+        let left = MARGIN + half;
+        assert_eq!(figure.frame.area.left.to_bits(), left.to_bits(), "room for half the label");
+        assert_texts_inside(&figure, &MONOSPACE);
+    }
+
+    // Goal: a plot that does not fit is refused with an error that says why, and never clipped:
+    // a legend too wide for its longest name or too high for its series, an axis's label wider
+    // than the scene, and a scene beyond its size limit. Method: lay out each such plot.
+    #[test]
+    fn a_plot_that_does_not_fit_is_refused() {
+        let samples = [(0.0, 0.0), (2.0, 4.0)];
+        let long = "a series whose name is fifty characters long, nine";
+        assert_eq!(long.chars().count(), 50, "a name of fifty characters");
+        let too_wide = lay_out(&plot_of(vec![line(long, RED, &samples)]), &MONOSPACE);
+        let wide = too_wide.expect_err("a legend too wide");
+        assert!(wide.to_string().contains("legend"), "the refusal says why: {wide}");
+        let many: Vec<Series> = (0..14).map(|_| line("run", RED, &samples)).collect();
+        let high = lay_out(&plot_of(many), &MONOSPACE).expect_err("a legend too high");
+        assert!(high.to_string().contains("legend"), "the refusal says why: {high}");
+        let mut labelled = parabola();
+        labelled.horizontal.label = "x".repeat(60);
+        let label = lay_out(&labelled, &MONOSPACE).expect_err("a label too wide");
+        assert!(label.to_string().contains("axis's label"), "the refusal says why: {label}");
+        let mut huge = parabola();
+        huge.size.height = 1.0e18;
+        let refused = lay_out(&huge, &MONOSPACE).expect_err("a scene too high");
+        assert!(refused.to_string().contains("at most"), "the refusal says why: {refused}");
     }
 }

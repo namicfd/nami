@@ -8,7 +8,10 @@
 //! logarithm. A tick's value is its count of 10ᵏ, `index × mantissa`, times or over the power of
 //! ten. For steps from 10⁻²² to 5 × 10²², whose powers of ten a double holds exactly, that is the
 //! decimal rounded once, so the tick's label reads back as its value. Beyond, the power is
-//! itself rounded, the same way on every platform.
+//! itself rounded, the same way on every platform, so a tick can fall just short of the round
+//! end it is labelled, and a larger step be the smallest that fits: 0 to 10²⁵ in at most five
+//! intervals takes the step 5 × 10²⁴, up to 1.5 × 10²⁵, because the tick labelled `1e25` of the
+//! step 2 × 10²⁴ lies just below 10²⁵. The axis still covers the range.
 //!
 //! A range of one value has no scale: [`widened`] states the rule that widens it. A range
 //! narrower than 10⁻¹² of its magnitude counts as one value, its midpoint.

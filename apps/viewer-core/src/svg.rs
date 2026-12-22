@@ -3,10 +3,14 @@
 //! The text is deterministic. It holds one element a line, in the scene's order. Every
 //! coordinate and length is written in pixels with two decimals, such as `12.50`, rounded by
 //! the standard library's exact decimal formatting, and a value that rounds to zero is written
-//! `0.00`, never `-0.00`. Colours are written `#rrggbb`. Text and font names are escaped for
-//! XML, and one that holds a control character is refused: XML 1.0 cannot hold those below
-//! U+0020 but tab, line feed and carriage return, and a scene's text is one line, which needs
-//! none.
+//! `0.00`, never `-0.00`. Colours are written `#rrggbb`.
+//!
+//! Text and font names are escaped for XML. One that holds a control character, or U+FFFE or
+//! U+FFFF, is refused: XML 1.0 cannot hold those two, nor the controls below U+0020 but tab,
+//! line feed and carriage return, and a scene's text is one line, which needs no control
+//! character. SVG reads `font-family` as a CSS list of families, so a font's family is written
+//! as one quoted CSS string, in which spaces, commas and quotes are part of the name, unless it
+//! is one of the generic families that CSS writes as plain keywords, such as `sans-serif`.
 
 use core::fmt::Write as _;
 
@@ -14,11 +18,29 @@ use anyhow::{Result, ensure};
 
 use crate::scene::{Anchor, Colour, Item, Markers, Polyline, Rectangle, Scene, Stroke, Text};
 
+/// The generic font families that `font-family` takes as plain keywords: CSS Fonts Level 3's
+/// five and Level 4's `system-ui`, `math` and four `ui-` families. A family of one of these
+/// names is written unquoted, so that it names the generic family; any other name, such as
+/// `emoji`, is quoted, and names a font of that name.
+const GENERIC_FAMILIES: [&str; 11] = [
+    "serif",
+    "sans-serif",
+    "monospace",
+    "cursive",
+    "fantasy",
+    "system-ui",
+    "math",
+    "ui-serif",
+    "ui-sans-serif",
+    "ui-monospace",
+    "ui-rounded",
+];
+
 /// The SVG text of `scene`, ending in a newline.
 ///
 /// # Errors
 ///
-/// A text, or a font's family name, that holds a control character.
+/// A text, or a font's family name, that holds a control character, U+FFFE or U+FFFF.
 pub fn write(scene: &Scene) -> Result<String> {
     let size = scene.size;
     assert!(size.width > 0.0, "a scene has a positive width, got {size:?}");
@@ -37,7 +59,15 @@ pub fn write(scene: &Scene) -> Result<String> {
         }
     }
     svg.push_str("</svg>\n");
-    assert!(svg.starts_with("<svg "), "the text starts with the root element");
+    let elements: usize = scene
+        .items
+        .iter()
+        .map(|item| match item {
+            Item::Markers(markers) => markers.centres.len(),
+            Item::Polyline(_) | Item::Rectangle(_) | Item::Text(_) => 1,
+        })
+        .sum();
+    assert_eq!(svg.lines().count(), elements + 2, "one element a line, within the root's tags");
     Ok(svg)
 }
 
@@ -61,8 +91,8 @@ fn write_polyline(svg: &mut String, polyline: &Polyline) -> Result<()> {
 fn write_markers(svg: &mut String, markers: &Markers) -> Result<()> {
     assert!(markers.radius > 0.0, "a marker has a positive radius, got {}", markers.radius);
     let radius = number(markers.radius);
+    assert!(markers.radius.is_finite(), "a marker has a finite radius, got {}", markers.radius);
     let fill = colour(markers.fill);
-    assert!(fill.starts_with('#'), "a colour is written #rrggbb, got {fill}");
     for centre in &markers.centres {
         let left = number(centre.left);
         let top = number(centre.top);
@@ -88,12 +118,13 @@ fn write_rectangle(svg: &mut String, rectangle: &Rectangle) -> Result<()> {
     Ok(())
 }
 
-/// Writes `text` as a `text` element, its content and its font's family escaped.
+/// Writes `text` as a `text` element, its content escaped, and its font's family as one CSS
+/// family, escaped.
 fn write_text(svg: &mut String, text: &Text) -> Result<()> {
     let font = &text.font;
     assert!(font.size > 0.0, "a font has a positive size, got {}", font.size);
     let (left, top) = (number(text.position.left), number(text.position.top));
-    let family = escaped(&font.family)?;
+    let family = escaped(&css_family(&font.family))?;
     let size = number(font.size);
     let anchor = match text.anchor {
         Anchor::Start => "start",
@@ -110,10 +141,8 @@ fn write_text(svg: &mut String, text: &Text) -> Result<()> {
 /// The attributes of `stroke`, each after a space.
 fn stroke(stroke: Stroke) -> String {
     assert!(stroke.width > 0.0, "a stroke has a positive width, got {}", stroke.width);
-    let attributes =
-        format!(r#" stroke="{}" stroke-width="{}""#, colour(stroke.colour), number(stroke.width));
-    assert!(attributes.starts_with(' '), "the attributes follow a space");
-    attributes
+    assert!(stroke.width.is_finite(), "a stroke has a finite width, got {}", stroke.width);
+    format!(r#" stroke="{}" stroke-width="{}""#, colour(stroke.colour), number(stroke.width))
 }
 
 /// `colour` as `#rrggbb`, in lower case.
@@ -133,12 +162,33 @@ fn number(value: f64) -> String {
     written
 }
 
+/// `family` as one family of a CSS `font-family` list: one of [`GENERIC_FAMILIES`] as its
+/// keyword, any other name as a CSS string in single quotes, with its single quotes and
+/// backslashes escaped by a backslash. `Fira & Sons` becomes `'Fira & Sons'`, `O'Neil` becomes
+/// `'O\'Neil'`.
+fn css_family(family: &str) -> String {
+    assert!(!family.is_empty(), "a font has a family name");
+    if GENERIC_FAMILIES.contains(&family) {
+        return family.to_owned();
+    }
+    let mut quoted = String::from("'");
+    for character in family.chars() {
+        if matches!(character, '\'' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(character);
+    }
+    quoted.push('\'');
+    assert!(quoted.len() >= family.len() + 2, "a quoted family holds its name and two quotes");
+    quoted
+}
+
 /// `text` with the characters that XML gives a meaning escaped, for content and attributes.
 ///
 /// # Errors
 ///
 /// A control character, which a line of text never needs, and XML 1.0 cannot hold below U+0020
-/// but tab, line feed and carriage return.
+/// but tab, line feed and carriage return; or U+FFFE or U+FFFF, which XML 1.0 cannot hold.
 fn escaped(text: &str) -> Result<String> {
     let mut written = String::new();
     for character in text.chars() {
@@ -146,6 +196,10 @@ fn escaped(text: &str) -> Result<String> {
             !character.is_control(),
             "the text {text:?} holds the control character {character:?}, which a scene's line \
              of text never holds"
+        );
+        ensure!(
+            !matches!(u32::from(character), 0xFFFE | 0xFFFF),
+            "the text {text:?} holds {character:?}, which XML 1.0 cannot hold"
         );
         match character {
             '&' => written.push_str("&amp;"),
@@ -235,7 +289,8 @@ mod tests {
             r#"<rect x="5.00" y="6.00" width="100.00" height="50.00" fill="none" "#,
             r##"stroke="#000000" stroke-width="1.00"/>"##,
             "\n",
-            r#"<text x="60.00" y="75.13" font-family="DejaVu Sans" font-size="12.00" "#,
+            r#"<text x="60.00" y="75.13" font-family="&apos;DejaVu Sans&apos;" "#,
+            r#"font-size="12.00" "#,
             r##"text-anchor="middle" fill="#000000">x</text>"##,
             "\n",
             "</svg>\n",
@@ -247,15 +302,17 @@ mod tests {
     // Goal: text and font names are escaped for XML, in content and in attributes, so that no
     // label can end an element or an attribute early; and a control character, which a line of
     // text never needs, is refused rather than dropped, one that XML 1.0 cannot hold (U+0007)
-    // and one that it can (a line feed) alike. Method: write a text of every character that XML
-    // gives a meaning, pin its element, and write texts holding a control character.
+    // and one that it can (a line feed) alike, and so are U+FFFE and U+FFFF, which XML 1.0
+    // cannot hold. Method: write a text of every character that XML gives a meaning and pin its
+    // element; write a text holding U+0007, a font name holding a line feed, and texts and font
+    // names holding U+FFFE and U+FFFF.
     #[test]
     fn text_is_escaped() {
         let marked = text_item(r#"a < b && "c" > 'd'"#, "Fira & Sons");
         let written = write(&scene_of(vec![marked])).expect("an SVG text");
         let element = concat!(
-            r#"<text x="1.00" y="2.00" font-family="Fira &amp; Sons" font-size="10.00" "#,
-            r##"text-anchor="end" fill="#000000">"##,
+            r#"<text x="1.00" y="2.00" font-family="&apos;Fira &amp; Sons&apos;" "#,
+            r##"font-size="10.00" text-anchor="end" fill="#000000">"##,
             "a &lt; b &amp;&amp; &quot;c&quot; &gt; &apos;d&apos;</text>\n",
         );
         assert!(written.contains(element), "the escaped element, in {written}");
@@ -265,5 +322,37 @@ mod tests {
         let family = write(&scene_of(vec![text_item("label", "Two\nLines")]))
             .expect_err("a control character in a font's name is refused");
         assert!(family.to_string().contains("control character"), "the refusal: {family}");
+        for code in [0xFFFE, 0xFFFF] {
+            let character = char::from_u32(code).expect("a scalar value");
+            let content = format!("label {character}");
+            let in_content = write(&scene_of(vec![text_item(&content, "Sans")]))
+                .expect_err("a character XML cannot hold is refused in a text");
+            assert!(in_content.to_string().contains("XML 1.0"), "the refusal: {in_content}");
+            let name = format!("Sans {character}");
+            let in_name = write(&scene_of(vec![text_item("label", &name)]))
+                .expect_err("a character XML cannot hold is refused in a font's name");
+            assert!(in_name.to_string().contains("XML 1.0"), "the refusal: {in_name}");
+        }
+    }
+
+    // Goal: a font's family is written as one CSS family, which SVG's `font-family` reads as a
+    // list: a name as a quoted CSS string, so that its spaces and commas stay part of it and its
+    // single quotes and backslashes are escaped, and a generic family as its keyword. Method:
+    // write texts in such fonts and pin each `font-family` attribute.
+    #[test]
+    fn a_font_family_is_written_as_one_css_family() {
+        let families = [
+            ("sans-serif", "sans-serif"),
+            ("monospace", "monospace"),
+            ("emoji", "&apos;emoji&apos;"),
+            ("Source Sans 3", "&apos;Source Sans 3&apos;"),
+            ("Times, Bold", "&apos;Times, Bold&apos;"),
+            (r"O'Neil \ Sons", r"&apos;O\&apos;Neil \\ Sons&apos;"),
+        ];
+        for (family, attribute) in families {
+            let written = write(&scene_of(vec![text_item("label", family)])).expect("SVG text");
+            let expected = format!(r#" font-family="{attribute}" "#);
+            assert!(written.contains(&expected), "{family:?} is written {expected}: {written}");
+        }
     }
 }
