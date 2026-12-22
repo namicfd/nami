@@ -155,6 +155,66 @@ struct StackText {
     limit: u32,
 }
 
+/// What the writer asks of a file that it has created: the [`FileSystem`], or in a test a
+/// stand-in that refuses a call.
+trait Disk {
+    /// Gives `file` the length of `length` bytes.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's, when it refuses the length.
+    fn set_len(&mut self, file: &File, length: u64) -> io::Result<()>;
+
+    /// Writes all of `bytes` at `position` in `file`.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's, when it refuses the write.
+    fn write_all_at(&mut self, file: &File, bytes: &[u8], position: u64) -> io::Result<()>;
+
+    /// Syncs `file`, its bytes and its metadata, to the storage.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's, when it refuses the sync.
+    fn sync_all(&mut self, file: &File) -> io::Result<()>;
+}
+
+/// A file open to write, and the disk that it is written through.
+struct DiskFile<'disk, Files: Disk> {
+    /// The disk.
+    disk: &'disk mut Files,
+    /// The file.
+    file: &'disk File,
+}
+
+/// One variable of one block.
+#[derive(Clone, Copy, Debug)]
+struct BlockVariable {
+    /// The block.
+    block: BlockNumber,
+    /// The variable.
+    variable: VariableNumber,
+}
+
+/// The file system, which every output outside this module's tests is written to.
+#[derive(Clone, Copy, Debug)]
+struct FileSystem;
+
+impl Disk for FileSystem {
+    fn set_len(&mut self, file: &File, length: u64) -> io::Result<()> {
+        file.set_len(length)
+    }
+
+    fn write_all_at(&mut self, file: &File, bytes: &[u8], position: u64) -> io::Result<()> {
+        file.write_all_at(bytes, position)
+    }
+
+    fn sync_all(&mut self, file: &File) -> io::Result<()> {
+        file.sync_all()
+    }
+}
+
 impl fmt::Write for StackText {
     /// Appends `s`, or fails when the text would not stay under its limit.
     fn write_str(&mut self, s: &str) -> fmt::Result {
@@ -398,6 +458,16 @@ impl Writer {
     /// or a directory, and [`Reason::Foreign`] when a directory to remove holds a file that the
     /// writer does not name.
     pub fn begin(&mut self, number: u32, moment: Moment) -> Result<OutputWrite<'_>, Error> {
+        self.begin_on(&mut FileSystem, number, moment)
+    }
+
+    /// [`Writer::begin`], with the record files sized through `disk`.
+    fn begin_on<Files: Disk>(
+        &mut self,
+        disk: &mut Files,
+        number: u32,
+        moment: Moment,
+    ) -> Result<OutputWrite<'_>, Error> {
         assert!(number <= NUMBER_MAX, "an output time's number has six digits: {number}");
         let mut lines = StackText::new(&[], MOMENT_BYTES_MAX);
         assert!(index::moment_write(moment, &mut lines).is_ok(), "the moment fits its bytes");
@@ -424,7 +494,7 @@ impl Writer {
             let path = paths.file(number, PARTIAL_SUFFIX, name);
             let refused = |refusal: io::Error| Error::system(path.path(), &refusal, FIX_WRITE);
             let file = File::create(path.path()).map_err(refused)?;
-            file.set_len(length).map_err(refused)?;
+            disk.set_len(&file, length).map_err(refused)?;
             *slot = Some(file);
         }
         Ok(OutputWrite { writer: self, number, moment })
@@ -510,6 +580,17 @@ impl OutputWrite<'_> {
         variable: VariableNumber,
         values: Values<'_>,
     ) -> Result<(), Error> {
+        self.write_on(&mut FileSystem, BlockVariable { block, variable }, values)
+    }
+
+    /// [`OutputWrite::write`], through `disk`.
+    fn write_on<Files: Disk>(
+        &self,
+        disk: &mut Files,
+        place: BlockVariable,
+        values: Values<'_>,
+    ) -> Result<(), Error> {
+        let BlockVariable { block, variable } = place;
         let writer: &Writer = self.writer;
         let block_position = usize::try_from(block.value()).expect("a u32 fits in usize");
         let variable_position = usize::try_from(variable.value()).expect("a u32 fits in usize");
@@ -532,7 +613,8 @@ impl OutputWrite<'_> {
         let file_position = usize::try_from(record.file.value()).expect("a u32 fits in usize");
         let slot = writer.files.get(file_position).expect("the record's file is the output's");
         let file = slot.as_ref().expect("begin created every record file");
-        values_write(file, record.offset + extent.start, values).map_err(|refusal| {
+        let mut opened = DiskFile { disk, file };
+        values_write(&mut opened, record.offset + extent.start, values).map_err(|refusal| {
             once.store(false, Ordering::Relaxed);
             let name = FileName::Record(record.file);
             let path = writer.paths().file(self.number, PARTIAL_SUFFIX, name);
@@ -551,6 +633,11 @@ impl OutputWrite<'_> {
     /// removal, and [`Reason::Foreign`] when the replaced output time holds a file that the
     /// writer does not name.
     pub fn finish(self) -> Result<(), Error> {
+        self.finish_on(&mut FileSystem)
+    }
+
+    /// [`OutputWrite::finish`], with the files written and synced through `disk`.
+    fn finish_on<Files: Disk>(self, disk: &mut Files) -> Result<(), Error> {
         let Self { writer, number, moment } = self;
         let unwritten = writer.written.iter().position(|flag| !flag.load(Ordering::Relaxed));
         assert_eq!(unwritten, None, "every variable of every block is written before finish");
@@ -563,11 +650,11 @@ impl OutputWrite<'_> {
             (FileName::Index, [&writer.head, lines.bytes(), &writer.tail]),
         ];
         for (name, pieces) in texts {
-            file_write(paths.file(number, PARTIAL_SUFFIX, name).path(), pieces)?;
+            file_write(disk, paths.file(number, PARTIAL_SUFFIX, name).path(), pieces)?;
         }
         for (position, slot) in (0..paths.file_count).zip(&mut *writer.files) {
             let file = slot.take().expect("begin created every record file");
-            file.sync_all().map_err(|refusal| {
+            disk.sync_all(&file).map_err(|refusal| {
                 let name = FileName::Record(FileNumber::new(position));
                 Error::system(paths.file(number, PARTIAL_SUFFIX, name).path(), &refusal, FIX_WRITE)
             })?;
@@ -598,24 +685,29 @@ fn output_time_replace(paths: Paths<'_>, number: u32) -> Result<(), Error> {
     Ok(())
 }
 
-/// Creates the file at `path` holding `pieces` one after the other, and syncs it.
-fn file_write(path: &Path, pieces: [&[u8]; 3]) -> Result<(), Error> {
+/// Creates the file at `path` holding `pieces` one after the other, and syncs it, both through
+/// `disk`.
+fn file_write<Files: Disk>(disk: &mut Files, path: &Path, pieces: [&[u8]; 3]) -> Result<(), Error> {
     let first = pieces.first().expect("three pieces");
     assert!(!first.is_empty(), "a file the writer writes is not empty");
     let refused = |refusal: io::Error| Error::system(path, &refusal, FIX_WRITE);
     let file = File::create(path).map_err(refused)?;
     let mut position = 0_u64;
     for piece in pieces {
-        file.write_all_at(piece, position).map_err(refused)?;
+        disk.write_all_at(&file, piece, position).map_err(refused)?;
         position += u64::try_from(piece.len()).expect("a length fits in u64");
     }
-    file.sync_all().map_err(refused)?;
+    disk.sync_all(&file).map_err(refused)?;
     assert!(position > 0, "the file holds bytes");
     Ok(())
 }
 
 /// Writes `values`, little-endian, at `position` in `file`, through a buffer on the stack.
-fn values_write(file: &File, position: u64, values: Values<'_>) -> io::Result<()> {
+fn values_write<Files: Disk>(
+    file: &mut DiskFile<'_, Files>,
+    position: u64,
+    values: Values<'_>,
+) -> io::Result<()> {
     let count = match values {
         Values::F64(slice) => slice.len(),
         Values::F32(slice) => slice.len(),
@@ -631,13 +723,14 @@ fn values_write(file: &File, position: u64, values: Values<'_>) -> io::Result<()
 
 /// Writes `values`, each as the `BYTES` bytes that `encode` gives, at `position` in `file`, a
 /// buffer of [`CHUNK_BYTES`] at a time, and returns where they end.
-fn chunks_write<Value, const BYTES: usize, Encode>(
-    file: &File,
+fn chunks_write<Files, Value, const BYTES: usize, Encode>(
+    file: &mut DiskFile<'_, Files>,
     position: u64,
     values: &[Value],
     encode: Encode,
 ) -> io::Result<u64>
 where
+    Files: Disk,
     Value: Copy,
     Encode: Fn(Value) -> [u8; BYTES],
 {
@@ -651,10 +744,324 @@ where
         }
         let used = chunk.len() * BYTES;
         let bytes = buffer.get(..used).expect("a chunk fits in the buffer");
-        file.write_all_at(bytes, next)?;
+        file.disk.write_all_at(file.file, bytes, next)?;
         next += u64::try_from(used).expect("a chunk's bytes fit in u64");
     }
     let total = u64::try_from(values.len() * BYTES).expect("the values' bytes fit in u64");
     assert_eq!(next, position + total, "every value is written");
     Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::{env, process};
+
+    use super::*;
+    use crate::index::{
+        BuildFields, Centring, Coordinates, Mesh, OutputSection, ProblemSection, Variable,
+    };
+    use crate::read::{Output, Stored};
+
+    /// The values of the one variable of a block of the tests: more bytes than one chunk holds
+    /// and fewer than two do, so that a block takes two writes.
+    const VALUES: u32 = 600;
+    const _: () = assert!(VALUES > 512 && VALUES < 1024, "two chunks of 512 values of `f64`");
+
+    /// The output's blocks, each in a record file of its own.
+    const BLOCKS: u32 = 2;
+
+    /// The time and the steps of the tests' output times.
+    const MOMENT: Moment = Moment { time: 0.25, steps: 40 };
+
+    /// The number of the output time that is in place before a refused write of the same number.
+    const EXISTING: u32 = 3;
+
+    /// The number of an output time that no write has finished.
+    const ABSENT: u32 = 4;
+
+    /// An operation of a [`Disk`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Operation {
+        /// [`Disk::set_len`].
+        Size,
+        /// [`Disk::write_all_at`].
+        Write,
+        /// [`Disk::sync_all`].
+        Sync,
+    }
+
+    /// Every call of a [`Disk`] that writing one output time makes, by operation in the order of
+    /// the calls, with the file it is for. A file of text takes a write for each of its three
+    /// pieces, of which all but the index's have two empty ones.
+    const CALLS: [(Operation, &[&str]); 3] = [
+        (Operation::Size, &["data-000", "data-001"]),
+        (
+            Operation::Write,
+            &[
+                "data-000",
+                "data-000",
+                "data-001",
+                "data-001",
+                "blocks",
+                "blocks",
+                "blocks",
+                "configuration.toml",
+                "configuration.toml",
+                "configuration.toml",
+                "index.toml",
+                "index.toml",
+                "index.toml",
+            ],
+        ),
+        (Operation::Sync, &["blocks", "configuration.toml", "index.toml", "data-000", "data-001"]),
+    ];
+
+    /// The file system, except that it refuses one call, as a full disk does.
+    struct RefusingDisk {
+        /// The operation that the refused call is of.
+        operation: Operation,
+        /// The calls of that operation before the refused one.
+        before: u32,
+        /// The calls of that operation so far.
+        calls: u32,
+    }
+
+    impl RefusingDisk {
+        /// A disk that refuses the call of `operation` after the first `before` ones.
+        fn new(operation: Operation, before: u32) -> Self {
+            Self { operation, before, calls: 0 }
+        }
+
+        /// Counts a call of `operation`, and refuses it if it is the one to refuse.
+        fn call(&mut self, operation: Operation) -> io::Result<()> {
+            if operation != self.operation {
+                return Ok(());
+            }
+            let before = self.calls;
+            self.calls += 1;
+            if before == self.before { Err(io::ErrorKind::StorageFull.into()) } else { Ok(()) }
+        }
+    }
+
+    impl Disk for RefusingDisk {
+        fn set_len(&mut self, file: &File, length: u64) -> io::Result<()> {
+            self.call(Operation::Size)?;
+            FileSystem.set_len(file, length)
+        }
+
+        fn write_all_at(&mut self, file: &File, bytes: &[u8], position: u64) -> io::Result<()> {
+            self.call(Operation::Write)?;
+            FileSystem.write_all_at(file, bytes, position)
+        }
+
+        fn sync_all(&mut self, file: &File) -> io::Result<()> {
+            self.call(Operation::Sync)?;
+            FileSystem.sync_all(file)
+        }
+    }
+
+    /// A run's directory for one test, removed when the test ends.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        /// Creates a directory named after the test and the process.
+        fn new(test: &str) -> Self {
+            assert!(!test.is_empty(), "a scratch directory is named after its test");
+            let path = env::temp_dir().join(format!("nami-ndf-write-{}-{test}", process::id()));
+            fs::create_dir(&path).expect("the temporary directory is writable");
+            Self(path)
+        }
+
+        /// The directory of the output.
+        fn output(&self) -> PathBuf {
+            self.0.join("restart")
+        }
+
+        /// The directory of the output time `number`.
+        fn time(&self, number: u32) -> PathBuf {
+            self.output().join(format!("{number:06}.ndf"))
+        }
+    }
+
+    impl Drop for Scratch {
+        /// Removes the directory. A removal that fails is reported on stderr, since a drop
+        /// cannot fail the test.
+        fn drop(&mut self) {
+            if let Err(error) = fs::remove_dir_all(&self.0) {
+                eprintln!("cannot remove the scratch directory {}: {error}", self.0.display());
+            }
+        }
+    }
+
+    /// The writer of the tests' output, into the output directory `directory`.
+    fn writer(directory: &Path) -> Writer {
+        let description = Description {
+            output: OutputSection {
+                name: "restart".into(),
+                kind: "checkpoint".into(),
+                parameters: Box::new([]),
+            },
+            problem: ProblemSection {
+                name: "advection".into(),
+                system: "advection".into(),
+                parameters: Box::new([]),
+            },
+            mesh: Mesh {
+                coordinates: Coordinates::Cartesian,
+                lower: [0.0, 0.0, 0.0],
+                upper: [1.0, 1.0, 1.0],
+                cells: [VALUES * BLOCKS, 1, 1],
+                block_cells: [VALUES, 1, 1],
+                levels: 1,
+            },
+            variables: Box::new([Variable {
+                name: "u".into(),
+                centring: Centring::Centre,
+                value_type: ValueType::F64,
+                component: None,
+            }]),
+            build: BuildFields {
+                results_version: 1,
+                commit: "0123456789abcdef0123456789abcdef01234567".into(),
+                tree: "clean".into(),
+                rustc: "rustc 1.94.0".into(),
+                cargo_lock: "fedcba9876543210".into(),
+                target: "x86_64-unknown-linux-gnu".into(),
+                cpu_flags: "+sse2".into(),
+                combination: "Advection".into(),
+                different_build: "".into(),
+            },
+        };
+        let keys: Vec<Key> = (0..BLOCKS).map(|block| Key::new(0, [block, 0, 0])).collect();
+        let layout = Layout { keys: &keys, file_count: BLOCKS };
+        Writer::new(directory, &description, layout, "[advection]\nspeed = 1.0\n")
+    }
+
+    /// The output's one variable of `block`.
+    fn place(block: u32) -> BlockVariable {
+        assert!(block < BLOCKS, "block {block} is one of the output's {BLOCKS}");
+        BlockVariable { block: BlockNumber::new(block), variable: VariableNumber::new(0) }
+    }
+
+    /// The values of `block`, which differ between blocks and with `start`.
+    fn values(block: u32, start: f64) -> Vec<f64> {
+        assert!(block < BLOCKS, "block {block} is one of the output's {BLOCKS}");
+        let first = start + f64::from(block) * 1.0e4;
+        let values: Vec<f64> = (0..VALUES).map(|value| first + f64::from(value)).collect();
+        assert!(values.is_sorted(), "the values differ from cell to cell");
+        values
+    }
+
+    /// Writes the output time `number`, its values from `start`, through `disk`, up to the first
+    /// refusal.
+    fn output_time_write(
+        writer: &mut Writer,
+        disk: &mut RefusingDisk,
+        number: u32,
+        start: f64,
+    ) -> Result<(), Error> {
+        let output = writer.begin_on(disk, number, MOMENT)?;
+        for block in 0..BLOCKS {
+            let held = values(block, start);
+            output.write_on(disk, place(block), Values::F64(&held))?;
+        }
+        output.finish_on(disk)
+    }
+
+    /// The bytes of each file of the output time in `directory`, in the order of the names.
+    fn files(directory: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut files: Vec<(PathBuf, Vec<u8>)> = fs::read_dir(directory)
+            .expect("the output time can be read")
+            .map(|entry| entry.expect("an entry").path())
+            .map(|path| (path.clone(), fs::read(path).expect("a file can be read")))
+            .collect();
+        files.sort_unstable();
+        assert_eq!(files.len(), 5, "two record files and three others: {files:?}");
+        files
+    }
+
+    /// Checks that `error` is the refusal of a [`RefusingDisk`] and names `file` of the output
+    /// time `number`, in its partial directory.
+    fn refusal_check(error: &Error, number: u32, file: &str) {
+        let message = &error.message;
+        assert_eq!(error.reason, Reason::System, "the system refused: {message}");
+        let place = format!("/restart/{number:06}.ndf.partial/{file}: ");
+        assert!(message.contains(&place), "the error names {place}: {message}");
+        let refusal = io::Error::from(io::ErrorKind::StorageFull).to_string();
+        assert!(message.contains(&refusal), "the error is the disk's: {message}");
+    }
+
+    // Goal: a refusal of any one sizing, write or sync that writing an output time makes, as by
+    // a full disk, is an error that names the file. It puts no output time in place, and one of
+    // that number that was there keeps its bytes. A writer that dropped the error of one of these
+    // calls would put an incomplete or unsynced output time in place and return no error.
+    #[test]
+    fn a_refused_sizing_write_or_sync_puts_no_output_time_in_place() {
+        let scratch = Scratch::new("refused");
+        let mut writer = writer(&scratch.output());
+        let mut none = RefusingDisk::new(Operation::Sync, u32::MAX);
+        output_time_write(&mut writer, &mut none, EXISTING, 1.0).expect("nothing is refused");
+        let existing = files(&scratch.time(EXISTING));
+        let cases = CALLS.into_iter().flat_map(|(operation, called)| {
+            (0_u32..).zip(called).map(move |(before, &file)| (operation, before, file))
+        });
+        for (operation, before, file) in cases {
+            for number in [EXISTING, ABSENT] {
+                let mut disk = RefusingDisk::new(operation, before);
+                let error = output_time_write(&mut writer, &mut disk, number, 2.0)
+                    .expect_err("a refused call is an error");
+                refusal_check(&error, number, file);
+            }
+            let kept = files(&scratch.time(EXISTING)) == existing;
+            assert!(kept, "{operation:?} {before}: the existing output time keeps its bytes");
+            let absent = !scratch.time(ABSENT).exists();
+            assert!(absent, "{operation:?} {before}: no output time is put in place");
+        }
+    }
+
+    // Goal: `CALLS`, whose calls the test above refuses one by one, lists every call of a `Disk`
+    // that writing an output time makes, so that a new one cannot go without its case.
+    #[test]
+    fn the_refused_calls_are_all_the_calls() {
+        let scratch = Scratch::new("calls");
+        let mut writer = writer(&scratch.output());
+        for (operation, called) in CALLS {
+            let mut disk = RefusingDisk::new(operation, u32::MAX);
+            output_time_write(&mut writer, &mut disk, ABSENT, 1.0).expect("nothing is refused");
+            let listed = u32::try_from(called.len()).expect("few calls");
+            assert_eq!(disk.calls, listed, "the calls of {operation:?}");
+        }
+        assert!(scratch.time(ABSENT).is_dir(), "the output time is in place");
+    }
+
+    // Goal: a block's variable whose write was refused, at its first chunk or at its second, may
+    // be written again, as `OutputWrite::write` promises, and the output time then finishes and
+    // reads back bit for bit. A write that left the variable marked as written would panic at the
+    // second write.
+    #[test]
+    fn a_refused_block_write_can_be_written_again() {
+        let scratch = Scratch::new("again");
+        let mut writer = writer(&scratch.output());
+        for chunk in 0..2 {
+            let mut disk = RefusingDisk::new(Operation::Write, chunk);
+            let output = writer.begin_on(&mut disk, ABSENT, MOMENT).expect("no sizing is refused");
+            let first = values(0, f64::from(chunk));
+            let mut write = || output.write_on(&mut disk, place(0), Values::F64(&first));
+            let error = write().expect_err("the first write is refused");
+            refusal_check(&error, ABSENT, "data-000");
+            write().expect("the second write succeeds");
+            let second = values(1, f64::from(chunk));
+            output
+                .write_on(&mut disk, place(1), Values::F64(&second))
+                .expect("the other block's write succeeds");
+            output.finish_on(&mut disk).expect("the output time can be finished");
+            let read = Output::open(&scratch.time(ABSENT)).expect("the output time can be read");
+            for (number, expected) in (0_u32..).zip([first, second]) {
+                let BlockVariable { block, variable } = place(number);
+                let held = read.values(block, variable).expect("a read");
+                assert_eq!(held, Stored::F64(expected.into_boxed_slice()), "{block:?}");
+            }
+        }
+    }
 }
