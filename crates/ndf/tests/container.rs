@@ -894,21 +894,6 @@ fn a_description_that_does_not_read_back_is_refused() {
     drop(Writer::new(Path::new("restart"), &description, layout, CONFIGURATION));
 }
 
-// Goal: 1000 record files, the most whose numbers take three digits, are named `data-000` to
-// `data-999`, as the reader names them.
-#[test]
-fn a_thousand_record_files_have_names_of_three_digits() {
-    let directory = scratch("thousand");
-    let output_directory = directory.0.join("restart");
-    let description = description(vec![cell_f64("u")], 1000);
-    let block_keys = keys(1000);
-    let layout = Layout { keys: &block_keys, file_count: 1000 };
-    let mut writer = Writer::new(&output_directory, &description, layout, CONFIGURATION);
-    let _: OutputWrite<'_> = writer.begin(0, MOMENT).expect("the output begins");
-    let expected: Vec<String> = (0..1000).map(|file| format!("data-{file:03}")).collect();
-    assert_eq!(names(&output_directory.join("000000.ndf.partial")), expected);
-}
-
 // Goal: a left directory with 1000 record files, as many as three digits number, is removed
 // whole, and nothing past them is looked for by a name of three digits.
 #[test]

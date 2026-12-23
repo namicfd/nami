@@ -1172,6 +1172,34 @@ mod tests {
         assert_eq!(writer.paths().file_count, BLOCKS, "one record file per block");
     }
 
+    // Goal: 1000 record files, the most whose numbers take three digits, are named `data-000` to
+    // `data-999`, by the paths of the writer and by those of begin alike. Method: begin keeps its
+    // record files open, and 1000 may be more than a process may open, so the disk refuses to size
+    // the first, and the error holds the name that begin gave it.
+    #[test]
+    fn a_thousand_record_files_have_names_of_three_digits() {
+        let scratch = Scratch::new("thousand");
+        let small = writer(&scratch.output());
+        let bytes = [&*small.head, b"time = 0.0\nsteps = 0\n", &*small.tail].concat();
+        let text = str::from_utf8(&bytes).expect("the index is UTF-8");
+        let index = index::read(Source { file: INDEX_FILE, text }).expect("the index reads back");
+        let keys: Vec<Key> = (0..1000).map(|block| Key::new(0, [block, 0, 0])).collect();
+        let layout = Layout { keys: &keys, file_count: 1000 };
+        let mut thousand =
+            Writer::new(&scratch.output(), &index.description, layout, "[advection]\n");
+        for (file, name) in [(0, "data-000"), (999, "data-999")] {
+            let record = FileName::Record(FileNumber::new(file));
+            let path = thousand.paths().file(ABSENT, PARTIAL_SUFFIX, record);
+            assert!(path.path().ends_with(name), "{name}: {}", path.path().display());
+        }
+        let mut disk = RefusingDisk::new(Operation::Size, 0);
+        let error = thousand.begin_on(&mut disk, ABSENT, MOMENT).expect_err("a refused sizing");
+        refusal_check(&error, ABSENT, "data-000");
+        let partial = scratch.output().join("000004.ndf.partial");
+        let created = fs::read_dir(partial).expect("the directory can be read").count();
+        assert_eq!(created, 1, "begin stops at the first record file");
+    }
+
     // Goal: a path of 383 bytes, the most that the standard library converts on the stack, is
     // accepted, and a file that is missing is no error.
     #[test]
