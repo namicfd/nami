@@ -8,6 +8,8 @@
   problem's definition included, unknown fields ignored unless `[requires]` names them.
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Amends is gone, since ADR-0041 now says it;
   the Context and point 6, the wording that goes with that
+- Changed: 2026-12-23, #1134, ruled by the maintainer: point 1, ADR-20261222-2149 defines the
+  interface of the outputs extension point
 
 ## Context
 
@@ -47,8 +49,9 @@ parallel I/O literature) is summarised under Evidence.
    - reductions of the state, each cheaper and so written more often: `cast` (chosen variables
      cast to `f32` or `f64`) first, and later kinds such as slices and projections. A problem
      crate may add its own kinds, for example to store a derived field, through the outputs
-     extension point of ADR-0035 and ADR-0037. That point has no interface yet: ADR-0037 leaves
-     it to "the first plan that needs one", which is the `outputs` plan that follows this ADR.
+     extension point of ADR-0035 and ADR-0037. ADR-20261222-2149 defines that point's
+     interface. ADR-0037 leaves it to "the first plan that needs one", which is the `outputs`
+     plan that follows this ADR.
    - `scalars`: global numbers every n steps (the time, the time step, the conservation totals
      and the activation counts of ADR-0041, point 4), one JSON line per record, with every
      float in the shortest form that reads back to the same bits. This replaces the diagnostics
