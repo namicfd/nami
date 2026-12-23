@@ -141,8 +141,8 @@ fn a_second_definition_is_refused_at_its_line() {
 }
 
 // Goal: a name that has a value and is a table too is refused at the line that makes it both,
-// in either order. Method: dotted keys, outside any table and below a header, with another key
-// between; then a value and a header of its name or below it, in both orders.
+// in either order. Method: dotted keys, outside any table with another key between, and below a
+// header; then a value and a header of its name or below it, in both orders.
 #[test]
 fn a_name_is_a_value_or_a_table() {
     let cases = [
@@ -180,6 +180,13 @@ fn a_name_is_a_value_or_a_table() {
             "[output]\ntime = 1\n[output.time.step]\n",
             3,
             "table `[output.time.step]` is already defined by `output.time` at run.toml:2",
+            FIX_TABLE_TWICE,
+        ),
+        (
+            "[output.time]\n[output]\ntime = 1\n",
+            3,
+            "`output.time` redefines a table that the header `[output.time]` on line 1 already \
+             created",
             FIX_TABLE_TWICE,
         ),
         (
