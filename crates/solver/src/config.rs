@@ -250,7 +250,7 @@ pub enum Reason {
     /// A key or a table is written twice, or a key is set twice with `--set`.
     ///
     /// A table that both a header and dotted keys define counts as written twice, and so does a
-    /// name that has a value and is a table too.
+    /// name to which the file gives both a value and a table.
     Duplicate,
     /// A key that the schema does not list, or a table that holds none of its keys.
     Unknown,
@@ -1156,7 +1156,8 @@ struct Missing<'text> {
 }
 
 /// The error for a key that has no value. It names the line to add and where, checked with the
-/// table rules that `toml::parse` applies (not its line limit): below the header of the innermost
+/// table rules that `toml::parse` applies to headers (not its line limit, nor its rule that no key
+/// lies below another, which `schema_assert` ensures): below the header of the innermost
 /// table that holds the key, or else before the first header; when that line would define a table
 /// that a header defines too, a header for the key's own table at the end of the file; and when
 /// neither is valid, only the line.
