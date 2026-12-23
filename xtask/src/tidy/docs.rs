@@ -777,8 +777,8 @@ fn name_problems(relative: &Path, passage: &Passage, citable: &Citable) -> Vec<(
 /// goes on with a comma or a possessive: `, Naming`, `, "Naming"` and `'s "Naming"` name
 /// `Naming`. The name is the start of the text returned.
 fn cited_section(after: &str) -> Option<&str> {
-    let after = after.trim_start_matches('`');
-    let section = after.strip_prefix(", ").or_else(|| after.strip_prefix("'s "))?;
+    let rest = after.trim_start_matches('`');
+    let section = rest.strip_prefix(", ").or_else(|| rest.strip_prefix("'s "))?;
     let name = section.strip_prefix(['"', '“']).unwrap_or(section);
     assert!(name.len() <= after.len(), "the name is part of the text");
     Some(name)
