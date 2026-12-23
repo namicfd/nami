@@ -6,8 +6,9 @@
 //! there.
 //!
 //! When the comparison fails, it leaves the expected image, the render and their difference in the
-//! test's outputs, which Bazel keeps in `bazel-testlogs/apps/taskui/golden_test/test.outputs/`, or
-//! in the temporary directory without Bazel, and names them.
+//! test's outputs, which Bazel keeps in `.bazel/testlogs/apps/taskui/golden_test/test.outputs/`, or
+//! in the temporary directory without Bazel, and names them. Without a golden image that it can
+//! read, it leaves the render alone.
 //!
 //! When the board changes on purpose, look at the render and rewrite the image: with
 //! `UPDATE_GOLDEN=1`, the test writes its render over it. Bazel lets the test write to the tree
@@ -19,13 +20,13 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs, process};
 
-use image::{DynamicImage, Rgba, RgbaImage};
+use image::{Rgba, RgbaImage};
 use taskui::headless::{SceneWindow, WindowSize};
 use taskui::snapshot;
 
-/// The largest difference of a channel, of 255, with which a pixel still counts as equal. It covers
-/// how another processor rounds the blending at the edges of glyphs and corners. A glyph or a card
-/// that moves by a pixel differs by far more.
+/// The largest difference of a channel, of 255, with which a pixel still counts as equal. It is
+/// meant to cover how another processor rounds the blending at the edges of glyphs and corners. A
+/// glyph or a card that moves by a pixel differs by far more.
 const GOLDEN_PIXEL_TOLERANCE: u8 = 16;
 
 /// How many pixels may differ by more than [`GOLDEN_PIXEL_TOLERANCE`].
@@ -130,6 +131,24 @@ fn difference_image(Comparison { render, expected }: Comparison<'_>) -> RgbaImag
     })
 }
 
+/// How `render` is not the golden image in the file `path`, with the images that it leaves in
+/// `directory` for a person to look at; `None` if it matches.
+fn mismatch(render: &RgbaImage, path: &Path, directory: &Path) -> Option<String> {
+    let expected = match image::open(path) {
+        Ok(image) => image.into_rgba8(),
+        Err(error) => {
+            let left = directory.join("taskui-golden-board-actual.png");
+            render.save(&left).expect("the render is written");
+            let (golden, seen) = (path.display(), left.display());
+            return Some(format!("{golden} cannot be read: {error}; see {seen}"));
+        }
+    };
+    let comparison = Comparison { render, expected: &expected };
+    let how = difference(comparison)?;
+    let left = leave_images(directory, comparison);
+    Some(format!("the render is not the golden image {}: {how}; see {left:?}", path.display()))
+}
+
 /// Writes the images of a failed comparison to `directory`, and returns their paths: the expected
 /// image, the render and their difference.
 fn leave_images(directory: &Path, comparison: Comparison<'_>) -> [PathBuf; 3] {
@@ -156,15 +175,31 @@ fn the_board_matches_its_golden_image() {
     if env::var_os("UPDATE_GOLDEN").is_some_and(|value| value == "1") {
         render.save(&path).expect("the image can be rewritten where the test runs");
     }
-    // Without an image to compare with, the render is still left for a person to look at.
-    let expected =
-        image::open(&path).map_or_else(|_| RgbaImage::new(0, 0), DynamicImage::into_rgba8);
-    let comparison = Comparison { render: &render, expected: &expected };
-    if let Some(how) = difference(comparison) {
-        let outputs = env::var_os("TEST_UNDECLARED_OUTPUTS_DIR").map(PathBuf::from);
-        let left = leave_images(&outputs.unwrap_or_else(env::temp_dir), comparison);
-        panic!("the render is not the golden image {}: {how}; see {left:?}", path.display());
-    }
+    let outputs = env::var_os("TEST_UNDECLARED_OUTPUTS_DIR").map(PathBuf::from);
+    let differs = mismatch(&render, &path, &outputs.unwrap_or_else(env::temp_dir));
+    assert!(differs.is_none(), "{}", differs.unwrap_or_default());
+}
+
+// Goal: without a golden image, as when a new one is made, the test fails, names the missing file
+// and leaves the render, and nothing else; and a render that matches leaves no file.
+#[test]
+fn a_missing_image_leaves_the_render() {
+    let scratch = env::temp_dir().join(format!("taskui-missing-{}", process::id()));
+    fs::create_dir_all(&scratch).expect("a directory for the test");
+    let render = RgbaImage::from_pixel(3, 2, Rgba([100, 100, 100, 255]));
+    let missing = scratch.join("board.png");
+    let differs = mismatch(&render, &missing, &scratch);
+    let left = scratch.join("taskui-golden-board-actual.png");
+    let image = image::open(&left).expect("the render is left").into_rgba8();
+    let files = fs::read_dir(&scratch).expect("the directory").count();
+    let same = mismatch(&render, &left, &scratch);
+    let after = fs::read_dir(&scratch).expect("the directory").count();
+    fs::remove_dir_all(&scratch).expect("the test's directory is removed");
+    let how = differs.expect("there is no image to match");
+    assert!(how.starts_with(&format!("{} cannot be read", missing.display())), "{how}");
+    assert_eq!(image, render, "the render");
+    assert_eq!((files, after), (1, 1), "one file, and none for a match");
+    assert_eq!(same, None, "the render matches itself");
 }
 
 // Goal: the comparison accepts a render within the tolerance and refuses one past it in any
