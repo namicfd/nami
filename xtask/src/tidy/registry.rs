@@ -1928,7 +1928,8 @@ pub const BUILT: &[Built] = &[
         identifier: "determinism-hash",
         mechanism: "ci",
         description: "`cargo xtask determinism` (`xtask/src/determinism.rs`) runs the canonical \
-                      problem set, configurations of the example `advection`, twice, hashes the \
+                      problem set, configurations of the examples `advection` and `burgers`, \
+                      twice, hashes the \
                       interior cells of every output in global order and the diagnostics file \
                       with FNV-1a 64, and fails when the rerun's hashes differ or when they \
                       differ from `crates/solver/determinism.txt`. `ci`'s gate runs it on Linux \
