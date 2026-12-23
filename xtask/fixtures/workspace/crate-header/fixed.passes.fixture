@@ -1,0 +1,28 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> crates/base/src/lib.rs <==
+//! `base`, with its header and one more attribute.
+#![cfg_attr(not(test), no_std)]
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+#![doc(test(attr(deny(warnings))))]
+#![recursion_limit = "64"]
+==> crates/demo/src/lib.rs <==
+//! Any other crate.
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+#![doc(test(attr(deny(warnings))))]
+==> crates/demo/src/module.rs <==
+//! A module is no crate root.
+==> xtask/src/lib.rs <==
+//! Tooling has no header.

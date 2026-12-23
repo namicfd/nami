@@ -72,11 +72,11 @@
 //! standard library opens without allocating (`crate::time_loop::RUN_DIRECTORY_BYTES_LIMIT`).
 
 use core::any::type_name;
+use core::error::Error;
 use core::fmt;
 use core::mem::discriminant;
 use core::ops::Range;
 use std::env;
-use std::error::Error;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};

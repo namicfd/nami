@@ -220,7 +220,7 @@ pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
 /// The package names of the apps, sorted.
 ///
 /// One for each directory under `apps/` that holds a `Cargo.toml`, read from its `[package]`
-/// table ([`package_name`]). A hidden directory that holds a `Cargo.toml` is an error that
+/// table (`package_name`). A hidden directory that holds a `Cargo.toml` is an error that
 /// names the file: the shell's `apps/*/Cargo.toml` in `just deny` skips it, so no `cargo deny`
 /// run would check that app with `apps/deny.toml`. A hidden directory without one is no app.
 /// The test

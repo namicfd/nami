@@ -59,7 +59,8 @@ build:rustfmt --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
 build:rustfmt --output_groups=+rustfmt_checks
 
 # --config=check: `bazel test //... --config=check` is `just check`: formatting, clippy, tidy
-# (//:tidy_*) and every test and doctest. It also runs cargo deny (//:deny_*).
+# (//:tidy_*), rustdoc on every workspace crate with warnings denied (the `_rustdoc` targets) and
+# every test and doctest. It also runs cargo deny (//:deny_*).
 build:check --config=clippy
 build:check --config=rustfmt
 
@@ -68,6 +69,9 @@ build:check --config=rustfmt
 build:dylint --@rules_rust//rust/toolchain/channel=nightly
 build:dylint --aspects=//bazel/dylint:dylint.bzl%dylint_aspect
 build:dylint --output_groups=+dylint_checks
+# The rustdoc check (bazel/cargo_package.bzl) runs with the default build, on the pinned stable
+# toolchain, and once: not here, nor in the release builds below.
+build:dylint --build_tag_filters=-rustdoc
 # Clippy denies warnings in it, so that //lints:clippy, which bazel/check.sh and
 # bazel/check-full.sh build with this config, checks the dylint library and its test code as
 # `just clippy` does in lints/.
@@ -76,6 +80,7 @@ build:dylint --@rules_rust//rust/settings:clippy_flag=-Dwarnings
 # --config=release: Cargo.toml's release profile: opt-level 3 everywhere, overflow checks on and
 # debug assertions off. The per-crate flags follow the default build's, so they win over it.
 build:release --compilation_mode=opt
+build:release --build_tag_filters=-rustdoc
 build:release --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=3
 build:release --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=off
 build:release --@rules_rust//rust/settings:extra_rustc_flag=-Coverflow-checks=on

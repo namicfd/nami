@@ -1,0 +1,42 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> Cargo.toml <==
+[workspace]
+==> docs/TIGER_STYLE.md <==
+# The style guide
+
+## Put a limit on everything
+==> xtask/src/main.rs <==
+//! The commands.
+
+fn main() {
+    match arguments {
+        ["tidy"] => {}
+        _ => {}
+    }
+}
+==> xtask/fixtures/tidy/usize.snapshot <==
+rule Source
+==> docs/notes.md <==
+# Notes
+
+`xtask/src/main.rs:3`, `xtask/src/`, `xtask/*/main.rs`, a [link](design/README.md#top), a
+[site](https://example.org/a.md) and `src/elsewhere.rs`, which names no root directory.
+`TIGER_STYLE.md`, Put a limit
+on everything. `cargo xtask tidy` runs the tidy rule `usize`, printed as `error[usize]`; rustc
+prints `error[E0308]`.
+==> crates/demo/src/lib.rs <==
+//! Reads `docs/notes.md`.
+
+#[cfg(test)]
+mod tests {
+    fn sample() -> &'static str {
+        "a test's input may name `docs/gone.md`"
+    }
+}
+==> docs/research/notes.md <==
+# Research
+
+Another repository's `docs/gone.md`.

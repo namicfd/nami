@@ -55,16 +55,16 @@ pub struct Row {
 
 /// The supported combinations, one row each. M0's row comes first, then M0b's, then M1's.
 ///
-/// M0 has one ([`M0_ROW`]). M0b (`docs/exec-plans/active/m0b-higher-order/plan.md`, open
+/// M0 has one (`M0_ROW`). M0b (`docs/exec-plans/active/m0b-higher-order/plan.md`, open
 /// question 2, option (b)) adds thirteen: donor cell with HLLE under forward Euler
-/// ([`DONOR_CELL_HLLE_ROW`]), and PLM with each of the minmod, van Leer and MC limiters, with
-/// LLF or HLLE, under SSP-RK2 or SSP-RK3 ([`plm`]). It has no PLM row under forward Euler, which
+/// (`DONOR_CELL_HLLE_ROW`), and PLM with each of the minmod, van Leer and MC limiters, with
+/// LLF or HLLE, under SSP-RK2 or SSP-RK3 (`plm`). It has no PLM row under forward Euler, which
 /// is second order in space and first order in time, and no donor-cell row under an SSP
 /// Runge–Kutta integrator, which is first order in space with a multi-stage integrator. M1
 /// (`docs/exec-plans/active/m1-burgers/plan.md`, decision 1) adds twenty-one for Burgers'
 /// equation, paired as M0b's are, with the exact Riemann solver beside LLF and HLLE: donor cell
-/// under forward Euler with each of the three ([`burgers_donor_cell`]), and PLM with each
-/// limiter and each of the three under SSP-RK2 or SSP-RK3 ([`burgers_plm`]).
+/// under forward Euler with each of the three (`burgers_donor_cell`), and PLM with each
+/// limiter and each of the three under SSP-RK2 or SSP-RK3 (`burgers_plm`).
 pub const TABLE: [Row; 35] = [
     M0_ROW,
     DONOR_CELL_HLLE_ROW,

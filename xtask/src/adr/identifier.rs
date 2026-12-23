@@ -85,7 +85,7 @@ pub enum Reference {
 
 impl Stamp {
     /// The stamp for this calendar minute, or `None` if no such minute exists or it lies
-    /// outside the years [`YEAR_MIN`] to 9999, the last that four digits can write.
+    /// outside the years `YEAR_MIN` to 9999, the last that four digits can write.
     #[must_use]
     pub fn new(date: Date, time: TimeOfDay) -> Option<Self> {
         let Date { year, month, day } = date;
@@ -99,7 +99,7 @@ impl Stamp {
     }
 
     /// The minute that `seconds` after the Unix epoch falls in, or `None` if it lies outside the
-    /// years [`YEAR_MIN`] to 9999: the clock is wrong.
+    /// years `YEAR_MIN` to 9999: the clock is wrong.
     #[must_use]
     pub fn from_unix_seconds(seconds: u64) -> Option<Self> {
         if seconds >= SECONDS_BEFORE_YEAR_10000 {

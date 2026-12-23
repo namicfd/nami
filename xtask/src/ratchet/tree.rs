@@ -184,7 +184,7 @@ fn visit_skipped(
 
 /// What the judge asks the author to do about `path`, which the head refuses ([`refused`]).
 ///
-/// A name of [`SKIPPED_AT_ROOT`] is refused only for what git tracks there, which leaves the
+/// A name of `SKIPPED_AT_ROOT` is refused only for what git tracks there, which leaves the
 /// index; any other path is refused for its name, which changes.
 #[must_use]
 pub fn remedy(path: &str) -> String {
@@ -555,8 +555,8 @@ impl Scratch {
     }
 
     /// Copies `source` as [`Scratch::copy_of`] does, and makes the copy a git checkout of what
-    /// it holds ([`SCRATCH_GIT_STEPS`], run with [`SCRATCH_GIT_ENVIRONMENT`] and without any
-    /// variable of [`GIT_PREFIX`]): a build script that records the commit, as
+    /// it holds (`SCRATCH_GIT_STEPS`, run with `SCRATCH_GIT_ENVIRONMENT` and without any
+    /// variable of `GIT_PREFIX`): a build script that records the commit, as
     /// `crates/solver/build.rs` does (ADR-0041), fails outside a checkout, and the head's
     /// `xtask dylint` builds every crate of the copy. git writes nothing outside the copy.
     ///

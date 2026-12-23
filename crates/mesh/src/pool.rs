@@ -12,8 +12,8 @@
 //! to allocate and fill every slot.
 //!
 //! New storage is NaN in `dev`, `test` and `release-checked` builds, so that a cell read before
-//! it was written trips the finite-state assertions (`TIGER_STYLE.md`, Ghost cells). In
-//! `release` builds it is zero.
+//! it was written trips the finite-state assertions (`TIGER_STYLE.md`, Ghost cells and buffer
+//! bleeds). In `release` builds it is zero.
 
 use core::fmt;
 use std::error;

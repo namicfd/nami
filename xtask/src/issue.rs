@@ -268,7 +268,7 @@ pub struct FileOptions<'arguments> {
 }
 
 /// How a finding is filed: with which labels, and whether possible duplicates stop it. It is
-/// what [`file_number`] reads, which `queue failed` calls without a Markdown file.
+/// what `file_number` reads, which `queue failed` calls without a Markdown file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filing<'arguments> {
     /// One of [`KINDS`].
@@ -620,7 +620,7 @@ impl fmt::Debug for OpenIssues<'_> {
     }
 }
 
-/// Files `draft` like [`file`] through `filer`, and returns the new issue's number. `open` are
+/// Files `draft` like [`file()`] through `filer`, and returns the new issue's number. `open` are
 /// the open issues that the duplicate search reads, so that `filer` only creates: CI reads
 /// them with the workflow's own token, and files with the CI app's (ADR-0023). CI files this
 /// way because it has no PR description to list the issue in.

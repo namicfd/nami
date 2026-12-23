@@ -1,0 +1,35 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> crates/base/src/lib.rs <==
+//! `base` without `no_std`.
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+#![doc(test(attr(deny(warnings))))]
+==> crates/demo/src/lib.rs <==
+//! A crate without a header.
+==> crates/tool/src/main.rs <==
+//! A binary without the doctest attribute.
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+
+fn main() {}
+==> crates/kernels/src/lib.rs <==
+//! `kernels` with its header out of order.
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+#![cfg_attr(not(test), no_std)]
+#![doc(test(attr(deny(warnings))))]

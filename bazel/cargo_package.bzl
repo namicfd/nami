@@ -43,7 +43,8 @@ tagged `run_by_wrapper` (.bazelrc keeps `bazel test` from running it on its own,
 still builds it for the linting aspects), and a doc test's is tagged `manual`, since no aspect
 reads it. Examples: `<example>_example` for `examples/<example>.rs`, built with the
 dev-dependencies, as cargo builds it, and not run. Build script:
-`<name>_build_script`, and `<name>_build_script_binary` for the linting aspects. Files:
+`<name>_build_script`, and `<name>_build_script_binary` for the linting aspects. Documentation:
+`<name>_rustdoc` for the library and `<name>_bin_rustdoc` for the binary (`_rustdoc`). Files:
 `all_files` (see `all_files`), and `sources` for `src/`.
 
 A package's BUILD file is only this macro's `load` and one call of it, without `run_tests`,
@@ -53,7 +54,7 @@ for the custom BUILD files, such as xtask's.
 
 load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc", "rust_doc_test", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # `[workspace.lints]` of Cargo.toml, as rustc and clippy flags (//:workspace_lints).
@@ -64,6 +65,9 @@ HERMETIC = "//bazel:hermetic.sh"
 
 # The tag of a compiled test that runs only through its wrapper (.bazelrc filters it).
 RUN_BY_WRAPPER = "run_by_wrapper"
+
+# The tag of the rustdoc check, which .bazelrc leaves out of the nightly and release builds.
+RUSTDOC = "rustdoc"
 
 # Layouts that cargo turns into targets and cargo_package does not model.
 UNMODELLED = [
@@ -259,6 +263,7 @@ def cargo_package(
                 toolchains = pinned.toolchains,
                 tags = test_tags,
             )
+        _rustdoc(name + "_rustdoc", ":" + lib)
         rust_doc_test(
             name = name + "_doc_test_bin",
             crate = ":" + lib,
@@ -283,6 +288,7 @@ def cargo_package(
             lint_config = LINTS,
             visibility = ["//visibility:public"],
         )
+        _rustdoc(name + "_bin_rustdoc", ":" + name)
     if has_bin and run_tests:
         rust_test(
             name = name + "_bin_unit_test_bin",
@@ -346,6 +352,24 @@ def cargo_package(
         name = "sources",
         srcs = native.glob(["src/**"]),
         visibility = ["//visibility:public"],
+    )
+
+def _rustdoc(name, crate):
+    """The rustdoc check: the documentation of `crate`, private items included, without a warning.
+
+    `bazel test //...` builds it, so a broken intra-doc link fails the gate (the strict-rust plan,
+    task `rustdoc-gate`). The lints of Cargo.toml's `[workspace.lints.rustdoc]` reach rustdoc
+    through the crate's `lint_config`.
+
+    Args:
+        name: the target's name.
+        crate: the label of the library or binary to document.
+    """
+    rust_doc(
+        name = name,
+        crate = crate,
+        rustdoc_flags = ["--document-private-items", "-Dwarnings"],
+        tags = [RUSTDOC],
     )
 
 def _pinned_test_tools(name):

@@ -136,7 +136,7 @@ pub fn parse_registry(text: &str) -> Result<Registry, String> {
 ///
 /// `syn::parse_file` strips a leading byte order mark or shebang line before it lexes, so its
 /// spans count from after it. So it only finds the shebang line, which rustc ignores, and
-/// [`nesting::parse_spanned`] parses the blanked text: it skips a byte order mark but counts
+/// `nesting::parse_spanned` parses the blanked text: it skips a byte order mark but counts
 /// from the start of the text.
 ///
 /// # Errors

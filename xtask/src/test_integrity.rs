@@ -9,13 +9,13 @@
 //! new test may carry either, ADR-20261205-1811), weakens a `should_panic`'s `expected`, gains
 //! a `cfg` gate in test code other than on a new test itself (ADR-20261217-1031) or moves one
 //! onto a test of the base, or changes a float literal in a test or a tolerance or threshold
-//! constant ([`compare`]). A `changes-tests` label lifts these only if a
+//! constant (`compare`). A `changes-tests` label lifts these only if a
 //! code owner added it last, by the trust rule of [`crate::issue::trust`]; with `--pr <number>`,
 //! the check reads the pull request's labels from GitHub. In the repository's own tools
-//! ([`TOOLS`]) these are notes, which the check prints and which fail nothing; in every other
+//! (`TOOLS`) these are notes, which the check prints and which fail nothing; in every other
 //! path, a new directory's included, they need the label (ADR-20261222-1326). Independently of the
-//! base and in the tools too, it reads the head for the forms no label lifts ([`forbidden`],
-//! [`cargo`]): Miri outside the one allowed skip, `include!`, a `path` attribute, a Cargo path that
+//! base and in the tools too, it reads the head for the forms no label lifts (`forbidden`,
+//! `cargo`): Miri outside the one allowed skip, `include!`, a `path` attribute, a Cargo path that
 //! leaves the walked tree, and every symbolic link.
 //!
 //! CI runs the base branch's `xtask` on the pull request's tree, so that a pull request cannot
@@ -48,7 +48,7 @@
 //!   `lints/ui/` or `examples/`; its test's other statements may change around it, and the
 //!   assertions of the helpers that a test calls are not matched (ADR-20261217-1031);
 //! - copies of one assertion that move between tests under different conditions may be reported
-//!   though a match exists, since the match is greedy ([`compare`]); that fails towards the label;
+//!   though a match exists, since the match is greedy (`compare`); that fails towards the label;
 //! - a finding's own path alone decides whether it is a note: a package under `crates/` or `apps/`
 //!   whose manifest names a test target's `path` inside a tool has that test's changes noted only,
 //!   which is left to the code owner's review of every manifest (ADR-20261222-1326);
@@ -200,7 +200,7 @@ pub(crate) fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
 /// file's path, `base_rust`, every Rust file's path and text, and `base_manifests`, every
 /// manifest's path and text.
 ///
-/// Those in the [`TOOLS`] that the label would lift are notes (ADR-20261222-1326).
+/// Those in the `TOOLS` that the label would lift are notes (ADR-20261222-1326).
 ///
 /// # Errors
 ///

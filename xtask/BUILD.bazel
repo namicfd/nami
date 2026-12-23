@@ -127,6 +127,9 @@ INTEGRATION = {
         # `script_runs_tests` reads the scripts that the workflows' steps call.
         "//bazel:bazel.sh",
         "//bazel:check-full.sh",
+        # `ci_gate_runs_rustdoc_with_warnings_denied` follows the gate to the flags of rustdoc.
+        "//:.bazelrc",
+        "//bazel:cargo_package.bzl",
     ],
     "workspace_root": [],
 }

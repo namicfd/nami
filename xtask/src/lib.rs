@@ -58,7 +58,7 @@ pub fn workspace_root() -> PathBuf {
     let root = workspace_root_of(&current).unwrap_or_else(|| {
         panic!(
             "{} is not inside a nami checkout (none of its {ANCESTORS_MAX} nearest ancestors \
-             holds Cargo.toml and xtask/Cargo.toml); run cargo xtask from within the checkout",
+             holds Cargo.toml and xtask/Cargo.toml); run `cargo xtask` from within the checkout",
             current.display()
         )
     });
