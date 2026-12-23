@@ -1172,8 +1172,8 @@ mod tests {
         assert_eq!(writer.paths().file_count, BLOCKS, "one record file per block");
     }
 
-    // Goal: a file is removed by a path of up to 383 bytes, the most that the standard library
-    // converts on the stack, and a file that is missing is no error.
+    // Goal: a path of 383 bytes, the most that the standard library converts on the stack, is
+    // accepted, and a file that is missing is no error.
     #[test]
     fn a_missing_file_with_the_longest_path_is_no_error() {
         let path = format!("/{}/{}", "d".repeat(200), "f".repeat(181));

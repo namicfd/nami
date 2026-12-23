@@ -828,8 +828,7 @@ fn left(output: &Path, name: &str, files: &[&str]) -> PathBuf {
     directory
 }
 
-// Goal: begin gives each record file the length of its records before any value is written, so
-// that a disk without room for them can refuse at the start.
+// Goal: begin gives each record file the length of its records, before any value is written.
 #[test]
 fn a_begun_output_time_has_its_record_files_at_their_length() {
     let directory = scratch("begun");
@@ -1003,8 +1002,8 @@ fn a_partial_directory_that_cannot_be_created_is_an_error() {
     system_refused(&error, "/restart/000000.ndf.partial");
 }
 
-// Goal: a file of the index's text that cannot be created is an error that names it, and no
-// output time is put in place.
+// Goal: a block table whose file cannot be created is an error that names it, and no output time
+// is put in place.
 #[test]
 fn a_table_that_cannot_be_created_is_an_error() {
     let directory = scratch("no-table");
