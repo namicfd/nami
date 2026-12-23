@@ -4,6 +4,9 @@
 - Deciders: maintainer
 - Amends: ADR-0008, ADR-0015
 - Summary: Agents add guardrails at the lowest rung that works, or record a learning. The PR description lists protected files and guardrail gaps. The base branch's tidy runs on every PR's tree.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: "When an ADR is needed" and the tables of
+  points 3 and 5, the policy ADR has no status (ADR-20261129-1613) and may be an edit in place
+  (ADR-20261222-1352); point 2, the rules document is not committed (ADR-20261201-1517)
 
 ## Context
 
@@ -43,7 +46,7 @@ Rungs 7 and 8 are requests, not guarantees (ADR-0006). They are for what cannot 
 
 **Scope.** A guardrail that the current task needs goes into the same PR, in its own commit (ADR-0015). Anything else becomes a learning, so that a kernel PR does not also rewrite tidy.
 
-**When an ADR is needed.** A check for a rule that an ADR or `TIGER_STYLE.md` already states needs no new ADR: the decision exists, and only its mechanism is new. A new constraint needs a paragraph in `TIGER_STYLE.md`. A change that reverses or narrows an earlier decision needs an ADR with status `Proposed` (ADR-0000).
+**When an ADR is needed.** A check for a rule that an ADR or `TIGER_STYLE.md` already states needs no new ADR: the decision exists, and only its mechanism is new. A new constraint needs a paragraph in `TIGER_STYLE.md`. A change that reverses or narrows an earlier decision needs a policy ADR: an edit in place of the one that holds the decision, or a new one if none does (ADR-20261129-1613, point 7).
 
 **A new rule that fires on existing code** is fixed by changing that code in the same PR. The rule is never narrowed to make it pass.
 
@@ -55,7 +58,7 @@ Rungs 7 and 8 are requests, not guarantees (ADR-0006). They are for what cannot 
 - **Status.** `Open`, then `Codified in <rule id, lint or ADR>` when a check enforces it, or `Rejected` with a reason. The PR that adds the check sets the status. Only a human rejects.
 - **Access.** The directory is not protected, and any task may add a file to it, whatever its `owner_paths` say. A learning must cost the agent one small file and no review.
 - **One file each,** because parallel agents that append to one shared file conflict (ADR-0009 evidence).
-- **Open learnings are the guardrail backlog,** next to the planned mechanisms in `docs/RULES.md` (ADR-0018). The planner turns them into tasks (ADR-0011), and a janitor session may pick one directly.
+- **Open learnings are the guardrail backlog,** next to the planned mechanisms that `cargo xtask rules` prints (ADR-0018). The planner turns them into tasks (ADR-0011), and a janitor session may pick one directly.
 
 ### 3. The pull-request description is a record
 
@@ -64,7 +67,7 @@ Rungs 7 and 8 are requests, not guarantees (ADR-0006). They are for what cannot 
 | Section | Content | Checked |
 |---|---|---|
 | `## Summary` | What changed and why. Output changes with before/after numbers (ADR-0008). | no |
-| `## Rule changes` | `None`, or each changed check or threshold, whether it tightens or loosens, and the `Proposed` ADR. | no |
+| `## Rule changes` | `None`, or each changed check or threshold, whether it tightens or loosens, and the policy ADR that the PR edits or adds for it. | no |
 | `## Protected files` | `None`, or every protected path the PR changes, with the reason. | Every changed path that `.github/CODEOWNERS` lists is named, itself or through a directory. |
 | `## Guardrail gaps` | `None`, or the learning files the PR adds. | The section is filled in, and every file it names exists. |
 
@@ -88,7 +91,7 @@ Every guardrail PR still waits for the code owner (ADR-0015). The two signals sa
 
 | Signal | The code owner checks |
 |---|---|
-| Base gate red, or `Rule changes` says "loosens" | The `Proposed` ADR, first. This is the case ADR-0008 exists for. |
+| Base gate red, or `Rule changes` says "loosens" | The policy ADR that the PR edits or adds, first. This is the case ADR-0008 exists for. |
 | Base gate green and only additions | That the rule has a firing and a non-firing fixture, that its message names the fix, and that it does not fire on correct code. This should take a minute. |
 
 ## Enforcement

@@ -9,11 +9,14 @@
   `NAMI_BUILD_SYSTEM=bazel`. Under `--stamp`, the package's library gets the commit and dirty
   flag in `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY`; without it, the literal `unstamped`.
   Every crate may have a build script, and every `build.rs` is code-owned.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the Context, the build fields are the
+  output's metadata, since outputs have no header (ADR-20261217-0001); the alternative of an edit in
+  place, which ADR-20261222-1352 has since allowed
 
 ## Context
 
 ADR-20261204-1031 has `cargo_package` fail on a `build.rs`, because the macro did not model
-one. M0's output header (ADR-0041) needs the rustc version, a hash of `Cargo.lock`, the commit
+one. M0's output metadata (ADR-0041) needs the rustc version, a hash of `Cargo.lock`, the commit
 and whether the tree differs from it, and the task m0-output reads them in
 `crates/solver/build.rs`. Under cargo a build script can run git in the checkout and find the
 lockfile at the workspace root. Under Bazel it runs in a sandbox that holds only the files it
@@ -116,7 +119,7 @@ review. No manifest sets `build` today.
   cost of a `select` and two small env files.
 - **A `build_script` argument to `cargo_package`.** It would widen `build-file-form`'s
   allow-list, a rule change, for nothing the macro cannot find itself.
-- **Edit ADR-20261204-1031 in place.** ADR-20261129-1613 forbids it.
+- **Edit ADR-20261204-1031 in place.** ADR-20261129-1613 forbade it until ADR-20261222-1352.
 
 ## Evidence
 

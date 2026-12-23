@@ -6,6 +6,8 @@
 - Summary: A finding outside the task is filed as an issue and fixed by another session, which claims it on the `claims` branch. Agents act only on issues by the bot or a code owner, and on the CI app's queue-failure issues in the shape that ADR-0023 checks (point 2, amended by ADR-0023). A merge-queue failure is fixed on the failing PR's own branch (point 6, whose vocabulary ADR-0023 extends to `guardrails.yml`). The bot lifts its own `needs-decision` after it records a code owner's decision (point 7).
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the note on the freeze of point 6 is gone,
   and `task ready` leaves out an issue that an open pull request fixes
+- Changed: 2026-12-23, #1122, ruled by the maintainer: point 7's heading, no ADR has the status
+  `Proposed` (ADR-20261129-1613)
 
 ## Context
 
@@ -89,7 +91,7 @@ The workflow `queue` files an issue `PR #<n> failed in the merge queue (run <id>
 - **If anyone else opened #n,** agents do not push to it. The issue says that a human rebases it, and it carries `needs-decision`, so `cargo xtask task ready` does not list it.
 - **The issue quotes only checked text.** The queue ran the PRs' own code and workflow files, so the run's logs and its job and step names are untrusted (point 2). The issue names jobs and steps only by names that `main`'s `.github/workflows/ci.yml` defines, reports codes only as tidy's rule IDs and the dylint lints' names, and builds its links from the repository name and IDs. The fixer reads the log through the link.
 
-### 7. Amendment (Proposed, 2026-11-26): the bot removes its own `needs-decision` after it records a code owner's decision
+### 7. Amendment (2026-11-26): the bot removes its own `needs-decision` after it records a code owner's decision
 
 The maintainer makes most decisions in a conversation with a session, not on GitHub, so a decided issue waited for a click (issue #65). Points 1 and 3 change for one case: an issue that the bot opened, whose `needs-decision` only the bot has ever added or removed. There, the bot may also remove the label, after it posts a decision record. In every other case only a code owner lifts the label, as before: on an issue that anyone else opened, and on any issue where anyone but the bot ever added or removed the label.
 

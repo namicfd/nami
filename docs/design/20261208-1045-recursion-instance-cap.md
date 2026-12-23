@@ -5,12 +5,14 @@
 - Amends: ADR-0018 (The recursion lint: the bound on instances)
 - Summary: `nami_recursion` reports a function whose search expands more than 2,048 function
   instances (`INSTANCES_PER_ROOT_MAX`), down from 100,000; the bound of 500 nested calls stays.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the Context drops the freeze of ADRs, which
+  ADR-20261222-1352 ended
 
 ## Context
 
 ADR-0018 says: "The search is bounded at 100,000 instances and 500 nested calls per function;
 a function whose search hits a bound is reported as one that cannot be shown to be free of
-recursion." Since ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
+recursion."
 
 At 100,000 instances, the cargo-gamma nightly could not test the depth bound. A mutant that
 disables it (`depth == CALL_DEPTH_MAX` → `false`, `depth + 1` → `depth * 1` or `depth + 0`)

@@ -7,6 +7,8 @@
 - Summary: `cargo_package` builds each `examples/<name>.rs` as the binary `<name>_example`,
   with the library and the dev-dependencies, as cargo does; it still fails on
   `examples/<dir>/main.rs` and every other layout it does not model.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the alternative of an edit in place, which
+  ADR-20261222-1352 has since allowed
 
 ## Context
 
@@ -62,7 +64,7 @@ and `examples/<name>.rs` (ADR-20261206-1902)".
 - **The example as `src/bin/advection.rs`.** It would be a binary of the `solver` package
   itself, which `cargo install` installs, not an example of a problem crate; and `src/bin/` is
   unmodelled too.
-- **Edit ADR-20261204-1031 in place.** ADR-20261129-1613 forbids it.
+- **Edit ADR-20261204-1031 in place.** ADR-20261129-1613 forbade it until ADR-20261222-1352.
 
 ## Evidence
 

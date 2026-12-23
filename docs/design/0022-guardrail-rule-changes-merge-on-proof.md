@@ -7,8 +7,11 @@
 - Changed: 2026-12-22, #1103, ruled by the maintainer: point 2 (b), the additive registration; point
   3, the End to end and Mutants rows and the fault-injection test; point 5, the queue's 60 minutes
   and the jobs' times; Enforcement of the End to end row; the example of a merge by the bypass
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the note on the number, the index is
+  not committed; point 1's table, point 2 (f), the documentation-only fields and Consequences,
+  nor is the rules document (ADR-20261201-1517)
 
-**The number.** #45 also uses 0022, for `0022-purpose-users-and-success-criteria.md`, and 0023 to 0031 after it. The maintainer decided that this ADR keeps 0022 and #45 renumbers. `main` already holds ADR-0023 and ADR-0032, so #45's new numbers must avoid those as well. The ratchet's code, CODEOWNERS, the workflows, `AGENTS.md`, the playbook, the runbook and this index refer to this ADR as ADR-0022.
+**The number.** #45 also uses 0022, for `0022-purpose-users-and-success-criteria.md`, and 0023 to 0031 after it. The maintainer decided that this ADR keeps 0022 and #45 renumbers. `main` already holds ADR-0023 and ADR-0032, so #45's new numbers must avoid those as well. The ratchet's code, CODEOWNERS, the workflows, `AGENTS.md`, the playbook and the runbook refer to this ADR as ADR-0022.
 
 ## Context
 
@@ -56,7 +59,7 @@ The guardrail tooling is split in two.
 | `xtask/fixtures/tidy/` | The tidy corpus. |
 | `lints/src/` | The dylint lints, their declarations and their registration. |
 | `lints/ui/` | The lint corpus. |
-| `docs/RULES.md` | Generated from the registry. |
+| `docs/RULES.md` | The rules document, which is not committed: `cargo xtask rules` prints it (ADR-20261201-1517). |
 
 **Every rule whose code is in a rule path has a case.** A rule's id appears as a string literal in the module that reports it. The ratchet looks for each id of the base's registry in the rule-path modules of both trees; if one appears there and has no `<id>.fires.fixture` in the base, that is a finding (`rules_without_cases`). A new rule, registered only in the head, needs its `<id>.fires.fixture` in the head instead (`new_rules_without_cases`, #55's review, thread 2): its cases come with the PR, as the canonical new rule's do, so the base's corpus does not hold them. The head's own fixture tests run them, under mutation testing and the null mutant (point 3). A core test keeps `main` free of rules without a case.
 
@@ -104,7 +107,7 @@ The ratchet sorts each rule-path diff into one class (`xtask/src/ratchet/class.r
 - **(c) New registry rows, and rows that the data checks prove only tighten:** every field that a change touches is one that the rule-set check compares, or one that only documents (point 3).
 - **(d) New fixtures and UI cases,** and new items inside an existing test module, whose existing items stay as they are, if they pass the checks of (a) for test items. Existing fixtures and UI cases stay byte for byte. A manifest or build file in a rule path (`class::BUILD_FILES`: a file named `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain.toml`, `rust-toolchain` or `config.toml`, or anything below a `.cargo/` directory) is no data file: even a new one is an edit that only a code owner's approval settles (#55's review).
 - **(e) Documentation:** the documentation-only fields of a registry row, and doc comments anywhere.
-- **(f) The regenerated `docs/RULES.md`.**
+- **(f) Any change to `docs/RULES.md`,** which tidy's `rules-doc` keeps out of the tree (ADR-20261201-1517).
 
 **Edit** is everything else in the rule paths:
 
@@ -147,7 +150,7 @@ The checks run when the head changes anything under `xtask/` or `lints/`, or a r
 **Registry rows.** Rows are matched by table and id, and every field that a change touches (all of a new or removed row's) must be one that the rule-set check compares or one that only documents:
 
 - **compared:** `id` and `kind` in `RULES`; `id`, `segment`, `allowed` and `scope` in `PATH_BANS`; `id`, `names`, `allowed` and `scope` in `MACRO_BANS`; none in `PLANNED`;
-- **documentation only,** printed only in tidy's messages and `docs/RULES.md`: `message`, `summary`, `reference`, `description`, and `detail`, the "What it sees and misses" column (#66).
+- **documentation only,** printed only in tidy's messages and by `cargo xtask rules`: `message`, `summary`, `reference`, `description`, and `detail`, the "What it sees and misses" column (#66).
 
 So a change to the tables alone in those fields (rows added, scopes widened, allowed lists shrunk, messages reworded) is additive and passes with no mutant at all. A change to any other field, such as a planned row added or removed or its `mechanism` changed, is an edit.
 
@@ -321,7 +324,7 @@ The ratchet lands in shadow mode first: the core moves, then `ratchet observe` a
 - **A data-only change to the registry's tables needs no mutant** (maintainer's decision on #57). The rule-set check reads the tables as data and proves that they only tighten. That holds only for the fields that check compares and those that only document (point 3); a change to any other field is an edit.
 - **An edit to existing rule code waits for the reviewer app's approval of its head commit,** or a code owner's: a changed constant, function, `impl` or test, a fixture changed or deleted, a reworked lint like #31's. Its checks still run, and still fail it on a finding.
 - **The dialect no longer holds code to the base.** Rounds 3 and 4 of #57's review added hold lists for constants, reads of the environment and the functions that apply a ban row; each round found a form they missed. The class replaces them: any change to an existing item is an edit.
-- **A new rule whose tag goes in `docs/TIGER_STYLE.md` still needs the owner for now,** because the style guide is core (#53). Tags are to move out of the style guide in a separate PR (#77; maintainer's decision). Until then, no check asks for a tag: a rule may merge untagged, as the canonical `trailing-space` diff does, and `docs/RULES.md` lists it.
+- **A new rule whose tag goes in `docs/TIGER_STYLE.md` still needs the owner for now,** because the style guide is core (#53). Tags are to move out of the style guide in a separate PR (#77; maintainer's decision). Until then, no check asks for a tag: a rule may merge untagged, as the canonical `trailing-space` diff does, and `cargo xtask rules` lists it.
 - **Until the reviewer app exists, an edit needs a code owner's approval of its head commit**, as today, but never the admin bypass. An additive PR does not wait for the app.
 - **Time.** Measured on the maintainer's 32-core machine with warm caches:
   - the ratchet without mutants takes about 30 s for a tidy change and a minute for a lint change, with three placements per case;

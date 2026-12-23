@@ -2,16 +2,19 @@
 
 - Date: 2026-11-28
 - Deciders: maintainer
-- Amends: ADR-0000 (points 1, 3 and 6, and its enforcement), ADR-0014 (point 3: a second
-  `#[expect]`)
+- Amends: ADR-0014 (point 3: a second `#[expect]`)
 - Summary: A new ADR's ID is the UTC minute it was started, `ADR-YYYYMMDD-HHMM`, and
-  `cargo xtask adr new <slug>` writes it; 0000 to 0043 keep their numbers. Every `ADR-`
-  reference resolves, the clash check fails a same-minute clash, and `docs/design/README.md` is
-  generated from each ADR's header.
+  `cargo xtask adr new` writes it; 0000 to 0043 keep their numbers. Every `ADR-` reference
+  resolves, the clash check fails a same-minute clash, and `cargo xtask adr index` generates the
+  index from each ADR's header.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the index is printed and not committed
+  (ADR-20261201-1517), ADRs live in two directories (ADR-20261129-0742) and only `Superseded by` is
+  a status (ADR-20261129-1613): the Summary, points 1 to 7, Enforcement and Consequences; Amends no
+  longer names ADR-0000, which says so itself
 
 ## Context
 
-ADR-0000 names an ADR `NNNN-short-title.md`. Every agent took "the highest number plus one" on
+ADR-0000 named an ADR `NNNN-short-title.md`. Every agent took "the highest number plus one" on
 its own branch, so parallel branches kept taking the same number. Git merges two files with one
 number without a conflict, because their names differ; tidy's `adr-number` rule then failed the
 second PR in the merge queue, or a reader noticed the clash in the directory listing.
@@ -32,47 +35,45 @@ ADR merged, so that the change lands in one go.
 ## Decision
 
 1. **The ID of a new ADR is the UTC minute it was started:** `ADR-YYYYMMDD-HHMM`, such as
-   ADR-20261128-1856, this ADR. Its file is `docs/design/YYYYMMDD-HHMM-<slug>.md`, where the
-   slug is lower-case words joined by single dashes, and its title is
-   `# ADR-YYYYMMDD-HHMM: <title>`. This replaces the file name of ADR-0000, point 1. The minute
-   must exist in the calendar, from 2026 on. An agent finishes an ADR locally, with no round
-   trip to GitHub.
-2. **`cargo xtask adr new <slug>` writes a new ADR** from the template, with the current UTC
-   minute, or the next minute that no ADR in the tree has, and regenerates the index. Agents
-   never type an ID. The ID stays when the ADR is finished later: it names when the ADR was
-   started, not when it merged.
+   ADR-20261128-1856, this ADR. Its file is `YYYYMMDD-HHMM-<slug>.md`, in the directory of its
+   kind (ADR-20261129-0742), where the slug is lower-case words joined by single dashes, and its
+   title is `# ADR-YYYYMMDD-HHMM: <title>`. The minute must exist in the calendar, from 2026 on.
+   An agent finishes an ADR locally, with no round trip to GitHub.
+2. **`cargo xtask adr new` writes a new ADR** from the template, with the current UTC minute, or
+   the next minute that no ADR in the tree has. It takes `--policy <slug>` or
+   `--technical <slug>` (ADR-20261129-0742). Agents never type an ID. The ID stays when the ADR
+   is finished later: it names when the ADR was started, not when it merged.
 3. **ADRs 0000 to 0043 keep their numbers.** About 950 references cite them, and renumbering
    would gain nothing. No new ADR gets a number, and the unused numbers (0016, 0024 to 0031) stay
    unused. Every parser accepts both forms. Numbers sort before minutes, and minutes by time.
-   ADR-0000 point 3's `Superseded by ADR-NNNN` takes either form.
+   A `Superseded by` line takes either form.
 4. **A clash is moved, not renumbered.** Two ADRs started in the same minute on two branches
    have one ID. The PR whose clash is with `main`, or with an older open PR, moves its ADR to a
-   free minute: it renames the file, changes the title and every reference, and regenerates the
-   index. The older of two open PRs keeps its ID, so the two never both move.
+   free minute: it renames the file, and changes the title and every reference. The older of two
+   open PRs keeps its ID, so the two never both move.
    `cargo xtask queue clashes`, which only warned (#52), fails the PR that moves, and its comment
    names the next free minute.
 5. **Every `ADR-` reference resolves.** In every text file of the repository that tidy reads,
-   `ADR-` followed by a digit names an ADR in `docs/design/`. A reference to an ADR elsewhere, in
-   a closed PR or another repository, drops the `ADR-` prefix. Placeholders such as `ADR-NNNN`
-   have no digit and are no reference.
-6. **`docs/design/README.md` is generated** by `cargo xtask adr index --write`, the way
-   `docs/RULES.md` is (ADR-0018, point 6). This replaces ADR-0000, point 6. Each row comes from
-   one ADR's header:
+   `ADR-` followed by a digit names an ADR in `docs/design/` or `docs/decisions/`. A reference to
+   an ADR elsewhere, in a closed PR or another repository, drops the `ADR-` prefix. Placeholders
+   such as `ADR-NNNN` have no digit and are no reference.
+6. **The index is generated** by `cargo xtask adr index`, which prints it. It is not committed
+   (ADR-20261201-1517). Each row comes from one ADR's header:
    - the title, after `# ADR-<id>: `;
-   - the text of its `- Status:` line;
+   - a Superseded by column, from its `- Status: Superseded by ADR-<id>` line, if it has one
+     (ADR-20261129-1613);
    - the text of a new header line, `- Summary:`, which every ADR has: the one line the index
      shows;
    - an Amended by column, from every other ADR whose `- Amends` line names it outside
-     parentheses, marked with that ADR's status unless it is accepted. A parenthesis says what
-     is amended, and an ADR cited inside one is context.
+     parentheses, marked if that ADR is superseded. A parenthesis says what is amended, and an
+     ADR cited inside one is context.
 
    Two PRs that add an ADR each then change no common line, and an amendment needs no edit of
    the ADR it amends.
 7. **This PR adds the `- Summary:` line to every existing ADR,** with the text of its row in the
    old index, unchanged. It is a mechanical change applied to every ADR and recorded here, like
-   ADR-0015's rename, so ADR-0000 point 4 holds. ADR-0000's status line notes this amendment.
-   ADR-0042 cited the closed PR #4's ADR numbered 0016 in two places; those lose the prefix
-   (point 5).
+   ADR-0015's rename. ADR-0042 cited the closed PR #4's ADR numbered 0016 in two places; those
+   lose the prefix (point 5).
 8. **`adr new` reads the clock,** which clippy bans in the workspace (`std::time::SystemTime::now`,
    ADR-0005), because nami's results must not depend on it. An ADR's ID is the one value in
    xtask that is the time, so the one function that reads it carries an
@@ -84,18 +85,17 @@ ADR merged, so that the change lands in one go.
 - **Tidy, source rules** (the edit hook runs them on an ADR as it is saved):
   - `adr-number`, now on IDs: no two ADR files share an ID, and the title repeats the file's ID.
     A legacy number that shares its first digits with a minute is no clash.
-  - `adr-index`: the ADR is listed in the index; the message says to regenerate it.
 - **Tidy, workspace rules** (`just check`, CI):
-  - `adr-id`: every file in `docs/design/` but the index is named after a valid minute with a
-    well-formed slug, or carries one of the legacy numbers.
+  - `adr-id`: every file in `docs/design/` and `docs/decisions/` but their `README.md` is named
+    after a valid minute with a well-formed slug, or carries one of the legacy numbers.
   - `adr-reference`: point 5, over every UTF-8 file that tidy walks, below `docs/` and in the
     root `.claude/` without its worktrees. Tidy's fixtures are not read, because they cite
     missing ADRs on purpose, and neither are scratch files that quote old text: diffs and patches,
     such as the `pr.diff` that CI writes for cargo-mutants, and cargo-mutants' `mutants.out/`.
   - `adr-summary`: every ADR has a `- Summary:` line, and not the template's placeholder, so an
     unedited `adr new` cannot merge.
-  - `adr-index-doc`: the index is what `cargo xtask adr index --write` generates. A foreign gate
-    skips it, like `rules-doc`, because another revision's generator writes another index.
+  - `adr-index-doc`: the `README.md` of an ADR directory holds no table, so no copy of the index
+    is committed (ADR-20261201-1517).
 - **The `adr clashes` job** in `.github/workflows/queue.yml` runs `cargo xtask queue clashes`
   on every PR and fails the one that moves. It is not a required check: it runs on pull requests
   only, not in the merge queue, where tidy's `adr-number` fails the clash instead.
@@ -109,9 +109,8 @@ ADR merged, so that the change lands in one go.
   fixed by moving one of them a minute.
 - IDs are longer: thirteen characters instead of four. They are copied, not typed, and their
   order is the order in which the ADRs were started.
-- The index never conflicts, and its Amended by column cannot go stale: it is computed. Its
-  Status column is the ADR's own status line, so a status line that names its amendments, such
-  as ADR-0003's `(amended by ADR-0013)`, repeats what the column says.
+- The index never conflicts, since it is not committed, and its Amended by column cannot go
+  stale: it is computed when it is printed.
 - A test that needs an ADR ID which does not exist builds the string at run time, because
   `adr-reference` reads xtask's sources too. The rule's message says how to cite an ADR outside
   this repository.

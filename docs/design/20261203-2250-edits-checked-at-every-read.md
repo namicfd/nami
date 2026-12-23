@@ -8,6 +8,8 @@
   while its author or a code owner changed it last and it is still the text that was read, as
   `issue show`, `task ready` and `task claim` do; when the edits cannot be read, they believe
   none of it.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the Context drops the freeze of ADRs, which
+  ADR-20261222-1352 ended
 
 ## Context
 
@@ -18,7 +20,7 @@ same text as having no mechanism: the CI review's descriptions of follow-up issu
 `issue file`'s duplicate list, which print a title (#352), and the CI review's decision history
 and the queue-failure titles that `queue failed` and the sibling holds read (#361). Anyone with
 `issues: write` could steer the model or an agent through them, or make a queue failure read
-as filed. Since ADR-20261129-1613, that section changes only through a new ADR.
+as filed.
 
 ## Decision
 

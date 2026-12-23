@@ -6,6 +6,9 @@
 - Summary: Every tidy rule is registered and has a firing and a non-firing fixture. A tag in the style guide names a mechanism that exists. Planned mechanisms are listed and each is a task.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the known gaps of the recursion lint, the
   float-sum lint and clippy's fixtures
+- Changed: 2026-12-23, #1122, ruled by the maintainer: point 6, the rules document is printed and
+  not committed, and point 8, so another tree is checked with `rules-doc` too (ADR-20261201-1517),
+  and with `doc-tag` but for two kinds of tag
 
 ## Context
 
@@ -61,9 +64,9 @@ This also stands in for the lint-table snapshot of ADR-0006: a lint that the sty
 
 The registry has a second table for mechanisms that a document promises and nobody has built. Each entry has a task with the same id in `docs/exec-plans/active/guardrails/tasks.json` (ADR-0011). When a mechanism is built, its entry moves to the rule table and its tags change from `planned:` to the real mechanism. Tidy fails until both are done.
 
-### 6. `docs/RULES.md` is generated
+### 6. The rules document is generated
 
-`cargo xtask rules --write` writes the list of tidy rules, ban tables, dylint lints and planned mechanisms, and counts the rules that are enforced by review alone. Tidy fails when the file is stale.
+`cargo xtask rules` prints the list of tidy rules, ban tables, dylint lints and planned mechanisms, and counts the rules that are enforced by review alone. It is not committed: tidy's `rules-doc` fails when anything exists at `docs/RULES.md` (ADR-20261201-1517).
 
 ### 7. Gaps closed
 
@@ -90,7 +93,7 @@ New rules that check the documents themselves: `doc-tag` (point 4), `rules-doc` 
 
 ### 8. Tidy can check another tree
 
-`cargo xtask tidy --root <dir> [--policy <dir>]` runs this binary's rules on another checkout. With `--policy`, the `#[expect]` budget is read from that directory, and the rules that compare documents with the binary's own registry (`doc-tag`, `rules-doc`, `planned-task`) are skipped. ADR-0020 uses this for the base gate.
+`cargo xtask tidy --root <dir> [--policy <dir>]` runs this binary's rules on another checkout. With `--policy`, the `#[expect]` budget is read from that directory, and what compares documents with the binary's own registry is skipped: the rule `planned-task`, and the `[tidy:<name>]` and `[planned:<name>]` tags of `doc-tag`, which still checks the other tags. ADR-0020 uses this for the base gate.
 
 ### 9. `just dylint` lints every crate again after a lint changed
 

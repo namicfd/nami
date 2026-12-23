@@ -10,6 +10,8 @@
   findings, but always as a `COMMENT` that says the label waits for a human: the reviewer app
   never approves it, so a code owner does. Labelling such a pull request is still the
   `determinism-hash` task's job.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: point 5, the `bot/passes` PR is gone
+  (ADR-20261129-1827, point 8)
 
 ## Context
 
@@ -45,8 +47,8 @@ reviewer's half before M0's tasks that change solver output.
    only that such a change "is labelled `changes-results` and waits for a human"; that the
    author applies the label until `determinism-hash` lands is this ADR's decision.
 5. **ADR-20261129-0635, Consequences.** Read the first one as "A PR that touches no owned
-   path, and the `bot/passes` PR, merge with no human once the app approves, unless the PR is
-   labelled `changes-results`: that one waits for a code owner (ADR-20261203-1937)."
+   path merges with no human once the app approves, unless the PR is labelled
+   `changes-results`: that one waits for a code owner (ADR-20261203-1937)."
 6. **ADR-20261129-0635, Enforcement and known gaps.** The bullet "**No mechanism yet** for the
    output-bits rule of Decision 1" and the known gap "**Output bits**" no longer hold. The gaps
    that remain are this ADR's, below.

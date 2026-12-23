@@ -10,6 +10,8 @@
   `ci`'s job `results label` is built and labels every pull request that changes
   `crates/solver/determinism.txt`, and a label removed by hand stays removed until the next
   push (#636). ADR-0038's "planned `determinism-hash` job" is built.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the alternative of no ADR, since
+  ADR-20261222-1352 has ended the freeze of ADRs
 
 ## Context
 
@@ -77,8 +79,8 @@ tree.
 
 ## Alternatives considered
 
-- **Leave ADR-20261203-1937 as it is** and record the change only in the pull request. ADR-0000,
-  point 4, and ADR-20261129-1613 ask for a new ADR that amends it.
+- **Leave ADR-20261203-1937 as it is** and record the change only in the pull request. Until
+  ADR-20261222-1352, ADR-0000, point 4, and ADR-20261129-1613 asked for a new ADR that amends it.
 
 ## Evidence
 
