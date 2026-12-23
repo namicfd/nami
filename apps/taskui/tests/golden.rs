@@ -8,7 +8,7 @@
 //! When the comparison fails, it leaves the expected image, the render and their difference in the
 //! test's outputs, which Bazel keeps in `.bazel/testlogs/apps/taskui/golden_test/test.outputs/`, or
 //! in the temporary directory without Bazel, and names them. Without a golden image that it can
-//! read, it leaves the render alone.
+//! read, it leaves only the render.
 //!
 //! When the board changes on purpose, look at the render and rewrite the image: with
 //! `UPDATE_GOLDEN=1`, the test writes its render over it. Bazel lets the test write to the tree
