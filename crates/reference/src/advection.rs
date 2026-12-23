@@ -102,9 +102,9 @@ pub struct Profile {
 /// - `cells` is a power of two from 4 to 2²⁰;
 /// - `shift` is finite, at most 1 in magnitude and not in (−1/(2N), 0);
 /// - the profile's `rotation` is below N;
-/// - a [`Shape::Pulse`] has its `start` in [−1, 1) and its `end` above `start` and at most 1,
-///   and its width `end - start`, as `f64` computes it, is at least 8ε (`8.0 * f64::EPSILON`)
-///   and at most 1.
+/// - a [`Shape::Pulse`] has its `start` in [−1, 1) and its `end` above `start` and at most 1, and
+///   its width `end - start`, as `f64` computes it, is at least 8ε (`8.0 * f64::EPSILON`) and at
+///   most 1.
 #[must_use]
 pub fn exact_cell_averages(profile: Profile, cells: CellCount, shift: f64) -> Box<[f64]> {
     let count = cells.value();
