@@ -131,22 +131,31 @@ fn difference_image(Comparison { render, expected }: Comparison<'_>) -> RgbaImag
     })
 }
 
-/// How `render` is not the golden image in the file `path`, with the images that it leaves in
-/// `directory` for a person to look at; `None` if it matches.
-fn mismatch(render: &RgbaImage, path: &Path, directory: &Path) -> Option<String> {
-    let expected = match image::open(path) {
+/// Where a comparison reads and writes its images.
+#[derive(Clone, Copy)]
+struct Places<'path> {
+    /// The golden image's file.
+    golden: &'path Path,
+    /// The directory for the images of a failed comparison.
+    outputs: &'path Path,
+}
+
+/// How `render` is not the golden image, with the images that it leaves in the outputs' directory
+/// for a person to look at; `None` if it matches.
+fn mismatch(render: &RgbaImage, Places { golden, outputs }: Places<'_>) -> Option<String> {
+    let expected = match image::open(golden) {
         Ok(image) => image.into_rgba8(),
         Err(error) => {
-            let left = directory.join("taskui-golden-board-actual.png");
+            let left = outputs.join("taskui-golden-board-actual.png");
             render.save(&left).expect("the render is written");
-            let (golden, seen) = (path.display(), left.display());
-            return Some(format!("{golden} cannot be read: {error}; see {seen}"));
+            let (missing, seen) = (golden.display(), left.display());
+            return Some(format!("{missing} cannot be read: {error}; see {seen}"));
         }
     };
     let comparison = Comparison { render, expected: &expected };
     let how = difference(comparison)?;
-    let left = leave_images(directory, comparison);
-    Some(format!("the render is not the golden image {}: {how}; see {left:?}", path.display()))
+    let left = leave_images(outputs, comparison);
+    Some(format!("the render is not the golden image {}: {how}; see {left:?}", golden.display()))
 }
 
 /// Writes the images of a failed comparison to `directory`, and returns their paths: the expected
@@ -175,8 +184,9 @@ fn the_board_matches_its_golden_image() {
     if env::var_os("UPDATE_GOLDEN").is_some_and(|value| value == "1") {
         render.save(&path).expect("the image can be rewritten where the test runs");
     }
-    let outputs = env::var_os("TEST_UNDECLARED_OUTPUTS_DIR").map(PathBuf::from);
-    let differs = mismatch(&render, &path, &outputs.unwrap_or_else(env::temp_dir));
+    let outputs =
+        env::var_os("TEST_UNDECLARED_OUTPUTS_DIR").map_or_else(env::temp_dir, PathBuf::from);
+    let differs = mismatch(&render, Places { golden: &path, outputs: &outputs });
     assert!(differs.is_none(), "{}", differs.unwrap_or_default());
 }
 
@@ -188,11 +198,11 @@ fn a_missing_image_leaves_the_render() {
     fs::create_dir_all(&scratch).expect("a directory for the test");
     let render = RgbaImage::from_pixel(3, 2, Rgba([100, 100, 100, 255]));
     let missing = scratch.join("board.png");
-    let differs = mismatch(&render, &missing, &scratch);
+    let differs = mismatch(&render, Places { golden: &missing, outputs: &scratch });
     let left = scratch.join("taskui-golden-board-actual.png");
     let image = image::open(&left).expect("the render is left").into_rgba8();
     let files = fs::read_dir(&scratch).expect("the directory").count();
-    let same = mismatch(&render, &left, &scratch);
+    let same = mismatch(&render, Places { golden: &left, outputs: &scratch });
     let after = fs::read_dir(&scratch).expect("the directory").count();
     fs::remove_dir_all(&scratch).expect("the test's directory is removed");
     let how = differs.expect("there is no image to match");
