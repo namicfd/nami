@@ -45,7 +45,7 @@ The required checks keep their names.
 
 **Set it up in this order** (ADR-20261203-0937, point 10; the steps are in [github-setup.md](github-setup.md), step 12). First the host side: its configuration installed, the image rebuilt with the gatekeeper's policy below, and the pool restarted with its 8 slots (ADR-20261207-0230). Then `NAMI_CHECKS_RUNNER`, and last, once the host's Bazel cache builder runs, `NAMI_BAZEL_RUNNER` (ADR-20261204-1907, point 2). Set while the pool still runs an image whose gatekeeper admits only `post-merge.yml`, `NAMI_CHECKS_RUNNER` sends the required checks of every same-repository pull request home, the gatekeeper refuses them all, and those checks fail (a fork's pull request is not affected). Merging the workflows first is harmless while the variables are unset. The first pull request by `nami-agent[bot]` with its checks at home is the live test.
 
-Everything else stays on GitHub's runners: the aggregator `gate`, `ratchet (pull request head)`, the job that counts the shards, `ratchet (canonical diffs)`, `gate (macOS arm64)`, and every job of `queue.yml`, `review.yml` and `pr-body.yml`. The test `xtask/tests/workflow_runners.rs` pins this: it fails if any other job asks for anything but `ubuntu-latest` or `macos-latest`, or if a listed job's `runs-on` changes.
+Everything else stays on GitHub's runners: the aggregator `gate`, `ratchet (pull request head)`, the job that counts the shards, `ratchet (canonical diffs)`, `gate (macOS arm64)`, and every job of `review.yml` and `pr-body.yml`. The test `xtask/tests/workflow_runners.rs` pins this: it fails if any other job asks for anything but `ubuntu-latest` or `macos-latest`, or if a listed job's `runs-on` changes.
 
 The setup action, `.github/actions/setup`, restores and saves its two caches only on GitHub's runners (`runner.environment == 'github-hosted'`). At home the image already holds the tools and the crates, and restoring a cached `target/` would download gigabytes over the maintainer's connection. Its step "Install pinned tools" then runs there and finds each tool already installed at its pinned version. Only runs on `main` save the caches, and the merge groups restore them, so the jobs of `ci.yml` run `main`'s pushes on GitHub's runners (ADR-20261204-1236; ADR-20261204-0829, point 2): at home they would save nothing, and every merge group would build from nothing. While `NAMI_BAZEL_RUNNER` is set, a push to `main` skips `gate (checks)`, `gate (tests)` and `gate (release-checked tests)`, so their build caches are not saved then; only forks' pull requests restore them meanwhile, and build colder as the caches age, down to the setup action's fallback to the newest other Linux build cache (ADR-20261205-0356). Mesa's packages are still saved on `main` by the nightly `mutants (full)` shards while they run on GitHub's runners. `lints (UI tests)` still runs on a push and saves its cache. The judge `ratchet` uses no cache anywhere; on a pull request that changes `lints/`, it installs `cargo-dylint` into `RUNNER_TEMP`, at home too.
 
@@ -63,7 +63,7 @@ A gatekeeper runs as the runner's job-started hook, before the job's first step.
 - `merge_group`, on a ref `refs/heads/gh-readonly-queue/main/*`;
 - `push`, `schedule` and `workflow_dispatch`, on `refs/heads/main`.
 
-It refuses everything else: a fork's `pull_request` runs, `pull_request_target`, `workflow_run`, other branches, and every other workflow, `queue.yml` and `review.yml` among them. A workflow's `env:` does not reach the hook, so a workflow cannot change its decision.
+It refuses everything else: a fork's `pull_request` runs, `pull_request_target`, `workflow_run`, other branches, and every other workflow, `review.yml` among them. A workflow's `env:` does not reach the hook, so a workflow cannot change its decision.
 
 A refused job fails in its step "Set up runner", with the line:
 
@@ -71,7 +71,7 @@ A refused job fails in its step "Set up runner", with the line:
 nami-home runner refused this job: <reason>
 ```
 
-So the jobs that hold an app's key, in `queue.yml` and `review.yml`, never run at home, and neither do a fork's pull request's own runs. A fork's pull request runs its own workflow files, so it could ask for the runner's labels; the gatekeeper refuses it, and before that its workflows wait for the maintainer's approval (github-setup.md, step 1). The fork guard in `runs-on` only spares an honest fork that refusal.
+So the jobs that hold an app's key, in `review.yml`, never run at home, and neither do a fork's pull request's own runs. A fork's pull request runs its own workflow files, so it could ask for the runner's labels; the gatekeeper refuses it, and before that its workflows wait for the maintainer's approval (github-setup.md, step 1). The fork guard in `runs-on` only spares an honest fork that refusal.
 
 A `merge_group` event names no pull request, so the gatekeeper still admits merge groups (ADR-20261203-0937, point 4). The jobs behind `NAMI_CHECKS_RUNNER` send merge groups to `ubuntu-latest` (ADR-20261204-0829), but while `NAMI_BAZEL_RUNNER` is set, a merge group's `gate (bazel)`, `ratchet (head)` and `ratchet` run at home (ADR-20261205-0356, point 5; ADR-20261207-0230): a fork's pull request that the code owner approved then runs at home in its merge group, as it would after the merge through the nightly shards.
 

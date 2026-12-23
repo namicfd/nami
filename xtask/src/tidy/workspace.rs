@@ -104,15 +104,16 @@ impl<'text> Lexed<'text> {
     }
 }
 
-/// The workspace rules' reports on the Rust source `text` at `path`, `gamma-reason` and
-/// `gamma-variable`, and its suppressions for the budget ([`suppressions`]), from one lexing of
-/// `text` and one search for its directives.
+/// The workspace rules' reports on the Rust source `text` at `path`, `gamma-reason`,
+/// `gamma-variable` and `expect-cites-record`, and its suppressions for the budget
+/// ([`suppressions`]), from one lexing of `text` and one search for its directives.
 pub(crate) fn rust_source_rules(path: &Path, text: &str) -> (Vec<Violation>, Vec<Suppression>) {
     assert!(path.is_relative(), "the path is relative to the workspace root");
     let source = Lexed::lex(text);
     let directives = gamma_directives(&source);
     let mut violations = gamma_reason_violations(path, &source, &directives);
     violations.extend(gamma_variable_violations(path, &source));
+    violations.extend(expect_record_violations(path, &source));
     let suppressions = suppressions(&source, &directives);
     assert!(violations.iter().all(|violation| violation.path == path), "reports on this file");
     (violations, suppressions)
@@ -301,6 +302,52 @@ fn expect_kinds(attribute: TokenStream) -> Vec<Suppression> {
         }
     }
     kinds
+}
+
+/// `expect-cites-record`: the `reason` of each `expect(...)` in an attribute of `source`, the Rust
+/// source at `path`, at any depth, macro bodies included, names the record that allows it: an ADR
+/// or an issue, `#<n>` (ADR-0033, point 9). That the ADR exists is `adr-reference`'s to check.
+fn expect_record_violations(path: &Path, source: &Lexed<'_>) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    let message = "the reason of this `expect` cites no record; name the ADR (`ADR-<id>`) or the \
+                   issue (`#<n>`) that allows the suppression, or fix the code instead \
+                   (ADR-0033, point 9)";
+    let attributes = source.sequences.iter().flat_map(|sequence| attributes(sequence));
+    for inner in attributes.flat_map(|attribute| sequences(attribute.stream())) {
+        for pair in inner.windows(2) {
+            let [TokenTree::Ident(ident), TokenTree::Group(group)] = pair else {
+                continue;
+            };
+            let is_expect = ident == EXPECT && group.delimiter() == Delimiter::Parenthesis;
+            if is_expect && !cites_record(group.stream()) {
+                let line = u32::try_from(ident.span().start().line).expect("a line fits a u32");
+                violations.push(Violation::new(path, line, "expect-cites-record", message));
+            }
+        }
+    }
+    violations.sort_by_key(|violation| violation.line);
+    violations.dedup();
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
+/// True if `arguments`, those of one `expect(..)`, hold `reason = ".."` with an ADR's id or an
+/// issue's number: `ADR-` or `#` before a digit.
+fn cites_record(arguments: TokenStream) -> bool {
+    let trees: Vec<TokenTree> = arguments.into_iter().collect();
+    trees.windows(3).any(|window| {
+        let [TokenTree::Ident(name), equals, TokenTree::Literal(literal)] = window else {
+            return false;
+        };
+        let value = literal.to_string();
+        let has_record = ["ADR-", "#"].iter().any(|start| {
+            value
+                .split(start)
+                .skip(1)
+                .any(|rest| rest.starts_with(|next: char| next.is_ascii_digit()))
+        });
+        name == REASON && is_punct(equals, '=') && has_record
+    })
 }
 
 /// The kind of one `expect(..)` with `arguments`, as the budget's rows name it: the lints it

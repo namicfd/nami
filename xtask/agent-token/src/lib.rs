@@ -2,9 +2,9 @@
 //! - `nami-agent` (the default): agents push, open PRs and comment as `nami-agent[bot]`, never as
 //!   the maintainer (ADR-0008). Code-owner review only works if the author of a PR is not the code
 //!   owner.
-//! - `nami-ci` (`NAMI_AGENT_APP=ci`): CI jobs file the issues that agents act on as `nami-ci[bot]`
-//!   (ADR-0023). It never reads the agents' key or falls back to it, and `env` refuses it: its jobs
-//!   mint one token and use it, and make no commits as the agents.
+//! - `nami-ci` (`NAMI_AGENT_APP=ci`): the app for CI's own jobs (ADR-0023), which no job uses
+//!   (ADR-20261222-2013). It never reads the agents' key or falls back to it, and `env` refuses it:
+//!   a job mints one token and uses it, and makes no commits as the agents.
 //! - `nami-reviewer` (`NAMI_AGENT_APP=reviewer`): the CI-hosted review posts, resolves its own
 //!   threads and approves a PR's head as `nami-reviewer[bot]` (ADR-0023). Like `nami-ci`, it has no
 //!   key on the agents' machines and no default key path, and never falls back.
@@ -98,7 +98,7 @@ pub type Variable<'lookup> = &'lookup dyn Fn(&str) -> Option<OsString>;
 enum App {
     /// `nami-agent`, the agents' app.
     Agent,
-    /// `nami-ci`, which files the issues of continuous integration.
+    /// `nami-ci`, the app for continuous integration's own jobs.
     Integration,
     /// `nami-reviewer`, the CI-hosted review.
     Reviewer,

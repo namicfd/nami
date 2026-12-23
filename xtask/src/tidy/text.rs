@@ -24,12 +24,26 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
         let is_test = super::is_product(path) && line.trim() == TEST_ATTRIBUTE;
         if is_test && !has_goal_comment(&lines, line_index) {
             let message = "test without a goal comment; start it with `// Goal: ...` saying \
-                           what it checks and how (TIGER_STYLE.md, Comments)";
+                           what it checks and how (TIGER_STYLE.md, Comments, docs and \
+                           commits)";
             violations.push(Violation::new(path, line_number, "test-goal", message));
         }
     }
     violations.extend(comment_history(path, text));
     violations
+}
+
+/// The blocks of line comments of the Rust source `text`, doc comments included: each line with its
+/// number and its text after the marker. `cross-ref` reads citations in them, which may wrap.
+pub(crate) fn comment_passages(text: &str) -> Vec<Vec<(u32, &str)>> {
+    let comments = line_comments(text);
+    let blocks = comment_blocks(&comments);
+    let passages: Vec<Vec<(u32, &str)>> = blocks
+        .iter()
+        .map(|block| block.iter().map(|comment| (comment.line, comment.content)).collect())
+        .collect();
+    assert!(passages.iter().all(|passage| !passage.is_empty()), "a block holds a comment");
+    passages
 }
 
 /// What follows `#[` and any spaces in a comment that cargo-gamma reads as a directive.
@@ -2351,7 +2365,7 @@ mod tests {
         key_job_reports(text).into_iter().map(|(line, _)| line).collect()
     }
 
-    /// A workflow whose job `key`, on line 3, holds the CI app's key as `queue.yml` does: the
+    /// A workflow whose job `key`, on line 3, holds the CI app's key as the rule asks: the
     /// key's step starts on line 6, and the token's step on line 10.
     fn ci_key_workflow() -> String {
         [
@@ -2868,7 +2882,7 @@ mod tests {
 
     // Goal: the step that mints the CI app's token hands it to nothing else: no program glued
     // after a separator, no redirect, `trap` only to delete the key's file, and `export` only
-    // of the token; the step as `queue.yml` writes it passes.
+    // of the token; the step in the shape that the rule asks for passes.
     #[test]
     fn token_step_hands_the_token_to_nothing_else() {
         let none = Vec::<u32>::new();

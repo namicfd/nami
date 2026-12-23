@@ -1,6 +1,5 @@
-# The description lists every protected file the PR changes and the issues the work filed, and
-# a PR from a claimed issue's branch closes that issue (ADR-0020, ADR-0021). Not a required
-# check: it tells the code owner where to look first.
+# The description lists the issues the work filed, and a PR from a claimed issue's branch
+# closes that issue (ADR-0020, ADR-0021). Not a required check.
 #
 # It has a workflow of its own because it is the only check that reads the description, so it
 # alone runs on `edited`. In `guardrails`, an edit shortly after a push cancelled the push's run,

@@ -5,6 +5,13 @@
 //! library; tidy's `alloc-free-crate` ban rejects `extern crate alloc` and `alloc::` paths, on
 //! the host too. Every kernel is bitwise deterministic across platforms (ADR-0005).
 #![cfg_attr(not(test), no_std)]
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+#![doc(test(attr(deny(warnings))))]
 
 pub mod advection;
 pub mod burgers;

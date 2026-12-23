@@ -45,7 +45,6 @@ pub use task_model::{State, states};
 
 use crate::issue::github::{GitHub, GitHubCli, Issue};
 use crate::issue::{self, trust};
-use crate::queue;
 
 /// The usage line that the argument errors of `cargo xtask task` end with.
 const USAGE: &str = "usage: cargo xtask task status | ready | claim <id> | release <id> | \
@@ -171,37 +170,15 @@ fn status(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Stri
         };
         lines.push(format!("{:<32} {:<10} {}\n", task.identifier, description, task.title));
     }
-    let repository = issue::github::repository_of(root, remote);
-    let is_issue = |claim: &Claim| matches!(issue::number_of_id(&claim.task), Ok(Some(_)));
-    // What a queue-failure claim waits for depends on the PR's other queue-failure issues.
-    let siblings = if current.iter().any(is_issue) {
-        trust::load(root, &format!("{remote}/main")).and_then(|trust| {
-            github.open_issues().and_then(|open| queue_failures(github, &open, &trust, &current))
-        })
-    } else {
-        Ok(Vec::new())
-    };
     for claim in &current {
         let Ok(Some(number)) = issue::number_of_id(&claim.task) else {
             continue;
         };
         // Titles are not printed: whether an issue is trusted is `issue show`'s business.
-        let description = match (github.issue(number), siblings.as_deref()) {
-            (Ok(found), _) if !found.is_open => "done: the issue is closed".to_owned(),
-            (Ok(found), Err(error)) if queue_failure_pull(&found).is_some() => {
-                format!("{}; its fix's state is unknown: {error}", claimed(claim))
-            }
-            (Ok(found), read) => {
-                let others = read.unwrap_or(&[]);
-                match queue_failure_hold(github, &found, repository.as_deref(), others) {
-                    Ok(Some(reason)) => format!("{}; {reason}", claimed(claim)),
-                    Ok(None) => claimed(claim),
-                    Err(error) => {
-                        format!("{}; its fix's state is unknown: {error}", claimed(claim))
-                    }
-                }
-            }
-            (Err(error), _) => format!("{}; its state is unknown: {error}", claimed(claim)),
+        let description = match github.issue(number) {
+            Ok(found) if !found.is_open => "done: the issue is closed".to_owned(),
+            Ok(_) => claimed(claim),
+            Err(error) => format!("{}; its state is unknown: {error}", claimed(claim)),
         };
         lines.push(format!("{:<32} {description}\n", claim.task));
     }
@@ -226,8 +203,8 @@ fn ready(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Strin
     match ready_issues(root, remote, github, &current) {
         Ok((issues, left_out)) if left_out.is_empty() => Ok(ready + &issues),
         Ok((issues, left_out)) => Err(format!(
-            "{} issue(s) left out because their state is unknown or cannot be checked, so this \
-             list is incomplete; the rest of the list:\n{ready}{issues}",
+            "{} issue(s) left out because their state is unknown, so this list is incomplete; \
+             the rest of the list:\n{ready}{issues}",
             left_out.len()
         )),
         Err(error) => Err(format!(
@@ -239,10 +216,9 @@ fn ready(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Strin
 
 /// The issues that agents may work on and nobody holds, oldest first, as `ready` lines: no
 /// claim holds them, and no open PR by the bot or a code owner closes them
-/// ([`fixing_pull_hold`]). Also
-/// the numbers of the issues left out because their state is unknown (a lookup failed) or
-/// cannot be checked (a CI app's issue without the scope to check it). Each of those is named
-/// on stderr; one failed lookup leaves out only its own issue.
+/// ([`fixing_pull_hold`]). Also the numbers of the issues left out because their state is
+/// unknown (a lookup failed). Each of those is named on stderr; one failed lookup leaves out
+/// only its own issue.
 fn ready_issues(
     root: &Path,
     remote: &str,
@@ -258,22 +234,10 @@ fn ready_issues(
     trust::decision_label_exists(&github.repository_labels()?)?;
     let repository = issue::github::repository_of(root, remote);
     let held: BTreeSet<&str> = current.iter().map(|claim| claim.task.as_str()).collect();
-    let siblings = queue_failures(github, &open, &trust, current);
     let mut lines = Vec::new();
     let mut left_out = Vec::new();
     for found in candidates {
         let task_id = issue::id_of(found.number);
-        // An issue by the CI app that cannot be checked here is left out loudly, not silently:
-        // it may be work, and the reason says what to fix.
-        let unchecked = (found.author == trust::CI_LOGIN).then(|| trust.ci_unavailable());
-        if let Some(Some(reason)) = unchecked.filter(|_| !held.contains(task_id.as_str())) {
-            eprintln!(
-                "task: {task_id} is left out of the list: the CI app's issues cannot be checked \
-                 here: {reason}"
-            );
-            left_out.push(found.number);
-            continue;
-        }
         // The cheap checks first: label events and edits cost a request each per issue, and
         // comments one more when the bot removed `needs-decision` last.
         let fixing = fixing_pull_hold(found, &open, &trust, repository.as_deref());
@@ -283,8 +247,7 @@ fn ready_issues(
         {
             continue;
         }
-        let holds = Holds { repository: repository.as_deref(), siblings: siblings.as_deref() };
-        match is_workable(github, found, &trust, &holds) {
+        match is_workable(github, found, &trust) {
             Ok(true) => lines.push(format!("{task_id}\t{}\n", found.title)),
             Ok(false) => {}
             Err(error) => {
@@ -297,44 +260,20 @@ fn ready_issues(
     Ok((lines.concat(), left_out))
 }
 
-/// What a queue-failure issue may wait for: the repository's `owner/name`, if known, which
-/// qualified `Fixes` lines name, and the open queue-failure issues.
-struct Holds<'a> {
-    /// This repository's `owner/name`, if known.
-    repository: Option<&'a str>,
-    /// The open queue-failure issues that agents trust, or why they are unknown.
-    siblings: Result<&'a [Sibling], &'a String>,
-}
-
 /// True if agents may work on `found` now: only its author or a code owner changed its text
-/// last, its label history allows it, and it is no queue-failure issue that waits (ADR-0021,
-/// point 6), given `holds`. An issue that others changed is named on stderr, so that someone
-/// sees it and its author or a code owner can edit it back.
+/// last, and its label history allows it. An issue that others changed is named on stderr, so
+/// that someone sees it and its author or a code owner can edit it back.
 ///
 /// # Errors
 ///
-/// When GitHub cannot be asked, or `found` is a queue-failure issue and its siblings are
-/// unknown.
-fn is_workable(
-    github: &dyn GitHub,
-    found: &Issue,
-    trust: &trust::Trust,
-    holds: &Holds<'_>,
-) -> Result<bool, String> {
+/// When GitHub cannot be asked.
+fn is_workable(github: &dyn GitHub, found: &Issue, trust: &trust::Trust) -> Result<bool, String> {
     let (events, comments, edits) = issue::history(github, found, trust)?;
     if let Some(reason) = trust::edited(found, &edits, trust) {
         eprintln!("task: {} is left out of the list: {reason}", issue::id_of(found.number));
         return Ok(false);
     }
-    if trust::unworkable(found, &events, &comments, trust).is_some() {
-        return Ok(false);
-    }
-    let siblings = match holds.siblings {
-        Ok(siblings) => siblings,
-        Err(error) if queue_failure_pull(found).is_some() => return Err(error.clone()),
-        Err(_) => &[],
-    };
-    Ok(queue_failure_hold(github, found, holds.repository, siblings)?.is_none())
+    Ok(trust::unworkable(found, &events, &comments, trust).is_none())
 }
 
 /// `claim <id>`: takes task or issue `task_id` by pushing its claim branch, on top of its claimed
@@ -576,35 +515,17 @@ fn claim_issue(
              is unknown: {error}"
         )
     })?;
-    // Only a queue-failure issue weighs its siblings: no other pays for their edits.
-    let siblings = if queue_failure_pull(&found).is_some() {
-        queue_failures(github, &open, &trust, &current)
-            .map_err(|error| format!("cannot claim `{task_id}`: {error}"))?
-    } else {
-        Vec::new()
-    };
-    if let Some(reason) = queue_failure_hold(github, &found, repository.as_deref(), &siblings)? {
-        return Err(format!("cannot claim `{task_id}`: {reason}"));
-    }
     if let Some(reason) = fixing_pull_hold(&found, &open, &trust, repository.as_deref()) {
         return Err(format!("cannot claim `{task_id}`: {reason}"));
     }
     let head = head_commit(root)?;
     let placement = Placement { head: &head, bases: &bases(remote, main.as_deref(), &[])? };
     let claimed = take(root, remote, &task_id, &placement)?;
-    let work = match queue_failure_pull(&found) {
-        Some(pull) => format!(
-            "fix it on #{pull}'s own branch, add `Fixes #{number}` to #{pull}'s description, \
-             re-queue #{pull}, and keep the claim: #{pull}'s merge closes the issue, and then \
-             `cargo xtask task release {task_id}` deletes the claim's branch (ADR-0021, point 6){}",
-            same_group_note(number, &unnamed_siblings(&found, pull, &siblings), pull)
-        ),
-        None => format!(
-            "work on the branch `{}{task_id}`, and write `Fixes #{number}` in the PR description",
-            claims::PREFIX
-        ),
-    };
-    Ok(format!("{claimed}read it with `cargo xtask issue show {number}`, {work}\n"))
+    Ok(format!(
+        "{claimed}read it with `cargo xtask issue show {number}`, work on the branch \
+         `{}{task_id}`, and write `Fixes #{number}` in the PR description\n",
+        claims::PREFIX
+    ))
 }
 
 /// Why agents may not take issue `found` now, or `None`: the description of an open pull
@@ -638,229 +559,6 @@ fn fixing_pull_hold(
         "#{fix}'s description closes issue #{number}: the fix is in flight and #{fix}'s merge \
          closes the issue, so take other work"
     ))
-}
-
-/// The PR that `found` reports as failed in the merge queue, if the bot or the CI app filed it
-/// with the title that `cargo xtask queue failed` gives (ADR-0021, point 6; ADR-0023).
-fn queue_failure_pull(found: &Issue) -> Option<u32> {
-    let entry = queue::failure::entry_of_title(&found.title);
-    let by_filer = [trust::BOT_LOGIN, trust::CI_LOGIN].contains(&found.author.as_str());
-    entry.map(|(pull, _)| pull).filter(|_| by_filer)
-}
-
-/// Why agents may not work on the queue-failure issue `found` now, or `None` if they may or it
-/// is no queue-failure issue (ADR-0021, point 6):
-///
-/// - the bot did not open the PR: agents never push to a human's PR, so a human rebases it. This
-///   holds whatever the labels say, so lifting `needs-decision` never releases it;
-/// - the PR it names is open and its description closes the issue: the fix is in flight, and the
-///   PR's merge closes the issue;
-/// - the PR is closed or merged while the issue is open, or the number is no PR: nobody can push a
-///   fix there, and a human closes the issue;
-/// - the PR's branch is not in this repository, or cannot be looked up: agents check out and push
-///   only the bot's own branches here, whatever the issue's labels say (ADR-0023), and a human
-///   handles it;
-/// - another queue-failure issue of the PR, which `found` does not name as a failure of another
-///   merge group, is claimed, or the PR's description closes it: one session at a time works the
-///   PR's queue failures (see [`sibling_hold`]);
-/// - the PR is in the merge queue: a push would take it out again. If it fails there, the new run
-///   gets its own issue.
-///
-/// `repository` is this repository's `owner/name`, for `Fixes <owner>/<name>#<n>`, and
-/// `siblings` the open queue-failure issues that agents trust. Only whether the description
-/// closes an issue is read, never its text.
-fn queue_failure_hold(
-    github: &dyn GitHub,
-    found: &Issue,
-    repository: Option<&str>,
-    siblings: &[Sibling],
-) -> Result<Option<String>, String> {
-    let Some(pull) = queue_failure_pull(found) else {
-        return Ok(None);
-    };
-    let number = found.number;
-    let fix = github.issue(pull)?;
-    let reason = if !fix.is_pull_request {
-        format!("#{pull}, which issue #{number} names, is not a pull request; a human closes it")
-    } else if fix.author != trust::BOT_LOGIN {
-        // Held whatever the labels say: `needs-decision` is not what keeps agents off it.
-        format!(
-            "#{pull} was not opened by the bot, so agents never push to it; a human rebases it \
-             or moves its ADR, re-queues it and closes issue #{number}"
-        )
-    } else if !fix.is_open {
-        format!("#{pull} is closed or merged, but issue #{number} is still open; a human closes it")
-    } else if !github.head_is_here(pull)? {
-        format!(
-            "#{pull}'s branch is not in this repository (a fork's, or deleted), so agents do not \
-             check it out or push to it; a human handles #{pull} and closes issue #{number}"
-        )
-    } else if pull_request::closes(&fix.body, number, repository) {
-        format!(
-            "#{pull} says `Fixes #{number}`: the fix is in flight and #{pull}'s merge closes the \
-             issue, so take other work"
-        )
-    } else if let Some(reason) = sibling_hold(found, &fix, siblings, repository) {
-        reason
-    } else if github.is_queued(pull)? {
-        format!(
-            "#{pull} is in the merge queue, and agents never push to a queued PR; take other \
-             work, and if #{pull} fails again, CI files a new issue"
-        )
-    } else {
-        return Ok(None);
-    };
-    Ok(Some(format!("{reason} (ADR-0021, point 6)")))
-}
-
-/// An open queue-failure issue that agents trust, as [`queue_failure_hold`] weighs it against
-/// the other queue-failure issues of its PR.
-struct Sibling {
-    /// The issue's number, which another queue-failure issue may name and a fix may close with
-    /// `Fixes #<number>`.
-    number: u32,
-    /// The PR whose failure it records.
-    pull: u32,
-    /// True while someone holds its claim.
-    is_claimed: bool,
-    /// The issues its body names as its PR's failures in other merge groups, read only from a
-    /// body that agents trust.
-    named: BTreeSet<u32>,
-}
-
-/// The open issues in `open` that are queue failures and that agents trust, each with whether
-/// `claims` hold it and the issues it names.
-///
-/// The PR comes from the title and the names from the body, so an issue counts only while its
-/// author or a code owner changed its title and body last, and they are still as `open` lists
-/// them, as `github` says when asked after (ADR-20261203-2138). That costs one request per
-/// trusted queue-failure issue.
-///
-/// # Errors
-///
-/// When one of them was changed by others, or who edited it cannot be read: which PR it holds,
-/// and whether it is claimed for that PR, is then unknown, so the holds of every queue-failure
-/// issue are too. Leaving it out instead would lift its hold while a session may hold its
-/// claim, and let a second session push to the same PR.
-fn queue_failures(
-    github: &dyn GitHub,
-    open: &[Issue],
-    trust: &trust::Trust,
-    claims: &[Claim],
-) -> Result<Vec<Sibling>, String> {
-    let held: BTreeSet<&str> = claims.iter().map(|claim| claim.task.as_str()).collect();
-    let mut siblings = Vec::new();
-    for found in open.iter().filter(|found| found.is_open && trust::refused(found, trust).is_none())
-    {
-        let Some(pull) = queue_failure_pull(found) else {
-            continue;
-        };
-        let unknown = |why: String| {
-            format!("which PR queue-failure issue #{} holds is unknown: {why}", found.number)
-        };
-        let edits = github.edits(found, &[]).map_err(&unknown)?;
-        if let Some(reason) = trust::edited(found, &edits, trust) {
-            return Err(unknown(reason));
-        }
-        let is_claimed = held.contains(issue::id_of(found.number).as_str());
-        let named = queue::shape::other_failures_named(&found.body);
-        siblings.push(Sibling { number: found.number, pull, is_claimed, named });
-    }
-    assert!(
-        siblings.iter().all(|sibling| open.iter().any(|found| {
-            let entry = queue::failure::entry_of_title(&found.title);
-            found.number == sibling.number
-                && entry.is_some_and(|(pull, run)| {
-                    pull == sibling.pull && queue::failure::title(pull, run) == found.title
-                })
-        })),
-        "each sibling is an open issue whose title is the one `queue failed` gives its PR"
-    );
-    Ok(siblings)
-}
-
-/// The other queue-failure issues of PR `pull` in `siblings` that `found` does not name as
-/// failures of another merge group. `queue failed` names every open one it sees (ADR-0021,
-/// point 6), and files nothing when one is about the same merge group, so an issue it does
-/// not name is either of the same merge group, filed beside this one when both queue
-/// workflows failed and neither run saw the other's issue, or of a later merge group, and
-/// then it names this one ([`same_group_note`]).
-///
-/// What `found` names is read from its entry in `siblings`, whose body agents trust: a
-/// `found` that is not there, such as one whose body was edited, names nothing.
-fn unnamed_siblings<'s>(found: &Issue, pull: u32, siblings: &'s [Sibling]) -> Vec<&'s Sibling> {
-    assert_eq!(queue_failure_pull(found), Some(pull), "issue #{} records #{pull}", found.number);
-    let mine = siblings.iter().find(|other| other.number == found.number);
-    let named = mine.map(|sibling| &sibling.named);
-    let unnamed: Vec<&Sibling> = siblings
-        .iter()
-        .filter(|other| other.pull == pull && other.number != found.number)
-        .filter(|other| named.is_none_or(|numbers| !numbers.contains(&other.number)))
-        .collect();
-    assert!(
-        mine.is_none() || unnamed.len() < siblings.len(),
-        "issue #{} is never its own sibling",
-        found.number
-    );
-    unnamed
-}
-
-/// Why `found`, a queue-failure issue of a PR whose description is `fix`'s, waits for another
-/// queue-failure issue in `siblings` that it does not name, or `None`: that issue is claimed,
-/// or `fix` closes it. It records the same merge group or a later one ([`unnamed_siblings`]):
-/// one session at a time works them, and its push may fix both, so two sessions would push to
-/// one branch.
-fn sibling_hold(
-    found: &Issue,
-    fix: &Issue,
-    siblings: &[Sibling],
-    repository: Option<&str>,
-) -> Option<String> {
-    let pull = queue_failure_pull(found).expect("a queue-failure issue names its PR");
-    assert!(fix.is_pull_request, "#{pull}, which the issue names, is a pull request");
-    let number = found.number;
-    let unnamed = unnamed_siblings(found, pull, siblings);
-    let worked = unnamed.iter().find_map(|other| {
-        let other_number = other.number;
-        if other.is_claimed {
-            Some(format!("issue #{other_number} is claimed"))
-        } else {
-            pull_request::closes(&fix.body, other_number, repository)
-                .then(|| format!("#{pull} says `Fixes #{other_number}`"))
-        }
-    })?;
-    Some(format!(
-        "{worked}, and it records a failure of #{pull} that issue #{number} does not name as \
-         another merge group's: one session at a time works #{pull}'s queue failures, and its \
-         push may fix both, so take other work"
-    ))
-}
-
-/// What the claim of queue-failure issue #`number` of PR `pull` adds about the issues
-/// `unnamed`, which it does not name ([`unnamed_siblings`]): the ones that do not name #`number`
-/// either, and so record the same merge group's failure, or nothing if there are none. One
-/// that names #`number` records a later merge group, which this claim's fix need not fix.
-fn same_group_note(number: u32, unnamed: &[&Sibling], pull: u32) -> String {
-    let same: Vec<u32> = unnamed
-        .iter()
-        .filter(|other| !other.named.contains(&number))
-        .map(|other| other.number)
-        .collect();
-    assert!(!same.contains(&number), "issue #{number} is not its own sibling");
-    let distinct: BTreeSet<&u32> = same.iter().collect();
-    assert_eq!(distinct.len(), same.len(), "the note names each issue once: {same:?}");
-    if same.is_empty() {
-        return String::new();
-    }
-    let numbers: Vec<String> = same.iter().map(|other| format!("#{other}")).collect();
-    let fixes: Vec<String> = same.iter().map(|other| format!("`Fixes #{other}`")).collect();
-    format!(
-        ". Open issue {} records a failure of #{pull} too, which this issue does not name and \
-         which does not name this issue, so most likely of the same merge group: if your push \
-         fixes it too, also add {} to #{pull}'s description",
-        numbers.join(", "),
-        fixes.join(", ")
-    )
 }
 
 /// Who holds a claim and from which session, for the claim commit's message.

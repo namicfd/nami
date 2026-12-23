@@ -78,7 +78,7 @@
         "taskui::layout::tests::every_dependency_sits_in_an_earlier_layer",
         "taskui::layout::tests::the_layout_is_deterministic"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "taskui-agent-driver",

@@ -11,7 +11,7 @@
 //! Most new guardrails are a ban: one row in [`registry::PATH_BANS`], [`registry::MACRO_BANS`]
 //! or [`registry::NAME_BANS`] plus two fixtures.
 //!
-//! Every violation reads `path:line: error[rule]: what; fix (reference)`, so the message tells
+//! Every violation reads `path:line: error[<rule>]: what; fix (reference)`, so the message tells
 //! the reader how to fix it.
 
 use crate::adr;
@@ -92,6 +92,9 @@ const ROOT_LOCAL_FILES: [&str; 2] = [".git", ".bazelrc.local"];
 /// A file that the tree walk skips wherever it is: macOS's folder settings, which the root's
 /// `.gitignore` names.
 const FOLDER_SETTINGS: &str = ".DS_Store";
+
+/// The directories whose files `cross-ref` does not read ([`cross_ref_violations`]).
+const CROSS_REF_EXEMPT: [&str; 3] = ["docs/research", "lints/ui", FIXTURE_DIRECTORY];
 
 /// The directories of the ADRs, each with its own index.
 ///
@@ -369,7 +372,7 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 ///
 /// One thing differs from [`check`]: the `#[expect]` budget is read from `policy_root`, not from
 /// the tree, and a file's `gamma` row may rise only by exactly the reasoned directives it gains
-/// against the same file in `policy_root`, the base tree ([`workspace::accepted_gamma_rises`]).
+/// against the same file in `policy_root`, the base tree (`workspace::accepted_gamma_rises`).
 /// # Errors
 ///
 /// Returns an error if a directory or file cannot be read.
@@ -384,7 +387,7 @@ pub fn check_with_policy(root: &Path, policy_root: &Path) -> io::Result<Vec<Viol
 /// sources' part alone, and a source edit the documents'.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// Every file the walk lists ([`files_below`]), which leaves out the documents under `docs/`,
+    /// Every file the walk lists (`files_below`), which leaves out the documents under `docs/`,
     /// with the rules that add up over them: the `#[expect]` budget and each crate's assertion
     /// density.
     Sources,
@@ -392,8 +395,9 @@ pub enum Part {
     /// the documents generated from the registry.
     Documents,
     /// `adr-reference`: the ADRs that every walked file, document and agent file cites exist;
-    /// and `executable` on every file of the tree ([`tree_files`]). It reads every file, so any
-    /// edit reruns it; it only scans text and modes, so it is cheap.
+    /// the file-tree rule `executable` on every file of the tree
+    /// (`tree_files`); and `cross-ref`, that what the sources and documents cite is in the tree.
+    /// It reads every file, so any edit reruns it; it is cheaper than the sources.
     References,
 }
 
@@ -448,6 +452,7 @@ fn check_parts(
             Part::References => {
                 violations.extend(adr::check_references(root)?);
                 violations.extend(check_tree_files(root)?);
+                violations.extend(cross_ref_violations(root)?);
             }
         }
     }
@@ -458,8 +463,8 @@ fn check_parts(
 }
 
 /// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget and
-/// its rows (`expect-listed`), read from `policy_root` if given, each crate's assertion density and
-/// `MODULE.bazel.lock`'s digests.
+/// its rows (`expect-listed`), read from `policy_root` if given, each crate's assertion density,
+/// `MODULE.bazel.lock`'s digests, and `crate-header` on the roots of the nami crates.
 fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
     let paths = files_below(root, Path::new(""))?;
     let mut tally = workspace::Tally::new();
@@ -478,6 +483,46 @@ fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Viol
         violations.extend(workspace::check_expect_listed(root, &tally.listed)?);
     }
     violations.extend(workspace::check_bazel_lockfile(root)?);
+    violations.extend(crate_header_violations(root, &paths)?);
+    Ok(violations)
+}
+
+/// `crate-header` on each file of `paths` below `root` that is a nami crate's root.
+fn crate_header_violations(root: &Path, paths: &[PathBuf]) -> io::Result<Vec<Violation>> {
+    let mut violations = Vec::new();
+    let is_root = |path: &&PathBuf| path.ends_with("src/lib.rs") || path.ends_with("src/main.rs");
+    for relative in paths.iter().filter(|path| path.starts_with("crates")).filter(is_root) {
+        let text = fs::read_to_string(root.join(relative))?;
+        violations.extend(rust_source::crate_header(relative, &text));
+    }
+    assert!(violations.len() <= paths.len(), "one report per crate root at most");
+    Ok(violations)
+}
+
+/// `cross-ref` on every Rust source and Markdown file of the tree at `root`, against what the same
+/// tree holds, so that a foreign gate judges a pull request by its own files and rules.
+///
+/// Tidy's fixtures and the lints' UI cases hold made-up code, and `docs/research/` cites other
+/// repositories: none of them is read (ADR-0033, point 10).
+fn cross_ref_violations(root: &Path) -> io::Result<Vec<Violation>> {
+    let files = tree_files(root)?;
+    let citable = docs::Citable::of_tree(root, &files)?;
+    let mut violations = Vec::new();
+    let is_exempt =
+        |path: &PathBuf| CROSS_REF_EXEMPT.iter().any(|directory| path.starts_with(directory));
+    let is_read = |path: &PathBuf| {
+        path.extension().is_some_and(|extension| extension == "rs" || extension == "md")
+    };
+    for relative in files.iter().filter(|path| is_read(path) && !is_exempt(path)) {
+        let Ok(text) = String::from_utf8(fs::read(root.join(relative))?) else {
+            let message = "the file is not UTF-8, so what it cites cannot be read; save it as \
+                           UTF-8 (ADR-0033, point 10)";
+            violations.push(Violation::new(relative, 0, "cross-ref", message.to_owned()));
+            continue;
+        };
+        violations.extend(docs::check_cross_refs(relative, &text, &citable));
+    }
+    assert!(violations.iter().all(|violation| violation.path.is_relative()), "relative paths");
     Ok(violations)
 }
 
@@ -857,8 +902,7 @@ fn is_skipped(root: &Path, relative: &Path) -> bool {
     is_checkout || is_excluded
 }
 
-/// The file-tree rule on every file of [`tree_files`]: `executable`, which reads a file's mode,
-/// which a workspace case cannot set.
+/// The file-tree rule on every file of [`tree_files`]: `executable`, which reads a file's mode, which a workspace case cannot set.
 fn check_tree_files(root: &Path) -> io::Result<Vec<Violation>> {
     let files = tree_files(root)?;
     let violations = executable_violations(root, &files)?;
@@ -910,6 +954,12 @@ mod tests {
         assert_eq!(report.join("\n"), "", "tidy found violations");
     }
 
+    /// The header of a nami crate's root, which `crate-header` asks for (ADR-0033, point 1).
+    const CRATE_HEADER: &str = "#![warn(\n    clippy::print_stdout,\n    \
+                                clippy::print_stderr,\n    clippy::std_instead_of_core,\n    \
+                                clippy::std_instead_of_alloc\n)]\n\
+                                #![doc(test(attr(deny(warnings))))]\n";
+
     /// A workspace in which every workspace rule fires, with files that the walk must skip or
     /// that the rules must spare.
     fn broken_workspace(name: &str) -> Scratch {
@@ -930,10 +980,11 @@ mod tests {
         scratch.write("docs/decisions/0035-y.md", &technical);
         scratch.write("docs/decisions/README.md", "| [0035](0035-y.md) |\n");
         // A suppression in a document, which nothing compiles.
-        scratch.write("docs/decisions/x.rs", "#![expect(dead_code, reason = \"x\")]\n");
+        scratch.write("docs/decisions/x.rs", "#![expect(dead_code, reason = \"ADR-0001\")]\n");
         scratch.write("docs/RULES.md", "A committed copy of the rules document.\n");
         // Built at run time, so that this file cites no missing ADR itself.
-        scratch.write("docs/notes.md", &format!("See ADR-{}.\n", "0044"));
+        // The second line cites a path that is not there, which `cross-ref` reports.
+        scratch.write("docs/notes.md", &format!("See ADR-{}.\nSee `docs/gone.md`.\n", "0044"));
         scratch.write("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n");
         let long = format!("fn a() {{\n{}}}\n", "    let _x = 1;\n".repeat(9));
         scratch.write("crates/demo/src/lib.rs", &long);
@@ -1010,13 +1061,15 @@ mod tests {
             rules,
             ["runtime-dependency", "bazel-lockfile-fresh", "assertion-density"]
                 .into_iter()
-                .chain(["runtime-dependency", "unbounded-loop", "snapshot-draft", "rules-doc"])
+                .chain(["runtime-dependency", "unbounded-loop"])
+                .chain(["snapshot-draft", "crate-header", "rules-doc"])
                 .chain(["adr-kind", "adr-status", "adr-in-force", "adr-index-doc"])
                 .chain(["adr-id", "document-suppression", "adr-number"])
                 .chain(["adr-section"; 6])
                 .chain(["adr-status", "adr-summary", "adr-in-force", "adr-id"])
                 .chain(["plan-files", "tasks-json", "plan-section", "task-graph", "plan-stage"])
-                .chain(["adr-reference", "expect-budget", "expect-listed", "executable"])
+                .chain(["adr-reference", "cross-ref", "expect-budget", "expect-listed"])
+                .chain(["executable"])
                 .collect::<Vec<_>>()
         );
         assert_eq!(violations[0].path, Path::new("Cargo.toml"));
@@ -1074,7 +1127,8 @@ mod tests {
         let scratch = Scratch::new(name);
         scratch.write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
         scratch.write("crates/demo/Cargo.toml", "[package]\nname = \"demo\"\n");
-        scratch.write("crates/demo/src/lib.rs", "//! A crate without violations.\n");
+        let root = format!("//! A crate without violations.\n{CRATE_HEADER}");
+        scratch.write("crates/demo/src/lib.rs", &root);
         scratch.write("xtask/expect-budget.txt", "0\n");
         let adr_sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
                             ## Alternatives considered\n## Evidence\n";
@@ -1159,6 +1213,7 @@ mod tests {
             "adr-section",
             "adr-status",
             "adr-summary",
+            "crate-header",
             "rules-doc",
             "runtime-dependency",
             "unbounded-loop",
@@ -1169,8 +1224,9 @@ mod tests {
     /// A Rust source with `reasoned` cargo-gamma directives that give a reason, `bare` that
     /// give none, and the `expect`s of `lints`, one each.
     fn suppressing(reasoned: u32, lints: &[&str], bare: u32) -> String {
-        let expects = lints.iter().map(|lint| format!("#![expect({lint}, reason = \"a test\")]\n"));
-        let mut text = format!("//! Suppressions.\n{}", expects.collect::<String>());
+        let expects =
+            lints.iter().map(|lint| format!("#![expect({lint}, reason = \"ADR-0006\")]\n"));
+        let mut text = format!("//! Suppressions.\n{CRATE_HEADER}{}", expects.collect::<String>());
         for _ in 0..reasoned {
             text.push_str("// #[gamma::skip(reason = \"an equivalent mutant\")]\n");
         }
@@ -1257,8 +1313,9 @@ mod tests {
         let one = Scratch::new("gamma-swap-base");
         one.write("xtask/expect-budget.txt", &format!("1\n{source} gamma 1\n"));
         one.write(source, &suppressing(1, &[], 0));
-        let swapped = "//! Swapped.\n// #[gamma::skip(reason = \"another mutant\")]\n";
-        let swap = judge(&one, swapped, Some(&format!("1\n{source} gamma 1\n")));
+        let directive = "// #[gamma::skip(reason = \"another mutant\")]\n";
+        let swapped = format!("//! Swapped.\n{CRATE_HEADER}{directive}");
+        let swap = judge(&one, &swapped, Some(&format!("1\n{source} gamma 1\n")));
         assert_eq!(swap, Vec::new(), "a swapped directive needs no rise");
         let plus = format!("{swapped}// #[gamma::skip(reason = \"a third mutant\")]\n");
         let raised = judge(&one, &plus, Some(&format!("2\n{source} gamma 2\n")));
@@ -1318,11 +1375,59 @@ mod tests {
         assert!(unnamed.is_err(), "an app without a name fails the check: {unnamed:?}");
     }
 
-    // Goal: a violation prints as `path:line: error[rule]: message`.
+    // Goal: a violation prints as `path:line: error[<rule>]: message`.
     #[test]
     fn violations_print_in_compiler_style() {
         let violation = super::Violation::new(Path::new("a.rs"), 3, "debt-marker", "what; fix");
         assert_eq!(violation.to_string(), "a.rs:3: error[debt-marker]: what; fix");
+    }
+
+    // Goal: a document that is not UTF-8, whose citations cannot be read, is reported and not
+    // skipped. Method: one byte of Latin-1 in it, beside a document that is fine.
+    #[test]
+    fn cross_ref_reports_a_document_that_is_not_utf8() {
+        let scratch = Scratch::new("cross-ref-latin");
+        scratch.write("Cargo.toml", "[workspace]\n");
+        scratch.write("docs/fine.md", "See `docs/latin.md`.\n");
+        fs::write(scratch.root().join("docs/latin.md"), b"caf\xE9 `docs/gone.md`\n").unwrap();
+        let violations = super::cross_ref_violations(scratch.root()).unwrap();
+        let found: Vec<(&Path, &str)> =
+            violations.iter().map(|violation| (violation.path.as_path(), violation.rule)).collect();
+        assert_eq!(found, [(Path::new("docs/latin.md"), "cross-ref")], "only the Latin-1 file");
+        assert!(violations[0].message.contains("not UTF-8"), "{}", violations[0].message);
+    }
+
+    // Goal: a suppression whose reason names no ADR and no issue is reported at its line, wherever
+    // the attribute stands, and one without a reason too; an ADR's id or an issue's number in the
+    // reason passes, and a method called `expect` is no suppression.
+    #[test]
+    fn expect_cites_record_rule_fires() {
+        let lines = |text: &str| -> Vec<u32> {
+            let root = crate::workspace_root();
+            let found = check_single_file(&root, Path::new("xtask/src/a.rs"), text).unwrap();
+            let cited = found.iter().filter(|violation| violation.rule == "expect-cites-record");
+            cited.map(|violation| violation.line).collect()
+        };
+        let firing = [
+            "\n#[expect(dead_code, reason = \"later\")]\nfn a() {}\n",
+            "\n#![expect(dead_code, reason = \"ADR-NNNN\")]\n",
+            "\n#[expect(dead_code, reason = \"# 12\")]\nfn a() {}\n",
+            "\n#[expect(dead_code)]\nfn a() {}\n",
+            "\n#[cfg_attr(unix, expect(dead_code, reason = \"later\"))]\nfn a() {}\n",
+            "macro_rules! m { () => {\n#[expect(dead_code, reason = \"later\")] fn a() {} } }\n",
+        ];
+        for text in firing {
+            assert_eq!(lines(text), [2], "{text}");
+        }
+        let passing = [
+            "#[expect(dead_code, reason = \"it is needed (ADR-0014)\")]\nfn a() {}\n",
+            "#[expect(dead_code, reason = \"it is needed (ADR-20261206-1451)\")]\nfn a() {}\n",
+            "#[expect(dead_code, reason = \"until #77\")]\nfn a() {}\n",
+            "fn a() { b().expect(\"later\"); }\n",
+        ];
+        for text in passing {
+            assert_eq!(lines(text), [0; 0], "{text}");
+        }
     }
 
     // Goal: a rule id that is not in the registry cannot be reported.

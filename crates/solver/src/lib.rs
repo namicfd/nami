@@ -3,6 +3,13 @@
 //! Some modules are still empty. What each holds or will hold, and in which order it is built, is
 //! planned in `docs/exec-plans/active/m0-advection/plan.md`, and for [`burgers`] in
 //! `docs/exec-plans/active/m1-burgers/plan.md`, task `m1-example`.
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+#![doc(test(attr(deny(warnings))))]
 
 pub mod build_fields;
 pub mod burgers;

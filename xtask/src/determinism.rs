@@ -101,7 +101,7 @@ const EXAMPLES: &str = "crates/solver/examples";
 pub struct Problem {
     /// Its name in [`HASHES_FILE`]: lower-case words joined by dashes, the first its example's.
     pub name: &'static str,
-    /// The example that runs it, `<example>.rs` in [`EXAMPLES`].
+    /// The example that runs it, `<example>.rs` in `EXAMPLES`.
     pub example: &'static str,
     /// The configuration, without `run.directory`, which the command sets for each run.
     pub configuration: &'static str,
@@ -449,7 +449,7 @@ impl Build<'_> {
     /// The invocation of the example of `problem` for this build's run `number`, counted from 1.
     /// Under Miri the number is the seed, so that the rerun randomises floats otherwise than the
     /// first run, and the example runs on `nightly`, the dylint library's pinned nightly, which
-    /// `+<nightly>` alone picks; the other builds run the cargo of [`cargo_program`].
+    /// `+<nightly>` alone picks; the other builds run the cargo of `cargo_program`.
     #[must_use]
     pub fn invocation(self, problem: &Problem, nightly: &str, number: u32) -> Invocation {
         assert!(number > 0, "the runs are counted from 1");
@@ -593,7 +593,7 @@ impl Shape {
     }
 }
 
-/// Runs `cargo xtask determinism` with `options`, as [`USAGE`] lists them.
+/// Runs `cargo xtask determinism` with `options`, as `USAGE` lists them.
 pub fn run(options: &[&str]) -> ExitCode {
     let Some(mode) = parse(options) else {
         eprintln!("{USAGE}");

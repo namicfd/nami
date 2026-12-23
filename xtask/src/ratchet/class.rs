@@ -41,9 +41,9 @@
 //!   field outside those the rule-set check compares or that only document
 //!   ([`super::dialect::registry::unproven_rows`]);
 //! - (d) new fixtures, UI cases and other new files in the rule paths, but no manifest or build
-//!   file ([`BUILD_FILES`]); and the items of a new test module, and new items inside an existing
+//!   file (`BUILD_FILES`); and the items of a new test module, and new items inside an existing
 //!   test module whose existing items stay as they are, if they name none of [`SENSITIVE`], use
-//!   none of [`INPUT_MACROS`], and pass [`test_item_problem`]: the attribute, nesting and `unsafe`
+//!   none of [`INPUT_MACROS`], and pass `test_item_problem`: the attribute, nesting and `unsafe`
 //!   checks of (a) at every depth, no constant, static, `extern` block, module or macro, and an
 //!   `impl` only of a type the test module declares;
 //! - (e) a changed documentation field of a registry row, and a changed doc comment anywhere;

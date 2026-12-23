@@ -549,7 +549,10 @@ mod tests {
             "xtask/expect-budget.txt:1: 8 suppressions, `#[expect]` and cargo-gamma \
              directives, but the budget is 7",
         ];
-        let density = messages.iter().filter(|message| message.starts_with("crates/")).count();
+        let is_density = |message: &&String| {
+            message.starts_with("crates/") && message.contains(" assertions across ")
+        };
+        let density = messages.iter().filter(is_density).count();
         assert_eq!(density, 3, "only the three thin crates fall short: {messages:#?}");
         for start in pinned {
             let is_there = messages.iter().any(|message| message.starts_with(start));

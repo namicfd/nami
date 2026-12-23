@@ -108,12 +108,13 @@ pub struct Properties {
 }
 ```
 
-`Initial` carries only cell averages. The profile it came from stays private to `reference`, so a
-scheme cannot evaluate the exact solution. The wiring task adapts nami's solver to `Scheme` and
-calls the suite once per combination, with one line each.
+`Initial` carries only cell averages, not the profile it came from. Neither `kernels` nor the
+library of `solver` depends on `reference`, so the code under test cannot call its exact
+solutions. The wiring task adapts nami's solver to `Scheme` and calls the suite once per
+combination, with one line each.
 
-**The parts of the closed PR #4 that carry over** (`git fetch origin pull/4/head`, file
-`docs/exec-plans/active/advection-1d/plan.md`) are the checks and their reasoning:
+**The parts of the closed PR #4 that carry over** (`git fetch origin pull/4/head`, that
+head's plan `advection-1d`) are the checks and their reasoning:
 
 - **Run conditions.** Every check runs with both signs of a, on at least two resolutions, none
   coarser than N = 32.
@@ -245,8 +246,8 @@ Six tasks of `guardrails` overlap with M0. This plan changes them as follows:
   `[planned:reference-suite]` in the style guide.
 - `alloc-after-init` and `determinism-hash` stay in `guardrails`, with dependencies on this plan's
   solver tasks.
-- `floor-activation-count` waits until the end of M0. Its first real target is the first-order
-  flux correction in M2.
+- `floor-activation-count` waits past the end of M0, for the first scheme with a floor or a
+  positivity limiter. M2 plans none (the M2 plan, open question 3).
 
 This keeps every edit of `registry.rs`, `TIGER_STYLE.md` and `RULES.md` on the one chain, while
 the code of M0 runs in parallel beside it.
@@ -496,7 +497,7 @@ table over blocks lives in `solver::time_loop`.
   of `base::rows`.
 - `mesh::pool`: blocks allocated once from a memory budget. Exhaustion is an operating error
   (`Result`). New storage is filled with NaN in `dev`, `test` and `release-checked` builds
-  (TIGER_STYLE.md, Ghost cells).
+  (TIGER_STYLE.md, Ghost cells and buffer bleeds).
 - `mesh::ghost`: periodic ghost fill along each active axis. Every ghost cell is written before
   the step reads it.
 

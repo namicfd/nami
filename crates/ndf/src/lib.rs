@@ -11,9 +11,16 @@
 //! [`toml`] reads and writes the subset, and the solver's configuration is read through it. The
 //! container's modules: [`names`] names a run's outputs and the files of an output time;
 //! [`index`] and [`blocks`] handle two of those files, the text that says what an output holds
-//! and the table that says where each block's record lies; [`write`] and [`read`] write and
+//! and the table that says where each block's record lies; [`mod@write`] and [`read`] write and
 //! read a whole output time, [`listing`] lists a run's finished outputs, and [`error`] holds
 //! the errors they all return.
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+#![doc(test(attr(deny(warnings))))]
 
 pub mod blocks;
 pub mod error;

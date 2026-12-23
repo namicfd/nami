@@ -10,6 +10,8 @@
   failure line, or 0.9×, below the 1.0× target, depending on inlining). Amends 0003.
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Amends and the Summary are not conditional,
   since the ADR is in force (ADR-20261129-1613, point 4)
+- Changed: 2026-12-23, #1151, ruled by the maintainer: Consequences, the decision on `sqrt` is
+  deferred to M4
 
 ## Context
 
@@ -64,7 +66,8 @@ Euler with PLM, HLLC and SSP-RK2, against Athena++ v24.0 on the same core.
   fastest layout in every configuration except A and D, the two with libm's `arch` sqrt. There
   the hybrid was faster because it escaped the SSE/AVX transition penalty by accident, not
   because of its layout, and no layout reached the 1.0× target. Reaching the target needs a
-  separate decision on `sqrt` before M2, which this ADR does not make.
+  separate decision on `sqrt`, which this ADR does not make. It is deferred to M4
+  (`docs/exec-plans/active/m2-euler/plan.md`, open question 1).
 - Kernels are generic over named state types, so each equation system writes its fields once,
   and the rows are tied to them by one accessor per system.
 - The speed depends on LLVM vectorising the face loop. An early exit in that loop, such as an

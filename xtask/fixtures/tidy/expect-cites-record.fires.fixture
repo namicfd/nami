@@ -1,0 +1,10 @@
+// path: xtask/src/example.rs
+//! Suppressions whose reasons name no record.
+
+/// A reason without an ADR or an issue.
+#[expect(dead_code, reason = "used later")]
+fn later() {}
+
+/// The letters of an ADR id without its number, and a `#` without one.
+#[cfg_attr(all(), expect(dead_code, reason = "see ADR-NNNN, # 12"))]
+fn numberless() {}

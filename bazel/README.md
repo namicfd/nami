@@ -42,6 +42,7 @@ Each `just` check recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just check dylint` (the stop hook) | `bazel/check.sh` |
 | `just fmt-check` | `bazel test //:fmt_check` and `bazel build //... --config=rustfmt` |
 | `just clippy` | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy` |
+| `just doc` | `bazel build //...`, which builds the `_rustdoc` targets |
 | `just tidy` | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | `just test` | `bazel test //...` |
 | `just test-checked` | `bazel test //crates/... //apps/... --config=release-checked` |
@@ -101,6 +102,8 @@ crate_universe:
 | the library's unit tests | `:<name>_unit_test` (compiled as `:<name>_unit_test_bin`) |
 | the binary's unit tests | `:<name>_bin_unit_test` (`:<name>_bin_unit_test_bin`) |
 | doctests | `:<name>_doc_test` (`:<name>_doc_test_bin`) |
+| the library's documentation, private items included, warnings denied | `:<name>_rustdoc` |
+| the binary's | `:<name>_bin_rustdoc` |
 | `tests/<test>.rs` | `:<test>_test` (`:<test>_test_bin`) |
 | `build.rs` | `:<name>_build_script` (rules_rust's `cargo_build_script`), and `:<name>_build_script_binary`, which puts the script's binary in `//...` so that clippy, rustfmt and dylint check it |
 
@@ -235,7 +238,7 @@ that part reads:
 |---|---|---|---|
 | `//:tidy_sources` | every walked file's rules, the `#[expect]` budget, assertion density | everything but `docs/` and `.claude/` | a source edit |
 | `//:tidy_documents` | the ADRs, plans, style guide and generated documents | `docs/design`, `docs/decisions`, `docs/exec-plans`, the style guide, the manifests, `lints/src` | an edit to those |
-| `//:tidy_references` | `adr-reference`: every cited ADR exists | the whole checkout | any edit (it only scans text) |
+| `//:tidy_references` | `adr-reference` and `cross-ref`: what a file cites exists; the file-tree rules | the whole checkout | any edit |
 
 Their violations together are plain `cargo xtask tidy`'s; a unit test of tidy checks that.
 Bazel's convenience links are in `.bazel/` (`--symlink_prefix`), which tidy and the ratchet

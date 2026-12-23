@@ -17,10 +17,18 @@
 //!
 //! Counts are kept per thread, so tests running in parallel threads do not disturb each other.
 //! This is the only crate in nami that may contain `unsafe` code (ADR-0014).
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+#![doc(test(attr(deny(warnings))))]
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
-use std::hint::black_box;
+use core::alloc::{GlobalAlloc, Layout};
+use core::cell::Cell;
+use core::hint::black_box;
+use std::alloc::System;
 use std::thread::LocalKey;
 
 thread_local! {
@@ -46,7 +54,10 @@ fn record<T: Copy>(counter: &'static LocalKey<Cell<u64>>, forwarded: T) -> T {
     counter.try_with(|count| count.set(count.get() + 1)).map_or(forwarded, |()| forwarded)
 }
 
-#[expect(unsafe_code, reason = "a global allocator must implement the unsafe GlobalAlloc trait")]
+#[expect(
+    unsafe_code,
+    reason = "a global allocator implements the unsafe GlobalAlloc trait (ADR-0014)"
+)]
 // SAFETY: every method forwards to `System` with the caller's layout and pointer unchanged, so
 // the `GlobalAlloc` contract holds exactly when it holds for `System`. Counting touches only a
 // thread-local `Cell` and never allocates. `realloc` is the trait's default, which allocates the

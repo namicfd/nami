@@ -4,7 +4,7 @@
 #
 # Usage: bazel/measure.sh <cargo|bazel> <none|touch|edit-tidy|edit-kernels|edit-docs> <label>
 #
-# cargo is `just check`: fmt-check, tidy, clippy, the tests and the doctests. bazel is
+# cargo is `just check`: fmt-check, tidy, clippy, rustdoc, the tests and the doctests. bazel is
 # `bazel test //... --config=check`: the same, plus cargo deny's two tests (cached unless a
 # manifest changes). An edit scenario changes a file uniquely (a Rust file: comment lines
 # before its first `use`; a document: a line at its end), runs, restores the file and runs

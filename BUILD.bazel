@@ -8,6 +8,7 @@ load("//bazel:checks.bzl", "deny_test", "fmt_test", "tidy_test")
 package(default_visibility = ["//visibility:public"])
 
 exports_files([
+    ".bazelrc",
     ".claude/settings.json",
     "Cargo.lock",
     "Cargo.toml",

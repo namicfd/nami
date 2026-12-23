@@ -312,8 +312,8 @@ impl fmt::Write for ErrorEscaper<'_> {
 
 #[cfg(test)]
 mod tests {
+    use core::str;
     use std::io::Cursor;
-    use std::str;
 
     use super::{
         ERROR_LINE_CAPACITY, ErrorWriter, FLOAT_TEXT_LENGTH_MAX, StepRecord, StepWriter,

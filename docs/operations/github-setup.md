@@ -19,7 +19,7 @@ The commands of steps 1 to 10 were run against `namicfd/nami` on 2026-11-25, or 
 | `.github/CODEOWNERS` | The ruleset (step 3) |
 | The `agent-token` crate, `xtask/agent-token/` | The GitHub App and its installation (step 5) |
 | `.claude/settings.json` (`env`): the bot's git identity (step 6) | The app's private key on each machine, at `$NAMI_AGENT_KEY` or `~/.config/nami/nami-agent.pem` |
-| `.github/workflows/queue.yml`: the job that acts as `nami-ci[bot]` in CI | The `nami-ci` app, its environment `nami-ci` with the secret `NAMI_CI_PRIVATE_KEY`, and the repository variable `NAMI_CI_CLIENT_ID` (step 8) |
+| Nothing: no job acts as `nami-ci[bot]` | The `nami-ci` app, its environment `nami-ci` with the secret `NAMI_CI_PRIVATE_KEY`, and the repository variable `NAMI_CI_CLIENT_ID` (step 8) |
 | `.github/workflows/review.yml`: the CI-hosted AI review, which posts and approves as `nami-reviewer[bot]` | The `nami-reviewer` app, its environment `nami-reviewer` with the secrets `NAMI_REVIEWER_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, the repository variable `ANTHROPIC_FEDERATION_RULE_ID`, Anthropic's federation rule and its service account in the Claude Console, and the repository variables `NAMI_REVIEWER_CLIENT_ID` and `NAMI_REVIEWER_LOGIN` (step 11) |
 | `runs-on` of the `mutants-full` job in `.github/workflows/post-merge.yml`, and of the jobs behind the required checks in `ci.yml` and `guardrails.yml`, and of `gate (bazel)` in `ci.yml` | The self-hosted `nami-home` runner, its `nami-runners` app and the repository variables `NAMI_NIGHTLY_RUNNER`, `NAMI_CHECKS_RUNNER` and `NAMI_BAZEL_RUNNER`, all the maintainer's: step 12, and [self-hosted-runners.md](self-hosted-runners.md) |
 
@@ -218,20 +218,9 @@ Which issues agents act on depends on who opened them, never on labels: only the
 
 **Done on 2026-11-26, by the maintainer.** The bot cannot read environments, secrets or variables, so nothing in this step was verified by the bot. Run "Check it" below to verify it.
 
-Workflow tokens act as `github-actions[bot]`, whom agents do not trust (ADR-0021). A CI job whose output agents must act on therefore acts as a GitHub App. CI has its own app, `nami-ci`, separate from the agents' `nami-agent` (step 5): one app per role, each with the least permissions its role needs (ADR-0023). The agents' key is never in CI.
+**No job uses this app** (ADR-20261222-2013 deleted `.github/workflows/queue.yml`, the last one), and agents trust nothing that `nami-ci[bot]` writes. The app, its key, its environment and the repository variable still exist until the maintainer removes them, and until then the key is worth protecting: this step says what exists, how to check it and how to revoke it.
 
-One job uses it. `file queue failure` in `.github/workflows/queue.yml`: when the required checks fail on a merge-queue branch and the PR has really left the queue, it files an issue `PR #<n> failed in the merge queue (run <id>)` of kind `bug`, so that `cargo xtask task ready` lists it (issue #51, ADR-0021, point 6). Agents trust `nami-ci[bot]` for an issue with that title and the body that `queue failed` writes for it, linking only into this repository, and work on it only while the PR was opened by `nami-agent[bot]` with its branch here. Until ADR-20261129-1827, a second job, `open passes PR`, opened a PR from `bot/passes` that set `passes`; now each task's own PR sets it. The CI-hosted reviewer (#59) gets an app of its own.
-
-ADR-0023 sets the rules for every CI job that holds an app's key. Read it before you add one. The queue-failure job follows them:
-
-- it runs on `workflow_run`, which takes the workflow file and xtask from `main`, never from a PR, and its checkout has no `ref:`;
-- the key is in an environment that only `main` may use, so a PR that edits a workflow to read it is refused;
-- the key is in the environment of one step only, which writes it to a file. The next step mints the token from the file and deletes it before xtask starts, and a last step that always runs deletes it if anything failed in between;
-- it files only for runs of `.github/workflows/ci.yml` and `.github/workflows/guardrails.yml`, which holds the `ratchet` check, so a workflow that a PR adds under the name `ci` or `guardrails` triggers nothing. Each failed merge group gets one issue: when both workflows fail for one merge group, the run handled second finds the first one's open issue, whose run tested the same queue branch and commit, and files nothing;
-- every read, of the open issues and their runs too, uses the workflow's own token, with `actions`, `contents`, `issues` and `pull-requests` read. The `nami-ci` token is narrowed to `issues: write`, only creates the issue, and expires within an hour;
-- it restores no cache, and builds xtask and `agent-token` from a clean checkout.
-
-The other job in that workflow, `adr clashes`, comments with the workflow's own token and needs no setup. It fails a PR that must move its ADR to a free minute (ADR-20261128-1856), but it is not a required check: it does not run in the merge queue, where tidy's `adr-number` rule fails the clash instead.
+Workflow tokens act as `github-actions[bot]`, whom agents do not trust (ADR-0021). A CI job whose output agents must act on would therefore act as a GitHub App of its own, separate from the agents' `nami-agent` (step 5): one app per role, each with the least permissions its role needs. The agents' key is never in CI. ADR-0023 sets the rules for every CI job that holds an app's key. Read it before you add one.
 
 ### What was set up
 
@@ -240,7 +229,7 @@ The other job in that workflow, `adr clashes`, comments with the workflow's own 
 | GitHub App | `nami-ci`, client ID `Iv23ctUmyQzRCojbV2Em`, webhooks off |
 | Bot | `nami-ci[bot]`, user ID 361707243 |
 | Installation | `namicfd/nami` only |
-| Repository permissions | Contents: read and write. Issues: read and write. Pull requests: read and write. Metadata: read. No job asks for contents or pull requests write, so both can be removed (ADR-20261129-1827, ADR-20261205-1116). No Actions permission: jobs read runs and logs with the workflow's own token. |
+| Repository permissions | Contents: read and write. Issues: read and write. Pull requests: read and write. Metadata: read. No Actions permission. No job uses any of them. |
 | Environment | `nami-ci`, deployment branches limited to `main`, no required reviewers |
 | Environment secret | `NAMI_CI_PRIVATE_KEY`: the full contents of a private key of `nami-ci` |
 | Repository variable | `NAMI_CI_CLIENT_ID`: `Iv23ctUmyQzRCojbV2Em` |
@@ -260,10 +249,10 @@ git push origin --delete claims bot/passes          # if they still exist
 
 ### Set it up again
 
-For another repository, or after the app is lost:
+Only for a new CI job that must act as an app of its own:
 
-1. Create a GitHub App as in step 5, named `nami-ci`, with webhooks off and the repository permissions in the table above, and no others. Install it on this repository only. Give it no bypass in the ruleset, and do not make it a code owner.
-2. Go to Settings → Environments → **New environment**, named `nami-ci`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the rule `main`. Add no required reviewers: the job runs unattended.
+1. Create a GitHub App as in step 5, named `nami-ci`, with webhooks off and only the repository permissions that the new job needs. Install it on this repository only. Give it no bypass in the ruleset, and do not make it a code owner.
+2. Go to Settings → Environments → **New environment**, named `nami-ci`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the rule `main`. Add no required reviewers: such a job runs unattended.
 3. Generate a private key in the app's settings and add it as the environment secret `NAMI_CI_PRIVATE_KEY`, then delete the downloaded file.
 4. Add the repository variable `NAMI_CI_CLIENT_ID` with the app's client ID.
 
@@ -305,12 +294,12 @@ Expect:
 - the one branch policy `{"name":"main","type":"branch"}`;
 - `NAMI_CI_PRIVATE_KEY` in the environment's secrets, and `NAMI_CI_CLIENT_ID` among the variables.
 
-In the app's settings, **Install App** shows one installation, on this repository only. The first failed merge-queue run should leave an issue `PR #<n> failed in the merge queue (run <id>)` by `nami-ci[bot]`, labelled `bug`. If the job fails instead, its log says which step: a missing secret points here, and a missing variable says `NAMI_CI_CLIENT_ID is not set`.
+In the app's settings, **Install App** shows one installation, on this repository only.
 
 ### Rotate or revoke the key
 
 - **To rotate:** generate a new key in the `nami-ci` app's settings and replace the secret with it (`gh secret set NAMI_CI_PRIVATE_KEY --repo "$REPO" --env nami-ci < <the new key's file>`). Delete the downloaded file, then delete the old key in the app's settings. No agent's machine is touched.
-- **If the key leaks:** delete it in the app's settings first, then set a new one as above. Tokens already issued expire within an hour. Close any issue by `nami-ci[bot]` that the queue did not file. The key's `issues: write` also lets it edit any issue or comment without changing its author, and agents trust that text by its author (ADR-0023, issue #76). So check the edit history of the open issues and comments by `nami-agent[bot]` and the code owners, and of the descriptions of open PRs by `nami-agent[bot]`, where `cargo xtask task` reads `Fixes #<n>` for queue failures; and check the pushes and PRs by `nami-ci[bot]`.
+- **If the key leaks:** delete it in the app's settings first, then set a new one as above. Tokens already issued expire within an hour. Agents trust no issue or comment by `nami-ci[bot]`, but the key's `issues: write` lets it edit any issue or comment without changing its author, and agents trust that text by its author (ADR-0023, issue #76). So check the edit history of the open issues and comments by `nami-agent[bot]` and the code owners, and of the descriptions of open PRs by `nami-agent[bot]`, where `cargo xtask task` reads `Fixes #<n>`; and check the pushes and PRs by `nami-ci[bot]`.
 
 ## 9. Check that it works
 

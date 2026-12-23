@@ -89,8 +89,8 @@ impl Named for Cartesian {
     const NAME: &'static str = "Cartesian";
 }
 
-/// The boundaries of every run: the solver fills ghost cells periodically and has no other
-/// boundary condition (`solver::time_loop`).
+/// The boundaries of every run: the only ones that the combinations of this file allow
+/// (`solver::problem::Combination::BOUNDARIES`).
 const BOUNDARIES: &str = "periodic";
 
 /// This file, as [`RUNNERS`] names it.

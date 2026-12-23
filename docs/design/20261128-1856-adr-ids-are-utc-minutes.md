@@ -51,7 +51,7 @@ ADR merged, so that the change lands in one go.
    have one ID. The PR whose clash is with `main`, or with an older open PR, moves its ADR to a
    free minute: it renames the file, and changes the title and every reference. The older of two
    open PRs keeps its ID, so the two never both move.
-   `cargo xtask queue clashes`, which only warned (#52), fails the PR that moves, and its comment
+   `queue clashes`, which only warned (#52), fails the PR that moves, and its comment
    names the next free minute.
 5. **Every `ADR-` reference resolves.** In every text file of the repository that tidy reads,
    `ADR-` followed by a digit names an ADR in `docs/design/` or `docs/decisions/`. A reference to
@@ -96,7 +96,7 @@ ADR merged, so that the change lands in one go.
     unedited `adr new` cannot merge.
   - `adr-index-doc`: the `README.md` of an ADR directory holds no table, so no copy of the index
     is committed (ADR-20261201-1517).
-- **The `adr clashes` job** in `.github/workflows/queue.yml` runs `cargo xtask queue clashes`
+- **The `adr clashes` job** in `.github/workflows/queue.yml` runs `queue clashes`
   on every PR and fails the one that moves. It is not a required check: it runs on pull requests
   only, not in the merge queue, where tidy's `adr-number` fails the clash instead.
 - **Clippy and tidy's `expect-budget`** hold the clock read to the one function, and the budget

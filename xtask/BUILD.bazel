@@ -99,7 +99,6 @@ INTEGRATION = {
     # Runs `cargo metadata` on the workspace, so it reads every manifest and the layout that cargo
     # discovers targets from.
     "crate_graph": ["//:walked"],
-    "pre_bash": [],
     "ratchet": [":fixtures"],
     "style_guide_kernel": STYLE_GUIDE_DATA,
     "task_claims": [],
@@ -124,6 +123,9 @@ INTEGRATION = {
         # `script_runs_tests` reads the scripts that the workflows' steps call.
         "//bazel:bazel.sh",
         "//bazel:check-full.sh",
+        # `ci_gate_runs_rustdoc_with_warnings_denied` follows the gate to the flags of rustdoc.
+        "//:.bazelrc",
+        "//bazel:cargo_package.bzl",
     ],
     "workspace_root": [],
 }

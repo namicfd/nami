@@ -80,7 +80,6 @@ use scope::Scope;
 use crate::determinism::HASHES_FILE;
 use crate::issue::github::GitHubCli;
 use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
-use crate::queue::failure::{QUEUE_WORKFLOWS, Vocabulary, entry_of_title};
 use crate::task::plan::{self, Task};
 
 /// The usage line that ends `cargo xtask review`'s errors for unknown or malformed arguments.
@@ -281,30 +280,6 @@ fn trust(root: &Path) -> Result<Trust, String> {
     Ok(Trust::from_codeowners(&text))
 }
 
-/// `trust`, with what the CI app's queue-failure issues are checked against (ADR-0023): the
-/// vocabulary of `root`, `main`'s checkout ([`QUEUE_WORKFLOWS`] and the dylint lints), and the
-/// repository that `pull` merges into. When the vocabulary cannot be read, no issue by the CI
-/// app is described, and the line says why.
-fn with_queue_scope(root: &Path, trust: &Trust, pull: &PullFacts) -> Trust {
-    let read_workflow = |path: &str| {
-        fs::read_to_string(root.join(path)).map_err(|error| format!("cannot read {path}: {error}"))
-    };
-    let workflows: Result<Vec<String>, String> =
-        QUEUE_WORKFLOWS.iter().map(|path| read_workflow(path)).collect();
-    let loaded = workflows.and_then(|texts| Vocabulary::from_workflows(&texts, root));
-    let is_loaded = loaded.is_ok();
-    let scoped = match loaded {
-        Ok(vocabulary) => trust.clone().with_ci(vocabulary, &pull.base_repository),
-        Err(reason) => trust.clone().without_ci(format!("the vocabulary: {reason}")),
-    };
-    assert_eq!(scoped.ci_unavailable().is_none(), is_loaded, "checkable exactly when loaded");
-    assert!(
-        scoped.ci_unavailable().is_none_or(|reason| !reason.is_empty()),
-        "an unchecked scope says why"
-    );
-    scoped
-}
-
 /// The label that marks a pull request that changes output bits. Such a pull request waits for
 /// a human's approval, whatever paths it touches (ADR-0008), so the app never approves it.
 pub const HOLD_LABEL: &str = "changes-results";
@@ -317,7 +292,7 @@ pub enum Selection {
     Model,
     /// The model reviews it as [`Selection::Model`], and the app posts the findings, but never
     /// approves: it is labelled [`HOLD_LABEL`] or changes an existing determinism hash or
-    /// `RESULTS_VERSION` ([`is_held`]), and waits for a human.
+    /// `RESULTS_VERSION` (`is_held`), and waits for a human.
     Held,
     /// Nothing runs, for this reason.
     None(String),
@@ -523,10 +498,7 @@ fn context(
         ("pr.md", describe(number, &pull, &files, &tasks)),
         ("threads.md", describe_threads(&threads, &trust)),
         ("issues.md", describe_follow_ups(forge, &trust, &pull.body)),
-        (
-            "fixes.md",
-            describe_mentions(forge, &with_queue_scope(root, &trust, &pull), number, &pull),
-        ),
+        ("fixes.md", describe_mentions(forge, &trust, &pull)),
         ("owners.md", describe_owner_comments(&forge.comments(number, reviewer)?, &trust)),
         ("agents.json", agents),
         ("schema.json", findings::SCHEMA.to_owned()),
@@ -764,73 +736,48 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
     if numbers.is_empty() {
         return "The description lists no follow-up issue.\n".to_owned();
     }
-    describe_issues(forge, trust, &numbers, &Listing::FollowUps)
+    describe_issues(forge, trust, &numbers, "the description lists under `## Follow-up issues`")
 }
 
-/// The issues that the pull request `pull` mentions in its title or description, as GitHub has
-/// them.
+/// The issues that `pull` mentions in its title or description, as GitHub has them.
 ///
 /// Every `#<number>` and issue URL counts, whether a closing word precedes it or not, so that
 /// no form of closing is missed; the lead reads the title and description for which of them
 /// close. With them it can check that each issue a pull request fixes is one that agents may
-/// act on: trusted and workable, never another pull request's merge-queue failure or an issue
-/// that waits for a decision (ADR-20261203-1940, point 7). Its own merge-queue failure, which
-/// ADR-0021, point 6, has it close, is described as such. The squash commit carries the title
+/// act on: trusted and workable, never an issue that waits for a decision (ADR-20261203-1940,
+/// point 7). The squash commit carries the title
 /// and description onto `main`, not the branch's commit messages, because the repository's
 /// squash-merge title and message are set to them (`docs/operations/github-setup.md`); GitHub
 /// adds only the pull request's number to the title, and a separator line and co-author
 /// trailers to the message.
 /// So, while that setting holds, a closing word in a commit message, which this does not read,
 /// closes nothing, except through a co-author trailer: the known limit in the module doc.
-fn describe_mentions(forge: &dyn Forge, trust: &Trust, number: u32, pull: &PullFacts) -> String {
+fn describe_mentions(forge: &dyn Forge, trust: &Trust, pull: &PullFacts) -> String {
     let numbers = pull_request::mentioned_numbers(&format!("{}\n\n{}", pull.title, pull.body));
     assert!(numbers.is_sorted(), "one line per issue, in order");
     if numbers.is_empty() {
         return "The title and description mention no issue.\n".to_owned();
     }
-    let text = describe_issues(forge, trust, &numbers, &Listing::Mentions(number));
+    let text = describe_issues(forge, trust, &numbers, "the title or description mentions");
     assert!(text.lines().count() > numbers.len().min(ISSUES_MAX), "a heading and one line each");
     text
 }
 
-/// Which issues of a pull request [`describe_issues`] describes.
-enum Listing {
-    /// Those that its description lists under `## Follow-up issues`.
-    FollowUps,
-    /// Those that the title or description of pull request `.0`, the one under review,
-    /// mentions.
-    Mentions(u32),
-}
-
-/// The issues `numbers`, which are those of `listing`, as GitHub has them.
+/// The issues `numbers`, as GitHub has them; `what` says where the pull request names them.
 ///
 /// An issue by `nami-agent[bot]` or a code owner gets its number, state, author and title, the
 /// title cut to one line of at most [`TITLE_MAX`] characters; any other gets only its number and
-/// why it is not described, in fixed words. The CI app's issues are queue failures, never
-/// follow-ups, and fixed only on the failing pull request's branch (ADR-0021, point 6), so one
-/// is described only among the mentions, as the merge-queue failure of the pull request under
-/// review, and only once `trust` finds it in the form that `cargo xtask queue failed` writes
-/// (ADR-0023). No body, no comment and no untrusted login is ever written: the repository is
-/// public, and a stranger's text must not reach the model.
-fn describe_issues(forge: &dyn Forge, trust: &Trust, numbers: &[u32], listing: &Listing) -> String {
+/// why it is not described, in fixed words. No body, no comment and no untrusted login is ever
+/// written: the repository is public, and a stranger's text must not reach the model.
+fn describe_issues(forge: &dyn Forge, trust: &Trust, numbers: &[u32], what: &str) -> String {
     assert!(!numbers.is_empty(), "the callers say when the description lists none");
-    let (what, own, queue_failures) = match *listing {
-        Listing::FollowUps => {
-            ("the description lists under `## Follow-up issues`", None, String::new())
-        }
-        Listing::Mentions(pull) => (
-            "the title or description mentions",
-            Some(pull),
-            format!(", and so is a merge-queue failure of #{pull} that `{CI_LOGIN}` filed"),
-        ),
-    };
     let mut parts = vec![format!(
         "The issues that {what} ({}), as GitHub has them now. Only an issue \
-         opened by `nami-agent[bot]` or a code owner is described{queue_failures}.\n\n",
+         opened by `nami-agent[bot]` or a code owner is described.\n\n",
         numbers.len()
     )];
     for &number in numbers.iter().take(ISSUES_MAX) {
-        parts.push(issue_line(forge, trust, number, own));
+        parts.push(issue_line(forge, trust, number));
     }
     let left_out = numbers.len().saturating_sub(ISSUES_MAX);
     if left_out > 0 {
@@ -843,7 +790,7 @@ fn describe_issues(forge: &dyn Forge, trust: &Trust, numbers: &[u32], listing: &
 }
 
 /// One line on issue `number` (see [`describe_issues`]).
-fn issue_line(forge: &dyn Forge, trust: &Trust, number: u32, own: Option<u32>) -> String {
+fn issue_line(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
     // GitHub's error goes to the job's log, not to the model: a missing `issues: read` or an
     // outage then shows there, and the model sees only that the issue was not confirmed.
     let issue = match forge.issue(number) {
@@ -857,17 +804,22 @@ fn issue_line(forge: &dyn Forge, trust: &Trust, number: u32, own: Option<u32>) -
             return format!("- #{number}: not found, or GitHub could not be asked\n");
         }
     };
-    let is_own_failure = match own_failure(&issue, trust, own) {
-        Ok(is_own_failure) => is_own_failure,
-        Err(line) => return line,
-    };
+    // Our own words, never the author's login: a stranger chose it.
+    if issue.is_pull_request {
+        return format!("- #{number}: not described: a pull request, not an issue\n");
+    }
+    if !trust.is_trusted(&issue.author) {
+        return format!(
+            "- #{number}: not described: not opened by `nami-agent[bot]` or a code owner\n"
+        );
+    }
     // Only an issue that passes `trust::unworkable`, the workability test that `cargo xtask task
     // ready` applies (ADR-0021), is described: open, one kind label, and no decision pending,
     // from the label's history too. `ready`'s other refusals are left out (`ready_issues` and
     // `claim_issue` in `xtask/src/task.rs`): a claim, an open PR by `nami-agent[bot]` or a code
-    // owner that fixes the issue, ADR-0021's queue-failure hold, and every issue while the
-    // repository has no `needs-decision` label. The history and the comments it reads never
-    // reach the model, and its reasons, for a trusted author's issue, quote none of its text.
+    // owner that fixes the issue, and every issue while the repository has no `needs-decision`
+    // label. The history and the comments it reads never reach the model, and its reasons, for a
+    // trusted author's issue, quote none of its text.
     let IssueHistory { events, comments, edits } = match forge.issue_history(&issue) {
         Ok(history) => history,
         Err(error) => {
@@ -893,54 +845,11 @@ fn issue_line(forge: &dyn Forge, trust: &Trust, number: u32, own: Option<u32>) -
             "- #{number}: not described: {reason}; `cargo xtask task ready` does not list it\n"
         );
     }
-    let line = if is_own_failure {
-        format!(
-            "- #{number}: open and workable, the merge-queue failure of this pull request, \
-             filed by `{CI_LOGIN}` in the form that `cargo xtask queue failed` writes; ADR-0021, \
-             point 6, has this pull request close it; title {}\n",
-            json::quote(&short_title(&issue.title))
-        )
-    } else {
-        let state = "open and workable (trusted, one kind label, no pending decision)";
-        let title = json::quote(&short_title(&issue.title));
-        format!("- #{number}: {state}, opened by `{}`, title {title}\n", issue.author)
-    };
+    let state = "open and workable (trusted, one kind label, no pending decision)";
+    let title = json::quote(&short_title(&issue.title));
+    let line = format!("- #{number}: {state}, opened by `{}`, title {title}\n", issue.author);
     assert_eq!(line.lines().count(), 1, "one line per issue");
     line
-}
-
-/// Whether `issue` is the merge-queue failure of `own`, the pull request under review, by its
-/// author and title; or the line that says, in fixed words, why it is not described.
-///
-/// The CI app's issue counts only as `own`'s queue failure: `trust::unworkable`, which
-/// [`issue_line`] asks next, then checks its title and body through `trust::refused`, as
-/// `cargo xtask task ready` does (ADR-0023). A GitHub App's login ends in `[bot]`, which no
-/// user's can, so the login alone names the app. Our own words, never the author's login: a
-/// stranger chose it.
-fn own_failure(
-    issue: &issue::github::Issue,
-    trust: &Trust,
-    own: Option<u32>,
-) -> Result<bool, String> {
-    let number = issue.number;
-    if issue.is_pull_request {
-        return Err(format!("- #{number}: not described: a pull request, not an issue\n"));
-    }
-    let failed_pull = entry_of_title(&issue.title).map(|(pull, _)| pull);
-    let is_own_failure = issue.author == CI_LOGIN && own.is_some() && failed_pull == own;
-    if issue.author == CI_LOGIN && !is_own_failure {
-        return Err(format!(
-            "- #{number}: not described: opened by `{CI_LOGIN}`, whose issues are merge-queue \
-             failures, which a pull request closes only for itself (ADR-0021, point 6), and \
-             this one is not the failure of this pull request\n"
-        ));
-    }
-    if !is_own_failure && !trust.is_trusted(&issue.author) {
-        return Err(format!(
-            "- #{number}: not described: not opened by `nami-agent[bot]` or a code owner\n"
-        ));
-    }
-    Ok(is_own_failure)
 }
 
 /// `title` as the model reads it: one line, cut to at most [`TITLE_MAX`] characters.
@@ -1130,7 +1039,7 @@ fn reopened(threads: &[OpenThread]) -> Vec<String> {
 pub struct Diff<'f> {
     /// The changed files, with the lines a thread can go on.
     pub files: &'f [Commentable],
-    /// True when a file under one of [`NUMERICAL_PATHS`] changed, so `numerics-verifier` must
+    /// True when a file under one of `NUMERICAL_PATHS` changed, so `numerics-verifier` must
     /// have run.
     pub needs_numerics: bool,
     /// The head under review.
@@ -1138,7 +1047,7 @@ pub struct Diff<'f> {
     /// For a delta, the head with a verdict that it builds on; `None` for a full review.
     pub since: Option<&'f str>,
     /// True when the pull request is labelled [`HOLD_LABEL`] or changes an existing determinism
-    /// hash or `RESULTS_VERSION` ([`is_held`]): the review is posted as a `COMMENT` that says so,
+    /// hash or `RESULTS_VERSION` (`is_held`): the review is posted as a `COMMENT` that says so,
     /// and never as an approval.
     pub held: bool,
 }

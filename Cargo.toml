@@ -55,6 +55,14 @@ unused_qualifications = "warn"
 unreachable_pub = "warn"
 ambiguous_negative_literals = "warn"
 
+# Documentation (the strict-rust plan, task `rustdoc-gate`): the Bazel gate runs rustdoc on every
+# workspace crate, private items included, with warnings denied. A crate root says what the crate
+# is for, a backtick has its partner, and no private item has a doctest.
+[workspace.lints.rustdoc]
+missing_crate_level_docs = "warn"
+unescaped_backticks = "warn"
+private_doc_tests = "warn"
+
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 

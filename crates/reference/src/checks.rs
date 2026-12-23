@@ -506,12 +506,23 @@ impl Report {
         checks.into_boxed_slice()
     }
 
-    /// Prints each failure's `ERROR` line to standard error, and panics if there is any.
+    /// Panics if there is any failure, with each failure's `ERROR` line in the message.
     pub fn assert_passed(&self) {
+        assert!(
+            self.failures.is_empty(),
+            "{} reference checks failed:\n{self}",
+            self.failures.len()
+        );
+    }
+}
+
+impl fmt::Display for Report {
+    /// Writes each failure's `ERROR` line, in the order the checks ran.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for failure in &self.failures {
-            eprintln!("{failure}");
+            writeln!(f, "{failure}")?;
         }
-        assert!(self.failures.is_empty(), "{} reference checks failed", self.failures.len());
+        Ok(())
     }
 }
 

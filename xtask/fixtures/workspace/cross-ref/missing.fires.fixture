@@ -1,0 +1,35 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> Cargo.toml <==
+[workspace]
+==> docs/TIGER_STYLE.md <==
+# The style guide
+
+## Put a limit on everything
+==> xtask/src/main.rs <==
+//! The commands.
+
+fn main() {
+    match arguments {
+        ["tidy"] => {}
+        _ => {}
+    }
+}
+==> xtask/fixtures/tidy/usize.snapshot <==
+rule Source
+==> docs/notes.md <==
+# Notes
+
+A path that is gone, `xtask/src/gone.rs`, and a [link](gone.md).
+A section that wraps: `TIGER_STYLE.md`,
+No such section. A command: `cargo xtask nothing`.
+The tidy rule `no-such-rule`, printed as `error[no-such-rule]`.
+==> crates/demo/src/lib.rs <==
+//! Reads `docs/gone.md:12`.
+
+fn main() {
+    // See the tidy rule `gone`.
+    panic!("see `docs/gone.md` (TIGER_STYLE.md, Gone)");
+}

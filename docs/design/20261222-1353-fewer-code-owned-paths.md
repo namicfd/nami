@@ -106,7 +106,7 @@ narrows the label `changes-tests`, which another pull request does.
   - the review's own code, with the hold on changed output bits (`is_held` in
     `xtask/src/review.rs`), and `xtask/src/determinism.rs`, which computes the hashes;
   - the code that CI runs with an app's token: `cargo xtask review post` (`NAMI_REVIEW_TOKEN`)
-    and `cargo xtask queue failed` (`NAMI_FILING_TOKEN`);
+    and `queue failed` (`NAMI_FILING_TOKEN`);
   - `xtask/src/issue.rs`, which applies the trust rule of `xtask/src/issue/trust.rs`; that file
     keeps its owner;
   - the `CODEOWNERS` parser in `xtask/src/pull_request.rs`, which the ratchet uses too;

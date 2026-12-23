@@ -272,7 +272,7 @@ fn plm_face<L: Limiter>(cells: [f64; 4]) -> PlmFace {
 
 #[cfg(test)]
 mod tests {
-    use std::any::Any;
+    use core::any::Any;
     use std::panic::catch_unwind;
 
     use base::index::{CellCount, CellIndex};

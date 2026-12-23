@@ -149,6 +149,54 @@ pub(crate) struct Report {
     pub violations: Vec<Violation>,
 }
 
+/// The rule `crate-header`: the root of a nami crate, `text` at `relative`, starts with the inner
+/// attributes fixed for its kind, in their order, after the crate's doc comment (ADR-0033, point
+/// 1). Any other file yields nothing, and so does one that does not parse, which `parse` reports.
+pub(crate) fn crate_header(relative: &Path, text: &str) -> Vec<Violation> {
+    let parts: Vec<String> =
+        relative.iter().map(|part| part.to_string_lossy().into_owned()).collect();
+    let [crates, name, source, root] = parts.as_slice() else {
+        return Vec::new();
+    };
+    let is_root = crates == "crates" && source == "src" && (root == "lib.rs" || root == "main.rs");
+    let Ok(file) = super::nesting::parse_file(text) else {
+        return Vec::new();
+    };
+    if !is_root {
+        return Vec::new();
+    }
+    let no_std = "#![cfg_attr(not(test), no_std)]";
+    let shared = [
+        "#![warn(clippy::print_stdout, clippy::print_stderr, clippy::std_instead_of_core, \
+         clippy::std_instead_of_alloc)]",
+        "#![doc(test(attr(deny(warnings))))]",
+    ];
+    let is_bare = name == "base" || name == "kernels";
+    let expected = is_bare.then_some(no_std).into_iter().chain(shared);
+    let tokens = |attribute: &Attribute| {
+        let written = attribute.span().source_text().unwrap_or_default();
+        written.split_whitespace().collect::<String>().replace(",)", ")")
+    };
+    let mut attributes = file.attrs.iter().filter(|attribute| {
+        !matches!(&attribute.meta, syn::Meta::NameValue(pair) if pair.path.is_ident("doc"))
+    });
+    for line in expected {
+        let found = attributes.next();
+        if found.map(tokens) == Some(line.replace(' ', "")) {
+            continue;
+        }
+        let number = found.map_or(0, |attribute| line_of(attribute.span()));
+        let message = format!(
+            "a nami crate's root starts, after its doc comment, with the header fixed for its \
+             kind, in this order; `{line}` is missing here. Copy the header of \
+             crates/{}/src/lib.rs (ADR-0033, point 1)",
+            if is_bare { "base" } else { "mesh" }
+        );
+        return vec![Violation::new(relative, number, "crate-header", message)];
+    }
+    Vec::new()
+}
+
 /// Parses `text` and runs every syntax rule that applies to `scope`.
 pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     let file = match super::nesting::parse_file(text) {
@@ -2228,7 +2276,7 @@ fn out_dir_reads_in(arguments: &proc_macro2::Group) -> Vec<(usize, usize)> {
 mod tests {
     use std::path::Path;
 
-    use super::check;
+    use super::{check, crate_header};
     use crate::tidy::Scope;
 
     const NONE: [&str; 0] = [];
@@ -2248,6 +2296,60 @@ mod tests {
     /// The rules that fire on `text` in an ordinary nami crate.
     fn rules_in_crate(text: &str) -> Vec<&'static str> {
         rules_at("crates/solver/src/example.rs", text)
+    }
+
+    /// The lines of the header that every nami crate root has, and `no_std`, which two have first.
+    const NAMI_LINTS: &str = "#![warn(\n    clippy::print_stdout,\n    clippy::print_stderr,\n    \
+                              clippy::std_instead_of_core,\n    clippy::std_instead_of_alloc\n)]\n";
+    const DOCTEST: &str = "#![doc(test(attr(deny(warnings))))]\n";
+    const BARE: &str = "#![cfg_attr(not(test), no_std)]\n";
+
+    /// The lines at which `crate-header` reports `text` at `relative`.
+    fn header_lines(relative: &str, text: &str) -> Vec<u32> {
+        let violations = crate_header(Path::new(relative), text);
+        assert!(violations.iter().all(|violation| violation.rule == "crate-header"), "one rule");
+        violations.iter().map(|violation| violation.line).collect()
+    }
+
+    // Goal: a nami crate's root without the header of its kind is reported, at the attribute that
+    // stands in the missing one's place, or at line 0 if none does: each line missing, one lint
+    // less, a wrong order, and the other kind's header. The fixed header passes, in one line or
+    // several, with attributes after it; a module, a test and tooling have none.
+    #[test]
+    fn crate_header_rule_fires() {
+        let none: Vec<u32> = Vec::new();
+        let fixed = format!("//! A crate.\n{NAMI_LINTS}{DOCTEST}");
+        let bare = format!("//! A crate.\n{BARE}{NAMI_LINTS}{DOCTEST}");
+        for root in ["crates/mesh/src/lib.rs", "crates/solver/src/main.rs"] {
+            assert_eq!(header_lines(root, &fixed), none, "{root}: the fixed header");
+            assert_eq!(header_lines(root, "//! A crate.\n"), [0], "{root}: no header");
+            assert_eq!(header_lines(root, &bare), [2], "{root}: `no_std` is not its header");
+        }
+        for root in ["crates/base/src/lib.rs", "crates/kernels/src/lib.rs"] {
+            assert_eq!(header_lines(root, &bare), none, "{root}: the fixed header");
+            assert_eq!(header_lines(root, &fixed), [2], "{root}: without `no_std`");
+        }
+        let mesh = |text: &str| header_lines("crates/mesh/src/lib.rs", text);
+        let one_line = fixed.replace(",\n    ", ", ").replace("(\n    ", "(").replace("\n)", ")");
+        assert_eq!(mesh(&one_line), none, "one line");
+        assert_eq!(mesh(&format!("{fixed}#![recursion_limit = \"64\"]\n")), none, "one more after");
+        assert_eq!(mesh(&fixed.replace("    clippy::print_stderr,\n", "")), [2], "a lint less");
+        assert_eq!(mesh(&fixed.replace("warn", "allow")), [2], "a lower level");
+        assert_eq!(mesh(&format!("//! A crate.\n{DOCTEST}{NAMI_LINTS}")), [2], "out of order");
+        for path in ["crates/mesh/src/a.rs", "crates/mesh/tests/lib.rs", "xtask/src/lib.rs"] {
+            assert_eq!(header_lines(path, "//! No header.\n"), none, "{path} is no nami root");
+        }
+    }
+
+    // Goal: the attribute that makes a doctest's warnings errors is part of the header: a root
+    // without it, or with a weaker one, is reported.
+    #[test]
+    fn crate_header_requires_the_doctest_attribute() {
+        let mesh = |text: &str| header_lines("crates/mesh/src/lib.rs", text);
+        assert_eq!(mesh(&format!("//! A crate.\n{NAMI_LINTS}")), [0], "missing");
+        let weaker = DOCTEST.replace("deny", "warn");
+        assert_eq!(mesh(&format!("//! A crate.\n{NAMI_LINTS}{weaker}")), [8], "weaker");
+        assert_eq!(mesh(&format!("//! A crate.\n{NAMI_LINTS}{DOCTEST}")), [0; 0], "present");
     }
 
     // Goal: an `impl Combination` of a crate's `src` is reported unless it is in the solver's

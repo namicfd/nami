@@ -1162,18 +1162,11 @@ impl GitHub for Issues {
     fn repository_labels(&self) -> Result<Vec<String>, String> {
         Err("not used".to_owned())
     }
-
-    fn is_queued(&self, _number: u32) -> Result<bool, String> {
-        Err("not used".to_owned())
-    }
-
-    fn head_is_here(&self, _number: u32) -> Result<bool, String> {
-        Err("not used".to_owned())
-    }
 }
 
-// Goal: `pr-body` checks a description against the real changes, the code owners on the base
-// and the issues on GitHub, and a check that cannot run reports a problem instead of passing.
+// Goal: `pr-body` checks a description against the code owners on the base and the issues on
+// GitHub, whatever protected paths the PR changes, and a check that cannot run reports a problem
+// instead of passing.
 #[test]
 fn pr_body_is_checked_against_the_checkout() {
     let scratch = scratch_with_protected_changes("pr-body");
@@ -1182,8 +1175,7 @@ fn pr_body_is_checked_against_the_checkout() {
     let check = |options: &[&str], body: Option<&str>, branch: &str| {
         body_problems(&root, options, &Description { body, branch }, &Issues)
     };
-    let body = "## Protected files\n- xtask/: hooks\n- crates/a/Cargo.toml: a crate\n\n\
-                ## Follow-up issues\n- #12\n";
+    let body = "## Follow-up issues\n- #12\n";
     assert_eq!(check(&on_main, Some(body), "work"), Vec::<String>::new(), "complete");
     let outsider = check(&on_main, Some(&body.replace("#12", "#13, #14")), "work");
     assert_eq!(outsider.len(), 2, "{outsider:?}");
@@ -1198,18 +1190,15 @@ fn pr_body_is_checked_against_the_checkout() {
     assert_eq!(check(&on_main, Some(&closed), "task/issue-12"), Vec::<String>::new());
 
     let follow_ups_only = Some("## Follow-up issues\nNone\n");
-    let unlisted = check(&on_main, follow_ups_only, "work");
-    assert_eq!(unlisted.len(), 1, "protected paths changed: {unlisted:?}");
-    assert!(unlisted[0].contains("the section `## Protected files` is missing"), "{unlisted:?}");
-    let on_head = check(&["--base", "HEAD"], follow_ups_only, "work");
-    assert_eq!(on_head, Vec::<String>::new(), "no protected change, nothing to list");
+    let none_filed = check(&on_main, follow_ups_only, "work");
+    assert_eq!(none_filed, Vec::<String>::new(), "`None` needs neither git nor GitHub");
 
     let unset = check(&on_main, None, "work");
     assert_eq!(unset.len(), 1, "{unset:?}");
     assert!(unset[0].starts_with("error[pr-body]: the environment variable PR_BODY is not set; "));
     let no_base = check(&[], Some(body), "work");
     assert_eq!(no_base.len(), 1, "{no_base:?}");
-    assert!(no_base[0].starts_with("error[pr-body]: `git diff --name-only origin/main...HEAD`"));
+    assert!(no_base[0].contains("cannot read .github/CODEOWNERS on origin/main"), "{no_base:?}");
     let options = check(&["--bass", "main"], Some(body), "work");
     assert_eq!(options.len(), 1, "{options:?}");
     assert!(options[0].starts_with("error[pr-body]: cannot read the options `--bass main`; "));

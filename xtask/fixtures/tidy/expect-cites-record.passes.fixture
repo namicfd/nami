@@ -1,0 +1,15 @@
+// path: xtask/src/example.rs
+//! Suppressions whose reasons name the record that allows them.
+
+/// An ADR.
+#[expect(dead_code, reason = "the allocation guard needs it (ADR-0014)")]
+fn guarded() {}
+
+/// An issue, in a conditional attribute.
+#[cfg_attr(all(), expect(dead_code, reason = "until #77 lands"))]
+fn waiting() {}
+
+/// A method called `expect` is no suppression.
+fn first(numbers: &[u32]) -> u32 {
+    *numbers.first().expect("the caller checked")
+}

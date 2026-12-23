@@ -286,8 +286,8 @@ impl Step {
 /// Faults that the fault-injection test plants; the command line never sets any.
 ///
 /// They act at the steps' real points: each step of `find` records a finding where it reaches its
-/// body ([`Verdict::reach`]); `fail` makes a read of its step fail where the step reads its input
-/// ([`Verdict::inject`]), the first read after that finding if the step also finds, so that the
+/// body (`Verdict::reach`); `fail` makes a read of its step fail where the step reads its input
+/// (`Verdict::inject`), the first read after that finding if the step also finds, so that the
 /// step finds and then fails; and `fail_observing` makes that phase of `observe` fail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Faults<'a> {
@@ -514,7 +514,7 @@ pub struct Verdict {
     pub failed: Vec<String>,
     /// Every step that the judge entered, in order.
     pub visited: Vec<Step>,
-    /// Every step that reached its body with its inputs ([`Verdict::reach`]).
+    /// Every step that reached its body with its inputs (`Verdict::reach`).
     pub reached: Vec<Step>,
     /// Every step that returned before its body, with why: its inputs are missing, which a
     /// failure of another step says, or it does not apply to this diff.
