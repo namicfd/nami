@@ -14,8 +14,8 @@ use crate::app::State;
 ///
 /// # Errors
 ///
-/// The window is too small for the scene, or the file cannot be written.
-pub fn write<M: MeasureText>(state: State, path: &Path, measure: &M) -> Result<()> {
+/// The state shows no scene, such as in a window too small for it, or the file cannot be written.
+pub fn write<M: MeasureText>(state: &State, path: &Path, measure: &M) -> Result<()> {
     let text = svg::write(&state.scene(measure)?)?;
     assert!(text.ends_with("</svg>\n"), "the SVG text is complete");
     fs::write(path, text).with_context(|| format!("write {}", path.display()))
@@ -52,7 +52,8 @@ mod tests {
         let refused = script::run(State::initial(), &lost, &directory, &Monospace);
         fs::remove_dir_all(&directory).expect("the test's directory is removed");
 
-        let states: Vec<State> = steps.expect("it runs").iter().map(|step| step.state).collect();
+        let states: Vec<State> =
+            steps.expect("it runs").iter().map(|step| step.state.clone()).collect();
         let exported = State { window: shown, ..State::initial() };
         assert_eq!(states.get(1), Some(&exported), "an export leaves the state as it is");
         let scene = exported.scene(&Monospace).expect("the window holds its scene");

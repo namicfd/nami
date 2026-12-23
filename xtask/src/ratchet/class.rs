@@ -1553,8 +1553,7 @@ mod tests {
         }
     }
 
-    // Goal: a guard added as the first statement of `check_tolerance`, which cargo-mutants'
-    // whole-body mutant "covered", is an edit.
+    // Goal: a guard added as the first statement of `check_tolerance` is an edit.
     #[test]
     fn a_first_statement_guard_is_an_edit() {
         let first = "        if !self.scope.is_nami() || self.in_test_code() {";
@@ -2483,12 +2482,12 @@ mod tests {
         }
     }
 
-    // Goal: the new items that hold no code a mutant could change, a struct, an enum, a union,
-    // a file module's declaration and a lint or pass declared by macro, are recorded with their
-    // lines, doc comments included; a function, a trait and an `impl` are not. A new lint
-    // appended to the base's `register_lints` statement is an edit like any other changed
-    // statement: tidy's `lint-library-order` refuses a call that names two lints, and a new
-    // lint adds its own statement (`a_new_lint_is_additive`).
+    // Goal: the new items that only declare, a struct, an enum, a union, a file module's
+    // declaration and a lint or pass declared by macro, are recorded with their lines, doc comments
+    // included; a function, a trait and an `impl` are not. A new lint appended to the base's
+    // `register_lints` statement is an edit like any other changed statement: tidy's
+    // `lint-library-order` refuses a call that names two lints, and a new lint adds its own
+    // statement (`a_new_lint_is_additive`).
     #[test]
     fn declarations_are_recorded_with_their_lines() {
         let path = "lints/src/extra.rs";
