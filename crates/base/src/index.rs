@@ -279,4 +279,16 @@ mod tests {
         let view = CellSlice::new(&values);
         let _: f64 = view[CellIndex::new(2)];
     }
+
+    // Goal: both views hand out every value in order as one contiguous slice, meant for
+    // pencil sweeps (ADR-0003), and the mutable view counts its cells as the read-only one does.
+    #[test]
+    fn views_expose_every_cell() {
+        let mut values = [1_u32, 2, 3];
+        assert_eq!(CellSlice::new(&values).as_slice(), [1, 2, 3], "the read-only slice");
+        let mut field = CellSliceMut::new(&mut values);
+        assert_eq!(field.count(), CellCount::new(3), "the mutable view's count");
+        field.as_mut_slice().copy_from_slice(&[4, 5, 6]);
+        assert_eq!(values, [4, 5, 6], "a write through the mutable slice reaches every cell");
+    }
 }

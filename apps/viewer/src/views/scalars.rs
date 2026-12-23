@@ -255,7 +255,7 @@ mod tests {
         let scene = state.scene(&Monospace).expect("the window holds the scene");
         let longest = scene.items.iter().map(|item| match item {
             Item::Polyline(line) => line.points.len(),
-            Item::Markers(_) | Item::Rectangle(_) | Item::Text(_) => 0,
+            Item::Markers(_) | Item::Raster(_) | Item::Rectangle(_) | Item::Text(_) => 0,
         });
         assert!(
             longest.max().expect("the scene has items") <= 2564,

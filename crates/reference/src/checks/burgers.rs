@@ -1,145 +1,14 @@
-//! The checks of Burgers' equation that read every step: the step rule, the wave-speed bound and
-//! entropy decay (ADR-0007, the invariants tier).
+//! The check that only Burgers' equation has: entropy decay (ADR-0007, the invariants tier).
 //!
-//! Burgers' signal speed is |u|, so the time step ν Δx / max |ū| and the true largest wave speed
-//! change from step to step. These checks drive the scheme one step at a time
-//! ([`Stepped::step`]) and judge each step by the state it starts from, which the check reads
-//! before the step, never by what the scheme reports about it. As in `super::invariants`, each
-//! bound that holds is the `if` branch, so a NaN fails.
+//! It reads every step, as the step rule and the wave-speed bound do (`super::steps`), and judges
+//! each by the state it starts from. As in `super::invariants`, the bound that holds is the `if`
+//! branch, so a NaN fails.
 
-use super::contracts::{Contract, STEP_LIMIT, Stepped, Stride};
+use super::contracts::Stepped;
 use super::invariants::{overshoot_per_step, sum_compensated};
+use super::steps::each_step;
 use super::{Case, Check, Failure, each_run};
-use crate::contract::{BurgersProblem, BurgersScheme, Method, System};
-use crate::thresholds::STEP_RULE_ROUNDING;
-
-/// Drives a new scheme of `problem` one step at a time to the case's end time, and calls
-/// `body` with each step and the averages after it, stopping at the first failure.
-///
-/// It stops early, without a failure, at a step that does not advance the time, which the step
-/// rule fails, so that no check loops on a clock that stands still.
-///
-/// # Errors
-///
-/// A [`Check::Finite`] failure if a step leaves a value that is not finite, or `body`'s.
-fn each_step<S, F>(
-    case: &Case,
-    problem: &BurgersProblem<'_>,
-    check: Check,
-    mut body: F,
-) -> Result<f64, Failure>
-where
-    S: BurgersScheme,
-    F: FnMut(Stride, &[f64], &str) -> Result<(), Failure>,
-{
-    let end_time = case.end_time();
-    assert!(end_time > 0.0, "a run ends after time 0");
-    let context = Stepped::<S>::describe(problem, case.label());
-    let mut scheme = Stepped::<S>::start(problem);
-    for _ in 0..STEP_LIMIT {
-        if scheme.time() >= end_time {
-            break;
-        }
-        let stride = scheme.step(end_time, check, &context)?;
-        body(stride, scheme.averages(), &context)?;
-        if stride.end <= stride.start {
-            break;
-        }
-    }
-    let reached = scheme.time();
-    assert!(scheme.steps() <= STEP_LIMIT, "a run takes at most STEP_LIMIT steps");
-    Ok(reached)
-}
-
-/// Each step but the last is ν Δx / max |ū| of the state it starts from, τ = ν / (N max |ū|),
-/// within 4ε (τ + t) from both sides, with t the time it ends at
-/// (`crate::thresholds::STEP_RULE_ROUNDING`). The last ends exactly at the end time and is at
-/// most τ + 4ε (τ + t) long. Every step advances the time and none passes the end, the scheme
-/// counts each step it takes once, and the run reaches the end time.
-///
-/// The lower bound catches a step shorter than the rule, which would raise the step count, and
-/// with it the margins that grow with the count; the upper bound a step longer than the CFL
-/// limit of the configured ν. A scheme whose count differs from the steps the check drove fails
-/// too, though the margins count the driven steps, since the count is part of the contract.
-pub(super) fn step_rule<S: BurgersScheme>(cases: &[Case]) -> Result<(), Failure> {
-    assert!(!cases.is_empty(), "the step rule runs at least one case");
-    let check = Check::StepRule;
-    each_run::<Stepped<S>, _>(cases, |case, problem| {
-        let end_time = case.end_time();
-        let reached = each_step::<S, _>(case, &problem, check, |stride, _, context| {
-            stride_verdict(stride, end_time)
-                .map_err(|message| Failure { check, message: format!("{context}: {message}") })
-        })?;
-        if reached.to_bits() == end_time.to_bits() {
-            Ok(())
-        } else {
-            Err(Failure {
-                check,
-                message: format!(
-                    "{}: the run stops at t = {reached}, not at the end time {end_time}",
-                    Stepped::<S>::describe(&problem, case.label()),
-                ),
-            })
-        }
-    })
-}
-
-/// Whether one step keeps the step rule toward `end_time`, and if not, why, as a phrase for an
-/// `ERROR` line.
-fn stride_verdict(stride: Stride, end_time: f64) -> Result<(), String> {
-    let Stride { full, start, end, steps, driven, .. } = stride;
-    assert!(driven >= 1, "a step was driven");
-    assert!(end_time > 0.0, "the run ends after time 0");
-    if steps != driven {
-        return Err(format!("the scheme counts {steps} steps after step {driven}"));
-    }
-    if !(start < end && end <= end_time) {
-        return Err(format!("step {driven} goes from t = {start} to {end}, toward {end_time}"));
-    }
-    let length = end - start;
-    let tolerance = STEP_RULE_ROUNDING * (full + end);
-    let last = end.to_bits() == end_time.to_bits();
-    let kept = if last {
-        length <= full + tolerance
-    } else {
-        full.is_finite() && (length - full).abs() <= tolerance
-    };
-    if kept {
-        Ok(())
-    } else {
-        let kind = if last { "the last step" } else { "step" };
-        Err(format!(
-            "{kind} {driven} is {length:e} long, where ν Δx / max |ū| = {full:e} \
-             (within {tolerance:e}{})",
-            if last { ", or shorter" } else { "" },
-        ))
-    }
-}
-
-/// In each step, the scheme's wave-speed bound is at least the largest |ū| of the state the step
-/// starts from, which `reference` reads from the averages before the step.
-pub(super) fn wave_speed_bound<S: BurgersScheme>(cases: &[Case]) -> Result<(), Failure> {
-    assert!(!cases.is_empty(), "the wave-speed check runs at least one case");
-    let check = Check::WaveSpeedBound;
-    each_run::<Stepped<S>, _>(cases, |case, problem| {
-        each_step::<S, _>(case, &problem, check, |stride, _, context| {
-            let Stride { speed, bound, driven, .. } = stride;
-            assert!(speed >= 0.0, "a largest magnitude is not negative");
-            if bound >= speed {
-                Ok(())
-            } else {
-                Err(Failure {
-                    check,
-                    message: format!(
-                        "{context}: in step {driven} the wave-speed bound {bound:e} is below \
-                         max |ū| = {speed:e} of the state it starts from",
-                    ),
-                })
-            }
-        })
-        .map(|_reached| ())
-    })
-}
+use crate::contract::{BurgersScheme, Method, System};
 
 /// After every step n, the entropy Σ ūᵢ² exceeds the entropy before the step, and the initial
 /// entropy, by no more than round-off. It is at most the former plus 4N K ε M², with M the
@@ -167,7 +36,7 @@ pub(super) fn wave_speed_bound<S: BurgersScheme>(cases: &[Case]) -> Result<(), F
 /// - over the run, whose steps add while M stays within M₀ (1 + n K ε) by the maximum principle:
 ///   2n² K² ε from M's growth in the steps' margins, n K² ε from ρ², 3n K ε from M's growth in the
 ///   last sum's roundings, and the margin's three roundings and its addition's, 4K (n + 1) ε, after
-///   n steps, for every n up to `super::contracts::STEP_LIMIT`;
+///   n steps, for every n up to `super::steps::STEP_LIMIT`;
 /// - in both, the compensated sums' own terms of order N u², O(N ε) in these units, far below the
 ///   spare at the N of any run.
 ///
@@ -190,7 +59,7 @@ pub(super) fn entropy_decay<S: BurgersScheme>(
         // 2N K ε, exact: one step's growth in units of the square of its max |ū|.
         let unit = 2.0 * f64::from(problem.cells().value()) * constant * f64::EPSILON;
         let mut entropy_before = entropy_initial;
-        each_step::<S, _>(case, &problem, check, |stride, averages, context| {
+        each_step::<Stepped<S>, _>(case, &problem, check, |stride, averages, context| {
             let entropy = entropy_of(averages);
             let total = unit * magnitude * magnitude * (f64::from(stride.driven) + 1.0);
             let step = unit * stride.speed * stride.speed * 2.0;
