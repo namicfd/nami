@@ -15,8 +15,8 @@
   (ADR-20261204-2002, ADR-20261205-1116); point 3, "Registry rows", a changed snapshot is an edit
   (ADR-20261204-1253); Evidence says that it is a record
 - Changed: 2026-12-23, #1178, ruled by the maintainer: point 1 and Consequences, only a part of the
-  trusted core has a code owner (ADR-20261222-1353), and which workspace rules are in it
-  (ADR-20261204-0428)
+  trusted core has a code owner (ADR-20261222-1353), and which files are rule paths and which
+  are core (ADR-20261204-0428)
 
 **The number.** #45 also uses 0022, for `0022-purpose-users-and-success-criteria.md`, and 0023 to 0031 after it. The maintainer decided that this ADR keeps 0022 and #45 renumbers. `main` already holds ADR-0023 and ADR-0032, so #45's new numbers must avoid those as well. The ratchet's code, CODEOWNERS, the workflows, `AGENTS.md`, the playbook and the runbook refer to this ADR as ADR-0022.
 
@@ -62,8 +62,9 @@ The guardrail tooling is split in two.
 | Path | What it is |
 |---|---|
 | `xtask/src/tidy/registry.rs` | The rule, ban and planned tables, written as plain literals so that the base can read them (point 3). |
-| `xtask/src/tidy/rust_source.rs`, `tokens.rs`, `text.rs`, `manifest.rs`, `docs.rs`, `style_guide.rs`, `lints.rs` | The source rules: what each one reports on a file. |
-| `xtask/fixtures/tidy/` | The tidy corpus. |
+| `xtask/src/tidy/rust_source.rs`, `tokens.rs`, `text.rs`, `manifest.rs`, `docs.rs`, `style_guide.rs`, `lints.rs`, `naming.rs` | The source rules: what each one reports on a file. |
+| `xtask/src/tidy/workspace.rs`, `rules_doc.rs` | The workspace rules that have cases (ADR-20261204-0428). |
+| `xtask/fixtures/tidy/`, `xtask/fixtures/workspace/` | The tidy corpus: the fixtures and the workspace cases. |
 | `lints/src/` | The dylint lints, their declarations and their registration. |
 | `lints/ui/` | The lint corpus. |
 | `docs/RULES.md` | The rules document, which is not committed: `cargo xtask rules` prints it (ADR-20261201-1517). |
@@ -77,13 +78,12 @@ The guardrail tooling is split in two.
   - the root lookup (`lib.rs`) and the command line (`main.rs`, `tidy/cli.rs`);
   - in `tidy.rs`: the file walk (`is_walked`), file kinds (`ADR_DIRECTORY`, `is_adr_file_name`, `STYLE_GUIDE`, moved there from `docs.rs` and `style_guide.rs`), and scopes;
   - the fixture harness (`tidy/fixtures.rs`, `tidy/scratch.rs`);
-  - the hooks, claims, tasks and issues (`hook.rs`, `task/`, `issue/`), `pull_request.rs`, `doctor.rs`, `json.rs` and `agent-token.sh`;
-  - the dylint wrapper (`dylint.rs`), the `#[expect]` budget, and the ratchet itself (`ratchet.rs`, `ratchet/`);
+  - the hooks, claims, tasks and issues (`hook.rs`, `task/`, `issue/`), `pull_request.rs`, `doctor.rs` and the token crate (`agent-token/`);
+  - the dylint wrapper (`dylint.rs`), the number of the `#[expect]` budget (`expect-budget.txt`), and the ratchet itself (`ratchet.rs`, `ratchet/`);
 - in `lints/`: the manifest, the lockfile and the pinned nightly;
-- the workspace rules, which have no cases:
+- the workspace rules that have no cases (ADR-20261204-0428, point 4):
   - `tidy/assertions.rs` holds assertion density's threshold, its cut-off and its own counting walk, moved out of `rust_source.rs`;
-  - `tidy/workspace.rs` holds the `#[expect]` budget, with its own token walk instead of `tokens.rs`'s, and snapshot drafts;
-  - `tidy/rules_doc.rs`, and the plan rules in `task/plan.rs`;
+  - the ADR rules, and the plan rules in `task/plan.rs`;
 - `docs/TIGER_STYLE.md`, `docs/design/`, `docs/operations/`, `AGENTS.md` and `CLAUDE.md`.
 
 ### 2. Two classes: additive and edit
