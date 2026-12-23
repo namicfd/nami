@@ -510,9 +510,9 @@ mod tests {
         unreachable!("Block::new must panic, not return {block:?}");
     }
 
-    // Goal: of two axes that break the rule, the message names the first, x before z, so the
-    // same geometry always gives the same message. Method: a NaN origin along x and a zero
-    // spacing along z, which fail different assertions.
+    // Goal: of two axes that break the rule, the message reports the values of the first, x before
+    // z, so the same geometry always gives the same message. Method: a NaN origin along x and a
+    // zero spacing along z, which fail different assertions.
     #[test]
     #[should_panic(expected = "the origin is finite")]
     fn the_first_inadmissible_axis_is_named() {

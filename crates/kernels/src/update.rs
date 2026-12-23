@@ -753,8 +753,8 @@ mod tests {
         assert_eq!(bits(&flagged), bits(&expected), "passing flags give Cartesian's bits");
     }
 
-    // Goal: the largest row that `a_row_past_u32_is_rejected` leaves is updated: its last cell is
-    // at position u32::MAX − 1, whose high face is at u32::MAX. Method: two cells whose fluxes
+    // Goal: the row furthest along x whose positions fit in u32 is updated: its last cell is at
+    // position u32::MAX − 1, whose high face is at u32::MAX. Method: two cells whose fluxes
     // differ by 1, with Δt = 0.5 and Δx = 1, so each loses 0.5.
     #[test]
     fn a_row_that_ends_at_the_last_position_is_updated() {

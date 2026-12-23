@@ -280,8 +280,8 @@ mod tests {
         let _: f64 = view[CellIndex::new(2)];
     }
 
-    // Goal: both views hand out every value in order as one contiguous slice, which the pencil
-    // sweeps read and write, and the mutable view counts its cells as the read-only one does.
+    // Goal: both views hand out every value in order as one contiguous slice, meant for
+    // pencil sweeps (ADR-0003), and the mutable view counts its cells as the read-only one does.
     #[test]
     fn views_expose_every_cell() {
         let mut values = [1_u32, 2, 3];
