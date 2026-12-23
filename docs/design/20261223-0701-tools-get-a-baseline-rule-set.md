@@ -314,6 +314,13 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
 - **In the tools, a test file that no `mod` reaches runs no test, and no check says so.** Rust
   ignores the file without a word. `cargo xtask test-integrity` still counts its tests, so it does
   not see that `mod tests;` was removed.
+- **`kernel-shape` no longer sees a float output behind an alias that another file declares, and
+  only review does.** It reads one file, and `kernel-float-alias` kept such aliases inside one.
+  With `pub type Cells = [f64];` in one kernel module, a function in another that takes
+  `&mut Cells` passes without the `all_finite` backstop (ADR-0004). Outside tests,
+  `crates/kernels` declares no such alias today.
+- **A function may be longer than 70 physical lines.** The limit is 60 lines of code in its body,
+  and no check counts its blank lines and comments.
 - **An abbreviation passes the checks** inside a longer name, such as `cell_idx`; as the name of a
   field, a function, a constant, a type, a variant or a module; and anywhere in a `#[test]` function
   or a `#[cfg(test)]` module.

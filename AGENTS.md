@@ -168,7 +168,8 @@ short clippy table in their own manifests, and the tidy rules that apply everywh
 5. **Assert arguments, results and invariants.** Average at least 2 assertions per function, every
    assertion with a message. `debug_assert!` is only for per-cell checks inside `kernels`.
    (ADR-0004)
-6. **Functions are at most 70 lines; lines are at most 100 columns.** (ADR-0006)
+6. **A function's body has at most 60 lines of code,** without blank lines and comments. **Lines
+   are at most 100 columns.** (ADR-0006, ADR-20261223-0701)
 7. **Results are bitwise deterministic:**
    - math functions only through `kernels::math`;
    - no `algebraic_*`;

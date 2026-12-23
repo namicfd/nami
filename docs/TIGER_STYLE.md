@@ -282,8 +282,8 @@ multiply the bug-finding power of fuzzing and seeded simulation.
 - **Never shadow a name, not even to refine the same quantity.** Name each stage of a value
   instead: `line`, then `trimmed`; `text`, then `parsed`. (ADR-0033)
   `[clippy:shadow_unrelated]` `[clippy:shadow_same]` `[clippy:shadow_reuse]`
-- **Functions are at most 70 lines.** There is a sharp discontinuity between a function that fits
-  on a screen and one you have to scroll.
+- **A function's body has at most 60 lines of code.** Blank lines and comments do not count. There
+  is a sharp discontinuity between a function that fits on a screen and one you have to scroll.
   `[clippy:too_many_lines]`
   When splitting a function:
   - Aim for the inverse of an hourglass: few parameters, a simple return type, and a lot of meaty
@@ -635,7 +635,8 @@ finite-volume codes, and especially in agent-written ones.
 - **Run `just fmt`.** Indentation is 4 spaces, the formatter's default. `[fmt]`
 - **Lines are at most 100 columns, without exception.** That is two copies of the code side by side
   on one screen. `[fmt]`
-- **Functions are at most 70 lines.** `[clippy:too_many_lines]`
+- **A function's body has at most 60 lines of code,** without blank lines and comments.
+  `[clippy:too_many_lines]`
 
 **The examples are code.** Every code block in this file is Rust that would pass the gate as a file
 of a nami crate. A copy of real code is marked `rust excerpt=<path>`, with the path of a compiled
