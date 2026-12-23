@@ -51,8 +51,11 @@
 //! system, until a problem that runs it joins the set. What a checkpoint's index holds beyond the
 //! layout of its data, such as its time and its step, and the run's `configuration.toml`. A new
 //! problem's first hash, which no label shows to a human (ADR-20261217-1026). Bits that move on a
-//! path no canonical problem runs, which keep `RESULTS_VERSION`. A difference that only another
-//! profile, target CPU or platform shows fails the post-merge workflow, not the pull request.
+//! path no canonical problem runs, which keep `RESULTS_VERSION`; and an increment of it that no
+//! changed line calls for. Nothing posts the convergence numbers before and after a change of
+//! the hashes, which ADR-0008 asks for: the pull request's author gives them. A difference that
+//! only another profile, target CPU or platform shows fails the post-merge workflow, not the pull
+//! request.
 //!
 //! This command reads `.ndf` checkpoints of major version [`FORMAT_MAJOR`] from the bytes that
 //! ADR-20261217-0003 documents, and the blocks' Morton keys of ADR-0038, with a reader of its own,
