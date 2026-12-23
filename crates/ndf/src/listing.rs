@@ -150,7 +150,8 @@ where
     // #[gamma::skip(literal.int_increment, reason = "the loop returns at limit + 1")]
     let last = limit + 1;
     // #[gamma::skip(expr.increment, reason = "the loop returns at limit + 1")]
-    for (count, listed) in (1..=last).zip(reader) {
+    let counts = 1..=last;
+    for (count, listed) in counts.zip(reader) {
         if count > limit {
             let text = format!("the directory holds more than {LIMIT} entries");
             let place = Place { path: directory, line: None };

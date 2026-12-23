@@ -73,7 +73,8 @@ impl Output {
             .map_err(|problem| Error::from_problem(&table_path, &problem))?;
         let mut files = Vec::with_capacity(lengths.len());
         // #[gamma::skip(range.exclusive_to_inclusive, reason = "the lengths end first")]
-        for (file, &length) in (0..index.file_count).zip(&lengths) {
+        let numbers = 0..index.file_count;
+        for (file, &length) in numbers.zip(&lengths) {
             let name = RecordFileName { file, count: index.file_count };
             let path = directory.join(name.to_string());
             files.push(record_file_open(&path, length)?);
@@ -227,7 +228,8 @@ fn layout_check(index: &Index, records: &[Record]) -> Result<Box<[u64]>, Problem
     let expected = index.description.record_length();
     let mut lengths = vec![0_u64; usize::try_from(index.file_count).expect("a u32 fits")];
     // #[gamma::skip(range.exclusive_to_inclusive, reason = "the records end first")]
-    for (number, record) in (0..index.table.count).zip(records) {
+    let numbers = 0..index.table.count;
+    for (number, record) in numbers.zip(records) {
         if record.length != expected {
             let text = format!(
                 "record {number} is {} bytes long, but its variables take {expected}",

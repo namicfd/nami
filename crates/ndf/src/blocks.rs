@@ -206,7 +206,8 @@ pub fn decode(table: &[u8], shape: TableShape) -> Result<Box<[Record]>, String> 
     let mut decoded: Vec<Record> = Vec::with_capacity(records_count);
     let step = usize::try_from(record_bytes).expect("a u32 fits in usize");
     // #[gamma::skip(range.exclusive_to_inclusive, reason = "the chunks end first")]
-    for (number, record) in (0..count).zip(records.chunks_exact(step)) {
+    let numbers = 0..count;
+    for (number, record) in numbers.zip(records.chunks_exact(step)) {
         let next = record_decode(record, number)?;
         order_check(&decoded, next.key, number)?;
         decoded.push(next);
@@ -280,7 +281,8 @@ fn order_check(decoded: &[Record], next: Key, number: u32) -> Result<(), String>
         return Err(format!("record {number} repeats the key {after:#x} of the record before it"));
     }
     // #[gamma::skip(relational.lt_to_le, reason = "equal keys have returned above")]
-    if after < before {
+    let misplaced = after < before;
+    if misplaced {
         return Err(format!(
             "record {number}'s key {after:#x} comes before the key {before:#x} of the record \
              before it: the records are out of the tree's order"
