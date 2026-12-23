@@ -75,7 +75,8 @@ pub struct View {
     pub critical: bool,
     /// The IDs of the tasks that a refresh changed and that were not selected since.
     pub changed: BTreeSet<String>,
-    /// Why the last refresh failed; `None` if it did not. The board is then the one before it.
+    /// Why the last refresh failed or could not start; `None` otherwise. The board is then the one
+    /// before it.
     pub problem: Option<String>,
 }
 
@@ -341,10 +342,11 @@ impl State {
         Self::new(board, view)
     }
 
-    /// This state after a refresh that failed for `reason`: the same board, and the reason.
+    /// This state after a refresh that failed or could not start for `reason`: the same board, and
+    /// the reason.
     #[must_use]
     pub fn not_refreshed(&self, reason: String) -> Self {
-        assert!(!reason.is_empty(), "a failure has a reason");
+        assert!(!reason.is_empty(), "there is a reason");
         let mut next = self.clone();
         next.view.problem = Some(reason);
         next
@@ -390,7 +392,7 @@ impl State {
         let mut parts = Vec::new();
         if let Some(reason) = problem {
             let words: Vec<&str> = reason.split_whitespace().collect();
-            parts.push(format!("refresh failed: {}", words.join(" ")));
+            parts.push(format!("not refreshed: {}", words.join(" ")));
         }
         match query.as_deref() {
             None => {}
@@ -715,7 +717,7 @@ mod tests {
         let failed = start.not_refreshed("no\nremote".to_owned());
         assert_eq!(failed.board(), start.board(), "the board as it was");
         let text = snapshot::text(&failed.scene(super::WINDOW));
-        let expected = "status status \"refresh failed: no remote\" at 0,772 1280x28\n";
+        let expected = "status status \"not refreshed: no remote\" at 0,772 1280x28\n";
         assert!(text.ends_with(expected), "{text}");
         let again = failed.refreshed(start.board().clone()).expect("valid");
         assert_eq!(again, start, "the reason is gone");
