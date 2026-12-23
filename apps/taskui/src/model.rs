@@ -197,12 +197,119 @@ impl Board {
         chain
     }
 
+    /// The IDs of the tasks to look at now: the claimed and the ready ones, and the next layer
+    /// after them, which is each blocked task that waits only for such tasks.
+    #[must_use]
+    pub fn current(&self) -> BTreeSet<&str> {
+        let tasks = || self.plans.iter().flat_map(|plan| &plan.tasks);
+        let open: BTreeSet<&str> = tasks()
+            .filter(|task| matches!(task.state, TaskState::Claimed(_) | TaskState::Ready))
+            .map(|task| task.identifier.as_str())
+            .collect();
+        let next = tasks().filter(|task| match &task.state {
+            TaskState::Blocked { waiting, .. } => {
+                waiting.iter().all(|other| open.contains(other.as_str()))
+            }
+            TaskState::Done | TaskState::Claimed(_) | TaskState::Ready => false,
+        });
+        let current: BTreeSet<&str> =
+            open.iter().copied().chain(next.map(|task| task.identifier.as_str())).collect();
+        assert!(open.is_subset(&current), "the next layer adds tasks");
+        current
+    }
+
+    /// The IDs along the longest chain of unfinished tasks, each a dependency of the next. Of
+    /// chains of one length, it is the one whose last task has the first ID, and so on back along
+    /// the chain. Empty if every task is done.
+    #[must_use]
+    pub fn critical_path(&self) -> Vec<&str> {
+        let depths = self.depths();
+        let every = self.plans.iter().flat_map(|plan| &plan.tasks);
+        let mut tasks: Vec<&PlanTask> =
+            every.filter(|task| !matches!(task.state, TaskState::Done)).collect();
+        tasks.sort_by_key(|task| depths.get(task.identifier.as_str()));
+        // Each task's place on the longest chain that ends with it, from one, and the task before
+        // it there. By depth, a task comes after its dependencies.
+        let mut places: BTreeMap<&str, (u32, Option<&str>)> = BTreeMap::new();
+        for task in &tasks {
+            let before = longest(&places, task.depends_on.iter().map(String::as_str));
+            let place = before.map_or(1, |(place, _)| place + 1);
+            let _: Option<(u32, Option<&str>)> =
+                places.insert(&task.identifier, (place, before.map(|(_, name)| name)));
+        }
+        let mut last = longest(&places, places.keys().copied()).map(|(_, name)| name);
+        let mut path = Vec::new();
+        for _ in 0..places.len() {
+            let Some(name) = last else { break };
+            path.push(name);
+            last = places.get(name).and_then(|&(_, before)| before);
+        }
+        assert!(last.is_none(), "a chain has at most every task");
+        path.reverse();
+        path
+    }
+
+    /// The IDs of the tasks whose ID or title holds `text`, in upper or lower case.
+    #[must_use]
+    pub fn matching(&self, text: &str) -> BTreeSet<&str> {
+        let wanted = text.to_lowercase();
+        let holds = |field: &str| field.to_lowercase().contains(&wanted);
+        let tasks = self.plans.iter().flat_map(|plan| &plan.tasks);
+        tasks
+            .filter(|task| holds(&task.identifier) || holds(&task.title))
+            .map(|task| task.identifier.as_str())
+            .collect()
+    }
+
+    /// The board of only the tasks in `shown`, with every plan and the dependencies between those
+    /// tasks. A blocked task still names every task that it waits for.
+    #[must_use]
+    pub fn only(&self, shown: &BTreeSet<String>) -> Self {
+        let mut plans = self.plans.clone();
+        for plan in &mut plans {
+            plan.tasks.retain(|task| shown.contains(&task.identifier));
+            for task in &mut plan.tasks {
+                task.depends_on.retain(|other| shown.contains(other));
+            }
+        }
+        Self::new(plans).expect("a part of a board is a board")
+    }
+
+    /// The IDs of the tasks that are new since the board `before` or differ from what they were
+    /// there. A claim's age, which grows by itself, and its branch's tip, which moves with each
+    /// push of its holder, do not count.
+    #[must_use]
+    pub fn changed_since(&self, before: &Self) -> BTreeSet<&str> {
+        let tasks = before.plans.iter().flat_map(|plan| &plan.tasks);
+        let old: BTreeMap<&str, PlanTask> =
+            tasks.map(|task| (task.identifier.as_str(), task.lasting())).collect();
+        let now = self.plans.iter().flat_map(|plan| &plan.tasks);
+        now.filter(|task| old.get(task.identifier.as_str()) != Some(&task.lasting()))
+            .map(|task| task.identifier.as_str())
+            .collect()
+    }
+
     /// Each task's depth in the dependency graph, by ID: zero without dependencies, else one more
     /// than its deepest dependency.
     #[must_use]
     pub fn depths(&self) -> BTreeMap<&str, u32> {
         depths_of(&self.plans).expect("a board's dependencies form no cycle")
     }
+}
+
+/// Of `names`, the one with the largest place in `places`, after that place; of several, the first
+/// by ID. Names without a place are passed over.
+fn longest<'board, Names>(
+    places: &BTreeMap<&'board str, (u32, Option<&'board str>)>,
+    names: Names,
+) -> Option<(u32, &'board str)>
+where
+    Names: Iterator<Item = &'board str>,
+{
+    let placed = names.filter_map(|name| places.get(name).map(|&(place, _)| (place, name)));
+    let found = placed.max_by(|one, other| one.0.cmp(&other.0).then(other.1.cmp(one.1)));
+    assert!(found.is_none_or(|(place, _)| place > 0), "places count from one");
+    found
 }
 
 /// Each task's depth, as [`Board::depths`] gives it. Every dependency must be a task of `plans`.
@@ -300,6 +407,18 @@ fn section_of(document: &str, task_id: &str) -> Option<String> {
         }
     }
     lines.map(|section| section.join("\n").trim().to_owned())
+}
+
+impl PlanTask {
+    /// The task without what changes though nobody changed the task: its claim's age and tip.
+    fn lasting(&self) -> Self {
+        let mut task = self.clone();
+        if let TaskState::Claimed(holding) = &mut task.state {
+            holding.age.clear();
+            holding.tip.clear();
+        }
+        task
+    }
 }
 
 impl TaskState {
@@ -754,5 +873,104 @@ mod tests {
         assert_eq!(chain("mid"), ["end", "left", "mid", "right", "root"], "not `side`");
         assert_eq!(chain("side"), ["root", "side"], "nothing waits for it");
         assert!(chain("x").is_empty(), "no such task");
+    }
+
+    /// A task as [`partly_done`] takes it: its ID, its dependencies, and whether it is done.
+    type Entry = (&'static str, &'static [&'static str], bool);
+
+    /// A board of one plan of `entries`. Those that are not done are ready.
+    fn partly_done(entries: &[Entry]) -> Board {
+        let graph: Vec<(&str, &[&str])> =
+            entries.iter().map(|&(name, needs, _)| (name, needs)).collect();
+        let mut plans = plan(&graph);
+        for (task, &(_, _, done)) in plans[0].tasks.iter_mut().zip(entries) {
+            if done {
+                task.state = TaskState::Done;
+            }
+        }
+        Board::new(plans).expect("a board")
+    }
+
+    // Goal: the critical path is the longest chain of tasks that are not done, in order: a longer
+    // chain of done tasks does not count, a done task cuts a chain, and of two chains of one
+    // length the one with the first IDs is taken, whatever the tasks' order. Method: boards whose
+    // chains are worked out by hand.
+    #[test]
+    fn the_critical_path_is_the_longest_unfinished_chain() {
+        let entries: [Entry; 9] = [
+            ("old-1", &[], true),
+            ("old-2", &["old-1"], true),
+            ("old-3", &["old-2"], true),
+            ("tail", &["old-3"], false),
+            ("a", &["old-1"], false),
+            ("b", &["a"], false),
+            ("c", &["b", "a"], false),
+            ("x", &[], false),
+            ("y", &["x"], false),
+        ];
+        let board = partly_done(&entries);
+        assert_eq!(board.critical_path(), ["a", "b", "c"], "not the longer one of done tasks");
+        let mut cut = entries;
+        cut[4].2 = true;
+        cut[5].2 = true;
+        assert_eq!(partly_done(&cut).critical_path(), ["x", "y"], "the longest that is left");
+        let mut even: [Entry; 4] =
+            [("q", &["p"], false), ("n", &["m"], false), ("p", &[], false), ("m", &[], false)];
+        assert_eq!(partly_done(&even).critical_path(), ["m", "n"], "the first by ID");
+        even.reverse();
+        assert_eq!(partly_done(&even).critical_path(), ["m", "n"], "in any order");
+        assert!(partly_done(&[("z", &[], true)]).critical_path().is_empty(), "all is done");
+    }
+
+    // Goal: the tasks to look at now are the claimed and ready ones and those that wait only for
+    // them: not a done one, and not one that waits for a blocked task too. Method: the fixture,
+    // with a task added that waits for a blocked and a claimed one.
+    #[test]
+    fn the_current_tasks_are_the_open_ones_and_the_next_layer() {
+        let mut plans = fixture("current").plans().to_vec();
+        let mut later = plans[0].tasks[3].clone();
+        "a-later".clone_into(&mut later.identifier);
+        later.depends_on = owned(&["a-stack", "a-held"]);
+        let waiting = owned(&["a-stack", "a-held"]);
+        later.state = TaskState::Blocked { waiting, can_stack_on: Vec::new() };
+        plans[0].tasks.push(later);
+        let board = Board::new(plans).expect("a board");
+        let current: Vec<&str> = board.current().into_iter().collect();
+        let expected = ["a-held", "a-ready", "a-stack", "b-bare", "b-both", "b-mixed"];
+        assert_eq!(current, expected, "without the done and the later ones");
+    }
+
+    /// Who holds `task`, which is claimed.
+    fn holding_of(task: &mut PlanTask) -> &mut Holding {
+        let TaskState::Claimed(holding) = &mut task.state else {
+            unreachable!("`{}` is claimed", task.identifier);
+        };
+        holding
+    }
+
+    // Goal: a task counts as changed if it is new or its state, claim or text differs, and not for
+    // its claim's age or its branch's tip. Method: change one thing of the fixture at a time.
+    #[test]
+    fn a_change_is_more_than_a_claims_age() {
+        let before = fixture("changed");
+        let changed = |change: &dyn Fn(&mut Vec<PlanTask>)| {
+            let mut plans = before.plans().to_vec();
+            change(&mut plans[0].tasks);
+            let after = Board::new(plans).expect("a board");
+            after.changed_since(&before).into_iter().map(str::to_owned).collect::<Vec<String>>()
+        };
+        let held = |edit: &dyn Fn(&mut Holding)| changed(&|tasks| edit(holding_of(&mut tasks[1])));
+        assert!(changed(&|_| ()).is_empty(), "the same board");
+        assert!(held(&|holding| "3 hours ago".clone_into(&mut holding.age)).is_empty(), "older");
+        assert!(held(&|holding| "0".clone_into(&mut holding.tip)).is_empty(), "a push");
+        assert_eq!(held(&|holding| "bob".clone_into(&mut holding.holder)), ["a-held"], "a holder");
+        assert_eq!(changed(&|tasks| tasks[2].state = TaskState::Done), ["a-ready"], "a state");
+        assert_eq!(changed(&|tasks| tasks[0].section.push('.')), ["a-done"], "the plan's text");
+        let grown = changed(&|tasks| {
+            let mut new = tasks[2].clone();
+            "a-new".clone_into(&mut new.identifier);
+            tasks.push(new);
+        });
+        assert_eq!(grown, ["a-new"], "a new task");
     }
 }

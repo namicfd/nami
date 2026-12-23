@@ -5,13 +5,12 @@
 
 use std::collections::BTreeSet;
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 
 use crate::chart::Chart;
-use crate::details::{self, Line};
 use crate::headless::WindowSize;
-use crate::scene::{Focus, Scene};
-use crate::{board, model};
+use crate::scene::{Focus, Highlights, Scene};
+use crate::{board, details, model};
 
 /// The smallest zoom, in percent.
 pub const ZOOM_MIN: u16 = 25;
@@ -26,6 +25,9 @@ pub const PAN_MAX: i32 = 300_000;
 /// The parts of a logical pixel in which a [`Rest`] counts.
 const PARTS: i64 = 65_536;
 
+/// The most characters of a search's text.
+pub const QUERY_MAX: usize = 100;
+
 /// The size of the window that shows a state, in logical pixels.
 pub const WINDOW: WindowSize = WindowSize { width: 1280, height: 800 };
 
@@ -35,7 +37,9 @@ pub const WINDOW: WindowSize = WindowSize { width: 1280, height: 800 };
 pub struct State {
     /// The plans and their tasks.
     board: model::Board,
-    /// Where their lanes, cards and edges sit, worked out once from the board.
+    /// The IDs of the tasks that have a card, as `view` chooses them.
+    shown: BTreeSet<String>,
+    /// Where the lanes, cards and edges sit, worked out from the board and `shown`.
     chart: Chart,
     /// How the window shows them.
     view: View,
@@ -62,6 +66,42 @@ pub struct View {
     /// The names of the plans whose lanes show only their heading. An active and a completed
     /// plan of one name fold together.
     pub folded: BTreeSet<String>,
+    /// Which tasks have a card.
+    pub scope: Scope,
+    /// The text that is searched for, at most [`QUERY_MAX`] characters; `None` without a search.
+    /// An empty one is a search that has just begun, and dims nothing.
+    pub query: Option<String>,
+    /// True while the critical path is highlighted.
+    pub critical: bool,
+    /// The IDs of the tasks that a refresh changed and that were not selected since.
+    pub changed: BTreeSet<String>,
+    /// Why the last refresh failed; `None` if it did not. The board is then the one before it.
+    pub problem: Option<String>,
+}
+
+/// Which tasks have a card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// The now view: the claimed and ready tasks and the next layer after them. The selected and
+    /// the changed tasks, and those of the critical path while it is highlighted, are there too,
+    /// whatever their state. A lane's heading counts the others.
+    Now,
+    /// Every task.
+    Everything,
+}
+
+impl Scope {
+    /// Every scope.
+    pub const ALL: [Self; 2] = [Self::Now, Self::Everything];
+
+    /// The scope's name in scripts and states.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Now => "now",
+            Self::Everything => "everything",
+        }
+    }
 }
 
 /// A distance in logical pixels, each part at most [`PAN_MAX`] either way.
@@ -139,11 +179,20 @@ pub enum Action {
     SetTheme(Theme),
     /// Folds the lane of the plan of this name to its heading, or unfolds it.
     ToggleLane(String),
+    /// Shows the tasks of this scope.
+    Show(Scope),
+    /// Searches for the tasks whose ID or title holds this text, instead of the text before; `None`
+    /// ends the search.
+    Search(Option<String>),
+    /// Highlights the critical path, or no longer.
+    ToggleCriticalPath,
+    /// Reads the plans and claims again. A state cannot do that by itself: [`crate::live::step`]
+    /// reads them for a script and the window for a key.
+    Refresh,
 }
 
 impl View {
-    /// The view that the app starts with: the board in its place, whole and with nothing
-    /// selected.
+    /// The view that the app starts with: the now view, in its place and with nothing selected.
     #[must_use]
     pub fn initial() -> Self {
         Self {
@@ -154,6 +203,11 @@ impl View {
             scroll: 0,
             theme: Theme::Dark,
             folded: BTreeSet::new(),
+            scope: Scope::Now,
+            query: None,
+            critical: false,
+            changed: BTreeSet::new(),
+            problem: None,
         }
     }
 }
@@ -164,15 +218,16 @@ impl State {
     /// # Errors
     ///
     /// When the board is too large to draw, `view` names a task or a plan that the board does not
-    /// have, or its zoom, pan or scroll is out of range.
+    /// have, its zoom, pan or scroll is out of range, or its search is too long.
     pub fn new(board: model::Board, view: View) -> Result<Self> {
-        let chart = Chart::new(&board)?;
-        Self { board, chart, view }.checked()
+        let shown = shown(&board, &view);
+        let chart = Chart::of_shown(&board, &shown)?;
+        Self { board, shown, chart, view }.checked()
     }
 
     /// The state itself, if its view fits its board.
     fn checked(self) -> Result<Self> {
-        if let Some(task) = &self.view.selected {
+        for task in self.view.selected.iter().chain(&self.view.changed) {
             let mut tasks = self.board.plans().iter().flat_map(|plan| &plan.tasks);
             ensure!(tasks.any(|known| known.identifier == *task), "the board has no task `{task}`");
         }
@@ -182,6 +237,9 @@ impl State {
         }
         let (scroll, end) = (self.view.scroll, self.scroll_max());
         ensure!(scroll <= end, "the details scroll by at most {end} lines, not {scroll}");
+        let letters = self.view.query.as_ref().map_or(0, |query| query.chars().count());
+        let short = letters <= QUERY_MAX;
+        ensure!(short, "a search has at most {QUERY_MAX} characters, not {letters}");
         let zoom = self.view.zoom;
         let allowed = (ZOOM_MIN..=ZOOM_MAX).contains(&zoom);
         ensure!(allowed, "a zoom is from {ZOOM_MIN} to {ZOOM_MAX} percent, not {zoom}");
@@ -209,7 +267,7 @@ impl State {
     ///
     /// # Errors
     ///
-    /// As [`State::new`], for the view that `action` leads to.
+    /// As [`State::new`], for the view that `action` leads to, and for [`Action::Refresh`].
     pub fn after(&self, action: &Action) -> Result<Self> {
         let mut next = self.clone();
         let view = &mut next.view;
@@ -217,6 +275,7 @@ impl State {
             Action::Select(task) => {
                 view.selected = Some(task.clone());
                 view.scroll = 0;
+                let _: bool = view.changed.remove(task);
             }
             Action::Deselect => {
                 view.selected = None;
@@ -246,34 +305,158 @@ impl State {
                     assert!(added, "`{plan}` was not folded");
                 }
             }
+            Action::Show(scope) => view.scope = *scope,
+            Action::Search(query) => view.query.clone_from(query),
+            Action::ToggleCriticalPath => view.critical = !view.critical,
+            Action::Refresh => bail!("a refresh reads the plans and claims, which a state cannot"),
+        }
+        let shown = shown(&next.board, &next.view);
+        if shown != next.shown {
+            next.chart = Chart::of_shown(&next.board, &shown)?;
+            next.shown = shown;
         }
         next.checked()
     }
 
-    /// The lines of the selected task's details; none without a selection.
-    fn details(&self) -> Vec<Line> {
-        let named = |name: &String| self.view.selected.as_ref() == Some(name);
-        let plans = self.board.plans().iter();
-        let mut tasks = plans.flat_map(|plan| plan.tasks.iter().map(move |task| (plan, task)));
-        let found = tasks.find(|(_, task)| named(&task.identifier));
-        found.map_or_else(Vec::new, |(plan, task)| details::lines(plan, task))
+    /// The state that shows `board`, read after this state's, in the same view. The tasks that
+    /// changed show as changed, but for the selected one, whose details show the change. What the
+    /// view says of tasks and plans that are gone is dropped.
+    ///
+    /// # Errors
+    ///
+    /// When the board is too large to draw.
+    pub fn refreshed(&self, board: model::Board) -> Result<Self> {
+        let mut view = self.view.clone();
+        let tasks = board.plans().iter().flat_map(|plan| &plan.tasks);
+        let known: BTreeSet<&str> = tasks.map(|task| task.identifier.as_str()).collect();
+        view.changed.extend(board.changed_since(&self.board).into_iter().map(str::to_owned));
+        view.changed.retain(|task| known.contains(task.as_str()));
+        view.selected = view.selected.filter(|task| known.contains(task.as_str()));
+        if let Some(task) = &view.selected {
+            let _: bool = view.changed.remove(task);
+        }
+        view.folded.retain(|name| board.plans().iter().any(|plan| plan.name == *name));
+        view.scroll = view.scroll.min(scroll_max(&board, view.selected.as_deref()));
+        view.problem = None;
+        Self::new(board, view)
+    }
+
+    /// This state after a refresh that failed for `reason`: the same board, and the reason.
+    #[must_use]
+    pub fn not_refreshed(&self, reason: String) -> Self {
+        assert!(!reason.is_empty(), "a failure has a reason");
+        let mut next = self.clone();
+        next.view.problem = Some(reason);
+        next
     }
 
     /// The farthest that the details scroll: until only their last line is left.
     fn scroll_max(&self) -> u16 {
-        u16::try_from(self.details().len().saturating_sub(1)).unwrap_or(u16::MAX)
+        scroll_max(&self.board, self.view.selected.as_deref())
     }
 
     /// What a window of `window`'s size shows.
     #[must_use]
     pub fn scene(&self, window: WindowSize) -> Scene {
-        let focus = self.view.selected.as_ref().map(|task| Focus {
-            task: task.clone(),
-            chain: self.board.chain(task).into_iter().map(str::to_owned).collect(),
-            details: self.details(),
+        let selected = self.view.selected.as_deref();
+        let focus = selected.and_then(|name| found(&self.board, name)).map(|(plan, task)| Focus {
+            task: task.identifier.clone(),
+            state: board::drawn_state(&task.identifier, &task.state),
+            details: details::lines(plan, task),
         });
-        Scene::new(&self.chart, &self.view, focus, window)
+        let highlights = Highlights { bright: self.bright(), focus, status: self.status() };
+        Scene::new(&self.chart, &self.view, highlights, window)
     }
+
+    /// The IDs of the tasks that stay bright while the others are dimmed: those that a search
+    /// finds, or else those of the critical path while it is highlighted, or else the selected
+    /// task's chain. `None` if nothing is dimmed.
+    fn bright(&self) -> Option<BTreeSet<String>> {
+        let View { selected, query, critical, .. } = &self.view;
+        let names: BTreeSet<&str> = if let Some(text) = query.as_ref().filter(|q| !q.is_empty()) {
+            self.board.matching(text)
+        } else if *critical {
+            self.board.critical_path().into_iter().collect()
+        } else {
+            self.board.chain(selected.as_ref()?)
+        };
+        Some(names.into_iter().map(str::to_owned).collect())
+    }
+
+    /// The text of the status line: a failed refresh, the search with what it found, the critical
+    /// path's length and the number of changed tasks. `None` if there is nothing to say.
+    fn status(&self) -> Option<String> {
+        let View { query, critical, changed, problem, .. } = &self.view;
+        let mut parts = Vec::new();
+        if let Some(reason) = problem {
+            let words: Vec<&str> = reason.split_whitespace().collect();
+            parts.push(format!("refresh failed: {}", words.join(" ")));
+        }
+        match query.as_deref() {
+            None => {}
+            Some("") => parts.push("search: type an ID or a title".to_owned()),
+            Some(text) => parts.push(self.found_text(text)),
+        }
+        if *critical {
+            parts.push(format!("critical path: {} unfinished", self.board.critical_path().len()));
+        }
+        if !changed.is_empty() {
+            parts.push(format!("{} changed", changed.len()));
+        }
+        (!parts.is_empty()).then(|| parts.join(" | "))
+    }
+
+    /// How many tasks a search for `text` finds, and how many of them have no card in the window's
+    /// lanes, since the now view leaves them out or their lane is folded.
+    fn found_text(&self, text: &str) -> String {
+        let matches = self.board.matching(text);
+        let plans = self.board.plans().iter();
+        let open = plans.clone().filter(|plan| !self.view.folded.contains(&plan.name));
+        let carded = open
+            .flat_map(|plan| &plan.tasks)
+            .filter(|task| self.shown.contains(&task.identifier))
+            .filter(|task| matches.contains(task.identifier.as_str()));
+        let every: usize = plans.map(|plan| plan.tasks.len()).sum();
+        let hidden = matches.len() - carded.count();
+        let rest = if hidden == 0 { String::new() } else { format!(", {hidden} not shown") };
+        format!("search {text:?}: {} of {every} tasks{rest}", matches.len())
+    }
+}
+
+/// The IDs of the tasks of `board` that have a card in `view`, as [`Scope`] says.
+fn shown(board: &model::Board, view: &View) -> BTreeSet<String> {
+    let names: BTreeSet<&str> = match view.scope {
+        Scope::Everything => {
+            let tasks = board.plans().iter().flat_map(|plan| &plan.tasks);
+            tasks.map(|task| task.identifier.as_str()).collect()
+        }
+        Scope::Now => {
+            let mut now = board.current();
+            now.extend(view.changed.iter().chain(&view.selected).map(String::as_str));
+            if view.critical {
+                now.extend(board.critical_path());
+            }
+            now
+        }
+    };
+    names.into_iter().map(str::to_owned).collect()
+}
+
+/// The task of the ID `name` on `board`, after its plan.
+fn found<'board>(
+    board: &'board model::Board,
+    name: &str,
+) -> Option<(&'board model::Plan, &'board model::PlanTask)> {
+    let plans = board.plans().iter();
+    let mut tasks = plans.flat_map(|plan| plan.tasks.iter().map(move |task| (plan, task)));
+    tasks.find(|(_, task)| task.identifier == name)
+}
+
+/// The farthest that the details of the task `selected` of `board` scroll; zero without one.
+fn scroll_max(board: &model::Board, selected: Option<&str>) -> u16 {
+    let chosen = selected.and_then(|name| found(board, name));
+    let lines = chosen.map_or_else(Vec::new, |(plan, task)| details::lines(plan, task));
+    u16::try_from(lines.len().saturating_sub(1)).unwrap_or(u16::MAX)
 }
 
 impl From<Point> for Pan {
@@ -308,10 +491,16 @@ fn pan_around(place: Point, view: &View, percent: u16) -> (Pan, Rest) {
 /// A board for the tests of the modules that show one.
 #[cfg(test)]
 pub(crate) mod testing {
-    use super::{State, View};
+    use super::{Scope, State, View};
     use crate::model::{Board, Holding, Plan, PlanTask, TaskState};
 
-    /// Two plans: `alpha` with a done, a claimed and a blocked task, and `beta` with a ready one.
+    /// The first view, but of every task.
+    pub(crate) fn whole() -> View {
+        View { scope: Scope::Everything, ..View::initial() }
+    }
+
+    /// Two plans: `alpha` with a done, a claimed and a blocked task, and `beta` with a ready one,
+    /// all of them shown.
     pub(crate) fn state() -> State {
         let task = |name: &str, depends_on: &[&str], state: TaskState| PlanTask {
             identifier: name.to_owned(),
@@ -346,14 +535,18 @@ pub(crate) mod testing {
                 .map(|(name, tasks)| Plan { name: name.to_owned(), active: true, tasks })
                 .collect(),
         );
-        State::new(board.expect("a valid board"), View::initial()).expect("a valid state")
+        State::new(board.expect("a valid board"), whole()).expect("a valid state")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::testing::state;
-    use super::{Action, PAN_MAX, Pan, Point, State, Theme, ZOOM_MAX, ZOOM_MIN};
+    use super::{
+        Action, PAN_MAX, Pan, Point, QUERY_MAX, Scope, State, Theme, View, ZOOM_MAX, ZOOM_MIN,
+    };
+    use crate::model::{Board, TaskState};
+    use crate::snapshot;
 
     /// The state after `actions`, which it accepts.
     fn after(actions: &[Action]) -> State {
@@ -455,5 +648,120 @@ mod tests {
             let error = state().after(&far).expect_err("too far").to_string();
             assert!(error.starts_with("a pan ends at most 300000 pixels away"), "{error}");
         }
+    }
+
+    /// The board of `shown` with the state of its task `name` set to `state`.
+    fn with_state(shown: &State, name: &str, state: &TaskState) -> Board {
+        let mut plans = shown.board().plans().to_vec();
+        let mut tasks = plans.iter_mut().flat_map(|plan| &mut plan.tasks);
+        let task = tasks.find(|task| task.identifier == name).expect("a task of the board");
+        task.state = state.clone();
+        Board::new(plans).expect("a valid board")
+    }
+
+    // Goal: a task that a refresh changed shows as changed until it is selected, a second refresh
+    // without news does not end that, and a task that is done by then keeps its card in the now
+    // view until it was looked at. A task that changes while it is selected does not show so.
+    #[test]
+    fn a_changed_task_shows_so_until_it_is_selected() {
+        let start = after(&[Action::Show(Scope::Now)]);
+        let line = |shown: &State, name: &str| {
+            let text = snapshot::text(&shown.scene(super::WINDOW));
+            text.lines().find(|line| line.starts_with(&format!("card {name} "))).map(str::to_owned)
+        };
+        let done = with_state(&start, "b-ready", &TaskState::Done);
+        let first = start.refreshed(done.clone()).expect("a small board");
+        let second = first.refreshed(done.clone()).expect("a small board");
+        assert_eq!(second, first, "nothing new");
+        let card = line(&second, "b-ready").expect("it keeps its card");
+        assert!(card.starts_with("card b-ready \"done\" at "), "{card}");
+        assert!(card.ends_with(" changed"), "{card}");
+        let held = line(&second, "a-held").expect("a claimed task");
+        assert!(!held.contains("changed"), "the others did not change: {held}");
+        let select = Action::Select("b-ready".to_owned());
+        let seen = second.after(&select).expect("a task");
+        let selected = line(&seen, "b-ready").expect("its card");
+        assert!(selected.ends_with(" selected"), "no longer changed: {selected}");
+        let left = seen.after(&Action::Deselect).expect("valid");
+        assert_eq!(line(&left, "b-ready"), None, "a done task has no card now");
+        let watched = start.after(&select).expect("a task").refreshed(done).expect("a board");
+        assert!(watched.view().changed.is_empty(), "its details show the change");
+    }
+
+    // Goal: a refresh keeps the view, and drops what it says of tasks and plans that are gone.
+    // Method: fold one plan and select the other's task, scrolled down, then read a board without
+    // that task, and one without that plan.
+    #[test]
+    fn a_refresh_keeps_what_is_still_there() {
+        let select = Action::Select("a-held".to_owned());
+        let fold = Action::ToggleLane("beta".to_owned());
+        let start = after(&[Action::Zoom(50), fold, select, Action::ScrollDetails(9)]);
+        assert_eq!(start.refreshed(start.board().clone()).expect("valid"), start, "the same");
+        let bare = with_state(&start, "a-held", &TaskState::Ready);
+        let shorter = start.refreshed(bare).expect("a small board");
+        assert_eq!(shorter.view().scroll, 5, "the last line of fewer");
+        let mut plans = start.board().plans().to_vec();
+        plans[0].tasks.truncate(1);
+        let _: Option<_> = plans.pop();
+        let less = start.refreshed(Board::new(plans).expect("valid")).expect("a small board");
+        let expected = View { zoom: 50, ..super::testing::whole() };
+        assert_eq!(less.view(), &expected, "no selection, no scroll, no folded plan");
+    }
+
+    // Goal: a failed refresh keeps the board and says why, on one line, until one succeeds.
+    #[test]
+    fn a_failed_refresh_keeps_the_board_and_says_why() {
+        let start = state();
+        let failed = start.not_refreshed("no\nremote".to_owned());
+        assert_eq!(failed.board(), start.board(), "the board as it was");
+        let text = snapshot::text(&failed.scene(super::WINDOW));
+        let expected = "status status \"refresh failed: no remote\" at 0,772 1280x28\n";
+        assert!(text.ends_with(expected), "{text}");
+        let again = failed.refreshed(start.board().clone()).expect("valid");
+        assert_eq!(again, start, "the reason is gone");
+        let error = start.after(&Action::Refresh).expect_err("a state reads nothing");
+        assert!(error.to_string().starts_with("a refresh reads the plans"), "{error}");
+    }
+
+    // Goal: the critical path keeps its tasks bright, dims the rest, and in the now view brings
+    // the cards of its later tasks; toggled again, the view is as before. Method: a chain of three
+    // unfinished tasks, whose last one the now view leaves out, and a ready task beside it.
+    #[test]
+    fn the_critical_path_is_highlighted_on_demand() {
+        let mut plans = state().board().plans().to_vec();
+        let mut last = plans[0].tasks[2].clone();
+        "a-last".clone_into(&mut last.identifier);
+        last.depends_on = vec!["a-wait".to_owned()];
+        let waiting = vec!["a-wait".to_owned()];
+        last.state = TaskState::Blocked { waiting, can_stack_on: Vec::new() };
+        plans[0].tasks.push(last);
+        let start = State::new(Board::new(plans).expect("valid"), View::initial()).expect("valid");
+        let cards = |shown: &State| {
+            let text = snapshot::text(&shown.scene(super::WINDOW));
+            let cards = text.lines().filter_map(|line| line.strip_prefix("card "));
+            let marked = cards.map(|line| {
+                let name = line.split(' ').next().expect("a name").to_owned();
+                (name, line.ends_with(" dimmed"))
+            });
+            marked.collect::<Vec<(String, bool)>>()
+        };
+        let bright = |name: &str| (name.to_owned(), false);
+        assert_eq!(cards(&start), ["a-held", "a-wait", "b-ready"].map(bright), "the now view");
+        let path = start.after(&Action::ToggleCriticalPath).expect("valid");
+        let [first, second, third] = ["a-held", "a-wait", "a-last"].map(bright);
+        let expected = [first, second, third, ("b-ready".to_owned(), true)];
+        assert_eq!(cards(&path), expected, "the path, and the rest dimmed");
+        let text = snapshot::text(&path.scene(super::WINDOW));
+        assert!(text.contains("status status \"critical path: 3 unfinished\" at "), "{text}");
+        assert_eq!(path.after(&Action::ToggleCriticalPath).expect("valid"), start, "as before");
+    }
+
+    // Goal: a search is as long as allowed and no longer.
+    #[test]
+    fn a_long_search_is_refused() {
+        let search = |letters: usize| state().after(&Action::Search(Some("é".repeat(letters))));
+        assert!(search(QUERY_MAX).is_ok(), "as long as allowed");
+        let error = search(QUERY_MAX + 1).expect_err("too long");
+        assert_eq!(error.to_string(), "a search has at most 100 characters, not 101");
     }
 }

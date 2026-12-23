@@ -11,14 +11,18 @@
 //! - `scroll-details`, which scrolls the selected task's details down by `lines`, or up;
 //! - `theme`, with `dark` or `light` as `theme`;
 //! - `toggle-lane`, with the name of a plan as `plan`, which folds its lane or unfolds it. An
-//!   active and a completed plan of one name fold together.
+//!   active and a completed plan of one name fold together;
+//! - `show`, with `now` or `everything` as `scope`;
+//! - `search`, with the text to search for as `text`, and `end-search`;
+//! - `toggle-critical-path`, which highlights the critical path, or no longer;
+//! - `refresh`, which reads the plans and claims, or the file that the state came from, again.
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use task_model::json::{self, Value};
 
 use crate::app::{Action, State};
 use crate::model::string;
-use crate::snapshot::{integer, pan_from, point_from, theme_from};
+use crate::snapshot::{integer, pan_from, point_from, scope_from, theme_from};
 
 /// The actions' forms, for the message that refuses another.
 const FORMS: &str = "{\"action\": \"select\", \"task\": \"<id>\"}, \
@@ -29,7 +33,12 @@ const FORMS: &str = "{\"action\": \"select\", \"task\": \"<id>\"}, \
                      \"top\": <pixels>}, \
                      {\"action\": \"scroll-details\", \"lines\": <lines>}, \
                      {\"action\": \"theme\", \"theme\": \"dark\" or \"light\"}, \
-                     {\"action\": \"toggle-lane\", \"plan\": \"<name>\"}";
+                     {\"action\": \"toggle-lane\", \"plan\": \"<name>\"}, \
+                     {\"action\": \"show\", \"scope\": \"now\" or \"everything\"}, \
+                     {\"action\": \"search\", \"text\": \"<text>\"}, \
+                     {\"action\": \"end-search\"}, \
+                     {\"action\": \"toggle-critical-path\"}, \
+                     {\"action\": \"refresh\"}";
 
 /// The actions of `script`, in order.
 ///
@@ -71,6 +80,11 @@ fn action(value: &Value) -> Result<Action> {
         "scroll-details" => Ok(Action::ScrollDetails(integer(value, "lines")?)),
         "theme" => Ok(Action::SetTheme(theme_from(value)?)),
         "toggle-lane" => Ok(Action::ToggleLane(string(value, "plan")?)),
+        "show" => Ok(Action::Show(scope_from(value)?)),
+        "search" => Ok(Action::Search(Some(string(value, "text")?))),
+        "end-search" => Ok(Action::Search(None)),
+        "toggle-critical-path" => Ok(Action::ToggleCriticalPath),
+        "refresh" => Ok(Action::Refresh),
         _ => bail!("unknown action {name:?}; the actions are: {FORMS}"),
     }
 }
@@ -81,17 +95,36 @@ fn action(value: &Value) -> Result<Action> {
 ///
 /// # Errors
 ///
-/// An action that the state refuses, named by its place, or an error of `after`. The actions
-/// before it have run.
-pub fn run<After>(start: State, actions: &[Action], mut after: After) -> Result<State>
+/// As [`run_with`], and a refresh, for which a state alone has nothing to read.
+pub fn run<After>(start: State, actions: &[Action], after: After) -> Result<State>
 where
+    After: FnMut(u32, &State) -> Result<()>,
+{
+    run_with(start, actions, State::after, after)
+}
+
+/// Runs `actions` as [`run`] does, where `step` gives the state after an action, as
+/// [`crate::live::step`] does for one that can refresh.
+///
+/// # Errors
+///
+/// An action that `step` refuses, named by its place, or an error of `after`. The actions before
+/// it have run.
+pub fn run_with<Step, After>(
+    start: State,
+    actions: &[Action],
+    step: Step,
+    mut after: After,
+) -> Result<State>
+where
+    Step: Fn(&State, &Action) -> Result<State>,
     After: FnMut(u32, &State) -> Result<()>,
 {
     let mut state = start;
     for (action, place) in actions.iter().zip(1_u32..) {
-        let step = || format!("step {place} of the script, {action:?}");
-        state = state.after(action).with_context(step)?;
-        after(place, &state).with_context(step)?;
+        let name = || format!("step {place} of the script, {action:?}");
+        state = step(&state, action).with_context(name)?;
+        after(place, &state).with_context(name)?;
     }
     Ok(state)
 }
@@ -102,7 +135,7 @@ mod tests {
 
     use super::{FORMS, parse, run};
     use crate::app::testing::state;
-    use crate::app::{Action, Pan, Point, State, Theme};
+    use crate::app::{Action, Pan, Point, Scope, State, Theme};
 
     /// A script of actions in an order that matters: the zoom and the selection are set twice, and
     /// a lane folded and unfolded.
@@ -231,5 +264,34 @@ mod tests {
         let expected_message =
             "step 1 of the script: `theme` is \"blue\"; the themes are: dark, light";
         assert_eq!(format!("{blue:#}"), expected_message);
+    }
+
+    // Goal: the actions of the live board parse from their objects, and the message for an unknown
+    // action names them. A scope of another name is refused with the names of the scopes.
+    #[test]
+    fn the_live_actions_parse() {
+        let script = r#"[
+            {"action": "show", "scope": "everything"},
+            {"action": "show", "scope": "now"},
+            {"action": "search", "text": "rust"},
+            {"action": "end-search"},
+            {"action": "toggle-critical-path"},
+            {"action": "refresh"}
+        ]"#;
+        let expected = [
+            Action::Show(Scope::Everything),
+            Action::Show(Scope::Now),
+            Action::Search(Some("rust".to_owned())),
+            Action::Search(None),
+            Action::ToggleCriticalPath,
+            Action::Refresh,
+        ];
+        assert_eq!(parse(script).expect("a valid script"), expected, "every action, in order");
+        for name in ["show", "search", "end-search", "toggle-critical-path", "refresh"] {
+            assert!(FORMS.contains(&format!("{{\"action\": \"{name}\"")), "the forms name {name}");
+        }
+        let soon = parse(r#"[{"action": "show", "scope": "soon"}]"#).expect_err("no scope");
+        let message = "step 1 of the script: `scope` is \"soon\"; the scopes are: now, everything";
+        assert_eq!(format!("{soon:#}"), message);
     }
 }

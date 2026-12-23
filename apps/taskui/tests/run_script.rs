@@ -155,3 +155,41 @@ fn a_failure_shows_in_the_exit_code() {
     assert!(!second, "the second step has none");
     assert!(!drawn, "no state, no picture");
 }
+
+// Goal: an agent sees the live board too: a search and a changed task show in the picture, and a
+// script's refresh reads the file of its board again. Method: search and end the search, refresh
+// from the unchanged file, and render the state after that once more with a task marked as changed;
+// compare the pictures, and the snapshot's status line.
+#[test]
+fn a_script_searches_and_refreshes() {
+    let steps = r#"[{"action": "search", "text": "TWO"},
+                    {"action": "end-search"},
+                    {"action": "refresh"}]"#;
+    let scratch = directory(Fixture { name: "live", steps });
+    let ran = run(&scratch, &["script", "steps.json", "--board", "board.json", "--out", "out"]);
+    let messages = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "the script runs: {messages}");
+    let read = |name: &str| fs::read_to_string(scratch.join("out").join(name)).expect("a file");
+    let text = read("01.snapshot.txt");
+    let (plain, state) = (read("02.state.json"), read("03.state.json"));
+    let marked = state.replace("\"changed\": []", "\"changed\": [\"a-one\"]");
+    fs::write(scratch.join("marked.json"), &marked).expect("the state is written");
+    let shot = run(&scratch, &["shot", "--board", "marked.json", "--out", "marked.png"]);
+    let complaint = String::from_utf8_lossy(&shot.stderr);
+    assert!(shot.status.success(), "the state renders: {complaint}");
+    let pictures = ["out/01.png", "out/02.png", "out/03.png", "marked.png"]
+        .map(|name| picture(&scratch.join(name)));
+    fs::remove_dir_all(&scratch).expect("the test's directory is removed");
+
+    assert!(text.contains("card a-one \"ready\" at 16,52 260x48 dimmed\n"), "{text}");
+    let status = "status status \"search \\\"TWO\\\": 1 of 2 tasks\" at 0,772 1280x28\n";
+    assert!(text.ends_with(status), "{text}");
+    assert_eq!(state, plain, "a refresh without news changes nothing");
+    assert_ne!(marked, state, "a task is marked");
+    assert!(differing(&pictures[0], &pictures[1]) > 0, "the search shows");
+    assert_eq!(differing(&pictures[1], &pictures[2]), 0, "the same board");
+    let within = |column: u32, row: u32| (500..552).contains(&column) && (104..160).contains(&row);
+    let pairs = pictures[2].enumerate_pixels().zip(pictures[3].pixels());
+    let dots = pairs.filter(|((column, row, one), other)| within(*column, *row) && one != other);
+    assert!(dots.count() > 0, "a dot in the upper right corner of its card, at twice the size");
+}

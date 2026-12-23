@@ -6,15 +6,17 @@
 //! layer is reached through the space between the two rows. Any other edge goes down the gutter
 //! left of its dependent, so that no edge runs behind a card.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use anyhow::{Result, ensure};
 
 use crate::app::{PAN_MAX, ZOOM_MAX};
-use crate::board::{Board, CARD_GAP, CARD_HEIGHT, Card, GAP, HEADING_HEIGHT, LANE_WIDTH};
+use crate::board::{
+    Board, CARD_GAP, CARD_HEIGHT, Card, GAP, HEADING_HEIGHT, LANE_WIDTH, LANES_MAX,
+};
 use crate::layout::{self, Layout};
-use crate::model;
+use crate::model::{self, Plan, TaskState};
 
 /// The most slots side by side, and the most layers below each other, that a chart holds.
 ///
@@ -52,10 +54,23 @@ pub struct ChartLane {
     pub plan: String,
     /// Where the heading sits: above the lane's first slot.
     pub heading: Frame,
+    /// How many slots it has.
+    slots: u32,
     /// The width of the whole lane, which starts at its heading's left side.
     pub width: u32,
     /// The cards with their places, by layer and then by slot.
     pub cards: Vec<(Card, Frame)>,
+    /// The plan's tasks that have no card.
+    pub hidden: Hidden,
+}
+
+/// How many tasks of a plan have no card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hidden {
+    /// The finished ones.
+    pub done: usize,
+    /// The others, which come after those that have a card.
+    pub later: usize,
 }
 
 /// One dependency.
@@ -142,6 +157,42 @@ impl Chart {
         Ok(Self { lanes: charted_lanes, edges: edges.collect() })
     }
 
+    /// The chart of the tasks of `board` whose IDs are in `shown`, laid out by the dependencies
+    /// between them. Each plan's heading counts its other tasks. The headings of the plans without
+    /// a card stand below each other, in one column after the lanes, so that the cards come first.
+    ///
+    /// # Errors
+    ///
+    /// As [`Chart::new`], for the tasks shown and that column.
+    pub fn of_shown(board: &model::Board, shown: &BTreeSet<String>) -> Result<Self> {
+        let is_bare = |plan: &Plan| !plan.tasks.iter().any(|task| shown.contains(&task.identifier));
+        let mut plans: Vec<&Plan> = board.plans().iter().collect();
+        plans.sort_by_key(|plan| (is_bare(plan), !plan.active, plan.name.as_str()));
+        let mut carded = board.only(shown).plans().to_vec();
+        carded.retain(|plan| !plan.tasks.is_empty());
+        let mut chart = Self::new(&model::Board::new(carded)?)?;
+        let bare: Vec<&Plan> = plans.iter().copied().skip(chart.lanes.len()).collect();
+        let count = bare.len();
+        ensure!(count <= usize::from(LANES_MAX), "{count} plans are more than {LANES_MAX} lanes");
+        let column = u32::from(!bare.is_empty());
+        let slots = chart.lanes.iter().map(|lane| lane.slots).sum::<u32>() + column;
+        ensure!(slots <= CELLS_MAX, "{slots} cards side by side are more than {CELLS_MAX}");
+        for (plan, row) in bare.iter().zip(0_u32..) {
+            let mut lane = ChartLane::new(plan.name.clone(), slots - 1..slots, Vec::new());
+            lane.heading.top += row * u32::from(HEADING_HEIGHT + CARD_GAP);
+            chart.lanes.push(lane);
+        }
+        // By place and not by name, which an active and a completed plan may share.
+        for (lane, plan) in chart.lanes.iter_mut().zip(plans) {
+            assert_eq!(lane.plan, plan.name, "the lanes are in the plans' order");
+            let hidden = plan.tasks.iter().filter(|task| !shown.contains(&task.identifier));
+            let (done, later): (Vec<_>, Vec<_>) =
+                hidden.partition(|task| task.state == TaskState::Done);
+            lane.hidden = Hidden { done: done.len(), later: later.len() };
+        }
+        Ok(chart)
+    }
+
     /// The chart of `board` with each lane's cards below each other in their order, and no edges,
     /// as such a board does not say what its tasks depend on.
     #[must_use]
@@ -168,7 +219,9 @@ impl ChartLane {
         });
         let cards_placed = placed.collect();
         let whole = slot_left(slots.end - 1) + width - left;
-        Self { plan, heading, width: whole, cards: cards_placed }
+        let hidden = Hidden { done: 0, later: 0 };
+        let count = slots.end - slots.start;
+        Self { plan, heading, slots: count, width: whole, cards: cards_placed, hidden }
     }
 }
 
@@ -234,7 +287,9 @@ const _: () =
 
 #[cfg(test)]
 mod tests {
-    use super::{CELLS_MAX, Cell, Chart, Corner, Frame, route};
+    use std::collections::BTreeSet;
+
+    use super::{CELLS_MAX, Cell, Chart, Corner, Frame, Hidden, route};
     use crate::board::{self, Board};
     use crate::model::{self, Plan, PlanTask, TaskState};
 
@@ -356,5 +411,56 @@ mod tests {
         let long = vec![chain(0, CELLS_MAX, Vec::new()), chain(1, 1, vec![name(0, CELLS_MAX - 1)])];
         let deep = chart(long).expect_err("a layer too many");
         assert_eq!(deep.to_string(), "257 layers of tasks are more than 256");
+    }
+
+    // Goal: the lanes with a card shown come first, and the headings of the other plans stand below
+    // each other after them, active plans first, each counting its tasks without a card. One slot
+    // too many for that column is an error. Method: four plans, of which only one has a task shown,
+    // with the places worked out by hand; then a plan that fills every slot.
+    #[test]
+    fn plans_without_a_card_share_a_column() {
+        let one = |name: &str| plan(name, &[(format!("{name}-task"), Vec::new())]);
+        let old = Plan { active: false, ..one("a-old") };
+        let mut finished = one("b-done");
+        finished.tasks[0].state = TaskState::Done;
+        let plans = vec![old, finished, one("c-later"), one("d-shown")];
+        let board = model::Board::new(plans).expect("a board");
+        let shown: BTreeSet<String> = ["d-shown-task".to_owned()].into();
+        let lanes = Chart::of_shown(&board, &shown).expect("it is small").lanes;
+        let found: Vec<(&str, u32, u32, Hidden)> = lanes
+            .iter()
+            .map(|lane| (lane.plan.as_str(), lane.heading.left, lane.heading.top, lane.hidden))
+            .collect();
+        let hidden = |done: usize, later: usize| Hidden { done, later };
+        let expected = [
+            ("d-shown", 16, 16, hidden(0, 0)),
+            ("b-done", 292, 16, hidden(1, 0)),
+            ("c-later", 292, 52, hidden(0, 1)),
+            ("a-old", 292, 88, hidden(0, 1)),
+        ];
+        assert_eq!(found, expected, "each heading's place and counts");
+        let entries: Vec<_> = (0..CELLS_MAX).map(|row| (format!("t-{row}"), Vec::new())).collect();
+        let every: BTreeSet<String> = entries.iter().map(|(name, _)| name.clone()).collect();
+        let alone = model::Board::new(vec![plan("full", &entries)]).expect("a board");
+        assert!(Chart::of_shown(&alone, &every).is_ok(), "as many as fit, without the column");
+        let full = model::Board::new(vec![plan("full", &entries), one("bare")]).expect("a board");
+        let wide = Chart::of_shown(&full, &every).expect_err("no slot is left for the column");
+        assert_eq!(wide.to_string(), "257 cards side by side are more than 256");
+    }
+
+    // Goal: the headings of an active and a completed plan of one name each count their own tasks.
+    // Method: such a pair, with the active one's task shown and then without.
+    #[test]
+    fn plans_of_one_name_count_their_own_tasks() {
+        let tasks = [("a".to_owned(), Vec::new()), ("b".to_owned(), Vec::new())];
+        let mut old = Plan { active: false, ..plan("p", &[("c".to_owned(), Vec::new())]) };
+        old.tasks[0].state = TaskState::Done;
+        let board = model::Board::new(vec![old, plan("p", &tasks)]).expect("a board");
+        for (shown, later) in [(BTreeSet::from(["a".to_owned()]), 1), (BTreeSet::new(), 2)] {
+            let lanes = Chart::of_shown(&board, &shown).expect("it is small").lanes;
+            let hidden: Vec<Hidden> = lanes.iter().map(|lane| lane.hidden).collect();
+            let expected = [Hidden { done: 0, later }, Hidden { done: 1, later: 0 }];
+            assert_eq!(hidden, expected, "the active plan's and the completed one's");
+        }
     }
 }

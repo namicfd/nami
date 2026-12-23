@@ -1,7 +1,8 @@
 //! The app's commands, all but `open` headless:
 //!
 //! - `taskui open [--board <state.json>]` opens a window on the desktop and runs until it is closed
-//!   ([`taskui::window`]);
+//!   ([`taskui::window`]). It reads the plans and claims, or that file, again every 30 seconds and
+//!   for the key `r` ([`taskui::live`]);
 //! - `taskui <png>` renders the fixed board and writes it to the PNG path given;
 //! - `taskui state` prints the board of the plans in this checkout and the claims on the remote as
 //!   one line of JSON ([`taskui::model`]). The remote is `origin`, or `$NAMI_TASK_REMOTE`, as for
@@ -22,20 +23,22 @@
 //! any failure, a render of one colour included if a whole card lies in the window, so a run is
 //! judged by its exit code.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{env, fs};
 
 use anyhow::{Context as _, Result, anyhow};
-use task_model::claims::Checkout;
 use task_model::plan::PLANS_DIRECTORY;
 use taskui::app::{self, State, View};
 use taskui::headless::{SceneWindow, Shot, WINDOW, refuse_blank, render};
+use taskui::live::{self, Source};
 use taskui::{Command, Options, board, model, script, snapshot, window};
 
 fn main() -> ExitCode {
     let done = match taskui::command(env::args()) {
-        Ok(Command::Open(board)) => start(board.as_deref()).and_then(window::run),
+        Ok(Command::Open(board)) => {
+            start(board.as_deref()).and_then(|(state, source)| window::run(state, source))
+        }
         Ok(Command::State) => print_state(),
         Ok(Command::Render(output)) => write_render(&output),
         Ok(Command::Shot(options)) => write_shot(&options),
@@ -69,7 +72,8 @@ fn save(shot: &Shot, output: &Path) -> Result<()> {
 
 /// Renders the state that `options` name to their PNG file.
 fn write_shot(options: &Options) -> Result<()> {
-    let scene = start(options.board.as_deref())?.scene(app::WINDOW);
+    let (state, _) = start(options.board.as_deref())?;
+    let scene = state.scene(app::WINDOW);
     let shot = SceneWindow::open(scene, app::WINDOW)?.shot().context("cannot render the state")?;
     save(&shot, Path::new(&options.output))
 }
@@ -79,12 +83,13 @@ fn write_shot(options: &Options) -> Result<()> {
 fn run_script(steps: &Path, options: &Options) -> Result<()> {
     let text = read(steps)?;
     let actions = script::parse(&text).with_context(|| steps.display().to_string())?;
-    let first = start(options.board.as_deref())?;
+    let (first, source) = start(options.board.as_deref())?;
     let directory = Path::new(&options.output);
     fs::create_dir_all(directory)
         .with_context(|| format!("cannot create {}", directory.display()))?;
     let mut shown = SceneWindow::open(first.scene(app::WINDOW), app::WINDOW)?;
-    let _: State = script::run(first, &actions, |place, state| {
+    let step = |state: &State, action: &app::Action| live::step(state, action, &source);
+    let _: State = script::run_with(first, &actions, step, |place, state| {
         let scene = state.scene(app::WINDOW);
         for (suffix, content) in
             [("state.json", snapshot::to_json(state)), ("snapshot.txt", snapshot::text(&scene))]
@@ -100,12 +105,15 @@ fn run_script(steps: &Path, options: &Options) -> Result<()> {
     Ok(())
 }
 
-/// The state in the file `board`, or else the board of the checkout as the app starts.
-fn start(board: Option<&str>) -> Result<State> {
+/// The state in the file `board`, or else the board of the checkout as the app starts, and where a
+/// refresh reads its board.
+fn start(board: Option<&str>) -> Result<(State, Source)> {
     let Some(path) = board else {
-        return State::new(live_board()?, View::initial());
+        let source = checkout()?;
+        return Ok((State::new(source.read()?, View::initial())?, source));
     };
-    snapshot::from_json(&read(Path::new(path))?).with_context(|| path.to_owned())
+    let state = snapshot::from_json(&read(Path::new(path))?).with_context(|| path.to_owned())?;
+    Ok((state, Source::File(PathBuf::from(path))))
 }
 
 /// The text of the file `path`.
@@ -115,19 +123,18 @@ fn read(path: &Path) -> Result<String> {
 
 /// Prints the board of the checkout.
 fn print_state() -> Result<()> {
-    print!("{}", model::to_json(&live_board()?));
+    print!("{}", model::to_json(&checkout()?.read()?));
     Ok(())
 }
 
-/// The board of the checkout around the current directory: the nearest directory, from
-/// the current one up, that holds plans.
-fn live_board() -> Result<model::Board> {
+/// The checkout around the current directory, which is the nearest directory, from the current one
+/// up, that holds plans, and its remote.
+fn checkout() -> Result<Source> {
     let current = env::current_dir().context("cannot read the current directory")?;
     let root = current
         .ancestors()
         .find(|directory| directory.join(PLANS_DIRECTORY).is_dir())
         .with_context(|| format!("no {PLANS_DIRECTORY} at or above {}", current.display()))?;
     let remote = env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
-    let checkout = Checkout { git: Path::new("git"), root };
-    model::Board::read(checkout, &remote)
+    Ok(Source::Checkout { git: PathBuf::from("git"), root: root.to_owned(), remote })
 }

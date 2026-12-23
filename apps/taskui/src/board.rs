@@ -173,7 +173,7 @@ impl Board {
 
 /// The state of the task `task` as a card has it: `state` without what [`State`] has no place
 /// for, the claim's session and the branches to stack on.
-fn drawn_state(task: &str, state: &TaskState) -> State {
+pub(crate) fn drawn_state(task: &str, state: &TaskState) -> State {
     match state {
         TaskState::Done => State::Done,
         TaskState::Claimed(holding) => State::Claimed(Claim {
@@ -256,14 +256,12 @@ mod tests {
     use task_model::claims::Claim;
 
     use super::{Board, CARDS_MAX, Card, LANES_MAX, Rect, fixed, state_text};
-    #[cfg(not(target_os = "macos"))]
-    use crate::app::View;
-    use crate::app::{Action, Pan, Point, State as Shown, WINDOW, ZOOM_MAX, ZOOM_MIN, testing};
+    use crate::app::{
+        Action, Pan, Point, Scope, State as Shown, View, WINDOW, ZOOM_MAX, ZOOM_MIN, testing,
+    };
     #[cfg(not(target_os = "macos"))]
     use crate::headless::{SceneWindow, Shot};
-    use crate::model;
-    #[cfg(not(target_os = "macos"))]
-    use crate::snapshot;
+    use crate::{model, snapshot};
 
     // Goal: the fixed board, a fixture that the binary and the tests share, changes only on
     // purpose: its lanes in their order, and its claimed card with its claim, of which the
@@ -408,7 +406,7 @@ mod tests {
             plans[plan].tasks.push(task);
         }
         let board = model::Board::new(plans).expect("a valid board");
-        let start = Shown::new(board, View::initial()).expect("a valid state");
+        let start = Shown::new(board, testing::whole()).expect("a valid state");
         let mut window = SceneWindow::open(start.scene(WINDOW), WINDOW).expect("a window");
         let plain = window.shot().expect("it renders");
         let select = Action::Select("a-held".to_owned());
@@ -513,5 +511,105 @@ mod tests {
             let plain = corner(&before.after(&Action::Zoom(percent)).expect("a zoom"));
             assert!(plain.left.abs_diff(place.left) > 1, "the plain zoom moves it");
         }
+    }
+
+    /// The board of the tests with more tasks in `beta`: two done ones, one that waits for the
+    /// ready one, and one that waits for that.
+    fn grown() -> model::Board {
+        let mut plans = testing::state().board().plans().to_vec();
+        let task = |name: &str, needs: &[&str], state: model::TaskState| model::PlanTask {
+            identifier: name.to_owned(),
+            title: format!("The task {name}"),
+            depends_on: needs.iter().map(|&other| other.to_owned()).collect(),
+            state,
+            owner_paths: Vec::new(),
+            acceptance: Vec::new(),
+            section: String::new(),
+        };
+        let blocked = |other: &str| model::TaskState::Blocked {
+            waiting: vec![other.to_owned()],
+            can_stack_on: Vec::new(),
+        };
+        plans[1].tasks.extend([
+            task("b-old", &[], model::TaskState::Done),
+            task("b-older", &["b-old"], model::TaskState::Done),
+            task("b-next", &["b-ready", "b-older"], blocked("b-ready")),
+            task("b-then", &["b-next"], blocked("b-next")),
+        ]);
+        plans.push(model::Plan {
+            name: "gamma".to_owned(),
+            active: false,
+            tasks: vec![task("g-old", &[], model::TaskState::Done)],
+        });
+        model::Board::new(plans).expect("a valid board")
+    }
+
+    // Goal: the app starts with the now view, which has a card for each claimed and ready task and
+    // for the next layer after them, and counts the finished tasks in their plan's heading, and the
+    // later ones too; one action shows every task. Method: the snapshot of the grown board, written
+    // out by hand, and the cards after the action.
+    #[test]
+    fn finished_tasks_fold_into_a_count_per_plan() {
+        let start = Shown::new(grown(), View::initial()).expect("a valid state");
+        assert_eq!(start.view().scope, Scope::Now, "the default");
+        let expected = "edge a-held->a-wait \"\" at 44,100 1x9\n\
+                        edge b-ready->b-next \"\" at 320,100 1x9\n\
+                        lane alpha \"alpha: 1 done\" at 16,16 260x28\n\
+                        card a-held \"claimed 5 hours ago\" at 16,52 260x48\n\
+                        card a-wait \"blocked\" at 16,108 260x48\n\
+                        lane beta \"beta: 2 done, 1 later\" at 292,16 260x28\n\
+                        card b-ready \"ready\" at 292,52 260x48\n\
+                        card b-next \"blocked\" at 292,108 260x48\n\
+                        lane gamma \"gamma: 1 done\" at 568,16 260x28\n";
+        assert_eq!(snapshot::text(&start.scene(WINDOW)), expected, "the now view");
+        let every = start.after(&Action::Show(Scope::Everything)).expect("it is small");
+        let text = snapshot::text(&every.scene(WINDOW));
+        let cards = text.lines().filter(|line| line.starts_with("card ")).count();
+        assert_eq!(cards, 9, "every task has a card: {text}");
+        assert!(!text.contains(": "), "no heading counts: {text}");
+        let back = every.after(&Action::Show(Scope::Now)).expect("it is small");
+        assert_eq!(back, start, "the now view again");
+    }
+
+    // Goal: a search keeps the cards bright whose ID or title holds its text, in any case, and dims
+    // the others and every edge that does not join two of them; it goes before a selection, says
+    // how many tasks it found and how many of them have no card, and its end restores the board.
+    // Method: the cards' lines of the snapshot, by hand.
+    #[test]
+    fn search_dims_the_cards_that_do_not_match() {
+        let start = Shown::new(grown(), View::initial()).expect("a valid state");
+        let search = |shown: &Shown, text: &str| {
+            shown.after(&Action::Search(Some(text.to_owned()))).expect("a short text")
+        };
+        let read = |shown: &Shown| {
+            let text = snapshot::text(&shown.scene(WINDOW));
+            let bright = |line: &&str| line.starts_with("card ") && !line.ends_with(" dimmed");
+            let names = text.lines().filter(bright).filter_map(|line| line.split(' ').nth(1));
+            let cards: Vec<String> = names.map(str::to_owned).collect();
+            let edges = text.lines().filter(|line| line.starts_with("edge "));
+            let dimmed = edges.filter(|line| line.ends_with(" dimmed")).count();
+            let status = text.lines().last().filter(|line| line.starts_with("status "));
+            (cards, dimmed, status.map(str::to_owned))
+        };
+        let names = |cards: &[&str]| cards.iter().map(|&card| card.to_owned()).collect();
+        let status = |text: &str| Some(format!("status status {text:?} at 0,772 1280x28"));
+        let every = (names(&["a-held", "a-wait", "b-ready", "b-next"]), 0, None);
+        assert_eq!(read(&start), every, "no search");
+        let found = search(&start, "B-");
+        let expected =
+            (names(&["b-ready", "b-next"]), 1, status("search \"B-\": 5 of 9 tasks, 3 not shown"));
+        assert_eq!(read(&found), expected, "by ID, in any case");
+        let title = search(&found, "task a-H");
+        let one = (names(&["a-held"]), 2, status("search \"task a-H\": 1 of 9 tasks"));
+        assert_eq!(read(&title), one, "by title");
+        let selected = title.after(&Action::Select("b-next".to_owned())).expect("a task");
+        let text = snapshot::text(&selected.scene(WINDOW));
+        assert!(text.contains(" 260x48 selected dimmed\n"), "the search goes first: {text}");
+        let none = (names(&[]), 2, status("search \"zebra\": 0 of 9 tasks"));
+        assert_eq!(read(&search(&start, "zebra")), none, "nothing matches");
+        let begun = read(&search(&start, ""));
+        assert_eq!((begun.0, begun.1), (every.0, 0), "an empty search dims nothing");
+        let ended = found.after(&Action::Search(None)).expect("valid");
+        assert_eq!(ended, start, "the board as it was");
     }
 }
