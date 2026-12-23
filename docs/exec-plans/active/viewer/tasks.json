@@ -300,6 +300,7 @@
       "owner_paths": [
         "apps/viewer-core/src/convergence.rs",
         "apps/viewer-core/src/axes.rs",
+        "apps/viewer-core/src/scene.rs",
         "apps/viewer/src",
         "apps/viewer/tests",
         "crates/kernels/src/math.rs"
