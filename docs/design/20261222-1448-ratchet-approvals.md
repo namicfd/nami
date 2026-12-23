@@ -10,8 +10,8 @@
   the count that `base gate` made), ADR-20261222-1353 (point 1: one path more; Consequences: the
   ratchet on a mixed pull request). And the mentions that "Elsewhere" below calls of their time,
   of ADR-0018, ADR-20261129-2029, ADR-20261201-1517, ADR-20261202-0631, ADR-20261203-0937,
-  ADR-20261203-1958, ADR-20261204-0428, ADR-20261204-1111, ADR-20261204-2002, ADR-20261205-0442,
-  ADR-20261205-1214, ADR-20261207-0230 and ADR-20261217-0159
+  ADR-20261204-0428, ADR-20261204-1111, ADR-20261205-0442, ADR-20261205-1214, ADR-20261207-0230
+  and ADR-20261217-0159
 - Summary: Supersedes ADR-20261129-2041. On a pull request, `ratchet` passes as `review pending`
   when only a review or an approval is missing, and the merge group enforces it. A deliberate
   loosening merges with a code owner's approval of the exact head when the pull request's policy
@@ -129,10 +129,9 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
   ratchet's "no verdict" on a mixed pull request is `review pending` until the merge group.
 - **Elsewhere,** a mention of `base gate`, of `ratchet-review.yml`, or of the admin bypass for a
   loosening that the ratchet names, is of its time: ADR-0018 (point 8), ADR-20261129-2029,
-  ADR-20261201-1517, ADR-20261202-0631, ADR-20261203-0937, ADR-20261203-1958, ADR-20261204-0428,
-  ADR-20261204-1111, ADR-20261204-2002, ADR-20261205-0442 (point 4), ADR-20261205-1214,
-  ADR-20261207-0230 and ADR-20261217-0159. The runner tables and the moves to Bazel that name the
-  two jobs lose those entries.
+  ADR-20261201-1517, ADR-20261202-0631, ADR-20261203-0937, ADR-20261204-0428, ADR-20261204-1111,
+  ADR-20261205-0442 (point 4), ADR-20261205-1214, ADR-20261207-0230 and ADR-20261217-0159. The
+  runner tables and the moves to Bazel that name the two jobs lose those entries.
 
 ## Enforcement
 
