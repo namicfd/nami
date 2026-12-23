@@ -245,8 +245,8 @@ Six tasks of `guardrails` overlap with M0. This plan changes them as follows:
   `[planned:reference-suite]` in the style guide.
 - `alloc-after-init` and `determinism-hash` stay in `guardrails`, with dependencies on this plan's
   solver tasks.
-- `floor-activation-count` waits until the end of M0. Its first real target is the first-order
-  flux correction in M2.
+- `floor-activation-count` waits past the end of M0, for the first scheme with a floor or a
+  positivity limiter. M2 plans none (the M2 plan, open question 3).
 
 This keeps every edit of `registry.rs`, `TIGER_STYLE.md` and `RULES.md` on the one chain, while
 the code of M0 runs in parallel beside it.
