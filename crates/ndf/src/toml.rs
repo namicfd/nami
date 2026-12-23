@@ -21,9 +21,9 @@
 //!
 //! Arrays, inline tables, multi-line strings, quoted keys, dates, underscores in numbers and
 //! integers in other bases are refused, each with an error that says so. So are `nan`, since NaN
-//! is always a bug (ADR-0005), a float literal that is not zero but would read as zero, and a
-//! table that both a header and dotted keys define, as TOML refuses. `inf` is read only so that a
-//! reader's range error can name it.
+//! is always a bug (ADR-0005), a float literal that is not zero but would read as zero, a
+//! table that both a header and dotted keys define, and a name that has a value and is a table
+//! too, as TOML refuses both. `inf` is read only so that a reader's range error can name it.
 //!
 //! A [`Value`] displays as the subset reads it back, bit for bit, so writers format their text
 //! with it.
@@ -105,7 +105,8 @@ pub enum ErrorKind {
     Syntax,
     /// A key or a table is written twice.
     ///
-    /// A table that both a header and dotted keys define counts as written twice.
+    /// A table that both a header and dotted keys define counts as written twice, and so does a
+    /// name that has a value and is a table too.
     Duplicate,
 }
 
@@ -485,7 +486,8 @@ fn header_check(
     Ok(())
 }
 
-/// Refuses an entry whose key the file already sets, or that defines a table that has a header.
+/// Refuses an entry whose key the file already sets, that makes a table of an earlier key or
+/// gives a value to a table that an earlier key made, or that defines a table that has a header.
 fn entry_check(
     file: &str,
     entry: &Entry,
@@ -498,6 +500,7 @@ fn entry_check(
             format!("`{}` is set twice, also at {}:{}", entry.name, echo(file), earlier.line);
         return Err(Error::new(ErrorKind::Duplicate, &problem, "remove one of the two"));
     }
+    value_or_table_check(file, entry, entries)?;
     if let Some(header) = headers
         .iter()
         .find(|header| Table(&header.table).reopened_by(&entry.name, Table(&entry.table)))
@@ -513,6 +516,27 @@ fn entry_check(
         assert!(Table(&entry.table).holds(&entry.name), "an entry lies in its header's table");
     }
     Ok(())
+}
+
+/// Refuses an entry whose name lies below an earlier entry's, or an earlier entry's below its
+/// own: the outer name would be both a value and a table.
+fn value_or_table_check(file: &str, entry: &Entry, entries: &[Entry]) -> Result<(), Error> {
+    let Entry { name, .. } = entry;
+    assert!(!name.is_empty(), "parse_key refuses an empty key");
+    assert!(entries.iter().all(|earlier| earlier.name != *name), "entry_check compared the names");
+    let below = |earlier: &Entry| Table(&earlier.name).holds(name);
+    let above = |earlier: &Entry| Table(name).holds(&earlier.name);
+    let Some(earlier) = entries.iter().find(|earlier| below(earlier) || above(earlier)) else {
+        return Ok(());
+    };
+    let conflict = if below(earlier) {
+        format!("`{name}` lies below `{}`, which has a value at", earlier.name)
+    } else {
+        format!("`{name}` is already a table, defined by `{}` at", earlier.name)
+    };
+    let problem = format!("{conflict} {}:{}", echo(file), earlier.line);
+    let fix = "rename or remove one of the two, since a name is either a value or a table";
+    Err(Error::new(ErrorKind::Duplicate, &problem, fix))
 }
 
 /// Whether no two entries share a name.
