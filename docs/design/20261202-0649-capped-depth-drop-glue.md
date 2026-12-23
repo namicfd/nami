@@ -10,6 +10,7 @@
   values must check that constant.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the lint's walk of what the type holds must
   finish
+- Changed: 2026-12-23, #1197, ruled by the maintainer: Alternatives, the expect budget is not 2
 
 ## Context
 
@@ -60,8 +61,8 @@ capped, on the condition that the exception is explicit and checked, never impli
 
 ## Alternatives considered
 
-- **`#[expect(nami_recursion, reason = "...")]` naming the cap.** Lost: the `#[expect]` budget is
-  2 and only a human raises it, and the UI cases, which tidy walks, would spend two more. An
+- **`#[expect(nami_recursion, reason = "...")]` naming the cap.** Lost: only a
+  human raises the `#[expect]` budget, and the UI cases, which tidy walks, would spend two more. An
   `expect` of a dylint lint also needs `cfg_attr(dylint_lib = "nami_lints", ..)` and a
   `check-cfg` entry, and whatever the lint emits under the `expect` is suppressed, so it could
   not report a reason that names no cap.
