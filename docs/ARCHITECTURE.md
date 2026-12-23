@@ -81,7 +81,7 @@ The project has failed if:
 - **Fast interconnects (§ 5).** With `std` alone, nami reaches other nodes only over TCP, whose
   latency is about ten times higher than RDMA's. The binding crate for InfiniBand amends
   ADR-0001 (it links a system library) and ADR-0014 (a second crate with `unsafe`, a second
-  `#[expect]`, and the first `unsafe` in runtime code). § 5 writes
+  `#[expect(unsafe_code)]`, and the first `unsafe` in runtime code). § 5 writes
   that ADR, and also decides how the layer works over TCP and shared memory on the workstation.
 - **Determinism costs speed.** ADR-0005 estimates 5–15% per step, and nami pays it against the
   performance target. In return, nami can offer results that are bitwise the same for any
