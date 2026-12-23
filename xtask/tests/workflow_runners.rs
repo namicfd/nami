@@ -152,7 +152,7 @@ fn expected_runs_on(job: &Job) -> Option<&'static str> {
 // checks' jobs keep the event and fork guard. Method: read every workflow's jobs and their
 // `runs-on:` lines; each job has exactly one; a listed job's is the exact line listed for it, and
 // every other job's is a label of GitHub's hosted runners, so `gate`, `ratchet (pull request head)`
-// and the jobs of `queue.yml` and `review.yml`, which hold keys, cannot ask for the runner.
+// and the jobs of `review.yml`, which hold keys, cannot ask for the runner.
 // Every listed job exists, so a renamed job fails too.
 #[test]
 fn only_the_listed_jobs_may_run_at_home() {

@@ -204,8 +204,8 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "No two ADR files share an ID, and an ADR's title repeats the ID of its file \
                   name.",
-        detail: "Same-minute clashes between branches show here once both are merged; the \
-                 `adr clashes` check on each pull request fails them earlier.",
+        detail: "A same-minute clash between two branches shows here once one is on the other's \
+                 base, in the merge queue at the latest.",
         reference: "ADR-0000",
     },
     Rule {

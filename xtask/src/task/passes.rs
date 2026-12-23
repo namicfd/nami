@@ -27,14 +27,16 @@ use super::acceptance::Acceptance;
 use super::claims::{self, git};
 use super::plan::Task;
 use crate::hook::is_object_id;
-use crate::issue::ID_PREFIX;
-use crate::queue::failure::{pull_of_message, queue_entry};
+use crate::issue::{ID_PREFIX, canonical_number};
 
 /// The line that marks a task as not passing yet, as the plans write it.
 const NOT_PASSING: &str = "\"passes\": false";
 
 /// The same line once the task passes.
 const PASSING: &str = "\"passes\": true";
+
+/// The prefix of the branches that the merge queue tests.
+const QUEUE_PREFIX: &str = "gh-readonly-queue/";
 
 /// A pull request's head branch and author, as GitHub or the event that started CI has them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +182,37 @@ pub fn task_of_branch(branch: &str) -> Option<&str> {
     let task_id = branch.strip_prefix(claims::PREFIX)?;
     let is_task = super::plan::is_valid_id(task_id) && !task_id.starts_with(ID_PREFIX);
     is_task.then_some(task_id)
+}
+
+/// What a merge-queue branch says: the base branch, the PR, and the commit it was built on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueEntry {
+    /// The branch the PR merges into, such as `main`.
+    pub base: String,
+    /// The PR that the entry is for.
+    pub pull: u32,
+    /// The group's base commit: the tested tree is this commit plus the group's PRs.
+    pub base_sha: String,
+}
+
+/// The base branch, PR and base commit of a merge-queue branch
+/// `gh-readonly-queue/<base>/pr-<n>-<sha>`, or `None` for any other branch.
+#[must_use]
+pub fn queue_entry(branch: &str) -> Option<QueueEntry> {
+    let rest = branch.strip_prefix(QUEUE_PREFIX)?;
+    let (base, entry) = rest.rsplit_once('/')?;
+    let (number, sha) = entry.strip_prefix("pr-")?.split_once('-')?;
+    let is_sha = sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let pull = canonical_number(number).filter(|_| is_sha && !base.is_empty())?;
+    Some(QueueEntry { base: base.to_owned(), pull, base_sha: sha.to_owned() })
+}
+
+/// The PR that a squashed commit came from: the `(#<n>)` that ends its first line.
+#[must_use]
+pub fn pull_of_message(message: &str) -> Option<u32> {
+    let subject = message.lines().next()?.trim_end();
+    let (_, tail) = subject.strip_suffix(')')?.rsplit_once("(#")?;
+    canonical_number(tail)
 }
 
 /// The commit that `check-pr` compares the change with.
@@ -481,10 +514,15 @@ pub fn flip_problems(
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{Services, flips, only_passes_set, reopened, task_of_branch};
+    use super::{
+        QueueEntry, Services, flips, only_passes_set, pull_of_message, queue_entry, reopened,
+        task_of_branch,
+    };
     use crate::task::acceptance::Nextest;
     use crate::task::plan::Task;
     use crate::task::pulls::{GhProcess, GitHubPulls};
+
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
     /// Task `task_id`, which does not pass yet.
     fn task(task_id: &str) -> Task {
@@ -503,6 +541,64 @@ mod tests {
     /// Task `task_id`, which passes.
     fn passing(task_id: &str) -> Task {
         Task { passes: true, ..task(task_id) }
+    }
+
+    // Goal: a merge-queue branch names its base, PR and base commit; any other branch, or a
+    // malformed one, names nothing.
+    #[test]
+    fn queue_branches_name_their_pull_request() {
+        let entry = |base: &str, pull, base_sha: &str| QueueEntry {
+            base: base.to_owned(),
+            pull,
+            base_sha: base_sha.to_owned(),
+        };
+        assert_eq!(
+            queue_entry(&format!("gh-readonly-queue/main/pr-51-{SHA}")),
+            Some(entry("main", 51, SHA))
+        );
+        let nested = format!("gh-readonly-queue/release/1.x/pr-7-{SHA}");
+        assert_eq!(queue_entry(&nested), Some(entry("release/1.x", 7, SHA)));
+        // Refs in the form GitHub gives them: the trailing SHA is the group's base commit, never
+        // the PR head. The first group sits on a commit of `main`, and the second, queued behind
+        // it, on the first group's commit. The parser only splits the ref, so these cases cannot
+        // tell a base from a head. What does is the check in `.github/workflows/guardrails.yml`
+        // that the ref ends in `merge_group.base_sha`; no code reads `QueueEntry::base_sha`.
+        let main_base_sha = "3706935606fcb8052da5d8c59450d166e62b5194";
+        let group_ahead_sha = "200bf9ef7b7055db037ca0e77dbee2578bebeec7";
+        assert_eq!(
+            queue_entry(&format!("gh-readonly-queue/main/pr-55-{main_base_sha}")),
+            Some(entry("main", 55, main_base_sha))
+        );
+        assert_eq!(
+            queue_entry(&format!("gh-readonly-queue/main/pr-85-{group_ahead_sha}")),
+            Some(entry("main", 85, group_ahead_sha))
+        );
+        for bad in [
+            format!("task/pr-51-{SHA}"),
+            format!("gh-readonly-queue/pr-51-{SHA}"),
+            format!("gh-readonly-queue//pr-51-{SHA}"),
+            format!("gh-readonly-queue/main/51-{SHA}"),
+            format!("gh-readonly-queue/main/pr-051-{SHA}"),
+            format!("gh-readonly-queue/main/pr--{SHA}"),
+            "gh-readonly-queue/main/pr-51-abc".to_owned(),
+            format!("gh-readonly-queue/main/pr-51-{}", SHA.replace('a', "g")),
+            "gh-readonly-queue/main/pr-51".to_owned(),
+        ] {
+            assert_eq!(queue_entry(&bad), None, "{bad}");
+        }
+    }
+
+    // Goal: a squashed commit names its PR by the `(#n)` that ends its first line; a number in
+    // the body or in the middle of the subject does not count.
+    #[test]
+    fn squashed_commits_name_their_pull_request() {
+        assert_eq!(pull_of_message("Tidy rule (#34)"), Some(34));
+        assert_eq!(pull_of_message("Fix (#12) and more (#34)  \n\nbody (#9)"), Some(34));
+        assert_eq!(pull_of_message("No number\n\n(#9)"), None);
+        assert_eq!(pull_of_message("Mentions (#12) early"), None);
+        assert_eq!(pull_of_message("Zero (#0)"), None);
+        assert_eq!(pull_of_message("Not a number (#x)"), None);
+        assert_eq!(pull_of_message(""), None);
     }
 
     // Goal: a flip is a task that passes now and did not pass, or did not exist, at the base;

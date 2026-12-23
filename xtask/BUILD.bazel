@@ -101,7 +101,6 @@ INTEGRATION = {
     # Runs `cargo metadata` on the workspace, so it reads every manifest and the layout that cargo
     # discovers targets from.
     "crate_graph": ["//:walked"],
-    "pre_bash": [],
     "ratchet": [":fixtures"],
     "style_guide_examples": STYLE_GUIDE_DATA,
     "style_guide_kernel": STYLE_GUIDE_DATA,

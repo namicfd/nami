@@ -6,8 +6,8 @@ use std::env;
 use std::process::ExitCode;
 
 use xtask::{
-    adr, deny, determinism, doctor, dylint, fmt, hook, issue, pull_request, queue, ratchet, review,
-    runs, task, test_integrity, test_run, tidy, ui_clippy,
+    adr, deny, determinism, doctor, dylint, fmt, hook, issue, pull_request, ratchet, review, runs,
+    task, test_integrity, test_run, tidy, ui_clippy,
 };
 
 fn main() -> ExitCode {
@@ -34,7 +34,6 @@ fn main() -> ExitCode {
         ["hook", event] => hook::run(event),
         ["task", rest @ ..] => task::run(rest),
         ["issue", rest @ ..] => issue::run(rest),
-        ["queue", rest @ ..] => queue::run(rest),
         ["review", rest @ ..] => review::run(rest),
         ["runs", rest @ ..] => runs::run(rest),
         ["test-integrity", options @ ..] => test_integrity::run(options),
@@ -55,8 +54,8 @@ fn main() -> ExitCode {
             eprintln!("         | --results-version <base>]");
             eprintln!("       | protected [--base <ref>]");
             eprintln!("       | pr-body [--base <ref>]");
-            eprintln!("       | hook <post-edit|stop|session-start|pre-bash> | task <command>");
-            eprintln!("       | issue <command> | queue <command> | review <command>");
+            eprintln!("       | hook <post-edit|stop|session-start> | task <command>");
+            eprintln!("       | issue <command> | review <command>");
             eprintln!("       | runs latest --head <sha> [--pr <n>] | runs latest --pr <n>");
             eprintln!("       | test-integrity --base <ref> [--root <dir>] [--pr <number>] | test");
             eprintln!("       | ui-clippy <clippy-driver | --rustup> <Cargo.toml> <clippy.toml>");

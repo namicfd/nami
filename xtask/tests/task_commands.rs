@@ -8,12 +8,8 @@ use std::process::Command;
 use std::{env, fs, iter, process};
 
 use xtask::issue;
-use xtask::issue::Draft;
 use xtask::issue::github::{Comment, Editor, Edits, GitHub, Issue, LabelEvent, Timestamp};
-use xtask::queue::failure;
-use xtask::queue::failure::{Failure, Vocabulary};
 use xtask::task::acceptance::Acceptance;
-use xtask::task::claims::{self, ClaimCommit};
 use xtask::task::execute;
 use xtask::task::passes::{self, PullHead, Pulls, Services};
 use xtask::task::plan::Task;
@@ -21,15 +17,13 @@ use xtask::task::plan::Task;
 /// A kind of request that fails alone.
 #[derive(PartialEq, Eq)]
 enum Partly {
-    /// The lookup of a pull request's head.
-    Heads,
     /// The listing of the open issues and pull requests.
     Listing,
     /// The reading of who edited an issue.
     Edits,
 }
 
-/// GitHub with fixed issues, label events, comments and merge-queue entries, or unreachable.
+/// GitHub with fixed issues, label events and comments, or unreachable.
 /// It records whose comments were asked for, the comments posted and the labels removed, and
 /// logs each read of an issue's text or edits, by its method's name and the issue's number (0
 /// for the listing). The repository has the kind labels and `needs-decision`, unless
@@ -43,9 +37,6 @@ struct Fake {
     edits: Vec<(u32, Edits)>,
     /// The issues whose edits cannot be read, while the others' can.
     unreadable_edits: Vec<u32>,
-    queued: Vec<u32>,
-    /// The pull requests whose head branch is in a fork.
-    forks: Vec<u32>,
     /// The one kind of request that fails, if any, while the others work.
     partly_down: Option<Partly>,
     is_down: bool,
@@ -155,22 +146,6 @@ impl GitHub for Fake {
         let names = ["bug", "docs", "guardrail-gap", "needs-decision"];
         let kept = names.iter().filter(|name| !self.is_label_gone || **name != "needs-decision");
         Ok(kept.map(|name| (*name).to_owned()).collect())
-    }
-
-    fn is_queued(&self, number: u32) -> Result<bool, String> {
-        if self.is_down {
-            Err("GitHub is down".to_owned())
-        } else {
-            Ok(self.queued.contains(&number))
-        }
-    }
-
-    fn head_is_here(&self, number: u32) -> Result<bool, String> {
-        if self.is_down || self.partly_down == Some(Partly::Heads) {
-            Err(format!("cannot read #{number}'s head"))
-        } else {
-            Ok(!self.forks.contains(&number))
-        }
     }
 }
 
@@ -587,7 +562,7 @@ fn issues_that_others_edited_are_not_taken() {
 
     github.partly_down = Some(Partly::Edits);
     let partial = task(&github, &["ready"]).expect_err("unknown edits leave the list incomplete");
-    let start = "8 issue(s) left out because their state is unknown or cannot be checked";
+    let start = "8 issue(s) left out because their state is unknown";
     assert!(partial.starts_with(start), "{partial}");
     assert!(partial.ends_with("\na\tTask a\n"), "{partial}");
     let unknown = task(&github, &["claim", "issue-3"]).expect_err("unknown edits refuse it");
@@ -663,111 +638,6 @@ fn an_issue_that_an_open_pull_request_fixes_is_held() {
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
-/// The bot's issue about failed run `run` of PR 45.
-fn queue_failure(number: u32, run: u64) -> Issue {
-    Issue {
-        title: format!("PR #45 failed in the merge queue (run {run})"),
-        ..issue(number, "nami-agent[bot]", &["bug"])
-    }
-}
-
-/// PR 45, open, with the description `body`.
-fn pull_45(body: &str) -> Issue {
-    Issue { is_pull_request: true, body: body.to_owned(), ..issue(45, "nami-agent[bot]", &[]) }
-}
-
-// Goal: the bot's queue-failure issue waits while the PR it names is open and its description
-// closes the issue: `ready` leaves it out, `claim` refuses and says why, and `status` shows a
-// held claim as waiting (ADR-0021, point 6). A closing word in a comment does not count. A
-// closed PR, or a number that is no PR, makes the issue a human's to close; a title by
-// someone else than the bot is an ordinary issue.
-#[test]
-fn queue_failures_wait_for_their_fix() {
-    let (root, clone) = setup("queue-failures");
-    push_code_owners(&clone);
-    let failure = queue_failure(3, 900);
-    let listed = format!("a\tTask a\nissue-3\t{}\n", failure.title);
-    let mut github =
-        Fake { issues: vec![failure, pull_45("Summary.\n\nFixes #3\n")], ..Fake::default() };
-    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
-    let left_out = "a\tTask a\n".to_owned();
-    assert_eq!(task(&github, &["ready"]), Ok(left_out.clone()), "the fix is in flight");
-    let refused = task(&github, &["claim", "issue-3"]).expect_err("it waits");
-    assert!(refused.contains("#45 says `Fixes #3`: the fix is in flight"), "{refused}");
-
-    github.issues[1].body = "Summary.\n<!-- Fixes #3 -->\n".to_owned();
-    assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "a comment closes nothing");
-    github.queued = vec![45];
-    assert_eq!(task(&github, &["ready"]), Ok(left_out.clone()), "never push to a queued PR");
-    let queued = task(&github, &["claim", "issue-3"]).expect_err("#45 is queued");
-    assert!(queued.contains("#45 is in the merge queue, and agents never push"), "{queued}");
-    github.queued.clear();
-    let claimed = task(&github, &["claim", "issue-3"]).expect("work for an agent");
-    assert!(claimed.contains("fix it on #45's own branch"));
-    assert!(claimed.contains("keep the claim"));
-    github.issues[1].body = "**Fixes #3**".to_owned();
-    let status = task(&github, &["status"]).expect("status works");
-    assert!(status.contains("; #45 says `Fixes #3`: the fix is in flight"), "{status}");
-    let popped = github.issues.pop().expect("the fix");
-    let unknown = task(&github, &["status"]).expect("status works");
-    assert!(unknown.contains("its fix's state is unknown: no issue #45"), "{unknown}");
-    assert_eq!(
-        task(&github, &["release", "issue-3"]),
-        Ok(released("issue-3", LocalBranch::Deleted))
-    );
-    github.issues.push(popped);
-    assert_eq!(task(&github, &["ready"]), Ok(left_out.clone()), "released, and still waiting");
-
-    github.issues[1].is_open = false;
-    assert_eq!(task(&github, &["ready"]), Ok(left_out.clone()), "a closed PR takes no fix");
-    let closed = task(&github, &["claim", "issue-3"]).expect_err("a human's");
-    assert!(closed.contains("#45 is closed or merged, but issue #3 is still open"), "{closed}");
-    github.issues[1] = Issue { is_pull_request: false, is_open: true, ..github.issues[1].clone() };
-    assert_eq!(task(&github, &["ready"]), Ok(left_out), "#45 is an issue, not a PR");
-    let no_pull = task(&github, &["claim", "issue-3"]).expect_err("a human's");
-    assert!(no_pull.contains("#45, which issue #3 names, is not a pull request"), "{no_pull}");
-    github.issues[1].is_pull_request = true;
-    github.issues[0].author = "owner".to_owned();
-    let ordinary = task(&github, &["claim", "issue-3"]).expect_err("#45 still fixes it");
-    assert!(ordinary.ends_with("#45's merge closes the issue, so take other work"), "{ordinary}");
-    assert!(!ordinary.contains("ADR-0021, point 6"), "no queue failure's reason: {ordinary}");
-    github.issues[1].body = "Summary.\n".to_owned();
-    assert_eq!(task(&github, &["ready"]), Ok(listed), "only the bot files queue failures");
-    let plain = task(&github, &["claim", "issue-3"]).expect("an ordinary issue");
-    assert!(plain.contains("work on the branch `task/issue-3`"), "{plain}");
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
-// Goal: when the open issues cannot be listed, `status` says that a claimed queue failure's
-// fix is in an unknown state and why, and still shows a claimed ordinary issue as just claimed.
-#[test]
-fn status_without_the_open_issues_shows_queue_failures_as_unknown() {
-    let (root, clone) = setup("queue-failures-unlisted");
-    push_code_owners(&clone);
-    let issues =
-        vec![queue_failure(3, 900), issue(4, "nami-agent[bot]", &["bug"]), pull_45("Summary.\n")];
-    let mut github = Fake { issues, ..Fake::default() };
-    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
-    for task_id in ["issue-3", "issue-4"] {
-        let claimed = task(&github, &["claim", task_id]).expect("work for an agent");
-        assert!(claimed.starts_with(&format!("claimed {task_id}: ")), "{claimed}");
-    }
-    github.partly_down = Some(Partly::Listing);
-    let status = task(&github, &["status"]).expect("status works without the listing");
-    let line_of = |task_id: &str| {
-        let prefix = format!("{task_id} ");
-        let found = status.lines().find(|line| line.starts_with(&prefix));
-        found.unwrap_or_else(|| panic!("{task_id} is listed: {status}")).to_owned()
-    };
-    let failure = line_of("issue-3");
-    assert!(failure.contains(" claimed "), "{failure}");
-    assert!(failure.ends_with("; its fix's state is unknown: GitHub is down"), "{failure}");
-    let ordinary = line_of("issue-4");
-    assert!(ordinary.contains(" claimed "), "{ordinary}");
-    assert!(!ordinary.contains(';'), "{ordinary}");
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
 // Goal: without the repository's `needs-decision` label, renamed or deleted, nobody can tell
 // which issues wait for a decision: `ready` lists no issue and says why, still naming the plan
 // tasks, and `claim` refuses every issue.
@@ -789,419 +659,22 @@ fn a_missing_decision_label_holds_every_issue() {
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
-// Goal: a queue failure of a PR that the bot did not open is held whatever its labels say, so
-// lifting `needs-decision` (point 7) never sends agents to push to a human's PR (point 6).
-#[test]
-fn a_humans_failed_pull_request_is_held_without_the_label() {
-    let (root, clone) = setup("queue-failures-human");
-    push_code_owners(&clone);
-    let human = Issue { author: "owner".to_owned(), ..pull_45("Summary.\n") };
-    let github = Fake { issues: vec![queue_failure(3, 900), human], ..Fake::default() };
-    let task = |arguments: &[&str]| execute(&clone, "origin", &github, arguments);
-    assert_eq!(task(&["ready"]), Ok("a\tTask a\n".to_owned()), "the issue is held");
-    let refused = task(&["claim", "issue-3"]).expect_err("a human's PR");
-    assert!(refused.contains("#45 was not opened by the bot, so agents never push"), "{refused}");
-    let handover =
-        "a human rebases it or moves its ADR, re-queues it and closes issue #3 (ADR-0021";
-    assert!(refused.contains(handover), "{refused}");
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
-/// A fixture whose `main` has the two queue workflows, `ci.yml` and `guardrails.yml`, and
-/// whose `origin` stands for `https://github.com/namicfd/nami`, rewritten to the local remote,
-/// so that the CI app's issues can be checked; and the vocabulary of that `main`.
-fn ci_setup(name: &str) -> (PathBuf, PathBuf, Vocabulary) {
-    let (root, clone) = setup(name);
-    fs::create_dir_all(clone.join(".github/workflows")).expect("directory is writable");
-    let workflow = "name: ci\njobs:\n  gate:\n    name: gate\n";
-    fs::write(clone.join(".github/workflows/ci.yml"), workflow).expect("file is written");
-    let guardrails = "name: guardrails\njobs:\n  ratchet:\n    name: ratchet\n";
-    fs::write(clone.join(".github/workflows/guardrails.yml"), guardrails).expect("file is written");
-    let github = "https://github.com/namicfd/nami";
-    let local = root.join("remote.git");
-    let rewrite = format!("url.{}.insteadOf", local.display());
-    let _: String = git(&clone, &["config", "remote.origin.url", github]);
-    let _: String = git(&clone, &["config", &rewrite, github]);
-    push_code_owners(&clone);
-    let vocabulary =
-        Vocabulary::load(&clone, "origin/main").expect("main's queue workflows are readable");
-    (root, clone, vocabulary)
-}
-
-/// The CI app's issue #`number` with the title and body that `queue failed` writes for run
-/// `run` of PR 45 in `repository`.
-fn ci_failure(vocabulary: &Vocabulary, number: u32, run: u64, repository: &str) -> Issue {
-    ci_failure_naming(vocabulary, &CiIssue { number, run, repository }, &[])
-}
-
-/// The CI app's queue-failure issue #`number`, for run `run` of PR 45 in `repository`.
-struct CiIssue<'a> {
-    /// The issue's number.
-    number: u32,
-    /// The failed merge-queue run.
-    run: u64,
-    /// The repository's `owner/name`.
-    repository: &'a str,
-}
-
-/// Like [`ci_failure`], for the issue `issue` that names the open issues `earlier` about PR
-/// 45's failures in other merge groups, as `queue failed` writes it when it sees them.
-fn ci_failure_naming(vocabulary: &Vocabulary, issue: &CiIssue<'_>, earlier: &[u32]) -> Issue {
-    let CiIssue { number, run, repository } = *issue;
-    let report = Failure {
-        pull: 45,
-        author: "nami-agent[bot]".to_owned(),
-        group: BTreeSet::new(),
-        repository: repository.to_owned(),
-        run,
-        jobs: Vec::new(),
-        earlier: earlier.iter().copied().collect(),
-    };
-    let finding = failure::finding(&report, vocabulary);
-    let draft = Draft::parse(&finding).expect("the finding parses");
-    Issue { author: "nami-ci[bot]".to_owned(), body: draft.body, ..queue_failure(number, run) }
-}
-
-// Goal: a queue-failure issue that the CI app filed waits for its fix like the bot's, and is
-// claimed for the PR's own branch; any other issue by the CI app, also one with the right
-// title and a body that `queue failed` did not write, is neither listed nor claimable
-// (ADR-0023). Its body is checked against the vocabulary of `main`'s `ci.yml` and
-// `guardrails.yml`.
-#[test]
-fn the_ci_apps_queue_failures_wait_like_the_bots() {
-    let (root, clone, vocabulary) = ci_setup("queue-failures-ci");
-    let failure = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
-    let listed = format!("a\tTask a\nissue-3\t{}\n", failure.title);
-    let other = issue(5, "nami-ci[bot]", &["bug"]);
-    let tampered = Issue { number: 6, body: failure.body.clone() + "More.\n", ..failure.clone() };
-    let foreign = ci_failure(&vocabulary, 7, 901, "attacker/evil");
-    let pulls = pull_45("Fixes #3");
-    let issues = vec![failure, other, pulls, tampered, foreign];
-    let mut github = Fake { issues, ..Fake::default() };
-    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
-    assert_eq!(task(&github, &["ready"]), Ok("a\tTask a\n".to_owned()), "#3 waits, #5 is out");
-    let refused = task(&github, &["claim", "issue-3"]).expect_err("it waits");
-    assert!(refused.contains("#45 says `Fixes #3`: the fix is in flight"), "{refused}");
-    for number in ["5", "6", "7"] {
-        let untrusted = task(&github, &["claim", &format!("issue-{number}")])
-            .expect_err("not what queue failed writes");
-        assert!(untrusted.contains("`nami-ci[bot]`, whom agents trust only"), "{untrusted}");
-    }
-    github.issues[2].body = "Summary.".to_owned();
-    assert_eq!(task(&github, &["ready"]), Ok(listed), "no fix in flight: work for an agent");
-    let claimed = task(&github, &["claim", "issue-3"]).expect("work for an agent");
-    assert!(claimed.contains("fix it on #45's own branch"), "{claimed}");
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
-// Goal: a queue-failure issue, by the CI app or the bot, is work for agents only if its PR
-// was opened by the bot and has its branch in this repository; otherwise it is held with a
-// reason a human can act on, whatever its labels say (ADR-0023).
-#[test]
-fn queue_failures_of_other_prs_are_held() {
-    let (root, clone, vocabulary) = ci_setup("queue-failures-scope");
-    let by_ci = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
-    let by_bot = Issue { number: 4, ..queue_failure(4, 950) };
-    let human = Issue { author: "owner".to_owned(), ..pull_45("Summary.") };
-    let mut github = Fake { issues: vec![by_ci, by_bot, human], ..Fake::default() };
-    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
-    assert_eq!(task(&github, &["ready"]), Ok("a\tTask a\n".to_owned()), "both are held");
-    for task_id in ["issue-3", "issue-4"] {
-        let held = task(&github, &["claim", task_id]).expect_err("a human's PR");
-        assert!(held.contains("#45 was not opened by the bot, so agents never push"), "{held}");
-        assert!(held.contains("a human rebases it or moves its ADR, re-queues it"), "{held}");
-    }
-    github.issues[2].author = "nami-agent[bot]".to_owned();
-    github.forks = vec![45];
-    assert_eq!(task(&github, &["ready"]), Ok("a\tTask a\n".to_owned()), "a fork's branch");
-    let held = task(&github, &["claim", "issue-3"]).expect_err("a fork's PR");
-    assert!(held.contains("#45's branch is not in this repository"), "{held}");
-    github.forks.clear();
-    let listed = task(&github, &["ready"]).expect("both are work");
-    assert!(listed.contains("issue-3\t"), "{listed}");
-    assert!(listed.contains("issue-4\t"), "{listed}");
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
-// Goal: when GitHub cannot say where a queue-failure PR's head is, the issue is never
-// treated as work: `ready` leaves it out and fails, `claim` refuses, and `status` says that
-// the state of a held claim is unknown.
-#[test]
-fn an_unknown_head_holds_the_issue() {
-    let (root, clone, vocabulary) = ci_setup("queue-failures-unknown-head");
-    let issues = vec![ci_failure(&vocabulary, 3, 900, "namicfd/nami"), pull_45("Summary.")];
-    let mut github = Fake { issues, ..Fake::default() };
-    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
-    let claimed = task(&github, &["claim", "issue-3"]).expect("work while the head is known");
-    assert!(claimed.contains("fix it on #45's own branch"), "{claimed}");
-    github.partly_down = Some(Partly::Heads);
-    let status = task(&github, &["status"]).expect("status works");
-    assert!(status.contains("its fix's state is unknown: cannot read #45's head"), "{status}");
-    assert_eq!(
-        task(&github, &["release", "issue-3"]),
-        Ok(released("issue-3", LocalBranch::Deleted))
-    );
-    let ready = task(&github, &["ready"]).expect_err("an incomplete list fails");
-    assert!(ready.starts_with("1 issue(s) left out"), "{ready}");
-    let refused = task(&github, &["claim", "issue-3"]).expect_err("the head is unknown");
-    assert!(refused.contains("cannot read #45's head"), "{refused}");
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
-// Goal: when the CI app's issues cannot be checked here, `ready` says so and fails instead
-// of leaving them out silently; other issues are still listed.
-#[test]
-fn an_unchecked_ci_issue_makes_ready_fail() {
-    let (root, clone) = setup("queue-failures-unchecked");
-    push_code_owners(&clone);
-    let ci_issue = Issue { author: "nami-ci[bot]".to_owned(), ..queue_failure(3, 900) };
-    let github = Fake {
-        issues: vec![ci_issue, issue(5, "nami-agent[bot]", &["bug"]), pull_45("Summary.")],
-        ..Fake::default()
-    };
-    let ready = execute(&clone, "origin", &github, &["ready"]).expect_err("incomplete");
-    assert!(ready.starts_with("1 issue(s) left out"), "{ready}");
-    assert!(ready.ends_with("a\tTask a\nissue-5\tIssue 5\n"), "{ready}");
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
-// Goal: hostile bodies under a queue-failure title by the CI app make `task ready` and
-// `claim` refuse or leave out the issue, and never panic.
-#[test]
-fn hostile_ci_bodies_never_panic() {
-    let (root, clone, vocabulary) = ci_setup("queue-failures-hostile");
-    let real = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
-    let log = "([log](https://github.com/namicfd/nami/actions/runs/900/job/7))";
-    let lines = [
-        format!("- Job `a`b` failed {log}. Read the log for the error."),
-        format!("- Job `gate` failed at `a`b` {log}. Read the log for the error."),
-        format!("- Job `gate` failed {log}. Tidy rules reported: `@x`."),
-    ];
-    let mut issues: Vec<Issue> = lines
-        .iter()
-        .zip(10..)
-        .map(|(line, number)| {
-            let body = real.body.replace("## Proposed fix", &format!("{line}\n\n## Proposed fix"));
-            Issue { number, body, ..real.clone() }
-        })
-        .collect();
-    issues.push(Issue { number: 20, body: "`".repeat(5), ..real });
-    issues.push(pull_45("Summary."));
-    let github = Fake { issues, ..Fake::default() };
-    let task = |arguments: &[&str]| execute(&clone, "origin", &github, arguments);
-    assert_eq!(task(&["ready"]), Ok("a\tTask a\n".to_owned()), "every hostile issue is out");
-    for number in [10, 11, 12, 20] {
-        let refused = task(&["claim", &format!("issue-{number}")]).expect_err("untrusted");
-        assert!(refused.contains("`nami-ci[bot]`, whom agents trust only"), "{refused}");
-    }
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
-// Goal: a second failed run of the same PR, in another merge group, is new work. Its issue,
-// which names the first as `queue failed` writes it, is ready while the PR says `Fixes` only
-// for the first one and its claim is kept, and waits too once the PR closes both (ADR-0021,
-// point 6).
-#[test]
-fn a_second_queue_failure_is_ready_while_the_first_waits() {
-    let (root, clone, vocabulary) = ci_setup("queue-failures-chained");
-    let named = ci_failure_naming(
-        &vocabulary,
-        &CiIssue { number: 4, run: 950, repository: "namicfd/nami" },
-        &[3],
-    );
-    let first = queue_failure(3, 900);
-    let second = Issue { author: "nami-agent[bot]".to_owned(), ..named };
-    let second_line = format!("a\tTask a\nissue-4\t{}\n", second.title);
-    let mut github = Fake { issues: vec![first, second, pull_45("Fixes #3")], ..Fake::default() };
-    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
-    assert_eq!(task(&github, &["ready"]), Ok(second_line.clone()), "new work");
-    assert!(task(&github, &["claim", "issue-3"]).expect_err("waits").contains("in flight"));
-    let main = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
-    let first_claim = claims::claim(
-        &clone,
-        "origin",
-        &ClaimCommit { task: "issue-3", holder: "first", parent: &main, environment: &[] },
-    );
-    let _: String = first_claim.expect("the first fixer keeps its claim");
-    assert_eq!(task(&github, &["ready"]), Ok(second_line), "the first's claim holds nothing");
-    let claimed = task(&github, &["claim", "issue-4"]).expect("the new failure");
-    assert!(claimed.contains("add `Fixes #4` to #45's description"), "{claimed}");
-    assert!(!claimed.contains("Open issue"), "#4 names every other issue: {claimed}");
-    assert_eq!(
-        task(&github, &["release", "issue-4"]),
-        Ok(released("issue-4", LocalBranch::Deleted))
-    );
-    github.issues[2].body = "Fixes #3\nFixes #4".to_owned();
-    assert_eq!(task(&github, &["ready"]), Ok("a\tTask a\n".to_owned()), "both wait now");
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
-// Goal: the CI app's issue of a later merge group, whose checked body names the earlier
-// issue, is work while the earlier one is claimed. The earlier one, which does not name it,
-// waits while it is claimed, and its claim does not call it the same merge group's. A claimed
-// issue whose body was edited names nothing, so `status` still shows what holds it.
-#[test]
-fn a_ci_issue_that_names_a_sibling_is_a_later_merge_group() {
-    let (root, clone, vocabulary) = ci_setup("queue-failures-ci-named");
-    let first = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
-    let later = CiIssue { number: 4, run: 950, repository: "namicfd/nami" };
-    let second = ci_failure_naming(&vocabulary, &later, &[3]);
-    let second_line = format!("issue-4\t{}\n", second.title);
-    let mut github = Fake { issues: vec![first, second, pull_45("Summary.")], ..Fake::default() };
-    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
-    let claimed = task(&github, &["claim", "issue-3"]).expect("the earlier failure is work");
-    assert!(claimed.contains("add `Fixes #3` to #45's description"), "{claimed}");
-    assert!(!claimed.contains("Open issue"), "#4 names #3, so it is no sibling: {claimed}");
-    let ready = task(&github, &["ready"]).expect("ready works");
-    assert!(ready.ends_with(&second_line), "#4 names #3, so #3's claim holds nothing: {ready}");
-    let main = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
-    let raced = claims::claim(
-        &clone,
-        "origin",
-        &ClaimCommit { task: "issue-4", holder: "second", parent: &main, environment: &[] },
-    );
-    let _: String = raced.expect("the later failure's claim");
-    // The earlier issue's body, edited to name the later one, is not what `queue failed` writes.
-    let edited = ci_failure_naming(&vocabulary, &CiIssue { number: 3, ..later }, &[4]);
-    github.issues[0].body = edited.body + "More.\n";
-    let status = task(&github, &["status"]).expect("status works");
-    let line = |task_id: &str| status.lines().find(|line| line.starts_with(task_id)).unwrap_or("");
-    let held = "; issue #4 is claimed, and it records a failure of #45 that issue #3 does not";
-    assert!(line("issue-3 ").contains(held), "{status}");
-    assert!(!line("issue-4 ").contains(';'), "#4 names #3: {status}");
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
-// Goal: when both queue workflows failed for one merge group and each run filed before it saw
-// the other's issue, two issues of one PR name neither each other. One session at a time
-// works them: once one is claimed, `ready` leaves the other out and `claim` refuses it, naming
-// the claimed issue, and `status` shows that; once the PR says `Fixes` for one, the other
-// waits too. The first claim names the other issue, for its `Fixes` line.
-#[test]
-fn two_issues_of_one_merge_group_take_one_session() {
-    let (root, clone, vocabulary) = ci_setup("queue-failures-one-group");
-    let ci_issue = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
-    let guardrails = ci_failure(&vocabulary, 4, 901, "namicfd/nami");
-    let issues =
-        vec![ci_issue, guardrails, pull_45("Summary."), issue(5, "nami-agent[bot]", &["bug"])];
-    let mut github = Fake { issues, ..Fake::default() };
-    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
-    let both = task(&github, &["ready"]).expect("both are work while neither is claimed");
-    assert!(both.contains("issue-3\t"), "{both}");
-    assert!(both.contains("issue-4\t"), "{both}");
-    let claimed = task(&github, &["claim", "issue-3"]).expect("work for one session");
-    let note = "Open issue #4 records a failure of #45 too, which this issue does not name";
-    assert!(claimed.contains(note), "{claimed}");
-    assert!(claimed.contains("also add `Fixes #4`"), "{claimed}");
-    let left = "a\tTask a\nissue-5\tIssue 5\n".to_owned();
-    assert_eq!(task(&github, &["ready"]), Ok(left.clone()), "#4 waits while #3 is claimed");
-    let refused = task(&github, &["claim", "issue-4"]).expect_err("one session per PR");
-    let reason = "cannot claim `issue-4`: issue #3 is claimed, and it records a failure of #45 \
-                  that issue #4 does not name as another merge group's: one session at a time \
-                  works #45's queue failures";
-    assert!(refused.contains(reason), "{refused}");
-    let other = task(&github, &["claim", "issue-5"]).expect("another PR's work is not held");
-    assert!(other.contains("claimed issue-5"), "{other}");
-    // A claim that raced past the check shows in `status` as held by the other.
-    let main = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
-    let raced = claims::claim(
-        &clone,
-        "origin",
-        &ClaimCommit { task: "issue-4", holder: "racer", parent: &main, environment: &[] },
-    );
-    let _: String = raced.expect("a claim made without `task claim`");
-    let status = task(&github, &["status"]).expect("status works");
-    let line = |task_id: &str| status.lines().find(|line| line.starts_with(task_id)).unwrap_or("");
-    let held = "; issue #3 is claimed, and it records a failure of #45 that issue #4 does not";
-    assert!(line("issue-4 ").contains(held), "{status}");
-    assert!(line("issue-3 ").contains("; issue #4 is claimed"), "{status}");
-    assert!(line("issue-5 ").starts_with("issue-5 "));
-    assert!(!line("issue-5 ").contains(';'));
-    assert_eq!(task(&github, &["release", "issue-4"]), Ok(released("issue-4", LocalBranch::Kept)));
-    assert_eq!(
-        task(&github, &["release", "issue-3"]),
-        Ok(released("issue-3", LocalBranch::Deleted))
-    );
-    github.issues[2].body = "Fixes #3".to_owned();
-    assert_eq!(task(&github, &["ready"]), Ok("a\tTask a\n".to_owned()), "#3's fix is in flight");
-    let in_flight = task(&github, &["claim", "issue-4"]).expect_err("#3's fix may fix #4 too");
-    assert!(
-        in_flight.contains("#45 says `Fixes #3`, and it records a failure of #45"),
-        "{in_flight}"
-    );
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
-// Goal: a queue-failure issue is believed as a sibling only while its author or a code owner
-// changed its text last and it is still as listed (ADR-20261203-2138); a code owner's rename
-// keeps its hold. When another's rename or edit, a change since the listing, or unreadable
-// edits leave which PR it holds unknown, so are the holds of every queue-failure issue: `ready`
-// leaves them out and fails, `claim` refuses them, and `status` says so, while the claimed
-// sibling's hold is never lifted; other issues are listed as before.
-#[test]
-fn queue_failures_that_others_changed_make_the_holds_unknown() {
-    let (root, clone, vocabulary) = ci_setup("queue-failures-edited");
-    let ci_issue = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
-    let guardrails = ci_failure(&vocabulary, 4, 901, "namicfd/nami");
-    let issues =
-        vec![ci_issue, guardrails, pull_45("Summary."), issue(5, "nami-agent[bot]", &["bug"])];
-    let mut github = Fake { issues, ..Fake::default() };
-    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
-    let claimed = task(&github, &["claim", "issue-3"]).expect("work for one session");
-    assert!(claimed.contains("Open issue #4 records a failure of #45 too"), "{claimed}");
-    let left = "a\tTask a\nissue-5\tIssue 5\n";
-    assert_eq!(task(&github, &["ready"]), Ok(left.to_owned()), "#4 waits while #3 is claimed");
-
-    let edited_by = |login: &str| Some(Editor::Login(login.to_owned()));
-    let edited = |title, body| vec![(3, Edits { title, body, comments: Vec::new() })];
-    github.edits = edited(edited_by("owner"), None);
-    assert_eq!(task(&github, &["ready"]), Ok(left.to_owned()), "an owner's rename holds");
-
-    let cases = [
-        (edited(edited_by("outsider"), None), "#3's title was last changed by `outsider`"),
-        (edited(None, edited_by("outsider")), "#3's body was last changed by `outsider`"),
-        (edited(None, Some(Editor::Changed)), "#3's body changed while agents read it"),
-        (Vec::new(), "cannot read who edited #3"),
-    ];
-    for (edits, why) in cases {
-        github.unreadable_edits = if edits.is_empty() { vec![3] } else { Vec::new() };
-        github.edits = edits;
-        let partial = task(&github, &["ready"]).expect_err("#4's holds are unknown");
-        let start = "1 issue(s) left out because their state is unknown or cannot be checked";
-        assert!(partial.starts_with(start), "{partial}");
-        assert!(partial.ends_with(&format!("\n{left}")), "{partial}");
-        let refused = task(&github, &["claim", "issue-4"]).expect_err("unknown holds");
-        let reason = format!(
-            "cannot claim `issue-4`: which PR queue-failure issue #3 holds is unknown: {why}"
-        );
-        assert!(refused.starts_with(&reason), "{refused}");
-        let status = task(&github, &["status"]).expect("status works");
-        let line = status.lines().find(|line| line.starts_with("issue-3 ")).unwrap_or("");
-        assert!(line.contains("; its fix's state is unknown: which PR queue-failure"), "{status}");
-    }
-    assert_eq!(
-        task(&github, &["release", "issue-3"]),
-        Ok(released("issue-3", LocalBranch::Deleted))
-    );
-    fs::remove_dir_all(&root).expect("cleanup");
-}
-
 // Goal: a lookup that fails for one issue leaves out only that issue: `ready` fails, says how
 // many it left out, and still lists the rest.
 #[test]
 fn a_failed_lookup_leaves_out_only_its_issue() {
     let (root, clone) = setup("ready-left-out");
     push_code_owners(&clone);
-    // Issue 3 names PR 45, which GitHub does not have.
     let github = Fake {
-        issues: vec![queue_failure(3, 900), issue(5, "nami-agent[bot]", &["bug"])],
+        issues: [3, 5].map(|number| issue(number, "nami-agent[bot]", &["bug"])).to_vec(),
+        unreadable_edits: vec![3],
         ..Fake::default()
     };
     let ready = execute(&clone, "origin", &github, &["ready"]).expect_err("incomplete");
     assert_eq!(
         ready,
-        "1 issue(s) left out because their state is unknown or cannot be checked, so this list \
-         is incomplete; the rest of the list:\na\tTask a\nissue-5\tIssue 5\n"
+        "1 issue(s) left out because their state is unknown, so this list is incomplete; the \
+         rest of the list:\na\tTask a\nissue-5\tIssue 5\n"
     );
     fs::remove_dir_all(&root).expect("cleanup");
 }
