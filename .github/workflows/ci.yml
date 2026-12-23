@@ -1,7 +1,8 @@
 # Blocking gate for pull requests and the merge queue (ADR-0009). Target: about 5 minutes.
 # The gate runs the recipes of `just check-full`, which developers and agents run locally, in
-# three parallel jobs: the static checks, the tests, and the tests in the release-checked and
-# release profiles (`gate (release-checked tests)` runs both). While the repository variable
+# three parallel jobs: the static checks, the tests, and the tests of `crates/` and `apps/` in
+# the release-checked and release profiles (`gate (release-checked tests)` runs both;
+# ADR-20261222-1807). While the repository variable
 # `NAMI_BAZEL_RUNNER` is set, a pull request from this repository and a merge group run them
 # instead in one job, `gate (bazel)`, through Bazel at home
 # (ADR-20261204-1907, ADR-20261205-0356); a push to `main` runs neither, as the merge queue
@@ -476,9 +477,9 @@ jobs:
       # Exactly the environment that the host's cache builder runs Bazel with, so that every
       # action key matches the cached one: Bazel and its repository rules see PATH and HOME,
       # and the deny repository rule's `cargo metadata` sees CARGO_TARGET_DIR
-      # (ADR-20261204-1907, point 6, as ADR-20261208-1041 and ADR-20261212-1616 amend it). The
-      # builder also sets CHECK_FULL_STATUS_FILE, which check-full.sh unsets before Bazel
-      # starts. The image's values pass through; PATH is the builder's.
+      # (ADR-20261204-1907, point 6). The builder also sets CHECK_FULL_STATUS_FILE, which
+      # check-full.sh unsets before Bazel starts. The image's values pass through; PATH is the
+      # builder's.
       - name: bazel/check-full.sh --config=ci
         run: |
           env -i \

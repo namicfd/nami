@@ -127,7 +127,7 @@
         "solver::burgers_reference::every_entry_of_combinations_is_run_against_its_row",
         "solver::no_alloc_after_init::every_burgers_combination_steps_without_allocating"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m1-example",
@@ -151,7 +151,7 @@
         "xtask::determinism::tests::the_canonical_set_covers_every_m1_component",
         "xtask::determinism::tests::each_canonical_problem_runs_with_the_example_it_names"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

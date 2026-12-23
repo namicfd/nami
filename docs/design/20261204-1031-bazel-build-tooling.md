@@ -11,12 +11,13 @@
   sources on the apps; ADR-20261202-1021 (point 6, the walk's excluded
   directories): the root's `.bazel/`, Bazel's convenience links, is excluded too, and the
   ratchet also excludes the root's `.claude/worktrees/`, where the worktrees' Bazel cache lives
-- Summary: Supersedes ADR-20261202-1842. Bazel builds and tests the workspace from
-  `Cargo.toml` and `Cargo.lock`, with every download pinned by sha256 (a git dependency by its
-  locked commit); its shared files are
+- Summary: Bazel builds and tests the workspace from `Cargo.toml` and `Cargo.lock`, with every
+  download pinned by sha256 (a git dependency by its locked commit); its shared files are
   protected, a package's `BUILD.bazel` is one `cargo_package` call, cargo deny checks only bans,
   licenses and sources, offline, and drops the advisories check for Dependabot's alerts, and CI
   moves to Bazel in three phases.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: point 5, dropping the advisories check,
+  folded in from the ADR on its downloads
 
 ## Context
 
@@ -34,12 +35,12 @@ downloads. It also downloads cargo-deny's release binary, which ADR-0001 lists a
 binaries installed at pinned versions, in a new way. None of them is linked into a nami crate.
 ADR-0001 asks for a new ADR for anything added to its lists; this is that ADR.
 
-Bazel's cache needs every input of a test to be fixed. cargo deny's advisory check, run as
-ADR-20261202-1842 decides, downloads the latest database on every run, so its result depends
-on the day and cannot be cached. Pinning the database instead needs a bump to keep it fresh:
-a scheduled workflow, a weekly PR to a protected path, and a required check to merge it without
-the code owner. A Bazel build file can also switch a test off (a `manual` tag,
-a filter, a target left out), which no check of the cargo build would notice.
+Bazel's cache needs every input of a test to be fixed. cargo deny's advisory check downloaded the
+latest database on every run, so its result depended on the day and could not be cached. Pinning
+the database instead needs a bump to keep it fresh: a scheduled workflow, a weekly PR to a
+protected path, and a required check to merge it without the code owner. A Bazel build file can
+also switch a test off (a `manual` tag, a filter, a target left out), which no check of the cargo
+build would notice.
 
 Finally, the numerical results must not depend on the build tool (ADR-0005). crate_universe
 resolves one feature set per crate for the whole workspace, as `cargo build --workspace` does,
@@ -73,14 +74,14 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
    still does, for `Cargo.lock`, which lists every workspace package, and for its manifest in
    `MODULE.bazel`'s `WORKSPACE_MANIFESTS`. A package that needs more gets it in the protected
    macro, or a protected BUILD file (today xtask's and the lints').
-5. **The advisories check is dropped; cargo deny keeps bans, licenses and sources.** This
-   narrows a check. `cargo xtask deny`, `just deny`'s loop over the apps, `//:deny_workspace`
-   and `//:deny_apps` run `cargo deny --offline check bans licenses sources`, which needs no
-   advisory database and downloads nothing; both `deny.toml` files lose their `[advisories]`
-   table. This supersedes ADR-20261202-1842, whose download and three tries exist only to give
-   that check a fresh database, ADR-0001's "`[advisories]` enabled", and the "advisories
-   denied" of ADR-20261201-2115's point 3 for `apps/deny.toml`. cargo-deny's yanked
-   check is part of the advisories check and goes with it.
+5. **The advisories check is dropped; cargo deny keeps bans, licenses and sources.** This narrows
+   a check. `cargo xtask deny`, `just deny`'s loop over the apps, `//:deny_workspace` and
+   `//:deny_apps` run `cargo deny --offline check bans licenses sources`, which needs no advisory
+   database and downloads nothing; both `deny.toml` files lose their `[advisories]` table. The
+   download of the database and its three tries go too, since they existed only for that check.
+   This replaces ADR-0001's "`[advisories]` enabled", and the "advisories denied" of
+   ADR-20261201-2115's point 3 for `apps/deny.toml`. cargo-deny's yanked check is part of the
+   advisories check and goes with it.
 
    Why the narrowing is acceptable: the workspace's only runtime dependency is `libm`
    (ADR-0001), a math library that reads no input but numbers. Every other locked crate is
@@ -130,7 +131,7 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   A missing hash is an omission the code owner's review of `MODULE.bazel` catches; no check
   refuses it mechanically yet.
 - Point 3: `.github/CODEOWNERS`; `real_codeowners_protects_the_documented_paths` in
-  `xtask/src/pr.rs` pins the list.
+  `xtask/src/pull_request.rs` pins the list.
 - Point 4: tidy's `build-file-form` rule (`xtask/src/tidy/manifest.rs`, fixtures
   `build-file-form.*.fixture`). It reads `BUILD.bazel` and `BUILD` everywhere except
   `CUSTOM_BUILD_FILES`, and `real_codeowners_protects_the_custom_build_files` checks that each
@@ -188,9 +189,9 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 
 - **Keep cargo only, and cache in `just`.** A cache keyed on the tree would rerun every check
   after any edit; per-check input sets are what Bazel already tracks.
-- **Download the latest database on every run (ADR-20261202-1842 as written).** The result would
-  depend on the day, so Bazel could never cache the deny tests, and an advisory published
-  overnight would fail every PR open that morning, each for a crate it did not touch.
+- **Download the latest database on every run,** as before. The result would depend on the day, so
+  Bazel could never cache the deny tests, and an advisory published overnight would fail every PR
+  open that morning, each for a crate it did not touch.
 - **Pin the database locally but fetch the latest in CI.** Rejected by the maintainer: local and
   CI would disagree, and an agent could not reproduce a CI failure.
 - **Pin the database and move the pin with a weekly bump PR** that merges on a required check

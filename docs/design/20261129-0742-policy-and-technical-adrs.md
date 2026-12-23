@@ -2,13 +2,16 @@
 
 - Date: 2026-11-29
 - Deciders: maintainer
-- Amends: ADR-0000 (points 1, 5 and 6: where an ADR lives, who accepts it, the index),
-  ADR-0008 (its "Decisions" line), ADR-20261128-1856 (points 1, 2, 5 and 6: the directory,
-  `adr new`, references and the index)
+- Amends: ADR-0008 (its "Decisions" line)
 - Summary: Policy ADRs, anything that could loosen a safeguard, stay in the code-owned
   `docs/design/`. Technical ADRs, decided within the rules, go in the unowned `docs/decisions/`
   and merge like any change. One ID space; `adr new` takes `--policy` or `--technical`. A
   technical ADR never amends or supersedes a policy ADR.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: point 2, how each kind is decided
+  (ADR-20261129-1613) and edited in place (ADR-20261222-1352); points 5 and 6 and the
+  Consequence on the README files, no index is committed (ADR-20261201-1517); point 7, technical
+  ADRs exist; Enforcement and the second known gap follow; Amends no longer names ADR-0000 and
+  ADR-20261128-1856, which say so themselves
 
 ## Context
 
@@ -36,11 +39,11 @@ decision that changes policy out of the unowned directory.
    - **When in doubt, it is policy.** A decision with a technical part and a policy part is
      split: the policy part is a policy ADR, and the technical ADR cites it in parentheses as
      context.
-2. **Only a human accepts a policy ADR** (ADR-0000, point 5, now for policy ADRs only). A
-   technical ADR is accepted the way any change is: its pull request may set `Accepted`, and
-   the approval that merges it accepts it. ADR-0000's other points hold for both kinds:
-   sections, statuses, and no edits after acceptance but the status line, links and recorded
-   mechanical changes.
+2. **Only a human decides a policy ADR** (ADR-0000, point 5): the code owner's approval of the
+   merge is the decision (ADR-20261129-1613, point 1). A technical ADR is decided the way any
+   change is, by the approval that merges it. ADR-0000's other points hold for both kinds: the
+   sections, no status but `Superseded by`, and edits in place with a `- Changed:` line
+   (ADR-20261222-1352).
 3. **A technical ADR never amends or supersedes a policy ADR.** If it has to, it is a policy
    ADR. A policy ADR may amend or supersede either kind.
 4. **One ID scheme for both kinds** (ADR-20261128-1856). `cargo xtask adr new --policy <slug>`
@@ -49,15 +52,14 @@ decision that changes policy out of the unowned directory.
    classified on purpose. The free minute is free across both directories.
 5. **Every ID check covers both directories:** the file names (`adr-id`), clashes (`adr-number`
    and the `adr clashes` job), references (`adr-reference`: `ADR-` and a digit names an ADR in
-   either directory), the summary line (`adr-summary`) and the index entry (`adr-index`).
-6. **Each directory has its own generated index,** `docs/design/README.md` and
-   `docs/decisions/README.md`, both written by `cargo xtask adr index --write` and checked by
-   `adr-index-doc`. The Amended by column names the amending ADRs of either kind, with a link
-   into the other directory where needed.
+   either directory) and the summary line (`adr-summary`).
+6. **Each kind has its own generated index.** `cargo xtask adr index` prints both, and neither is
+   committed (ADR-20261201-1517). The Amended by column names the amending ADRs of either kind,
+   with a link into the other directory where needed.
 7. **No existing ADR moves now.** ADRs 0000 to 0033 are policy. The architecture ADRs of #45,
    0034 to 0043, are mostly technical, but each also holds policy. Point 1 has a mixed decision
    split; until it is, "when in doubt, it is policy" keeps it in `docs/design/`:
-   - 0034, 0039, 0040, 0041, 0042 and 0043 amend a policy ADR once accepted (ADR-0001, 0003,
+   - 0034, 0039, 0040, 0041, 0042 and 0043 amend a policy ADR (ADR-0001, 0003,
      0005, 0007 or 0014: pinned tools, conservation sums, a system library and `unsafe`, a
      Python reader, thresholds and reference data, row stencils and named state structs), which
      point 3 forbids to a technical ADR;
@@ -71,8 +73,7 @@ decision that changes policy out of the unowned directory.
 
    Each can move to `docs/decisions/` once its policy part is accepted on its own or split out
    into a policy ADR, in a pull request that the code owner approves (Enforcement, first
-   bullet). Until then, `docs/decisions/` holds only its index, and the first technical ADR is
-   a new one.
+   bullet).
 
 ## Enforcement
 
@@ -82,17 +83,17 @@ decision that changes policy out of the unowned directory.
 - **Tidy, `adr-kind`** (workspace rule): a technical ADR whose `- Amends` line names a policy
   ADR outside parentheses, or that a policy ADR's status line names as its successor
   (`Superseded by`), is reported, and the message says to file it as policy or split it.
-- **Tidy's other ADR rules** read both directories: `adr-id`, `adr-number`, `adr-index`,
-  `adr-index-doc`, `adr-reference` and `adr-summary`. The `adr clashes` job reads both
+- **Tidy's other ADR rules** read both directories: `adr-id`, `adr-number`, `adr-index-doc`,
+  `adr-reference` and `adr-summary` among them. The `adr clashes` job reads both
   directories on `main` and in every pull request.
 - **`cargo xtask adr new`** refuses to write an ADR without `--policy` or `--technical`, and
   its message says what each kind covers.
 - **The AI review checks the classification and the edits.** The lead prompt of CI's review
   (`.claude/skills/review-pr/ci.md`) and the local `review-pr` skill read every ADR in
   `docs/decisions/` that a pull request adds, moves there or changes. One that decides policy,
-  or that the change gives policy, is a blocking finding, and so is a change to an accepted
-  technical ADR beyond its status line and links (ADR-0000, point 4). For a policy ADR,
-  CODEOWNERS enforces point 4; for a technical ADR, this review is the only mechanism.
+  or that the change gives policy, is a blocking finding, and so is an edit in place without a
+  true `- Changed:` line (ADR-20261222-1352, Enforcement). An edit of a policy ADR also waits for
+  the code owner; for a technical ADR, this review is the only mechanism.
 
 ## Consequences
 
@@ -101,17 +102,17 @@ decision that changes policy out of the unowned directory.
 - An agent picks the kind when it starts an ADR, and has to know which decisions are policy.
   Point 1's list and the `adr new` message say it.
 - A decision that touches both kinds costs two ADRs instead of one.
-- `docs/design/README.md` lists only policy ADRs; the technical ones are in
-  `docs/decisions/README.md`. The process text is the same in both.
+- `cargo xtask adr index` lists each kind in a table of its own. The process is in
+  `docs/design/README.md`, to which `docs/decisions/README.md` points.
 
 ### Known gaps
 
 - **Classification is judgment.** A policy decision written as a technical ADR, with no
   `- Amends` line, passes tidy. The AI review is the check, with the maintainer's sampled
   audits (ADR-0008) behind it.
-- **No check but the review holds an accepted technical ADR fixed.** No tidy rule compares an
-  ADR with its accepted text, so a rewrite of an accepted technical ADR that the AI review
-  misses merges on the reviewer app's approval. For a policy ADR, CODEOWNERS still holds.
+- **No check but the review judges an edit of a technical ADR.** No tidy rule compares an ADR
+  with its text on `main`, so a rewrite without its `- Changed:` line that the AI review misses
+  merges on the reviewer app's approval. For a policy ADR, CODEOWNERS still holds.
 - **Prose is not parsed.** A technical ADR that changes a policy ADR without saying so in its
   `- Amends` line, or a supersession written anywhere but the policy ADR's status line, is
   not seen by `adr-kind`.

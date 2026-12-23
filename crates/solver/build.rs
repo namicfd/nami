@@ -1,4 +1,4 @@
-//! Gathers the build fields of the output header at compile time (ADR-0041, point 6), with `std`
+//! Gathers the build fields of a checkpoint's index at compile time (ADR-0041, point 6), with `std`
 //! only.
 //!
 //! It gives the library, through `cargo:rustc-env`:
@@ -79,7 +79,7 @@ fn main() {
 }
 
 /// Gives the library the compile-time variable `name`, asserting that `value` is one line that
-/// a header can quote.
+/// an index can quote.
 fn emit(name: &str, value: &str) {
     assert!(!value.is_empty(), "{name} must not be empty");
     let quotable = value.chars().all(|c| c != '"' && c != '\\' && !c.is_control());

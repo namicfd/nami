@@ -1,65 +1,78 @@
 //! Checkpoints and restart, which refuse a different build (ADR-0041, points 7 and 8).
 //!
-//! **A checkpoint is an output** (`crate::output`). Every output that `run` writes is one: it
-//! holds each block's exact bits, the time, the steps, the build fields and the resolved
-//! configuration. `restart <checkpoint>` (`crate::cli`) reads it ([`read`]), compares its build
-//! with the running one ([`checked`]), reads its configuration with the command line's `--set`s,
-//! sets the solver's state, time and steps from it (`Solver::restore` in `crate::time_loop`), and
-//! runs on to the end time. A problem binary that compiles several combinations chooses, before
-//! the comparison, the one that the checkpoint's configuration names, so a restart runs the
-//! combination of the checkpoint's run, and the comparison of the `combination` field holds it
-//! to the type that the build which wrote the checkpoint ran.
-//! It stops at and writes each output of the schedule from the one that
-//! `Intervals::output_after` in `crate::cli` gives for the checkpoint's time, under the number
-//! that a run from time 0 gives it, and refuses a restart whose first output would replace the
-//! checkpoint's file. In the diagnostics
-//! file of its output directory, it keeps the lines of the steps before the checkpoint's, and
-//! that step's own line only when the step falls on the diagnostics interval, cuts the rest, and
-//! appends its own ([`diagnostics_kept`]).
+//! **A checkpoint** is an output time of an output of kind `checkpoint`, a directory
+//! `<run>/<name>/NNNNNN.ndf` (`crate::output`): it holds the exact bits of each block's interior
+//! cells, the time, the steps, the build fields and the resolved configuration. `restart
+//! <checkpoint>` (`crate::cli`) reads it ([`read`]), compares its build with the running one
+//! ([`checked`]), reads its configuration with the command line's `--set`s, sets the solver's
+//! state, time and steps from it (`Solver::restore` in `crate::time_loop`), and runs on to the end
+//! time. The checkpoint holds no ghost cells: each stage of a step fills them before it reads
+//! them. A problem binary that compiles several combinations chooses, before the comparison, the
+//! one that the checkpoint's configuration names, so a restart runs the combination of the
+//! checkpoint's run, and the comparison of the `combination` field holds it to the type that the
+//! build which wrote the checkpoint ran.
 //!
-//! **Bit for bit.** A `--set` on restart may change only what cannot change bits: the end
-//! time, the output directory, the diagnostics interval and the memory budget
-//! (`crate::cli::RESTART_KEYS`), not the output interval, whose output times shorten steps. With
-//! the same build, the restarted run's outputs then hold the same bits, times and step counts as
-//! the uninterrupted run's (ADR-0041, point 8), when the checkpoint is one of the uninterrupted
-//! run's outputs, a state that run passes through: an output of the middle of a run, or the
-//! last output of a run stopped by `time.end` at a time that is a whole number of output
-//! intervals in `f64`. A run stopped at another time took a last step shortened to it, which
-//! the uninterrupted run does not take, so it is another run, and the restart goes on from its
-//! state as a run from that state does. Its first output is the one that `output_after` gives,
-//! whose doc states the rule in floats: with an interval of 0.1 and an end time of 1.0, output
-//! 4, at 0.4, after a stop at 0.3, whose output 3 is at `3 × 0.1 = 0.30000000000000004`, one
-//! float later, and output 3, at `3 × 0.1`, after a stop at 0.25. Its
-//! outputs are at the uninterrupted run's times, and their step counts and values may differ
-//! from that run's: the values by rounding after a stop one float before an output time, and by
-//! the scheme's truncation error after a stop between output times. [`diagnostics_kept`] says
-//! when the diagnostics file is the uninterrupted run's, and names the cases where it is not.
+//! The restart writes each checkpoint output of the configuration on from the output time that
+//! `Schedule::output_after` in `crate::cli` gives for the checkpoint's time, under the number that
+//! a run from time 0 gives it, and refuses a restart whose first output would replace the
+//! checkpoint. An earlier run's output of the same number is replaced whole. In the file of each
+//! `scalars` output in its run's directory, it keeps the lines of the steps before the
+//! checkpoint's, and that step's own line only when the step falls on the output's interval, cuts
+//! the rest, and appends its own ([`diagnostics_kept`]).
+//!
+//! **Bit for bit.** A `--set` on restart may change only what cannot change bits: the end time,
+//! the run's directory, the memory budget and the step intervals of the `scalars` outputs
+//! (`crate::cli::RESTART_KEYS`), not a checkpoint output's time interval, whose output times
+//! shorten steps. With the same build, the restarted run's outputs then hold the same bits, times
+//! and step counts as the uninterrupted run's (ADR-0041, point 8), when the checkpoint is one of
+//! the uninterrupted run's outputs, a state that run passes through: an output of the middle of a
+//! run, or the last output of a run stopped by `time.end` at a time that is a whole number of
+//! a checkpoint output's intervals in `f64`, unless another checkpoint output has a time one
+//! float before it. A stopped run folds that time into its end time, and the uninterrupted run
+//! stops at both: with intervals of 0.1 and 0.3, a run stopped at `9 × 0.1 = 0.9` does not stop
+//! at `3 × 0.3 = 0.8999999999999999`. A run stopped at another time took a last step shortened
+//! to it, which the uninterrupted run does not take, so it is another run, and the restart goes on
+//! from its state as a run from that state does. Its first output is the one that `output_after`
+//! gives, whose doc states the rule in floats: with an interval of 0.1 and an end time of 1.0,
+//! output 4, at 0.4, after a stop at 0.3, whose output 3 is at `3 × 0.1 = 0.30000000000000004`, one
+//! float later, and output 3, at `3 × 0.1`, after a stop at 0.25. Its outputs are at the
+//! uninterrupted run's times, and their step counts and values may differ from that run's: the
+//! values by rounding after a stop one float before an output time, and by the scheme's truncation
+//! error after a stop between output times. [`diagnostics_kept`] says when a `scalars` file is the
+//! uninterrupted run's, and names the cases where it is not.
+//!
+//! **At the checkpoint's own time** a restart writes no output. A run of several checkpoint
+//! outputs whose times coincide writes them one after another, so one that was killed between
+//! two of them lacks the second, and a restart from the first does not write it.
 //!
 //! **What refuses a restart.** A difference in a field that affects bits ([`COMPARED`]): the
-//! results version, the `rustc` version, the `Cargo.lock` hash and the compiled combination.
-//! The format version, the fifth such field, is compared by `crate::output::read`, which
-//! refuses a file of another layout before its fields can be read. The commit, the tree state,
-//! the target and its CPU flags are recorded and not compared: ADR-0041 promises the same bits
-//! across them. A refusal is an operating error ([`Reason::Build`]), never a panic.
+//! results version, the `rustc` version, the `Cargo.lock` hash and the compiled combination. The
+//! format's major version, the fifth such field, is compared by `ndf::read`, which refuses an
+//! output of another one before its fields are read. The commit, the tree state, the target and
+//! its CPU flags are recorded and not compared: ADR-0041 promises the same bits across them. A
+//! refusal is an operating error ([`Reason::Build`]), never a panic.
 //!
-//! **`--allow-different-build`** restarts anyway, from a checkpoint of the same format
-//! version: it cannot override the reader's refusal of another layout. Every output of the
-//! restarted run then names the fields that differed in its header's `different_build`, together
+//! **`--allow-different-build`** restarts anyway, from a checkpoint of the same major version of
+//! the format: it cannot override the reader's refusal of another one. Every checkpoint of the
+//! restarted run then names the fields that differed in its index's `different_build`, together
 //! with those that the checkpoint's own `different_build` named ([`Checkpoint::different_build`]):
-//! once a run has crossed builds, each later output says so, also after a restart by the same
+//! once a run has crossed builds, each later checkpoint says so, also after a restart by the same
 //! build.
 
 use core::fmt;
 use std::error::Error;
 use std::path::Path;
 
+use ndf::error::Error as NdfError;
+use ndf::index;
+
 use crate::build_fields::BuildFields;
 use crate::config::echo;
-use crate::output::{self, Header, Output, OutputError};
+use crate::output::{self, Output};
 use crate::time_loop::StepCount;
 
-/// The header fields that affect bits and that [`differences`] compares, in header order. The
-/// fifth, `format_version`, is compared by the reader.
+/// The fields of the index's `[build]` that affect bits and that [`differences`] compares, in
+/// the index's order. The format's major version is compared by the reader.
 pub const COMPARED: [&str; 4] = ["results_version", "rustc", "cargo_lock", "combination"];
 
 /// The fix that a refused restart names.
@@ -89,7 +102,7 @@ pub enum DifferentBuild {
 /// A compared field in which a checkpoint differs from the running build.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Difference {
-    /// The field's key in the header: one of [`COMPARED`].
+    /// The field's key in the index: one of [`COMPARED`].
     pub field: &'static str,
     /// The checkpoint's value.
     pub checkpoint: Box<str>,
@@ -100,7 +113,7 @@ pub struct Difference {
 /// A checkpoint that a restart may start from: read, and its build compared.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Checkpoint {
-    /// The file it was read from, as the command line names it.
+    /// The directory it was read from, `NNNNNN.ndf`, as the command line names it.
     pub path: Box<Path>,
     /// The output that holds it.
     pub output: Output,
@@ -124,7 +137,7 @@ pub struct RestartError {
 /// What is wrong with a refused checkpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
-    /// The file cannot be read as an output, or its header holds what no run writes.
+    /// It cannot be read as a checkpoint, or its index holds what no run writes.
     Read,
     /// A build that differs in a field of [`COMPARED`] wrote it, and the restart was not told
     /// to allow that.
@@ -141,15 +154,15 @@ impl fmt::Display for RestartError {
 
 impl Error for RestartError {}
 
-impl From<OutputError> for RestartError {
+impl From<NdfError> for RestartError {
     /// The reader's error, whose message names the path and the fix already.
-    fn from(error: OutputError) -> Self {
+    fn from(error: NdfError) -> Self {
         assert!(!error.message.is_empty(), "an output error has a message");
         Self { reason: Reason::Read, message: error.message }
     }
 }
 
-/// Reads the output at `path` that a restart goes on from, without comparing its build.
+/// Reads the checkpoint in the directory `path`, without comparing its build.
 ///
 /// [`checked`] compares it next. In between, a problem binary that compiles several
 /// combinations reads the checkpoint's configuration, to choose the combination of the
@@ -157,11 +170,11 @@ impl From<OutputError> for RestartError {
 ///
 /// # Errors
 ///
-/// [`Reason::Read`] when the file cannot be read as an output (`crate::output::read`).
+/// [`Reason::Read`] when it cannot be read as a checkpoint (`crate::output::read`).
 pub fn read(path: &Path) -> Result<Output, RestartError> {
     assert!(!path.as_os_str().is_empty(), "the command line names the checkpoint");
     let output = output::read(path)?;
-    assert_eq!(output.blocks.len(), output.header.blocks.len(), "one block per layout");
+    assert!(!output.blocks.is_empty(), "a checkpoint holds a block");
     Ok(output)
 }
 
@@ -180,26 +193,26 @@ pub fn checked(
     running: Running<'_>,
     different_build: DifferentBuild,
 ) -> Result<Checkpoint, RestartError> {
-    let header = &output.header;
+    let index = &output.index;
     let refused = |reason: Reason, problem: &str, fix: &str| {
         let shown = echo(&path.to_string_lossy());
         let message = format!("{shown}: {problem}; {fix}");
         assert!(!message.contains('\n'), "a restart error is one line (ADR-0041): {message}");
         RestartError { reason, message: message.into_boxed_str() }
     };
-    let Ok(steps) = u32::try_from(header.steps) else {
-        let problem = format!("the checkpoint's {} steps do not fit in u32", header.steps);
-        return Err(refused(Reason::Read, &problem, "the file is damaged; write it again"));
+    let Ok(steps) = u32::try_from(index.moment.steps) else {
+        let problem = format!("the checkpoint's {} steps do not fit in u32", index.moment.steps);
+        return Err(refused(Reason::Read, &problem, "it is damaged; write it again"));
     };
-    let found = differences(header, running);
-    let record = recorded(&header.different_build, &found).map_err(|problem| {
-        refused(Reason::Read, &problem, "the file is damaged; write it again")
-    })?;
+    let build = &index.description.build;
+    let found = differences(build, running);
+    let record = recorded(&build.different_build, &found)
+        .map_err(|problem| refused(Reason::Read, &problem, "it is damaged; write it again"))?;
     if !found.is_empty() && different_build == DifferentBuild::Refused {
         return Err(refused(Reason::Build, &refusal(&found), FIX_BUILD));
     }
-    let blocks = (output.blocks.len(), output.header.blocks.len());
-    assert_eq!(blocks.0, blocks.1, "the reader gives one block of values per layout");
+    let blocks = u32::try_from(output.blocks.len()).expect("a count of blocks fits in u32");
+    assert_eq!(blocks, index.table.count, "the reader gives the values of every block");
     let checkpoint = Checkpoint {
         path: Box::from(path),
         steps: StepCount::new(steps),
@@ -209,11 +222,11 @@ pub fn checked(
     Ok(checkpoint)
 }
 
-/// The start of the diagnostics file `text` that a restart from a checkpoint after `steps` steps
-/// keeps.
+/// The start of the file `text` of a `scalars` output that a restart from a checkpoint after
+/// `steps` steps keeps.
 ///
 /// It keeps the lines of the steps before the checkpoint's, and the line of that step itself
-/// when the step falls on the diagnostics interval, `interval` steps. The lines after them are
+/// when the step falls on the output's interval, `interval` steps. The lines after them are
 /// those of steps after the checkpoint's, of the end of a run stopped at the checkpoint, or of
 /// the checkpoint's step when it does not fall on `interval`, which another interval than the
 /// earlier run's gives. A last line without its line break, which a run cut short leaves, is
@@ -224,11 +237,12 @@ pub fn checked(
 /// that run passes through (the module's **Bit for bit**), the restart writes into the directory
 /// of the run that wrote the checkpoint, and `interval` is that run's. In the following cases, not:
 ///
-/// - From the end of a run stopped at a time that is not a whole number of output intervals in
-///   `f64`, such as 0.25 or 0.3 with an interval of 0.1, the kept line of the checkpoint's step,
-///   when it falls on the interval, is the stopped run's line of its shortened last step, and the
-///   restart's lines go on from that run's state.
-/// - In another directory, the restart keeps the lines of the diagnostics file there, if any: in a
+/// - From the end of a run stopped at a time that is not a whole number of a checkpoint output's
+///   intervals in `f64`, such as 0.25 or 0.3 with an interval of 0.1, or one float after a time of
+///   another checkpoint output, such as 0.9 with 0.1 and 0.3, the kept line of the checkpoint's
+///   step, when it falls on the interval, is the stopped run's line of its shortened last step, and
+///   the restart's lines go on from that run's state.
+/// - In another directory, the restart keeps the lines of the output's file there, if any: in a
 ///   directory without one, nothing, so the file holds only the restart's lines.
 /// - With another interval, the kept lines follow the earlier one and the restart's the new one,
 ///   and the new one decides whether the checkpoint's own line stays: from 3 to 2 at a checkpoint
@@ -239,7 +253,7 @@ pub fn checked(
 ///
 /// What is wrong, naming the line, when a whole line kept so far does not start with its step.
 pub fn diagnostics_kept(text: &str, steps: StepCount, interval: u32) -> Result<&str, String> {
-    assert!(interval > 0, "the diagnostics interval is positive");
+    assert!(interval > 0, "the output's step interval is positive");
     let checkpoint = u64::from(steps.value());
     let mut kept = 0;
     for (line, number) in text.split_inclusive('\n').zip(1_u32..) {
@@ -263,19 +277,15 @@ pub fn diagnostics_kept(text: &str, steps: StepCount, interval: u32) -> Result<&
 
 /// The fields of [`COMPARED`] in which `checkpoint` differs from `running`, in that order.
 #[must_use]
-pub fn differences(checkpoint: &Header, running: Running<'_>) -> Box<[Difference]> {
+pub fn differences(checkpoint: &index::BuildFields, running: Running<'_>) -> Box<[Difference]> {
     let compared: [(&str, String, String); 4] = [
         (
             "results_version",
             checkpoint.results_version.to_string(),
             running.results_version.to_string(),
         ),
-        ("rustc", checkpoint.build.rustc.to_string(), running.build.rustc.to_string()),
-        (
-            "cargo_lock",
-            checkpoint.build.cargo_lock.to_string(),
-            running.build.cargo_lock.to_string(),
-        ),
+        ("rustc", checkpoint.rustc.to_string(), running.build.rustc.to_string()),
+        ("cargo_lock", checkpoint.cargo_lock.to_string(), running.build.cargo_lock.to_string()),
         ("combination", checkpoint.combination.to_string(), running.combination.to_string()),
     ];
     let fields = compared.iter().map(|(field, _, _)| *field);
@@ -303,7 +313,8 @@ pub fn refusal(differences: &[Difference]) -> String {
         .iter()
         .map(|difference| {
             let Difference { field, checkpoint, running } = difference;
-            format!("{field} is \"{checkpoint}\" in the checkpoint and \"{running}\" here")
+            let shown = echo(checkpoint);
+            format!("{field} is \"{shown}\" in the checkpoint and \"{running}\" here")
         })
         .collect();
     let text = format!(
@@ -326,7 +337,8 @@ pub fn recorded(previous: &str, differences: &[Difference]) -> Result<String, St
         if previous.is_empty() { Vec::new() } else { previous.split(',').collect() };
     if let Some(unknown) = named.iter().find(|field| !COMPARED.contains(field)) {
         return Err(format!(
-            "the checkpoint's different_build names `{unknown}`, not one of {}",
+            "the checkpoint's different_build names `{}`, not one of {}",
+            echo(unknown),
             COMPARED.join(", ")
         ));
     }
@@ -345,26 +357,31 @@ pub fn recorded(previous: &str, differences: &[Difference]) -> Result<String, St
 mod tests {
     use core::slice;
 
+    use ndf::index;
+
     use super::{COMPARED, Difference, Running, diagnostics_kept, differences, recorded, refusal};
-    use crate::build_fields::{BuildFields, TreeState};
-    use crate::output::{FORMAT_VERSION, Header, RESULTS_VERSION};
+    use crate::build_fields::BuildFields;
+    use crate::output::RESULTS_VERSION;
     use crate::time_loop::StepCount;
 
     /// The combination that the tests' running build compiled.
     const COMBINATION: &str = "solver::problem::AdvectionDonorCellLlf";
 
-    /// A header that the running build of the tests wrote.
-    fn header() -> Header {
-        Header {
-            format_version: FORMAT_VERSION,
+    /// The build fields of a checkpoint that the running build of the tests wrote.
+    fn recorded_build() -> index::BuildFields {
+        let BuildFields { commit, tree, rustc, cargo_lock, target, cpu_flags } =
+            BuildFields::current();
+        assert!(!rustc.is_empty(), "the running build names its compiler");
+        index::BuildFields {
             results_version: RESULTS_VERSION,
-            build: BuildFields::current(),
+            commit,
+            tree: tree.text().into(),
+            rustc,
+            cargo_lock,
+            target,
+            cpu_flags,
             combination: COMBINATION.into(),
             different_build: "".into(),
-            time: 0.25,
-            steps: 40,
-            configuration: "[time]\nend = 0.5\n".into(),
-            blocks: Box::new([]),
         }
     }
 
@@ -375,13 +392,16 @@ mod tests {
         let build = BuildFields::current();
         let running =
             Running { results_version: RESULTS_VERSION, build: &build, combination: COMBINATION };
-        assert!(differences(&header(), running).is_empty(), "the same build differs in nothing");
+        assert!(
+            differences(&recorded_build(), running).is_empty(),
+            "the same build differs in nothing"
+        );
         for field in COMPARED {
-            let mut checkpoint = header();
+            let mut checkpoint = recorded_build();
             match field {
                 "results_version" => checkpoint.results_version += 1,
-                "rustc" => checkpoint.build.rustc = "rustc 0.1.0 (made up)".into(),
-                "cargo_lock" => checkpoint.build.cargo_lock = "fnv1a64:0000000000000000".into(),
+                "rustc" => checkpoint.rustc = "rustc 0.1.0 (made up)".into(),
+                "cargo_lock" => checkpoint.cargo_lock = "fnv1a64:0000000000000000".into(),
                 "combination" => checkpoint.combination = "AnotherCombination".into(),
                 other => panic!("COMPARED names {other}, which this test does not change"),
             }
@@ -401,13 +421,12 @@ mod tests {
         let build = BuildFields::current();
         let running =
             Running { results_version: RESULTS_VERSION, build: &build, combination: COMBINATION };
-        let mut checkpoint = header();
-        checkpoint.build.commit = "0123456789abcdef0123456789abcdef01234567".into();
-        checkpoint.build.tree =
-            if build.tree == TreeState::Dirty { TreeState::Clean } else { TreeState::Dirty };
-        checkpoint.build.target = "made-up-target-triple".into();
-        checkpoint.build.cpu_flags = "made-up".into();
-        assert_ne!(checkpoint.build, build, "the build fields differ");
+        let mut checkpoint = recorded_build();
+        checkpoint.commit = "0123456789abcdef0123456789abcdef01234567".into();
+        checkpoint.tree = "made-up".into();
+        checkpoint.target = "made-up-target-triple".into();
+        checkpoint.cpu_flags = "made-up".into();
+        assert_ne!(checkpoint, recorded_build(), "the build fields differ");
         assert!(differences(&checkpoint, running).is_empty(), "none of them is compared");
     }
 

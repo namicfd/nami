@@ -11,9 +11,11 @@
 #    on the dylint library and its test code (//lints:clippy), the part of `just clippy` that
 #    needs the nightly, with the lints of its `[lints.clippy]` table on its UI cases
 #    (//lints:ui_clippy);
-# 3. `just test-checked`: every test again in the release-checked profile;
-# 4. `just test-release`: every test again in the release profile, debug assertions off
-#    (ADR-0004).
+# 3. `just test-checked`: the tests of crates/ and apps/ again in the release-checked
+#    profile;
+# 4. `just test-release`: the same tests in the release profile, debug assertions off
+#    (ADR-0004). What parts 3 and 4 leave out of `//...`, such as the tools' tests, tidy and
+#    //bazel:bare_metal, part 1 runs or builds in the dev profile (ADR-20261222-1807).
 #
 # Each part reports its own failures; the script runs all four and fails if any failed. The
 # extra flags, such as --config=ci, go to each invocation. BAZEL names the bazel to run,
@@ -61,8 +63,8 @@ run check "check and deny" test //... //bazel:bare_metal --config=check "$@"
 # nightly. viewer-core, which has no gpui, is linted.
 run dylint "dylint" build --config=dylint "$@" -- \
   //... -//apps/taskui/... -//apps/viewer/... //lints:clippy //lints:ui_clippy
-run test-checked "test-checked" test //... --config=release-checked "$@"
-run test-release "test-release" test //... --config=release "$@"
+run test-checked "test-checked" test //crates/... //apps/... --config=release-checked "$@"
+run test-release "test-release" test //crates/... //apps/... --config=release "$@"
 
 if [[ ${#failed[@]} -gt 0 ]]; then
   echo "check-full: failed: ${failed[*]}" >&2

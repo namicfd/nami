@@ -2,23 +2,25 @@
 
 - Date: 2026-12-03
 - Deciders: maintainer
-- Amends: ADR-20261203-2138 (the first bullet under "No mechanism" in Enforcement)
 - Summary: The CI review's issue descriptions, `issue file`'s duplicate list, `queue failed`
   and the queue-failure sibling holds believe a trusted author's title, body or comment only
   while its author or a code owner changed it last and it is still the text that was read, as
   `issue show`, `task ready` and `task claim` do; when the edits cannot be read, they believe
   none of it.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the Context drops the freeze of ADRs, which
+  ADR-20261222-1352 ended
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Amends is gone, since ADR-20261203-2138 now
+  says it; Enforcement, `issue decide` checks edits too
 
 ## Context
 
-ADR-20261203-2138 made `issue show`, `task ready` and `task claim` refuse an issue whose title
-or body anyone but its author or a code owner changed last, or that changed after it was read,
-and leave out a comment edited that way. Its Enforcement section lists four other reads of the
-same text as having no mechanism: the CI review's descriptions of follow-up issues and
-`issue file`'s duplicate list, which print a title (#352), and the CI review's decision history
-and the queue-failure titles that `queue failed` and the sibling holds read (#361). Anyone with
-`issues: write` could steer the model or an agent through them, or make a queue failure read
-as filed. Since ADR-20261129-1613, that section changes only through a new ADR.
+ADR-20261203-2138 made `issue show`, `task ready` and `task claim` refuse an issue whose title or
+body anyone but its author or a code owner changed last, or that changed after it was read, and
+leave out a comment edited that way. It left four other reads of the same text without the check:
+the CI review's descriptions of follow-up issues and `issue file`'s duplicate list, which print a
+title (#352), and the CI review's decision history and the queue-failure titles that `queue failed`
+and the sibling holds read (#361). Anyone with `issues: write` could steer the model or an agent
+through them, or make a queue failure read as filed.
 
 ## Decision
 
@@ -51,11 +53,10 @@ as filed. Since ADR-20261129-1613, that section changes only through a new ADR.
   `trust::authored_texts`. The tests cover, between them, a renamed issue, an edited body, an
   edited decision record, a code owner's rename, a text that changed while it was read, and
   edits that cannot be read.
-- The first bullet under "No mechanism" in ADR-20261203-2138 no longer holds. Its second
-  bullet, that GitHub's one answer holds each text with its own last edit, holds for these
-  reads too.
-- **No mechanism:** `cargo xtask issue decide` still tells a queue failure by its title
-  without the edit check (#438).
+- `cargo xtask issue decide` makes the same check before it tells a queue failure by its title
+  (#438; `decidable` in `xtask/src/issue.rs`).
+- **No mechanism:** that GitHub's one answer holds each text with its own last edit, as in
+  ADR-20261203-2138.
 
 ## Consequences
 

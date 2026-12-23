@@ -214,9 +214,11 @@ fn text_character_write(character: char, formatter: &mut fmt::Formatter<'_>) -> 
 /// (U+200B) cannot make the message read as other text than the user's. Everything else is
 /// as written: quotes, backslashes, and the combining marks of a decomposed accent in a path,
 /// which `escape_debug` would escape too. The configuration's text, the command line's
-/// arguments, paths and the output directory are the user's, and a damaged output's header
-/// line may hold any character; this parser and the solver's `config`, `cli`, `output` and
-/// `restart` all quote them through this one function, so that they escape alike.
+/// arguments, paths and the output directory are the user's, and a string of a damaged index
+/// may hold a line break or a format character. This parser, the index's reader (`crate::index`)
+/// and the solver's `config`, `cli`, `output` and `restart` quote them through this function,
+/// but for some values of the configuration, which the solver quotes with `{:?}`: that escapes
+/// quotes and backslashes too.
 #[must_use]
 pub fn echo(text: &str) -> String {
     let mut echoed = String::with_capacity(text.len());

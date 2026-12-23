@@ -1,8 +1,8 @@
-36
+23
 crates/alloc-guard/src/lib.rs gamma 2
 crates/alloc-guard/src/lib.rs unsafe_code 1
 crates/mesh/src/ghost.rs gamma 1
-crates/solver/src/cli.rs gamma 22
+crates/solver/src/cli.rs gamma 9
 crates/solver/src/config.rs gamma 1
 crates/solver/src/time_loop.rs gamma 7
 xtask/agent-token/src/jwt.rs clippy::disallowed_methods 1

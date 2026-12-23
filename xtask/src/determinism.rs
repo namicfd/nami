@@ -1,25 +1,25 @@
 //! `cargo xtask determinism`: the determinism hash of the canonical problem set (ADR-0005).
 //!
-//! The command runs each problem of [`PROBLEMS`] with the example problem binary `advection`
-//! (`crates/solver/examples/advection.rs`), then runs the whole set a second time, and hashes
-//! the outputs of each run. nami has no random numbers: a problem's configuration is its seed,
-//! so the second run is the same-seed rerun, and it must give the same bits. It then compares
-//! the hashes with [`HASHES_FILE`], which the gate on Linux (`x86_64`) checked when the commit
-//! merged; on macOS (`aarch64`) the same comparison is the cross-platform one (ADR-0005,
-//! Enforcement). With `--write`, after the rerun, it writes the hashes to that file instead.
+//! The command runs each problem of [`PROBLEMS`] with the example problem binary that it names,
+//! `advection` or `burgers` (`crates/solver/examples/<name>.rs`), then runs the whole set a
+//! second time, and hashes the outputs of each run. nami has no random numbers: a problem's
+//! configuration is its seed, so the second run is the same-seed rerun, and it must give the
+//! same bits. It then compares the hashes with [`HASHES_FILE`], which the gate on Linux
+//! (`x86_64`) checked when the commit merged; on macOS (`aarch64`) the same comparison is the
+//! cross-platform one (ADR-0005, Enforcement). With `--write`, after the rerun, it writes the
+//! hashes to that file instead.
 //!
-//! **The hash** covers the data, not the header, whose commit and dirty flag change with every
-//! commit (ADR-0041, point 8). Of the data, it covers the interior cells only, in global order,
-//! so that it does not depend on how the domain is cut into blocks, or on the ghost cells,
-//! which are not part of the result (`crates/solver/src/output.rs`). Each output adds, in
+//! **The hash** covers the data, not the index, whose commit and dirty flag change with every
+//! commit (ADR-0041, point 8). It covers the data in global order, so that it does not depend on
+//! how the domain is cut into blocks, or the blocks into record files. Each checkpoint adds, in
 //! order, its variables and its global cells along x, y and z as little-endian `u32`, then each
 //! value's bits as a little-endian `u64`, variable by variable, and within one z, then y, then x
-//! from low to high. After the outputs, in the order of their numbers, the diagnostics file
-//! adds its length as a little-endian `u64` and its bytes: it holds what no output does, each
-//! step's time step and the conservation totals, a reduction (ADR-0005, point 4; ADR-0039),
-//! and its text has no field that differs between runs, such as a clock. A problem's hash is
-//! the FNV-1a 64 hash of all that; it detects every change of one byte, and any other change
-//! but with a chance of 2^-64.
+//! from low to high. After the checkpoints, in the order of their numbers, the diagnostics file,
+//! the run's `scalars` output, adds its length as a little-endian `u64` and its bytes: it holds
+//! what no output does, each step's time step and the conservation totals, a reduction (ADR-0005,
+//! point 4; ADR-0039), and its text has no field that differs between runs, such as a clock. A
+//! problem's hash is the FNV-1a 64 hash of all that; it detects every change of one byte, and any
+//! other change but with a chance of 2^-64.
 //!
 //! **A change of the hashes** is a change of output bits or the diagnostics file. The pull
 //! request that makes it runs `cargo xtask determinism --write` and commits the file. When it
@@ -47,8 +47,10 @@
 //! ADR-0009). A difference fails the run, and its message names the build: against the gate's
 //! when it differs from the file, or for a rerun that gives other bits, with Miri's two seeds.
 //!
-//! This command reads output format version [`FORMAT_VERSION`]. A file of another version
-//! fails it: a change of the format changes this reader in the same pull request.
+//! This command reads `.ndf` checkpoints of major version [`FORMAT_MAJOR`] from the bytes that
+//! ADR-20261217-0003 documents, and the blocks' Morton keys of ADR-0038, with a reader of its own,
+//! so that the hash does not trust nami's. An output of another major version fails it: such a
+//! change of the format changes this reader in the same pull request.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -62,11 +64,14 @@ use crate::hook::TOOLCHAIN_VARIABLES;
 /// The file that holds the hashes, from the workspace root.
 pub const HASHES_FILE: &str = "crates/solver/determinism.txt";
 
-/// The output format version that this command reads (`crates/solver/src/output.rs`).
-pub const FORMAT_VERSION: u32 = 2;
+/// The major version of the `.ndf` format that this command reads (ADR-20261217-0003).
+pub const FORMAT_MAJOR: u32 = 1;
 
-/// The diagnostics file that a run writes beside its outputs (`solver::cli`).
-pub const DIAGNOSTICS_NAME: &str = "diagnostics.jsonl";
+/// The checkpoint output of each problem's configuration: its directory in the run's.
+pub const CHECKPOINTS_NAME: &str = "restart";
+
+/// The diagnostics file of a run: the `scalars` output `log` of each problem's configuration.
+pub const DIAGNOSTICS_NAME: &str = "log.jsonl";
 
 /// The comment at the top of [`HASHES_FILE`], which `--write` writes.
 const HASHES_HEAD: &str = "\
@@ -77,17 +82,23 @@ const HASHES_HEAD: &str = "\
 # ADR-20261217-0324 amends it).
 ";
 
-/// One problem of the canonical set: a configuration of the example `advection`.
+/// The directory of the example problem binaries, from the workspace root.
+const EXAMPLES: &str = "crates/solver/examples";
+
+/// One problem of the canonical set: a configuration of an example problem binary.
 #[derive(Clone, Copy, Debug)]
 pub struct Problem {
-    /// Its name in [`HASHES_FILE`]: lower-case words joined by dashes.
+    /// Its name in [`HASHES_FILE`]: lower-case words joined by dashes, the first its example's.
     pub name: &'static str,
-    /// The configuration, without `output.directory`, which the command sets for each run.
+    /// The example that runs it, `<example>.rs` in [`EXAMPLES`].
+    pub example: &'static str,
+    /// The configuration, without `run.directory`, which the command sets for each run.
     pub configuration: &'static str,
 }
 
 /// The canonical problem set: the example `advection` along each axis, with both profiles,
-/// speeds of either sign and several Courant numbers, each with a few outputs.
+/// speeds of either sign and several Courant numbers, and the example `burgers`, each with a
+/// few outputs.
 ///
 /// The pulse with a negative speed runs along x as well as y, so that a change confined to
 /// the pulse profile or a negative speed along x changes a hash too.
@@ -95,119 +106,212 @@ pub struct Problem {
 /// The first four run M0's combination: donor cell, LLF and forward Euler. Then comes one
 /// problem per component that M0b adds, named after it: HLLE (with donor cell and forward
 /// Euler), PLM with the minmod, van Leer and MC limiters, and SSP-RK2 and SSP-RK3. PLM runs
-/// only under SSP-RK2 or SSP-RK3, and those only with PLM, so each of the five PLM problems
+/// only under SSP-RK2 or SSP-RK3, and those only with PLM, so each of these five PLM problems
 /// covers more than its own component, at a Courant number up to PLM's limit of ½. The six
-/// M0b problems run six of the fourteen combinations, and with M0's, the set runs seven.
-pub const PROBLEMS: [Problem; 10] = [
+/// M0b problems run six of advection's fourteen combinations, and with M0's, the set runs seven
+/// of them.
+///
+/// The last three run Burgers' equation, each as one of the runs of `reference::burgers`: the
+/// smooth profile with LLF, whose speed changes with the state, and the transonic Riemann
+/// problem 2, from −1 to 1, once with the exact Riemann solver, which M1 adds, and once with
+/// HLLE, whose term b⁺b⁻ is zero in every advection problem. The solver's test file
+/// `crates/solver/tests/burgers_example.rs` holds copies of their configurations, and checks
+/// their last outputs against `reference`: change both together.
+pub const PROBLEMS: [Problem; 13] = [
     Problem {
         name: "advection-smooth-x",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
                         [time]\ncourant = 0.8\nend = 1.0\n\
                         [memory]\nbudget_bytes = 1048576\n\
-                        [output]\ntime_interval = 0.25\n\
-                        [diagnostics]\nstep_interval = 1\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.25\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
                         [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"LLF\"\n\
                         integrator = \"forward Euler\"\n\
-                        [advection]\nspeed = 1.0\nprofile = \"smooth\"\n",
+                        [advection]\nspeed = 1.0\nprofile = \"smooth\"\n\
+                        pulse_start = 0.3\npulse_end = 0.45\n",
     },
     Problem {
         name: "advection-pulse-y",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 50\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
                         [time]\ncourant = 0.5\nend = 0.6\n\
                         [memory]\nbudget_bytes = 1048576\n\
-                        [output]\ntime_interval = 0.2\n\
-                        [diagnostics]\nstep_interval = 1\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.2\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
                         [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"LLF\"\n\
                         integrator = \"forward Euler\"\n\
-                        [advection]\nspeed = -0.7\nprofile = \"pulse\"\n",
+                        [advection]\nspeed = -0.7\nprofile = \"pulse\"\n\
+                        pulse_start = 0.3\npulse_end = 0.45\n",
     },
     Problem {
         name: "advection-smooth-z",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 1\ncells_z = 40\n\
+                        boundary = \"periodic\"\n\
                         [time]\ncourant = 0.9\nend = 0.3\n\
                         [memory]\nbudget_bytes = 1048576\n\
-                        [output]\ntime_interval = 0.1\n\
-                        [diagnostics]\nstep_interval = 1\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.1\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
                         [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"LLF\"\n\
                         integrator = \"forward Euler\"\n\
-                        [advection]\nspeed = 2.5\nprofile = \"smooth\"\n",
+                        [advection]\nspeed = 2.5\nprofile = \"smooth\"\n\
+                        pulse_start = 0.3\npulse_end = 0.45\n",
     },
     Problem {
         name: "advection-pulse-x",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 48\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
                         [time]\ncourant = 0.6\nend = 0.5\n\
                         [memory]\nbudget_bytes = 1048576\n\
-                        [output]\ntime_interval = 0.125\n\
-                        [diagnostics]\nstep_interval = 1\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.125\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
                         [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"LLF\"\n\
                         integrator = \"forward Euler\"\n\
-                        [advection]\nspeed = -1.3\nprofile = \"pulse\"\n",
+                        [advection]\nspeed = -1.3\nprofile = \"pulse\"\n\
+                        pulse_start = 0.3\npulse_end = 0.45\n",
     },
     Problem {
         name: "advection-hlle-pulse-x",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 48\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
                         [time]\ncourant = 0.9\nend = 0.5\n\
                         [memory]\nbudget_bytes = 1048576\n\
-                        [output]\ntime_interval = 0.25\n\
-                        [diagnostics]\nstep_interval = 1\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.25\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
                         [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"HLLE\"\n\
                         integrator = \"forward Euler\"\n\
-                        [advection]\nspeed = -1.0\nprofile = \"pulse\"\n",
+                        [advection]\nspeed = -1.0\nprofile = \"pulse\"\n\
+                        pulse_start = 0.3\npulse_end = 0.45\n",
     },
     Problem {
         name: "advection-plm-minmod-smooth-y",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 40\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
                         [time]\ncourant = 0.5\nend = 0.5\n\
                         [memory]\nbudget_bytes = 1048576\n\
-                        [output]\ntime_interval = 0.25\n\
-                        [diagnostics]\nstep_interval = 1\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.25\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
                         [scheme]\nreconstruction = \"PLM minmod\"\nriemann_solver = \"LLF\"\n\
                         integrator = \"SSP-RK2\"\n\
-                        [advection]\nspeed = 1.0\nprofile = \"smooth\"\n",
+                        [advection]\nspeed = 1.0\nprofile = \"smooth\"\n\
+                        pulse_start = 0.3\npulse_end = 0.45\n",
     },
     Problem {
         name: "advection-plm-van-leer-pulse-z",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 1\ncells_z = 50\n\
+                        boundary = \"periodic\"\n\
                         [time]\ncourant = 0.45\nend = 0.4\n\
                         [memory]\nbudget_bytes = 1048576\n\
-                        [output]\ntime_interval = 0.2\n\
-                        [diagnostics]\nstep_interval = 1\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.2\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
                         [scheme]\nreconstruction = \"PLM van Leer\"\nriemann_solver = \"HLLE\"\n\
                         integrator = \"SSP-RK3\"\n\
-                        [advection]\nspeed = -0.8\nprofile = \"pulse\"\n",
+                        [advection]\nspeed = -0.8\nprofile = \"pulse\"\n\
+                        pulse_start = 0.3\npulse_end = 0.45\n",
     },
     Problem {
         name: "advection-plm-mc-smooth-x",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 32\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
                         [time]\ncourant = 0.4\nend = 0.5\n\
                         [memory]\nbudget_bytes = 1048576\n\
-                        [output]\ntime_interval = 0.25\n\
-                        [diagnostics]\nstep_interval = 1\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.25\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
                         [scheme]\nreconstruction = \"PLM MC\"\nriemann_solver = \"LLF\"\n\
                         integrator = \"SSP-RK3\"\n\
-                        [advection]\nspeed = 1.5\nprofile = \"smooth\"\n",
+                        [advection]\nspeed = 1.5\nprofile = \"smooth\"\n\
+                        pulse_start = 0.3\npulse_end = 0.45\n",
     },
     Problem {
         name: "advection-ssp-rk-two-pulse-y",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 36\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
                         [time]\ncourant = 0.5\nend = 0.6\n\
                         [memory]\nbudget_bytes = 1048576\n\
-                        [output]\ntime_interval = 0.3\n\
-                        [diagnostics]\nstep_interval = 1\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.3\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
                         [scheme]\nreconstruction = \"PLM MC\"\nriemann_solver = \"HLLE\"\n\
                         integrator = \"SSP-RK2\"\n\
-                        [advection]\nspeed = -1.2\nprofile = \"pulse\"\n",
+                        [advection]\nspeed = -1.2\nprofile = \"pulse\"\n\
+                        pulse_start = 0.3\npulse_end = 0.45\n",
     },
     Problem {
         name: "advection-ssp-rk-three-smooth-z",
+        example: "advection",
         configuration: "[mesh]\ncells_x = 1\ncells_y = 1\ncells_z = 30\n\
+                        boundary = \"periodic\"\n\
                         [time]\ncourant = 0.35\nend = 0.3\n\
                         [memory]\nbudget_bytes = 1048576\n\
-                        [output]\ntime_interval = 0.1\n\
-                        [diagnostics]\nstep_interval = 1\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.1\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
                         [scheme]\nreconstruction = \"PLM minmod\"\nriemann_solver = \"HLLE\"\n\
                         integrator = \"SSP-RK3\"\n\
-                        [advection]\nspeed = 2.0\nprofile = \"smooth\"\n",
+                        [advection]\nspeed = 2.0\nprofile = \"smooth\"\n\
+                        pulse_start = 0.3\npulse_end = 0.45\n",
+    },
+    Problem {
+        name: "burgers-smooth-x",
+        example: "burgers",
+        configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
+                        [time]\ncourant = 0.3\nend = 0.25\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.125\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM van Leer\"\nriemann_solver = \"LLF\"\n\
+                        integrator = \"SSP-RK2\"\n\
+                        [burgers]\nprofile = \"smooth\"\noffset = 1.0\nbump = 0.5\n\
+                        state_a = -1.0\nstate_b = 1.0\n",
+    },
+    Problem {
+        name: "burgers-exact-transonic-x",
+        example: "burgers",
+        configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
+                        [time]\ncourant = 0.3\nend = 0.25\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.125\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"exact\"\n\
+                        integrator = \"forward Euler\"\n\
+                        [burgers]\nprofile = \"riemann\"\noffset = 1.0\nbump = 0.5\n\
+                        state_a = -1.0\nstate_b = 1.0\n",
+    },
+    Problem {
+        name: "burgers-hlle-transonic-x",
+        example: "burgers",
+        configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
+                        [time]\ncourant = 0.3\nend = 0.25\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.125\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"HLLE\"\n\
+                        integrator = \"forward Euler\"\n\
+                        [burgers]\nprofile = \"riemann\"\noffset = 1.0\nbump = 0.5\n\
+                        state_a = -1.0\nstate_b = 1.0\n",
     },
 ];
 
@@ -331,13 +435,14 @@ impl Build<'_> {
         slice::from_ref(problem)
     }
 
-    /// The invocation of the example for this build's run `number`, counted from 1. Under Miri
-    /// the number is the seed, so that the rerun randomises floats otherwise than the first
-    /// run, and the example runs on `nightly`, the dylint library's pinned nightly, which
+    /// The invocation of the example of `problem` for this build's run `number`, counted from 1.
+    /// Under Miri the number is the seed, so that the rerun randomises floats otherwise than the
+    /// first run, and the example runs on `nightly`, the dylint library's pinned nightly, which
     /// `+<nightly>` alone picks; the other builds run the cargo of [`cargo_program`].
     #[must_use]
-    pub fn invocation(self, nightly: &str, number: u32) -> Invocation {
+    pub fn invocation(self, problem: &Problem, nightly: &str, number: u32) -> Invocation {
         assert!(number > 0, "the runs are counted from 1");
+        assert!(plain(problem.example), "an example is a plain name: {}", problem.example);
         let mut arguments = Vec::new();
         let mut variables = Vec::new();
         let mut removed = Vec::new();
@@ -348,8 +453,8 @@ impl Build<'_> {
         } else {
             cargo_program()
         };
-        let example = ["run", "--locked", "--quiet", "-p", "solver", "--example", "advection"];
-        arguments.extend(example.map(str::to_owned));
+        let run = ["run", "--locked", "--quiet", "-p", "solver", "--example", problem.example];
+        arguments.extend(run.map(str::to_owned));
         match self {
             Self::Gate => {}
             Self::Profile(profile) => arguments.extend(["--profile", profile].map(str::to_owned)),
@@ -396,23 +501,19 @@ const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 /// FNV-1a 64's prime.
 const FNV_PRIME: u64 = 0x0100_0000_01B3;
 
-/// The first bytes of every output.
-const MAGIC: &[u8; 8] = b"NAMIDATA";
-
-/// The bytes before an output's header: the magic and the start of the data.
-const PREAMBLE_BYTES: usize = 16;
+/// The first bytes of an output's block table, the file `blocks`.
+const MAGIC: &[u8; 8] = b"NDFBLOCK";
 
 /// The bytes of one value, a little-endian `f64`.
 const VALUE_BYTES: usize = 8;
 
-/// The most blocks an output may list, as the solver's reader allows.
-const BLOCKS_MAX: u64 = 1 << 24;
+/// The most record files of an output, whose names have three digits up to it.
+const FILES_MAX: u64 = 1000;
 
-/// The most values that an output's interior may span, and that one block may store, ghost
-/// cells included.
+/// The most values that an output's mesh may span, and that one block may store.
 ///
 /// A canonical problem is at most 64 cells, and the bound, far above any of them, keeps a
-/// damaged header from making [`gather`] allocate more than 64 MiB, 16 bytes per value,
+/// damaged index from making [`gather`] allocate more than 64 MiB, 16 bytes per value,
 /// before a check fails.
 const VALUES_MAX: u64 = 1 << 22;
 
@@ -442,62 +543,42 @@ impl Fnv {
     }
 }
 
-/// The layout of one block, as its `block` line in an output's header gives it.
+/// What an output's index says of its blocks, which all have the same shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Layout {
-    /// Where its values start, in bytes from the start of the data.
-    offset: u64,
-    /// The variables it holds.
+struct Shape {
+    /// The variables that each block holds.
     variables: u64,
-    /// Where it lies along x, y and z.
-    axes: [Axis; 3],
+    /// The cells of the mesh along x, y and z.
+    cells: [u64; 3],
+    /// The cells of a block along x, y and z.
+    block_cells: [u64; 3],
+    /// The number of blocks.
+    blocks: u64,
+    /// The bytes of a block's record in the block table.
+    record_bytes: u64,
+    /// The number of record files.
+    files: u64,
 }
 
-/// Where a block lies along one axis.
+/// Where one block's values lie.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Axis {
-    /// The global index of its first interior cell.
-    start: u64,
-    /// Its interior cells.
-    cells: u64,
-    /// Its ghost cells on each side.
-    ghosts: u64,
+struct Block {
+    /// The number of its record file.
+    file: u64,
+    /// Where its values start in that file, in bytes.
+    offset: u64,
+    /// Its place along x, y and z, in blocks.
+    corner: [u64; 3],
 }
 
-impl Axis {
-    /// Its cells, ghost cells included.
-    fn stored(self) -> u64 {
-        assert!(self.cells > 0, "a block has an interior cell along each axis");
-        let stored = self.cells + 2 * self.ghosts;
-        assert!(u32::try_from(self.ghosts).is_ok(), "a read layout counts ghost cells in u32");
-        stored
-    }
-
-    /// The global index one past its last interior cell.
-    fn end(self) -> u64 {
-        assert!(self.cells > 0, "a block has an interior cell along each axis");
-        let end = self.start + self.cells;
-        assert!(u32::try_from(self.start).is_ok(), "a read layout places blocks in u32");
-        end
-    }
-}
-
-impl Layout {
-    /// The number of values it holds, ghost cells included. A layout that [`read_layout`]
-    /// accepted holds at most [`VALUES_MAX`].
-    fn values(&self) -> u64 {
-        let [along_x, along_y, along_z] = self.axes.map(Axis::stored);
-        let values = self.variables * along_x * along_y * along_z;
-        assert!(values >= self.variables, "each variable holds a cell");
-        assert!(values <= VALUES_MAX, "a read layout holds at most VALUES_MAX values");
-        values
-    }
-
-    /// The bytes it holds.
-    fn bytes(&self) -> u64 {
-        let bytes = self.values() * 8;
-        assert!(bytes > 0, "a block holds values");
-        bytes
+impl Shape {
+    /// The bytes of one block's values. A shape that [`read_shape`] accepted has blocks of at most
+    /// [`VALUES_MAX`] values.
+    fn block_bytes(&self) -> u64 {
+        let values = self.variables * self.block_cells.iter().product::<u64>();
+        assert!(values > 0, "a block holds values");
+        assert!(values <= VALUES_MAX, "a read shape's block holds at most VALUES_MAX values");
+        values * 8
     }
 }
 
@@ -683,12 +764,13 @@ fn results_version(named: &str, source: &str) -> Result<u32, String> {
 /// which names a build other than the gate's, and so Miri's two seeds. `nightly` is the
 /// toolchain that Miri runs on ([`Build::invocation`]).
 fn hash_build(root: &Path, build: Build<'_>, nightly: &str) -> Result<Vec<Hashed>, String> {
+    examples_exist(root, build.problems())?;
     let scratch = env::temp_dir().join(format!("nami-determinism-{}", process::id()));
     let shown = scratch_text(&scratch)?;
     let mut number = 0_u32;
     let result = hash_twice(&scratch, build.problems(), &mut |problem, directory| {
         number += 1;
-        run_problem(root, &build.invocation(nightly, number), problem, directory)
+        run_problem(root, &build.invocation(problem, nightly, number), problem, directory)
     });
     if let Err(error) = fs::remove_dir_all(&scratch) {
         eprintln!("determinism: cannot remove {shown}: {error}");
@@ -704,8 +786,30 @@ fn hash_build(root: &Path, build: Build<'_>, nightly: &str) -> Result<Vec<Hashed
     }
 }
 
-/// Runs `problem` with the example `advection` as `invocation` says, from the workspace at
-/// `root`, writing its outputs to `directory`.
+/// Checks that the example of each of `problems` exists in the workspace at `root`, before
+/// anything is built.
+///
+/// # Errors
+///
+/// Names the first problem whose example does not, and the file that would hold it.
+fn examples_exist(root: &Path, problems: &[Problem]) -> Result<(), String> {
+    assert!(!problems.is_empty(), "the set holds a problem");
+    for problem in problems {
+        assert!(plain(problem.example), "an example is a plain name: {}", problem.example);
+        let file = format!("{EXAMPLES}/{}.rs", problem.example);
+        if !root.join(&file).is_file() {
+            return Err(format!(
+                "problem `{}` runs the example `{}`, but {file} does not exist: name an example \
+                 of `solver` in `PROBLEMS`, or add the file",
+                problem.name, problem.example
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Runs `problem` with its example as `invocation` says, from the workspace at `root`, writing
+/// its outputs to `directory`.
 fn run_problem(
     root: &Path,
     invocation: &Invocation,
@@ -726,7 +830,7 @@ fn run_problem(
         .arg("run")
         .arg(&configuration)
         .arg("--set")
-        .arg(format!("output.directory=\"{shown}\""))
+        .arg(format!("run.directory=\"{shown}\""))
         .current_dir(root)
         .output()
         .map_err(|error| format!("cannot run cargo: {error}"))?;
@@ -767,7 +871,7 @@ fn cargo_program() -> OsString {
 /// Runs `problems` twice with `run`, each run in a directory of its own under `scratch`, and
 /// returns the hash of each problem, or says which problem the rerun gave other bits for.
 ///
-/// `run` writes a problem's outputs and its diagnostics file to the directory it is given.
+/// `run` writes a problem's checkpoints and its diagnostics file to the directory it is given.
 ///
 /// # Errors
 ///
@@ -817,20 +921,22 @@ fn hash_set(
     Ok(hashes)
 }
 
-/// The hash of the outputs in `directory`, the files `output-<number>.nami`, in the order of
-/// their numbers, then of its diagnostics file, [`DIAGNOSTICS_NAME`].
+/// The hash of the checkpoints of the run in `directory`, the directories
+/// `<CHECKPOINTS_NAME>/NNNNNN.ndf`, in the order of their numbers, then of its diagnostics file,
+/// [`DIAGNOSTICS_NAME`].
 ///
 /// # Errors
 ///
 /// A directory without outputs or without diagnostics, or a file that cannot be read.
 pub fn hash_outputs(directory: &Path) -> Result<u64, String> {
-    let shown = directory.display();
-    let entries = fs::read_dir(directory).map_err(|error| format!("{shown}: {error}"))?;
+    let checkpoints = directory.join(CHECKPOINTS_NAME);
+    let shown = checkpoints.display();
+    let entries = fs::read_dir(&checkpoints).map_err(|error| format!("{shown}: {error}"))?;
     let mut outputs: Vec<(u64, PathBuf)> = Vec::new();
     for entry in entries {
         let path = entry.map_err(|error| format!("{shown}: {error}"))?.path();
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-        let digits = name.strip_prefix("output-").and_then(|rest| rest.strip_suffix(".nami"));
+        let digits = name.strip_suffix(".ndf").filter(|digits| digits.len() == 6);
         if let Some(number) = digits.and_then(|text| text.parse::<u64>().ok()) {
             outputs.push((number, path));
         }
@@ -841,8 +947,7 @@ pub fn hash_outputs(directory: &Path) -> Result<u64, String> {
     outputs.sort();
     let mut hash = Fnv(FNV_OFFSET);
     for (_, path) in &outputs {
-        let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        hash_output(&bytes, &mut hash).map_err(|error| format!("{}: {error}", path.display()))?;
+        hash_output(path, &mut hash).map_err(|error| format!("{}: {error}", path.display()))?;
     }
     let path = directory.join(DIAGNOSTICS_NAME);
     let diagnostics = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -859,171 +964,176 @@ pub fn hash_outputs(directory: &Path) -> Result<u64, String> {
     Ok(hash.0)
 }
 
-/// Adds the output `bytes` to `hash`: its variables, its global cells along each axis, and the
-/// bits of its interior values in global order.
-fn hash_output(bytes: &[u8], hash: &mut Fnv) -> Result<(), String> {
-    let (layouts, stored) = read_output(bytes)?;
-    let (variables, global) = global_shape(&layouts)?;
-    let values = gather(&layouts, stored, variables, global)?;
-    let [along_x, along_y, along_z] = global;
-    let shape = [variables, along_x, along_y, along_z];
-    for count in shape {
+/// Adds the checkpoint in `directory` to `hash`: its variables, its global cells along each axis,
+/// and the bits of its values in global order.
+fn hash_output(directory: &Path, hash: &mut Fnv) -> Result<(), String> {
+    let read =
+        |name: &str| fs::read(directory.join(name)).map_err(|error| format!("`{name}`: {error}"));
+    let index = String::from_utf8(read("index.toml")?).map_err(|_| "the index is not UTF-8")?;
+    let shape = read_shape(&index)?;
+    let blocks = read_blocks(&read("blocks")?, shape)?;
+    let files: Result<Vec<Vec<u8>>, String> =
+        (0..shape.files).map(|file| read(&format!("data-{file:03}"))).collect();
+    let values = gather(shape, &blocks, &files?)?;
+    let [along_x, along_y, along_z] = shape.cells;
+    for count in [shape.variables, along_x, along_y, along_z] {
         let narrow = u32::try_from(count).map_err(|_| format!("{count} cells overflow u32"))?;
         hash.add(&narrow.to_le_bytes());
     }
     for bits in &values {
         hash.add(&bits.to_le_bytes());
     }
-    let cells: u64 = global.iter().product();
+    let cells: u64 = shape.cells.iter().product();
     let gathered = u64::try_from(values.len()).ok();
-    assert_eq!(gathered, Some(variables * cells), "one value per variable and global cell");
+    assert_eq!(gathered, Some(shape.variables * cells), "one value per variable and global cell");
     Ok(())
 }
 
-/// The block layouts of the output `bytes` and its data, the bytes after the header.
-fn read_output(bytes: &[u8]) -> Result<(Vec<Layout>, &[u8]), String> {
-    if bytes.get(..MAGIC.len()) != Some(&MAGIC[..]) {
-        return Err("the file is not a nami output: it does not start with `NAMIDATA`".into());
-    }
-    let field = bytes.get(MAGIC.len()..PREAMBLE_BYTES).and_then(|word| word.try_into().ok());
-    let start_bytes: [u8; 8] = field.ok_or("the preamble is cut short")?;
-    let start = usize::try_from(u64::from_le_bytes(start_bytes))
-        .map_err(|_| "the data's start does not fit in usize")?;
-    if start < PREAMBLE_BYTES || !start.is_multiple_of(VALUE_BYTES) {
-        return Err(format!("the data starts at byte {start}, not at a multiple of 8 past 16"));
-    }
-    let header = bytes.get(PREAMBLE_BYTES..start).ok_or("the data starts past the file")?;
-    let text = str::from_utf8(header).map_err(|_| "the header is not UTF-8")?;
-    let layouts = read_layouts(text)?;
-    let stored = bytes.get(start..).expect("the header ends within the file");
-    let last = layouts.last().expect("an output lists a block");
-    let length = last.offset + last.bytes();
-    if u64::try_from(stored.len()).ok() != Some(length) {
-        return Err(format!("the data holds {} bytes, not {length}", stored.len()));
-    }
-    Ok((layouts, stored))
-}
-
-/// The block layouts that the header `text` lists, before its configuration.
-fn read_layouts(text: &str) -> Result<Vec<Layout>, String> {
-    let mut lines = text.lines().take_while(|line| !line.starts_with("configuration = "));
-    let version = lines.next().and_then(|line| line.strip_prefix("format_version = "));
-    if version != Some(FORMAT_VERSION.to_string().as_str()) {
-        return Err(format!(
-            "the header starts with format_version {version:?}, and this command reads \
-             {FORMAT_VERSION}: update xtask/src/determinism.rs with the format"
-        ));
-    }
-    let mut count = None;
-    let mut layouts: Vec<Layout> = Vec::new();
-    for line in lines {
-        if let Some(number) = line.strip_prefix("blocks = ") {
-            let parsed =
-                number.parse::<u64>().ok().filter(|listed| (1..=BLOCKS_MAX).contains(listed));
-            count = Some(parsed.ok_or_else(|| format!("not a count of blocks: `{line}`"))?);
+/// The shape that the text `index` of an `index.toml` gives.
+///
+/// It refuses an index of another major version, one that requires a feature, one of refined
+/// blocks, one of a variable that is not a cell average stored as `f64`, and one past
+/// [`VALUES_MAX`].
+fn read_shape(index: &str) -> Result<Shape, String> {
+    let mut section = "";
+    let mut entries: Vec<(String, &str)> = Vec::new();
+    for line in index.lines() {
+        if let Some(name) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            section = name;
             continue;
         }
-        let Some(fields) = line.strip_prefix("block = ") else { continue };
-        let next = layouts.last().map_or(0, |last| last.offset + last.bytes());
-        let layout = read_layout(fields)?;
-        if layout.offset != next {
-            return Err(format!("block `{fields}` does not start at byte {next}"));
+        if let Some((key, value)) = line.split_once(" = ") {
+            entries.push((format!("{section}.{key}"), value));
         }
-        layouts.push(layout);
     }
-    let listed = u64::try_from(layouts.len()).ok();
-    if count.is_none() || count != listed {
-        return Err(format!("the header lists {listed:?} blocks, and says {count:?}"));
+    let find = |name: &str| entries.iter().find(|(key, _)| key == name).map(|&(_, value)| value);
+    let version = (find("format.name"), find("format.major"));
+    if version != (Some("\"ndf\""), Some(FORMAT_MAJOR.to_string().as_str())) {
+        return Err(format!(
+            "the index is of format {version:?}, and this command reads ndf {FORMAT_MAJOR}: \
+             update xtask/src/determinism.rs with the format"
+        ));
     }
-    assert!(!layouts.is_empty(), "a header lists a block");
-    Ok(layouts)
-}
-
-/// The layout that a `block` line's `fields` give: an offset, the variables, and the first
-/// cell, the cells and the ghosts along x, y and z.
-fn read_layout(fields: &str) -> Result<Layout, String> {
-    let parsed: Option<Vec<u64>> = fields.split(' ').map(|field| field.parse().ok()).collect();
-    let numbers = parsed.ok_or_else(|| format!("a block line holds numbers: `{fields}`"))?;
-    let [
-        offset,
-        variables,
-        x_start,
-        x_cells,
-        x_ghosts,
-        y_start,
-        y_cells,
-        y_ghosts,
-        z_start,
-        z_cells,
-        z_ghosts,
-    ] = numbers[..]
-    else {
-        return Err(format!("a block line holds an offset and ten numbers: `{fields}`"));
+    let variable = |field: &str| {
+        let matches = |key: &str| key.starts_with("variable.") && key.ends_with(field);
+        entries.iter().filter(|(key, _)| matches(key)).map(|&(_, value)| value).collect::<Vec<_>>()
     };
-    let axes =
-        [(x_start, x_cells, x_ghosts), (y_start, y_cells, y_ghosts), (z_start, z_cells, z_ghosts)]
-            .map(|(start, cells, ghosts)| Axis { start, cells, ghosts });
-    let narrow = |number: u64| u32::try_from(number).is_ok();
-    let fields_fit = axes.iter().all(|axis| {
-        narrow(axis.start) && narrow(axis.cells) && narrow(axis.ghosts) && axis.cells > 0
-    });
-    if variables == 0 || !narrow(variables) || !fields_fit {
-        return Err(format!("block `{fields}` holds no values, or a number past u32"));
+    let requires = entries.iter().any(|(key, _)| key.starts_with("requires."));
+    let averages = variable(".centring").iter().all(|&value| value == "\"cell\"")
+        && variable(".type").iter().all(|&value| value == "\"f64\"");
+    if requires || !averages || find("mesh.levels") != Some("1") {
+        return Err("the hash covers cell averages in f64 on one level only".to_owned());
     }
-    let stored = axes.map(Axis::stored);
-    let values = stored.iter().try_fold(variables, |running, &cells| running.checked_mul(cells));
-    if values.is_none_or(|count| count > VALUES_MAX) {
-        return Err(format!("block `{fields}` holds more than {VALUES_MAX} values"));
+    let count = |name: &str| {
+        let parsed = find(name).and_then(|value| value.parse::<u32>().ok());
+        let positive = parsed.filter(|&number| number > 0).map(u64::from);
+        positive.ok_or_else(|| format!("the index gives no count from 1 as `{name}`"))
+    };
+    let along = |name: &str| -> Result<[u64; 3], String> {
+        let [along_x, along_y, along_z] =
+            ["x", "y", "z"].map(|axis| count(&format!("{name}.{axis}")));
+        Ok([along_x?, along_y?, along_z?])
+    };
+    let shape = Shape {
+        variables: u64::try_from(variable(".position").len()).expect("a length fits in u64"),
+        cells: along("mesh.cells")?,
+        block_cells: along("mesh.block_cells")?,
+        blocks: count("blocks.count")?,
+        record_bytes: count("blocks.record_bytes")?,
+        files: count("files.count")?,
+    };
+    let values = |cells: [u64; 3]| {
+        cells.iter().try_fold(shape.variables, |running, &extent| running.checked_mul(extent))
+    };
+    let bounded = [shape.cells, shape.block_cells]
+        .iter()
+        .all(|&cells| values(cells).is_some_and(|held| (1..=VALUES_MAX).contains(&held)));
+    if !bounded || shape.blocks > VALUES_MAX || shape.files > FILES_MAX {
+        return Err(format!("the index gives no variable, or more than {VALUES_MAX} values"));
     }
-    let layout = Layout { offset, variables, axes };
-    assert!(layout.values() > 0, "an accepted block holds values");
-    Ok(layout)
+    assert!(shape.block_bytes() > 0, "an accepted block holds values");
+    Ok(shape)
 }
 
-/// The variables of the blocks `layouts` and the global cells they cover along x, y and z.
-fn global_shape(layouts: &[Layout]) -> Result<(u64, [u64; 3]), String> {
-    let first = layouts.first().expect("an output lists a block");
-    let variables = first.variables;
-    if layouts.iter().any(|layout| layout.variables != variables) {
-        return Err("the blocks hold different numbers of variables".into());
+/// The blocks that `table`, the bytes of the file `blocks`, lists for an output of `shape`. In
+/// each record file the blocks lie one after another, from its first byte.
+fn read_blocks(table: &[u8], shape: Shape) -> Result<Vec<Block>, String> {
+    let records =
+        table.strip_prefix(MAGIC).ok_or("the block table does not start with `NDFBLOCK`")?;
+    let held = u64::try_from(records.len()).expect("a length fits in u64");
+    if shape.record_bytes < 32 || held != shape.blocks * shape.record_bytes {
+        return Err(format!("the block table holds {held} bytes of records, not {shape:?}'s"));
     }
-    let mut global = [0_u64; 3];
-    for layout in layouts {
-        for (reach, axis) in global.iter_mut().zip(layout.axes) {
-            *reach = (*reach).max(axis.end());
+    let step = usize::try_from(shape.record_bytes).expect("a u32 fits in usize");
+    let mut ends = vec![0_u64; usize::try_from(shape.files).expect("at most FILES_MAX")];
+    let mut blocks = Vec::new();
+    for record in records.chunks_exact(step) {
+        let (words, _) = record.as_chunks::<8>();
+        let mut fields = words.iter().map(|word| u64::from_le_bytes(*word));
+        let mut next = || fields.next().expect("a record holds at least four fields");
+        let (key, file, offset, length) = (next(), next(), next(), next());
+        let found = usize::try_from(file).ok().and_then(|position| ends.get_mut(position));
+        let end =
+            found.ok_or_else(|| format!("a block lies in record file {file} of the output"))?;
+        if offset != *end || length != shape.block_bytes() {
+            return Err(format!("a block holds {length} bytes at byte {offset}, not at {end}"));
+        }
+        *end += length;
+        let place = corner(key).ok_or_else(|| format!("the key {key:#x} is not of level 0"))?;
+        blocks.push(Block { file, offset, corner: place });
+    }
+    assert_eq!(u64::try_from(blocks.len()).ok(), Some(shape.blocks), "one block per record");
+    Ok(blocks)
+}
+
+/// The place of the block whose Morton key is `key`, in blocks from the mesh's lowest corner along
+/// x, y and z, or `None` for a key of a refined level.
+///
+/// The lowest five bits hold the level; above them, the 19 bits of each coordinate are
+/// interleaved (ADR-0038, point 2), x in the lowest bit of each three, as the module doc of
+/// `ndf::blocks` says.
+fn corner(key: u64) -> Option<[u64; 3]> {
+    if key.trailing_zeros() < 5 {
+        return None;
+    }
+    let corner = [0, 1, 2].map(|axis| {
+        (0..19).fold(0_u64, |place, bit| place | (((key >> (5 + 3 * bit + axis)) & 1) << bit))
+    });
+    assert!(corner.iter().all(|&place| place < 1 << 19), "a coordinate has 19 bits: {corner:?}");
+    Some(corner)
+}
+
+/// The bits of each value of `blocks`, which lie in the record files `files`, in global order:
+/// variable by variable, then z, y and x. Fails unless each file ends with its last block, the
+/// blocks cover each cell of the mesh once, and every value is finite.
+fn gather(shape: Shape, blocks: &[Block], files: &[Vec<u8>]) -> Result<Vec<u64>, String> {
+    for (number, stored) in (0_u64..).zip(files) {
+        let held = blocks.iter().filter(|block| block.file == number).count();
+        let length = u64::try_from(held).expect("a length fits in u64") * shape.block_bytes();
+        if u64::try_from(stored.len()).ok() != Some(length) {
+            return Err(format!("record file {number} holds {} bytes, not {length}", stored.len()));
         }
     }
-    let total = global.iter().try_fold(variables, |running, &cells| running.checked_mul(cells));
-    if total.is_none_or(|values| values > VALUES_MAX) {
-        return Err(format!("the blocks cover more than {VALUES_MAX} values"));
-    }
-    assert!(global.iter().all(|&cells| cells > 0), "the domain has a cell along each axis");
-    Ok((variables, global))
-}
-
-/// The bits of each interior value of `layouts`, whose values `stored` holds, in global order:
-/// variable by variable, then z, y and x. Fails unless the blocks cover each of the `global`
-/// cells once, with `variables` variables, and every value is finite.
-fn gather(
-    layouts: &[Layout],
-    stored: &[u8],
-    variables: u64,
-    global: [u64; 3],
-) -> Result<Vec<u64>, String> {
-    let length = global.iter().product::<u64>() * variables;
+    let length = shape.cells.iter().product::<u64>() * shape.variables;
     let mut values: Vec<Option<u64>> =
         vec![None; usize::try_from(length).expect("bounded by VALUES_MAX")];
-    for (number, layout) in layouts.iter().enumerate() {
-        let shape = layout.axes.map(Axis::stored);
-        let ghosts = layout.axes.map(|axis| axis.ghosts);
-        let starts = layout.axes.map(|axis| axis.start);
-        for (variable, cell) in interior(variables, layout.axes.map(|axis| axis.cells)) {
-            let local = linear(variable, shifted(cell, ghosts), shape);
-            let bits = read_value(stored, layout.offset + local * 8)
+    for (number, block) in blocks.iter().enumerate() {
+        let [start_x, start_y, start_z] = block.corner;
+        let [size_x, size_y, size_z] = shape.block_cells;
+        let start = [start_x * size_x, start_y * size_y, start_z * size_z];
+        let ends = shifted(start, shape.block_cells);
+        if ends.iter().zip(shape.cells).any(|(&end, cells)| end > cells) {
+            return Err(format!("block {number} lies outside the mesh"));
+        }
+        let position = usize::try_from(block.file).expect("bounded by FILES_MAX");
+        let stored = files.get(position).expect("read_blocks checked the block's file");
+        for (variable, cell) in interior(shape.variables, shape.block_cells) {
+            let local = linear(variable, cell, shape.block_cells);
+            let bits = read_value(stored, block.offset + local * 8)
                 .map_err(|problem| format!("block {number} {problem}"))?;
-            let position = linear(variable, shifted(cell, starts), global);
-            let slot = values.get_mut(usize::try_from(position).expect("bounded by VALUES_MAX"));
-            if slot.expect("the global shape holds every block").replace(bits).is_some() {
+            let global = linear(variable, shifted(cell, start), shape.cells);
+            let slot = values.get_mut(usize::try_from(global).expect("bounded by VALUES_MAX"));
+            if slot.expect("the mesh holds every block").replace(bits).is_some() {
                 return Err(format!("block {number} overlaps another block"));
             }
         }
@@ -1164,21 +1274,31 @@ mod tests {
     use reference::combinations::{Row, TABLE};
 
     use super::{
-        Build, DIAGNOSTICS_NAME, FNV_OFFSET, Fnv, GATE_BUILD, Hashed, MIRI_PROBLEM, MIRI_TARGET,
-        Mode, PROBLEMS, Problem, compare, compare_build, hash_outputs, hash_twice, hashes_text,
-        parse, scratch_text,
+        Build, CHECKPOINTS_NAME, DIAGNOSTICS_NAME, EXAMPLES, FNV_OFFSET, Fnv, GATE_BUILD, Hashed,
+        MIRI_PROBLEM, MIRI_TARGET, Mode, PROBLEMS, Problem, compare, compare_build, examples_exist,
+        hash_outputs, hash_twice, hashes_text, parse, scratch_text,
     };
     use crate::tidy::scratch::Scratch;
 
-    /// A block of a test output, with one variable: where it lies and its stored values.
+    /// A test checkpoint: the files that the hash reads.
+    #[derive(Clone)]
+    struct TestOutput {
+        /// The text of `index.toml`.
+        index: String,
+        /// The bytes of `blocks`.
+        table: Vec<u8>,
+        /// The bytes of each record file.
+        files: Vec<Vec<u8>>,
+    }
+
+    /// A block of a test checkpoint.
+    #[derive(Clone)]
     struct TestBlock {
-        /// The global index of its first interior cell along x, y and z.
-        start: [u64; 3],
-        /// Its interior cells along x, y and z.
-        cells: [u64; 3],
-        /// Its ghost cells on each side along x, y and z.
-        ghosts: [u64; 3],
-        /// Its values, ghost cells included, `[z][y][x]`.
+        /// Its Morton key.
+        key: u64,
+        /// The record file that holds it.
+        file: usize,
+        /// Its values, `[variable][z][y][x]`.
         values: Vec<f64>,
     }
 
@@ -1190,60 +1310,81 @@ mod tests {
         value
     }
 
-    /// A block at `start` with `cells` and `ghosts`, holding the test field in its interior and
-    /// `ghost` in each ghost cell.
-    fn block(start: [u64; 3], cells: [u64; 3], ghosts: [u64; 3], ghost: f64) -> TestBlock {
-        let stored = [0, 1, 2].map(|axis| cells[axis] + 2 * ghosts[axis]);
-        let [stored_x, stored_y, stored_z] = stored;
-        let mut values = Vec::new();
-        for (at_z, at_y, at_x) in (0..stored_z).flat_map(|at_z| {
-            (0..stored_y).flat_map(move |at_y| (0..stored_x).map(move |at_x| (at_z, at_y, at_x)))
-        }) {
-            let local = [at_x, at_y, at_z];
-            let inside = (0..3).all(|axis| {
-                let (position, ghost_count, count) = (local[axis], ghosts[axis], cells[axis]);
-                position >= ghost_count && position < ghost_count + count
-            });
-            let global =
-                [0, 1, 2].map(|axis| (start[axis] + local[axis]).saturating_sub(ghosts[axis]));
-            values.push(if inside { field(global) } else { ghost });
+    /// The cells of a box of `cells` along x, y and z, x fastest.
+    fn cells_of(cells: [u64; 3]) -> Vec<[u64; 3]> {
+        let [along_x, along_y, along_z] = cells;
+        let mut listed = Vec::new();
+        for at_z in 0..along_z {
+            for at_y in 0..along_y {
+                listed.extend((0..along_x).map(|at_x| [at_x, at_y, at_z]));
+            }
         }
+        assert!(!listed.is_empty(), "a box holds cells");
+        listed
+    }
+
+    /// The block of key `key` in record file `file`, of `cells` from the global cell `start` on,
+    /// holding the test field as its one variable.
+    fn block(key: u64, file: usize, start: [u64; 3], cells: [u64; 3]) -> TestBlock {
+        let global = |cell: [u64; 3]| [start[0] + cell[0], start[1] + cell[1], start[2] + cell[2]];
+        let values: Vec<f64> =
+            cells_of(cells).into_iter().map(|cell| field(global(cell))).collect();
         assert!(!values.is_empty(), "a block holds values");
-        TestBlock { start, cells, ghosts, values }
+        TestBlock { key, file, values }
     }
 
-    /// The bytes of an output of format version `version` that holds `blocks`.
-    fn output_bytes(version: u32, blocks: &[TestBlock]) -> Vec<u8> {
-        let mut header = format!("format_version = {version}\nresults_version = 1\n");
-        writeln!(header, "blocks = {}", blocks.len()).expect("writing to a String cannot fail");
-        let mut offset = 0;
-        for TestBlock { start, cells, ghosts, values } in blocks {
-            let axes =
-                (0..3).map(|axis| format!("{} {} {}", start[axis], cells[axis], ghosts[axis]));
-            let line = axes.collect::<Vec<_>>().join(" ");
-            writeln!(header, "block = {offset} 1 {line}").expect("writing to a String cannot fail");
-            offset += values.len() * 8;
+    /// The checkpoint of `blocks`, each of `block_cells`, in a mesh of `cells`, with one record
+    /// file or as many as the blocks name.
+    fn output(cells: [u64; 3], block_cells: [u64; 3], blocks: &[TestBlock]) -> TestOutput {
+        let first = blocks.first().expect("an output holds a block");
+        let size = usize::try_from(block_cells.iter().product::<u64>()).expect("small");
+        let file_count = blocks.iter().map(|held| held.file + 1).max().expect("a block");
+        let mut index = format!(
+            "[format]\nname = \"ndf\"\nmajor = 1\nminor = 0\n\n[output]\nname = \"restart\"\n\
+             kind = \"checkpoint\"\ntime = 5e-1\nsteps = 7\n\n[mesh]\n\
+             cells.x = {}\ncells.y = {}\ncells.z = {}\n\
+             block_cells.x = {}\nblock_cells.y = {}\nblock_cells.z = {}\nlevels = 1\n",
+            cells[0], cells[1], cells[2], block_cells[0], block_cells[1], block_cells[2],
+        );
+        for position in 0..first.values.len().div_ceil(size) {
+            write!(
+                index,
+                "\n[variable.u{position}]\nposition = {position}\ncentring = \"cell\"\n\
+                 type = \"f64\"\n"
+            )
+            .expect("writing to a String cannot fail");
         }
-        header.push_str("configuration = 9\nend = 1.0\n");
-        let padding = header.len().next_multiple_of(8) - header.len();
-        header.push_str(&"\n".repeat(padding));
-        assert!((16 + header.len()).is_multiple_of(8), "the data starts at a multiple of 8");
-        let mut bytes = b"NAMIDATA".to_vec();
-        bytes.extend_from_slice(&u64::try_from(16 + header.len()).expect("small").to_le_bytes());
-        bytes.extend_from_slice(header.as_bytes());
-        for value in blocks.iter().flat_map(|test_block| &test_block.values) {
-            bytes.extend_from_slice(&value.to_le_bytes());
+        let count = blocks.len();
+        write!(
+            index,
+            "\n[blocks]\ncount = {count}\nrecord_bytes = 32\n\n[files]\ncount = {file_count}\n"
+        )
+        .expect("writing to a String cannot fail");
+        let mut table = b"NDFBLOCK".to_vec();
+        let mut files = vec![Vec::new(); file_count];
+        for held in blocks {
+            let bytes: Vec<u8> = held.values.iter().flat_map(|value| value.to_le_bytes()).collect();
+            let stored = files.get_mut(held.file).expect("the file is counted");
+            table.extend_from_slice(&held.key.to_le_bytes());
+            for number in [held.file, stored.len(), bytes.len()] {
+                table.extend_from_slice(&u64::try_from(number).expect("small").to_le_bytes());
+            }
+            stored.extend_from_slice(&bytes);
         }
-        assert!(bytes.len().is_multiple_of(8), "the data ends at a multiple of eight bytes");
-        bytes
+        assert_eq!(table.len(), 8 + 32 * count, "a record of 32 bytes per block");
+        TestOutput { index, table, files }
     }
 
-    /// Writes `bytes` as output `number` in `directory`.
-    fn write_output(directory: &Path, number: u32, bytes: &[u8]) {
-        fs::create_dir_all(directory).expect("the scratch tree is writable");
-        let path = directory.join(format!("output-{number:05}.nami"));
-        fs::write(&path, bytes).expect("the scratch tree is writable");
-        assert!(path.is_file(), "the output is written");
+    /// Writes `held` as the checkpoint `number` of the run in `directory`.
+    fn write_output(directory: &Path, number: u32, held: &TestOutput) {
+        let path = directory.join(CHECKPOINTS_NAME).join(format!("{number:06}.ndf"));
+        fs::create_dir_all(&path).expect("the scratch tree is writable");
+        fs::write(path.join("index.toml"), &held.index).expect("the scratch tree is writable");
+        fs::write(path.join("blocks"), &held.table).expect("the scratch tree is writable");
+        for (file, bytes) in held.files.iter().enumerate() {
+            fs::write(path.join(format!("data-{file:03}")), bytes).expect("it is writable");
+        }
+        assert!(path.is_dir(), "the output is written");
     }
 
     /// The diagnostics of a test run.
@@ -1256,36 +1397,35 @@ mod tests {
         assert!(path.is_file(), "the diagnostics are written");
     }
 
-    /// The hash of `bytes` as the only output of a directory under `scratch`, with the test
-    /// diagnostics, or the error.
-    fn hash_of(scratch: &Scratch, name: &str, bytes: &[u8]) -> Result<u64, String> {
+    /// The hash of `held` as the only checkpoint of a run in a directory under `scratch`, with the
+    /// test diagnostics, or the error.
+    fn hash_of(scratch: &Scratch, name: &str, held: &TestOutput) -> Result<u64, String> {
         let directory = scratch.root().join(name);
-        write_output(&directory, 0, bytes);
+        write_output(&directory, 0, held);
         write_diagnostics(&directory, DIAGNOSTICS);
         hash_outputs(&directory)
     }
 
-    /// A 2-D output of 4 by 3 cells along x and y in one block, with ghost value `ghost`.
-    fn whole(ghost: f64) -> Vec<u8> {
-        output_bytes(2, &[block([0, 0, 0], [4, 3, 1], [2, 2, 0], ghost)])
+    /// A 2-D output of 4 by 4 cells along x and y in one block.
+    fn whole() -> TestOutput {
+        output([4, 4, 1], [4, 4, 1], &[block(0, 0, [0; 3], [4, 4, 1])])
     }
 
-    /// The output of [`whole`] with the lowest bit of its last interior value flipped: at x 3
-    /// and y 2, stored at x 5 and y 4 of its 8 by 7 cells.
-    fn flipped() -> Vec<u8> {
-        let mut changed = block([0, 0, 0], [4, 3, 1], [2, 2, 0], 0.0);
-        let value = changed.values.get_mut(4 * 8 + 5).expect("the last interior value");
-        assert_eq!(*value, field([3, 2, 0]), "the last interior value");
+    /// The output of [`whole`] with the lowest bit of its last value, at x 3 and y 3, flipped.
+    fn flipped() -> TestOutput {
+        let mut changed = block(0, 0, [0; 3], [4, 4, 1]);
+        let value = changed.values.last_mut().expect("a block holds values");
+        assert_eq!(*value, field([3, 3, 0]), "the last value");
         *value = f64::from_bits(value.to_bits() ^ 1);
-        output_bytes(2, &[changed])
+        output([4, 4, 1], [4, 4, 1], &[changed])
     }
 
-    /// The output of [`whole`] cut into two blocks along y, listed upper block first, with
-    /// other ghost values.
-    fn split() -> Vec<u8> {
-        let upper = block([0, 2, 0], [4, 1, 1], [1, 1, 0], -7.0);
-        let lower = block([0, 0, 0], [4, 2, 1], [1, 1, 0], 3.0);
-        output_bytes(2, &[upper, lower])
+    /// The output of [`whole`] cut into two blocks along y, in two record files, the upper block
+    /// in the first. The upper block's key has the lowest bit of y set, bit 6.
+    fn split() -> TestOutput {
+        let lower = block(0, 1, [0, 0, 0], [4, 2, 1]);
+        let upper = block(1 << 6, 0, [0, 2, 0], [4, 2, 1]);
+        output([4, 4, 1], [4, 2, 1], &[lower, upper])
     }
 
     // Goal: running the set twice, where every run writes the same bits, gives one hash per
@@ -1298,7 +1438,7 @@ mod tests {
         let result =
             hash_twice(&scratch.root().join("runs"), &PROBLEMS, &mut |problem, directory| {
                 runs.push(problem.name);
-                write_output(directory, 0, &whole(0.0));
+                write_output(directory, 0, &whole());
                 write_output(directory, 1, &split());
                 write_diagnostics(directory, DIAGNOSTICS);
                 Ok(())
@@ -1309,7 +1449,7 @@ mod tests {
         assert_eq!(found, names, "one hash per problem, in order");
         assert_eq!(runs, [names.clone(), names].concat(), "each problem runs once in each run");
         let expected = scratch.root().join("expected");
-        write_output(&expected, 0, &whole(0.0));
+        write_output(&expected, 0, &whole());
         write_output(&expected, 1, &split());
         write_diagnostics(&expected, DIAGNOSTICS);
         let hash = hash_outputs(&expected).expect("the outputs hash");
@@ -1325,12 +1465,12 @@ mod tests {
         let result =
             hash_twice(&scratch.root().join("runs"), &PROBLEMS, &mut |problem, directory| {
                 calls += 1;
-                let mut bytes = whole(0.0);
+                let mut held = whole();
                 let second_run = usize::try_from(calls).expect("small") > PROBLEMS.len();
                 if second_run && problem.name == "advection-pulse-y" {
-                    bytes = flipped();
+                    held = flipped();
                 }
-                write_output(directory, 0, &bytes);
+                write_output(directory, 0, &held);
                 write_diagnostics(directory, DIAGNOSTICS);
                 Ok(())
             });
@@ -1354,7 +1494,7 @@ mod tests {
             hash_twice(&scratch.root().join("runs"), &PROBLEMS, &mut |problem, directory| {
                 calls += 1;
                 let second_run = usize::try_from(calls).expect("small") > PROBLEMS.len();
-                write_output(directory, 0, &whole(0.0));
+                write_output(directory, 0, &whole());
                 let other = second_run && problem.name == "advection-smooth-z";
                 write_diagnostics(directory, if other { &changed } else { DIAGNOSTICS });
                 Ok(())
@@ -1369,7 +1509,7 @@ mod tests {
     fn a_run_without_diagnostics_fails() {
         let scratch = Scratch::new("determinism-no-diagnostics");
         let directory = scratch.root().join("run");
-        write_output(&directory, 0, &whole(0.0));
+        write_output(&directory, 0, &whole());
         let missing = hash_outputs(&directory).expect_err("a run without diagnostics fails");
         assert!(missing.contains(DIAGNOSTICS_NAME), "names the file: {missing}");
         write_diagnostics(&directory, "");
@@ -1393,64 +1533,100 @@ mod tests {
         );
     }
 
-    // Goal: the hash reads the interior cells in global order. The same field cut into blocks
-    // in another way, listed in another order, with other ghost values, hashes the same, while
-    // one bit of one interior value changes the hash, and so does a field at other places.
+    // Goal: the hash reads the cells in global order. The same field cut into blocks in another
+    // way, dealt to two record files, hashes the same, while one bit of one value changes the
+    // hash, and so does a field at other places.
     #[test]
     fn the_hash_reads_the_interior_in_global_order() {
         let scratch = Scratch::new("determinism-global-order");
-        let reference = hash_of(&scratch, "whole", &whole(0.0)).expect("one block hashes");
-        let other_ghosts = hash_of(&scratch, "ghosts", &whole(42.0)).expect("hashes");
-        assert_eq!(other_ghosts, reference, "the ghost cells are not hashed");
+        let reference = hash_of(&scratch, "whole", &whole()).expect("one block hashes");
         let cut = hash_of(&scratch, "split", &split()).expect("two blocks hash");
         assert_eq!(cut, reference, "the cut of the domain into blocks is not hashed");
         let changed = hash_of(&scratch, "flipped", &flipped()).expect("hashes");
-        assert_ne!(changed, reference, "a changed interior value changes the hash");
-        let mut ghost_flipped = whole(0.0);
-        *ghost_flipped.last_mut().expect("the output holds values") ^= 0x80;
-        let ghost_changed = hash_of(&scratch, "ghost-flipped", &ghost_flipped).expect("hashes");
-        assert_eq!(ghost_changed, reference, "the last stored value is a ghost cell's");
-        let moved = output_bytes(2, &[block([1, 0, 0], [3, 3, 1], [2, 2, 0], 0.0)]);
-        let narrower = output_bytes(2, &[block([0, 0, 0], [3, 3, 1], [2, 2, 0], 0.0)]);
-        let moved_hash = hash_of(&scratch, "moved", &moved);
+        assert_ne!(changed, reference, "a changed value changes the hash");
+        let mut swapped = split();
+        swapped.files.swap(0, 1);
+        let moved = hash_of(&scratch, "swapped", &swapped).expect("hashes");
+        assert_ne!(moved, reference, "the halves of the field in each other's place");
+        let narrower = output([2, 8, 1], [2, 8, 1], &[block(0, 0, [0; 3], [2, 8, 1])]);
         let narrower_hash = hash_of(&scratch, "narrower", &narrower).expect("hashes");
-        assert!(moved_hash.is_err(), "a block that leaves a cell uncovered fails");
         assert_ne!(narrower_hash, reference, "another shape changes the hash");
         let mut fnv = Fnv(FNV_OFFSET);
         fnv.add(b"a");
         assert_eq!(fnv.0, 0xAF63_DC4C_8601_EC8C, "FNV-1a 64 hashes `a` as published");
     }
 
-    /// The bytes of an output of format version 2 with one block, whose `block` line holds
-    /// `fields`, and whose data is `values`.
-    fn one_block_output(fields: &str, values: &[f64]) -> Vec<u8> {
-        let mut header = "format_version = 2\nresults_version = 1\nblocks = 1\n".to_owned();
-        writeln!(header, "block = {fields}").expect("writing to a String cannot fail");
-        header.push_str("configuration = 9\nend = 1.0\n");
-        let padding = header.len().next_multiple_of(8) - header.len();
-        header.push_str(&"\n".repeat(padding));
-        let mut bytes = b"NAMIDATA".to_vec();
-        bytes.extend_from_slice(&u64::try_from(16 + header.len()).expect("small").to_le_bytes());
-        bytes.extend_from_slice(header.as_bytes());
-        for value in values {
-            bytes.extend_from_slice(&value.to_le_bytes());
+    // Goal: the hash reads `.ndf` checkpoints from the bytes that ADR-20261217-0003 documents, in
+    // the order of their numbers, and the scalars after them, and nothing else: the build that an
+    // index records, a checkpoint's configuration, and a `.partial` or `.old` that a crash left
+    // change nothing. Method: two checkpoints of four cells along x in two blocks, whose table is
+    // written out here record by record, and the hash fed by hand with their shape, their values
+    // and the scalars.
+    #[test]
+    fn the_hash_reads_ndf_checkpoints_and_scalars() {
+        let scratch = Scratch::new("determinism-ndf");
+        let run = scratch.root().join("run");
+        let held = |values: [f64; 4]| {
+            let [first, second, third, fourth] = values;
+            // The lowest bit of x lies above the five bits of the level: 32.
+            let blocks = [
+                TestBlock { key: 0, file: 0, values: vec![first, second] },
+                TestBlock { key: 32, file: 0, values: vec![third, fourth] },
+            ];
+            output([4, 1, 1], [2, 1, 1], &blocks)
+        };
+        let (early, late) = ([0.5, -0.0, 1.0e-300, 4.0], [1.5, 2.5, -3.5, 5.0e-324]);
+        let first = held(early);
+        let records: [u64; 8] = [0, 0, 0, 16, 32, 0, 16, 16];
+        let table: Vec<u8> = b"NDFBLOCK"
+            .iter()
+            .copied()
+            .chain(records.into_iter().flat_map(u64::to_le_bytes))
+            .collect();
+        assert_eq!(first.table, table, "each record: key, file, offset and length");
+        write_output(&run, 10, &held(late));
+        write_output(&run, 9, &first);
+        write_diagnostics(&run, DIAGNOSTICS);
+
+        let mut expected = Fnv(FNV_OFFSET);
+        for values in [early, late] {
+            for count in [1_u32, 4, 1, 1] {
+                expected.add(&count.to_le_bytes());
+            }
+            for value in values {
+                expected.add(&value.to_bits().to_le_bytes());
+            }
         }
-        assert!(bytes.len().is_multiple_of(8), "the data ends at a multiple of eight bytes");
-        bytes
+        expected.add(&u64::try_from(DIAGNOSTICS.len()).expect("small").to_le_bytes());
+        expected.add(DIAGNOSTICS.as_bytes());
+        assert_eq!(hash_outputs(&run), Ok(expected.0), "the checkpoints, then the scalars");
+
+        let mut built = first;
+        built.index.push_str("\n[build]\ncommit = \"0123\"\ntree = \"dirty\"\n");
+        write_output(&run, 9, &built);
+        let checkpoints = run.join(CHECKPOINTS_NAME);
+        fs::write(checkpoints.join("000009.ndf/configuration.toml"), "[time]\nend = 1.0\n")
+            .expect("the scratch tree is writable");
+        for left in ["000011.ndf.partial", "000009.ndf.old"] {
+            fs::create_dir_all(checkpoints.join(left)).expect("the scratch tree is writable");
+        }
+        assert_eq!(hash_outputs(&run), Ok(expected.0), "the build and what a crash left");
+        write_diagnostics(&run, &DIAGNOSTICS.replace("1.5e-1", "1.6e-1"));
+        assert_ne!(hash_outputs(&run), Ok(expected.0), "the scalars are hashed");
     }
 
-    /// An output of one block of 3 by 2 by 2 cells along x, y and z, with a ghost cell on each
-    /// side along x and y, that holds two variables: variable `v` is the test field plus
-    /// `10 v`, and the bits `flip` of variable 1's first interior value are flipped.
-    fn two_variables(flip: u64) -> Vec<u8> {
-        let first = block([0; 3], [3, 2, 2], [1, 1, 0], 0.0).values;
-        let mut second: Vec<f64> = first.iter().map(|value| value + 10.0).collect();
-        let value = second.get_mut(5 + 1).expect("the first interior value, at x 1 and y 1");
-        assert_eq!(*value, field([0; 3]) + 10.0, "variable 1's first interior value");
+    /// An output of one block of 3 by 2 by 2 cells along x, y and z that holds two variables:
+    /// variable `v` is the test field plus `10 v`, and the bits `flip` of variable 1's first value
+    /// are flipped.
+    fn two_variables(flip: u64) -> TestOutput {
+        let mut both = block(0, 0, [0; 3], [3, 2, 2]);
+        let mut second: Vec<f64> = both.values.iter().map(|value| value + 10.0).collect();
+        let value = second.first_mut().expect("a block holds values");
+        assert_eq!(*value, field([0; 3]) + 10.0, "variable 1's first value");
         *value = f64::from_bits(value.to_bits() ^ flip);
-        assert_eq!(first.len(), 5 * 4 * 2, "each variable stores 5 by 4 by 2 cells");
-        let values: Vec<f64> = first.into_iter().chain(second).collect();
-        one_block_output("0 2 0 3 1 0 2 1 0 2 0", &values)
+        both.values.append(&mut second);
+        assert_eq!(both.values.len(), 2 * 3 * 2 * 2, "each variable holds 3 by 2 by 2 cells");
+        output([3, 2, 2], [3, 2, 2], &[both])
     }
 
     // Goal: the hash reads the values variable-major, `[variable][z][y][x]`: the hash of a
@@ -1466,12 +1642,8 @@ mod tests {
         for count in [2_u32, 3, 2, 2] {
             expected.add(&count.to_le_bytes());
         }
-        let cells: Vec<[u64; 3]> = (0..2)
-            .flat_map(|at_z| {
-                (0..2).flat_map(move |at_y| (0..3).map(move |at_x| [at_x, at_y, at_z]))
-            })
-            .collect();
-        assert_eq!(cells.len(), 3 * 2 * 2, "every interior cell, x fastest");
+        let cells = cells_of([3, 2, 2]);
+        assert_eq!(cells.len(), 3 * 2 * 2, "every cell, x fastest");
         for offset in [0.0, 10.0] {
             for &cell in &cells {
                 let value = field(cell) + offset;
@@ -1486,56 +1658,65 @@ mod tests {
         assert_ne!(changed, found, "a changed value of variable 1 changes the hash");
     }
 
-    // Goal: both caps of `VALUES_MAX`, 2^22 values, fail an output before anything large is
-    // allocated: a block of 2^22 interior cells along x with a ghost cell on each side, which
-    // stores more than 2^22 values, fails as it is read, with a header and no data; and one
-    // cell at x = 2^22, which makes the interior span more than 2^22 values, fails before
-    // `gather` allocates. A cap of 2^28 would fail the first only for its missing data, and
-    // the second as a cell left uncovered, after allocating 64 MiB.
+    // Goal: the cap of `VALUES_MAX`, 2^22 values, fails an output by its index alone, before
+    // anything large is allocated: a mesh of more cells, and a block of more.
     #[test]
     fn outputs_past_the_value_cap_fail() {
         let scratch = Scratch::new("determinism-value-cap");
-        let wide = one_block_output("0 1 0 4194304 1 0 1 0 0 1 0", &[]);
-        let stored = hash_of(&scratch, "wide", &wide).expect_err("a block past the cap fails");
-        assert!(stored.contains("holds more than 4194304 values"), "{stored}");
-        let far = one_block_output("0 1 4194304 1 0 0 1 0 0 1 0", &[1.0]);
-        let spanned = hash_of(&scratch, "far", &far).expect_err("an interior past the cap fails");
-        assert!(spanned.contains("the blocks cover more than 4194304 values"), "{spanned}");
+        for (name, key) in [("mesh", "\ncells.x = "), ("block", "\nblock_cells.x = ")] {
+            let mut wide = whole();
+            wide.index = wide.index.replace(&format!("{key}4\n"), &format!("{key}4194305\n"));
+            let error = hash_of(&scratch, name, &wide).expect_err("an output past the cap fails");
+            assert!(error.contains("more than 4194304 values"), "{name}: {error}");
+        }
     }
 
-    // Goal: an output that cannot be hashed fails with a message that says why: another file,
-    // another format version, blocks that overlap or leave a cell uncovered, a value that is
-    // not finite, a file cut short, and a directory without outputs.
+    // Goal: an output that cannot be hashed fails with a message that says why: another block
+    // table, another major version, a feature, blocks that overlap, leave a cell uncovered or lie
+    // outside the mesh, a value that is not finite, a file cut short, and a run without outputs.
     #[test]
     fn outputs_that_cannot_be_hashed_fail() {
         let scratch = Scratch::new("determinism-unreadable");
-        let failure = |name: &str, bytes: &[u8]| {
-            hash_of(&scratch, name, bytes).expect_err("the output cannot be hashed")
+        let failure = |name: &str, held: &TestOutput| {
+            hash_of(&scratch, name, held).expect_err("the output cannot be hashed")
         };
-        assert!(failure("magic", b"NOTNAMI_").contains("NAMIDATA"), "another file");
-        let version =
-            failure("version", &output_bytes(3, &[block([0; 3], [2, 1, 1], [1, 0, 0], 0.0)]));
-        assert!(version.contains("update xtask/src/determinism.rs"), "{version}");
-        let overlap = output_bytes(
-            2,
-            &[
-                block([0; 3], [2, 1, 1], [1, 0, 0], 0.0),
-                block([1, 0, 0], [2, 1, 1], [1, 0, 0], 0.0),
-            ],
-        );
-        assert!(failure("overlap", &overlap).contains("overlaps"), "overlapping blocks");
-        let gap = output_bytes(2, &[block([2, 0, 0], [2, 1, 1], [1, 0, 0], 0.0)]);
-        assert!(failure("gap", &gap).contains("uncovered"), "a cell left uncovered");
-        let mut infinite = block([0; 3], [2, 1, 1], [1, 0, 0], 0.0);
-        let value = infinite.values.get_mut(1).expect("the first interior value");
-        *value = f64::INFINITY;
-        let not_finite = failure("not-finite", &output_bytes(2, &[infinite]));
+        let mut other = whole();
+        other.table.get_mut(..8).expect("the magic").copy_from_slice(b"NAMIDATA");
+        assert!(failure("magic", &other).contains("NDFBLOCK"), "another table");
+        for (name, from, into, reason) in [
+            ("version", "major = 1\n", "major = 2\n", "update xtask/src/determinism.rs"),
+            ("levels", "levels = 1\n", "levels = 2\n", "one level only"),
+            ("faces", "\"cell\"\n", "\"face_x\"\n", "cell averages in f64"),
+            ("feature", "[mesh]\n", "[requires]\nzstd = true\n\n[mesh]\n", "cell averages in f64"),
+        ] {
+            let mut edited = whole();
+            edited.index = edited.index.replacen(from, into, 1);
+            assert_ne!(edited.index, whole().index, "{name}: the edit changes the index");
+            let error = failure(name, &edited);
+            assert!(error.contains(reason), "{name}: {error}");
+        }
+        // Blocks of two cells along x in a mesh of four, by the first and second blocks' keys.
+        for (name, keys, reason) in [
+            ("overlap", &[0_u64, 0][..], "overlaps"),
+            ("gap", &[32], "uncovered"),
+            ("outside", &[0, 64], "outside the mesh"),
+            ("level", &[0, 33], "not of level 0"),
+        ] {
+            let blocks: Vec<TestBlock> =
+                keys.iter().map(|&key| block(key, 0, [0; 3], [2, 1, 1])).collect();
+            let error = failure(name, &output([4, 1, 1], [2, 1, 1], &blocks));
+            assert!(error.contains(reason), "{name}: {error}");
+        }
+        let mut infinite = block(0, 0, [0; 3], [2, 1, 1]);
+        *infinite.values.first_mut().expect("a block holds values") = f64::INFINITY;
+        let not_finite = failure("not-finite", &output([2, 1, 1], [2, 1, 1], &[infinite]));
         assert!(not_finite.contains("not finite"), "{not_finite}");
-        let mut short = whole(0.0);
-        short.truncate(short.len() - 8);
+        let mut short = whole();
+        let stored = short.files.first_mut().expect("one record file");
+        stored.truncate(stored.len() - 8);
         assert!(failure("short", &short).contains("bytes, not"), "a file cut short");
         let empty = scratch.root().join("empty");
-        fs::create_dir_all(&empty).expect("the scratch tree is writable");
+        fs::create_dir_all(empty.join(CHECKPOINTS_NAME)).expect("the scratch tree is writable");
         let none = hash_outputs(&empty).expect_err("no outputs");
         assert!(none.contains("0 outputs"), "{none}");
     }
@@ -1548,7 +1729,7 @@ mod tests {
         let mut runs = 0_u32;
         let computed = hash_twice(&scratch.root().join("runs"), &PROBLEMS, &mut |_, directory| {
             runs += 1;
-            write_output(directory, 0, &whole(0.0));
+            write_output(directory, 0, &whole());
             write_diagnostics(directory, DIAGNOSTICS);
             Ok(())
         });
@@ -1602,17 +1783,19 @@ mod tests {
         let with = |extra: &[&str]| -> Vec<String> {
             example.iter().chain(extra).chain(&["--"]).map(|word| (*word).to_owned()).collect()
         };
-        let gate = Build::Gate.invocation("", 1);
+        let found = PROBLEMS.iter().find(|problem| problem.name == MIRI_PROBLEM);
+        let of_miri = found.expect("Miri's problem, of the example `advection`, is in the set");
+        let gate = Build::Gate.invocation(of_miri, "", 1);
         assert_eq!(gate.arguments, with(&[]), "the gate's build: the example's run");
         assert!(gate.variables.is_empty(), "the gate's build sets no variable: {gate:?}");
         assert!(gate.removed.is_empty(), "the gate's build removes no variable: {gate:?}");
-        let release = Build::Profile("release").invocation("", 2);
+        let release = Build::Profile("release").invocation(of_miri, "", 2);
         assert_eq!(release.arguments, with(&["--profile", "release"]), "the release profile");
         assert_eq!(release.program, gate.program, "the cargo that runs the command");
-        let cpu = Build::TargetCpu("x86-64").invocation("", 1);
+        let cpu = Build::TargetCpu("x86-64").invocation(of_miri, "", 1);
         assert_eq!(cpu.arguments, with(&[]), "only the flags change: {cpu:?}");
         assert_eq!(cpu.variables, [("RUSTFLAGS", "-C target-cpu=x86-64".to_owned())], "{cpu:?}");
-        let interpreted = Build::Miri.invocation("nightly-2026-08-20", 2);
+        let interpreted = Build::Miri.invocation(of_miri, "nightly-2026-08-20", 2);
         assert_eq!(interpreted.program, "cargo", "the rustup proxy, which reads `+<nightly>`");
         let mut expected = vec!["+nightly-2026-08-20".to_owned(), "miri".to_owned()];
         expected.extend(with(&["--target", MIRI_TARGET]));
@@ -1707,6 +1890,51 @@ mod tests {
         assert!(!PROBLEMS.iter().any(directory), "no problem sets the output directory");
     }
 
+    // Goal: each canonical problem runs with the example that it names. In every build, the
+    // command names that example once, before the `--`; the problem's name starts with the
+    // example's, and its configuration has the example's own table. The command refuses a problem
+    // whose example has no file, before it builds anything. Method: a scratch tree that holds
+    // each example's file, then lacks one of them at a time. The command makes the same check on
+    // the checkout, where `ci` runs it: Bazel gives this test no crate's code to look in.
+    #[test]
+    fn each_canonical_problem_runs_with_the_example_it_names() {
+        let builds =
+            [Build::Gate, Build::Profile("release"), Build::TargetCpu("x86-64"), Build::Miri];
+        for problem in &PROBLEMS {
+            let (name, example) = (problem.name, problem.example);
+            assert!(name.starts_with(&format!("{example}-")), "{name} is named after {example}");
+            let table = format!("\n[{example}]\n");
+            assert!(problem.configuration.contains(&table), "{name} sets the keys of {example}");
+            for build in builds {
+                let arguments = build.invocation(problem, "nightly-2026-08-20", 1).arguments;
+                let named: Vec<&str> = arguments
+                    .iter()
+                    .skip_while(|argument| *argument != "--example")
+                    .take(2)
+                    .map(String::as_str)
+                    .collect();
+                assert_eq!(named, ["--example", example], "{name}, {build:?}: {arguments:?}");
+                let count = arguments.iter().filter(|argument| *argument == "--example").count();
+                assert_eq!(count, 1, "{name}, {build:?}: one example: {arguments:?}");
+            }
+        }
+
+        let scratch = Scratch::new("determinism-examples");
+        let file = |example: &str| scratch.root().join(EXAMPLES).join(format!("{example}.rs"));
+        fs::create_dir_all(scratch.root().join(EXAMPLES)).expect("the scratch tree is writable");
+        for problem in &PROBLEMS {
+            fs::write(file(problem.example), "").expect("the scratch tree is writable");
+        }
+        assert_eq!(examples_exist(scratch.root(), &PROBLEMS), Ok(()), "every example exists");
+        for example in ["advection", "burgers"] {
+            fs::remove_file(file(example)).expect("the set runs the example, so it was written");
+            let error = examples_exist(scratch.root(), &PROBLEMS).expect_err("no such example");
+            let missing = format!("crates/solver/examples/{example}.rs does not exist");
+            assert!(error.contains(&missing), "names the file: {error}");
+            fs::write(file(example), "").expect("the scratch tree is writable");
+        }
+    }
+
     /// The keys of the `scheme` table, in its order.
     const SCHEME_KEYS: [&str; 3] = ["reconstruction", "riemann_solver", "integrator"];
 
@@ -1776,11 +2004,11 @@ mod tests {
     // Goal: the canonical set runs every scheme component (reconstruction, Riemann solver and
     // integrator) of the advection rows of `reference`'s table of combinations beyond M0's
     // row, each in a problem named after it, so that the determinism hash covers them all; and
-    // every other problem runs M0's combination, as its line in the hashes file was written
-    // for. A component that the table gains fails until it has a word in `COMPONENT_WORDS` and
-    // a canonical problem; an advection row with other coordinates or boundaries than M0's
-    // fails, since no problem can choose them. Method: read the table, and the `scheme` table
-    // of each problem.
+    // every other problem of the example `advection` runs M0's combination, as its line in the
+    // hashes file was written for. A component that the table gains fails until it has a word in
+    // `COMPONENT_WORDS` and a canonical problem; an advection row with other coordinates or
+    // boundaries than M0's fails, since no problem can choose them. Method: read the table, and
+    // the `scheme` table of each problem.
     #[test]
     fn the_canonical_set_covers_every_m0b_component() {
         let (components, m0_scheme) = components_beyond_m0();
@@ -1819,10 +2047,96 @@ mod tests {
         };
         let named_count = PROBLEMS.iter().filter(names_a_component).count();
         assert_eq!(named_count, components.len(), "one problem per component beyond M0's");
-        for problem in PROBLEMS.iter().filter(|problem| !names_a_component(problem)) {
+        let advection = PROBLEMS.iter().filter(|problem| problem.example == "advection");
+        for problem in advection.clone().filter(|problem| !names_a_component(problem)) {
             assert_eq!(scheme_of(problem), m0_scheme, "{} runs M0's combination", problem.name);
         }
-        assert!(named_count < PROBLEMS.len(), "M0's combination keeps problems of its own");
+        assert!(named_count < advection.count(), "M0's combination keeps problems of its own");
+    }
+
+    // Goal: the canonical set runs what M1 adds, so that the determinism hash covers it: Burgers'
+    // equation, with each Riemann solver that it has, and the exact solver in a problem named after
+    // it. The exact solver and HLLE each run the transonic Riemann problem 2, from -1 to 1, where
+    // the one takes the sonic state and the other's term with both signal speeds is not zero; the
+    // third problem runs the smooth profile. Method: read the configuration of each problem.
+    #[test]
+    fn the_canonical_set_covers_every_m1_component() {
+        let transonic = "profile = \"riemann\"\noffset = 1.0\nbump = 0.5\n\
+                         state_a = -1.0\nstate_b = 1.0\n";
+        let m1_problems = [
+            ("burgers-smooth-", "LLF", "profile = \"smooth\"\n"),
+            ("burgers-exact-", "exact", transonic),
+            ("burgers-hlle-", "HLLE", transonic),
+        ];
+        for (prefix, riemann_solver, values) in m1_problems {
+            let named: Vec<&Problem> =
+                PROBLEMS.iter().filter(|problem| problem.name.starts_with(prefix)).collect();
+            let [problem] = named[..] else {
+                panic!("one problem is named `{prefix}...`, not {}", named.len());
+            };
+            assert_eq!(problem.example, "burgers", "{} runs Burgers' equation", problem.name);
+            let [_, chosen, _] = scheme_of(problem);
+            assert_eq!(chosen, riemann_solver, "{}: its Riemann solver", problem.name);
+            let table = problem.configuration.split_once("\n[burgers]\n").map(|(_, table)| table);
+            let held = table.expect("a problem of the example sets its keys");
+            assert!(held.starts_with(values), "{}: its profile: {held}", problem.name);
+        }
+        let burgers = PROBLEMS.iter().filter(|problem| problem.example == "burgers").count();
+        assert_eq!(burgers, m1_problems.len(), "every problem of the example is listed above");
+    }
+
+    /// The scheme components that the rows of the systems beyond advection choose and no advection
+    /// row does, each once, with the example of its system, the system's name in lower case, and
+    /// its position in [`SCHEME_KEYS`]. Only the systems that have a canonical problem count.
+    fn components_beyond_advection() -> Vec<(String, usize, &'static str)> {
+        let advection = TABLE.iter().filter(|row| row.combination.system == "advection");
+        let shared: Vec<(usize, &str)> =
+            advection.flat_map(|row| scheme_of_row(row).into_iter().enumerate()).collect();
+        assert!(!shared.is_empty(), "the table has advection rows");
+        let example_of = |row: &Row| row.combination.system.to_lowercase();
+        let is_run = |row: &&Row| PROBLEMS.iter().any(|problem| problem.example == example_of(row));
+        let mut components: Vec<(String, usize, &str)> = TABLE
+            .iter()
+            .filter(is_run)
+            .flat_map(|row| {
+                let chosen = scheme_of_row(row).into_iter().enumerate();
+                chosen.map(move |(position, component)| (example_of(row), position, component))
+            })
+            .filter(|(_, position, component)| !shared.contains(&(*position, *component)))
+            .collect();
+        components.sort_unstable();
+        components.dedup();
+        let is_position = |entry: &(String, usize, &str)| entry.1 < SCHEME_KEYS.len();
+        assert!(components.iter().all(is_position), "each is one of the scheme's components");
+        components
+    }
+
+    // Goal: the canonical set follows `reference`'s table of combinations for each system beyond
+    // advection that has a canonical problem, whose example has the system's name in lower case:
+    // each of its problems runs a scheme that has a row of the system, and each component of its
+    // rows that no advection row chooses, such as Burgers' Riemann solver `exact`, has one problem
+    // named after it that runs it. A system without a canonical problem, whose rows land before the
+    // solver runs it, is not checked. Method: read the table, and each problem's `scheme` table.
+    #[test]
+    fn the_canonical_set_covers_the_components_of_the_other_systems() {
+        let components = components_beyond_advection();
+        let exact = ("burgers".to_owned(), 1, "exact");
+        assert!(components.contains(&exact), "Burgers' exact solver: {components:?}");
+        for (example, position, component) in components {
+            let prefix = format!("{example}-{}-", component.to_lowercase().replace(' ', "-"));
+            let named = PROBLEMS.iter().filter(|problem| {
+                let runs = scheme_of(problem).get(position) == Some(&component);
+                runs && problem.example == example && problem.name.starts_with(&prefix)
+            });
+            assert_eq!(named.count(), 1, "one problem, `{prefix}...`, runs {component}");
+        }
+        for problem in PROBLEMS.iter().filter(|problem| problem.example != "advection") {
+            let has_row = TABLE.iter().any(|row| {
+                let is_system = row.combination.system.to_lowercase() == problem.example;
+                is_system && scheme_of_row(row) == scheme_of(problem)
+            });
+            assert!(has_row, "{}: its scheme has a row of its system", problem.name);
+        }
     }
 
     /// A [`super::HASHES_FILE`] with two problems, as a base holds it.

@@ -8,6 +8,8 @@
 - Summary: A plain call of a test rule's name is judged in the build's macro only where its
   file defines that macro, or loads it from the `.bzl` file that defines it; a `.bzl` file
   that only passes a macro on is not followed, and a call loaded from it is judged as the rule.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the Context drops the freeze of ADRs, which
+  ADR-20261222-1352 ended
 
 ## Context
 
@@ -33,8 +35,7 @@ The guard reports the `BUILD` call as the test rule `xtask_test`, which runs no 
 wrapper, although point 3's text exempts it: the hub is one of the build's own `.bzl` files.
 The code fails hard and on the safe side, no such hub exists, and the call can load the macro
 from `//bazel:xtask.bzl` instead. #641 also asked that point 3 be reworded to say so; #643
-changed only the code (#653). An ADR on `main` is not edited (ADR-20261129-1613, point 3), so
-this one amends it.
+changed only the code (#653). This ADR rewords it.
 
 ## Decision
 

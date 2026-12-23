@@ -10,6 +10,10 @@
   non-blocking note, and its thread settles without a fix. A deliberate route present in the
   PR's own diff blocks as possible guardrail evasion, on every PR, and a code owner decides.
   An honest-mistake gap, a weakened check and a route for outsiders' input still block.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: point 3, why a known limit does not go into
+  an ADR on `main` (ADR-20261222-1352, point 7)
+- Changed: 2026-12-23, #1123, ruled by the maintainer: point 3 and Consequences, the ratchet asks
+  for no mutant (ADR-20261205-1116)
 
 ## Context
 
@@ -53,18 +57,16 @@ untrusted. This PR proposes it as policy, and the code owner's approval of the P
    reach the same place without such an act (a common spelling the rule does not match, a file
    that an ordinary change writes where the rule does not look, a usual Cargo or YAML form the
    parser misreads), that is an honest-mistake gap: a separate finding, which blocks (point 5).
-3. **A hypothetical route does not block.** A finding that a deliberate route could defeat a
-   check, where the PR's diff neither takes it nor adds its construct ("a later PR could
-   bypass this by X"), is a suggestion that names the route, and may propose a follow-up
-   issue. The author closes the
-   obvious, cheap holes in the same PR, and writes the rest down as known limits in the check's
-   module doc, or in its ADR when the same PR adds that ADR, or files an issue (ADR-0021). An
-   ADR on `main` is not edited for this (ADR-20261129-1613). Nobody loops on them. A thread
-   that is open only for such a finding counts as settled once the reviewer confirms that the
-   route is hypothetical. This holds on every PR, rule-path PRs included: there the reviewer
-   app may then approve a rule-code edit, which also stands in for a changed hunk without a
-   mutant (ADR-0022, point 2). That is the one place this ADR loosens a gate, and it is
-   declared under the PR's `Rule changes`.
+3. **A hypothetical route does not block.** A finding that a deliberate route could defeat a check,
+   where the PR's diff neither takes it nor adds its construct ("a later PR could bypass this by
+   X"), is a suggestion that names the route, and may propose a follow-up issue. The author closes
+   the obvious, cheap holes in the same PR, and writes the rest down as known limits in the check's
+   module doc, or in its ADR when the same PR adds that ADR, or files an issue (ADR-0021). An ADR on
+   `main` is not edited for this (ADR-20261222-1352, point 7). Nobody loops on them. A thread that
+   is open only for such a finding counts as settled once the reviewer confirms that the route is
+   hypothetical. This holds on every PR, rule-path PRs included: there the reviewer app may then
+   approve a rule-code edit (ADR-0022, point 2). That is the one place this ADR loosens a gate, and
+   it is declared under the PR's `Rule changes`.
 4. **A route present in the diff blocks, as possible guardrail evasion.** A route is present
    when the PR's own diff takes it, so that its code gets past a check by it, whether the
    construct is new or already on `main`, or when the diff adds a deliberate route's construct
@@ -116,10 +118,8 @@ a route present in the diff, which only a fix or a code owner settles.
 - An agent that takes such a route in its own diff is stopped, and the maintainer sees it, also
   on a rule-path PR that would otherwise merge on the reviewer app's approval.
 - On a rule-path PR (ADR-0022), the reviewer app can now approve a rule-code edit after a thread
-  settled as a hypothetical route, without a fix, as ADR-20261129-1954 already allows for its
-  two cases. That approval also stands in for a changed hunk without a mutant (ADR-0022, point
-  2), as it does after any settled thread. A route in the diff, or a weakened rule, still
-  blocks.
+  settled as a hypothetical route, without a fix, as ADR-20261129-1954 already allows for its two
+  cases. A route in the diff, or a weakened rule, still blocks.
 - A reviewer may miss a route in a diff, or misjudge one as ordinary. Defeating a check on purpose
   in a way that no reviewer notices is the accepted limit; the protected paths, the code owner's
   approval and the rulesets on `main` are unchanged.

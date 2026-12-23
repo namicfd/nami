@@ -10,6 +10,7 @@
   lifts these. `ignore` or `should_panic` inside a `cfg_attr` with another predicate counts as
   the bare attribute, and so does any other skip under a `cfg` predicate that test code gains;
   when in doubt, it counts. Runtime detection of Miri is a known limit, left to review.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the acceptance test's name
 
 ## Context
 
@@ -142,10 +143,11 @@ counts; that is #249.
   passing with a code owner's, and `miri_outside_the_allowed_attribute_fails` (points 2 and
   6), which fails with and without it.
 - Point 5: tidy rule `ignore-reason` for the `cfg_attr` form, extended by the task
-  `bans-and-file-rules`, with the acceptance test `ignore_reason_rule_fires_in_cfg_attr`. That
-  task owns `xtask/src/tidy/rust_source.rs`, where the rule lives; `test-integrity` cannot,
-  because it runs beside `literal-and-cfg-forms`, which owns the same file. Point 2 already
-  rejects a Miri skip without a reason. For point 4's other forms, review checks the reasons.
+  `bans-and-file-rules`, with the acceptance test
+  `ignore_reason_rule_fires_in_conditional_attributes`. That task owns
+  `xtask/src/tidy/rust_source.rs`, where the rule lives; `test-integrity` cannot, because it runs
+  beside `literal-and-cfg-forms`, which owns the same file. Point 2 already rejects a Miri skip
+  without a reason. For point 4's other forms, review checks the reasons.
 - Point 7: no mechanism, by the maintainer's decision; review only.
 - Point 8: the code owner's review of every change to a `Cargo.toml` or the root's `.cargo/`
   (`.github/CODEOWNERS`).

@@ -44,8 +44,8 @@ Each `just` check recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just clippy` | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy` |
 | `just tidy` | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | `just test` | `bazel test //...` |
-| `just test-checked` | `bazel test //... --config=release-checked` |
-| `just test-release` | `bazel test //... --config=release` |
+| `just test-checked` | `bazel test //crates/... //apps/... --config=release-checked` |
+| `just test-release` | `bazel test //crates/... //apps/... --config=release` |
 | `just dylint` | `bazel build --config=dylint -- //... -//apps/taskui/... -//apps/viewer/...` |
 | `just deny` | `bazel test //:deny_workspace //:deny_apps` |
 | `just bare-metal` | `bazel build //bazel:bare_metal` (also in `//...`) |
@@ -115,8 +115,8 @@ compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
 rustfmt and dylint aspects check the test code.
 
-taskui's tests render with wgpu, which on Linux needs a Vulkan driver and fonts, and viewer's
-will from `viewer-headless` on; both apps' tests get Mesa's software driver, lavapipe, the
+taskui's and viewer's tests render with wgpu, which on Linux needs a Vulkan driver and fonts;
+both apps' tests get Mesa's software driver, lavapipe, the
 Vulkan loader, libglvnd's libEGL and the DejaVu fonts from the Ubuntu packages of
 `@taskui_tools`, and an environment that points at them and away from the host's
 (`TASKUI_TEST_ENV` in `bazel/cargo_package.bzl`): `LD_LIBRARY_PATH` is the tree's library
@@ -154,7 +154,7 @@ checkout's git state, and gets the lockfile's absolute path in `NAMI_CARGO_LOCK`
 `NAMI_BUILD_SYSTEM=bazel`. It must not run git itself: in a worktree whose output base lies
 inside the main checkout, git would find that checkout's repository and report its commit. The library of a package with a build script
 (and its unit test, which compiles the same sources) gets `NAMI_BUILD_COMMIT` and
-`NAMI_BUILD_DIRTY` for output headers (ADR-0041): under `--stamp`, the commit and `true` or
+`NAMI_BUILD_DIRTY` for a checkpoint's index (ADR-0041): under `--stamp`, the commit and `true` or
 `false` from `bazel/workspace_status.sh`, which `.bazelrc` runs on every build; otherwise the
 literal `unstamped`, so that builds and tests without `--stamp` stay cached when the commit
 changes. Dirty is defined as under cargo: a tracked file differs from the commit, or an
@@ -487,7 +487,7 @@ fork's gate.
   wrapper; the guard does not check that this wrapper runs it. Flags that no checked-in file
   holds, on a command line, in `.bazelrc.local` or in `~/.bazelrc`, are the machine's, and the
   guard does not see them.
-- **taskui's tests still read two host directories of the Vulkan loader:** it lists the
+- **taskui's and viewer's tests still read two host directories of the Vulkan loader:** it lists the
   manifests in `/etc/vulkan/implicit_layer.d`, which its version, 1.3.275, has no variable to
   move, and reads `/etc/vulkan/loader_settings.d/vk_loader_settings.json` if it exists.
   `VK_LOADER_LAYERS_DISABLE=~implicit~` keeps every implicit layer's library from loading.

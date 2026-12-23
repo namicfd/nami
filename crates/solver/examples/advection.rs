@@ -5,7 +5,8 @@
 //! (`docs/exec-plans/active/m0-advection/plan.md`, task `m0-cli`):
 //!
 //! - `smooth`: u₀(x) = 16 x² (1 − x)², which is C² across the periodic wrap;
-//! - `pulse`: 1 on [0.3, 0.45), and 0 elsewhere, the pulse that the plan moves by 0.3.
+//! - `pulse`: 1 on [`advection.pulse_start`, `advection.pulse_end`), and 0 elsewhere; the plan's
+//!   pulse is [0.3, 0.45), which it moves by 0.3.
 //!
 //! Each cell starts from the exact average of the profile over the cell. Run it with
 //! `cargo run --locked --example advection -- run <config>`, or `check <config>`, and a
@@ -16,6 +17,7 @@
 //! cells_x = 64
 //! cells_y = 1
 //! cells_z = 1
+//! boundary = "periodic"
 //!
 //! [time]
 //! courant = 0.8
@@ -24,11 +26,15 @@
 //! [memory]
 //! budget_bytes = 1048576
 //!
-//! [output]
-//! directory = "advection-output"
+//! [run]
+//! directory = "advection-run"
+//!
+//! [output.restart]
+//! kind = "checkpoint"
 //! time_interval = 0.25
 //!
-//! [diagnostics]
+//! [output.log]
+//! kind = "scalars"
 //! step_interval = 1
 //!
 //! [scheme]
@@ -39,15 +45,23 @@
 //! [advection]
 //! speed = 1.0
 //! profile = "smooth"
+//! pulse_start = 0.3
+//! pulse_end = 0.45
 //! ```
 //!
-//! `advection.speed` is a along the active axis, of either sign and not zero.
+//! It writes the checkpoints `advection-run/restart/000000.ndf` to `000004.ndf` and the totals
+//! of every step to `advection-run/log.jsonl`.
 //!
-//! The example compiles every combination of `solver::problem::COMBINATIONS`, and the `scheme`
-//! keys choose one (`solver::cli`, ADR-0035, point 2), spelt as `reference::combinations::TABLE`
-//! spells its components: the reconstruction `donor cell`, `PLM minmod`, `PLM van Leer` or
-//! `PLM MC`, the Riemann solver `LLF` or `HLLE`, and the integrator `forward Euler` with donor
-//! cell, or `SSP-RK2` or `SSP-RK3` with PLM. PLM takes `time.courant` up to ½, donor cell up to 1.
+//! `advection.speed` is a along the active axis, of either sign and not zero. The keys have no
+//! default, so a configuration of the smooth profile gives the edges of the pulse too; they lie
+//! in [0, 1], the start below the end.
+//!
+//! The example compiles every advection combination of `solver::problem::COMBINATIONS`, and the
+//! `scheme` keys choose one (`solver::cli`, ADR-0035, point 2), spelt as the table of
+//! combinations, `reference::combinations::TABLE`, spells its components: the reconstruction
+//! `donor cell`, `PLM minmod`, `PLM van Leer` or `PLM MC`, the Riemann solver `LLF` or `HLLE`,
+//! and the integrator `forward Euler` with donor cell, or `SSP-RK2` or `SSP-RK3` with PLM. PLM
+//! takes `time.courant` up to ½, donor cell up to 1.
 
 use core::marker::PhantomData;
 use std::process::ExitCode;
@@ -58,8 +72,7 @@ use kernels::advection::{self as system, AdvectionParameters};
 use kernels::math;
 use mesh::block::{AxisGeometry, BlockMut};
 use solver::cli::{
-    self, Compiled, KEY_DIAGNOSTICS_INTERVAL, KEY_INTEGRATOR, KEY_OUTPUT_INTERVAL,
-    KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER, Offer,
+    self, Compiled, KEY_INTEGRATOR, KEY_OUTPUTS, KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER, Offer,
 };
 use solver::config::{Config, Key, Kind};
 use solver::problem::{
@@ -70,46 +83,63 @@ use solver::problem::{
     AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, COMBINATIONS, Combination, Problem,
 };
 use solver::time_loop::{
-    InitError, InitReason, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
-    KEY_OUTPUT_DIRECTORY,
+    InitError, InitReason, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z,
+    KEY_COURANT, KEY_END, KEY_RUN_DIRECTORY,
 };
 
 /// The speed a along the active axis.
-const KEY_SPEED: Key =
-    Key { name: "advection.speed", kind: Kind::Speed, meaning: "the speed along the active axis" };
+const KEY_SPEED: Key = Key {
+    name: "advection.speed",
+    kind: Kind::Speed,
+    meaning: "the speed along the active axis",
+    defines_problem: true,
+};
 
 /// The initial profile: `smooth` or `pulse`.
 const KEY_PROFILE: Key = Key {
     name: "advection.profile",
     kind: Kind::Text,
     meaning: "the initial profile, `smooth` or `pulse`",
+    defines_problem: true,
+};
+
+/// The lower edge of the pulse.
+const KEY_PULSE_START: Key = Key {
+    name: "advection.pulse_start",
+    kind: Kind::Float,
+    meaning: "the lower edge of the pulse",
+    defines_problem: true,
+};
+
+/// The upper edge of the pulse.
+const KEY_PULSE_END: Key = Key {
+    name: "advection.pulse_end",
+    kind: Kind::Float,
+    meaning: "the upper edge of the pulse",
+    defines_problem: true,
 };
 
 /// The keys of the solver, of the command line, of the scheme, and of the problem.
-const SCHEMA: [Key; 14] = [
+const SCHEMA: [Key; 16] = [
     KEY_CELLS_X,
     KEY_CELLS_Y,
     KEY_CELLS_Z,
+    KEY_BOUNDARY,
     KEY_COURANT,
     KEY_END,
     KEY_BUDGET,
-    KEY_OUTPUT_DIRECTORY,
-    KEY_OUTPUT_INTERVAL,
-    KEY_DIAGNOSTICS_INTERVAL,
+    KEY_RUN_DIRECTORY,
+    KEY_OUTPUTS,
     KEY_RECONSTRUCTION,
     KEY_RIEMANN_SOLVER,
     KEY_INTEGRATOR,
     KEY_SPEED,
     KEY_PROFILE,
+    KEY_PULSE_START,
+    KEY_PULSE_END,
 ];
 
-/// The lower edge of the pulse.
-const PULSE_START: f64 = 0.3;
-
-/// The upper edge of the pulse.
-const PULSE_END: f64 = 0.45;
-
-/// The edges of a cell along the active axis: it covers [`low`, `high`).
+/// The edges of a cell or of the pulse along the active axis: it covers [`low`, `high`).
 #[derive(Clone, Copy, Debug)]
 struct Edges {
     /// The lower edge.
@@ -119,12 +149,12 @@ struct Edges {
 }
 
 /// An initial profile on [0, 1), extended with period 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 enum Profile {
     /// The polynomial u₀(x) = 16 x² (1 − x)².
     Smooth,
-    /// The value 1 on [[`PULSE_START`], [`PULSE_END`]), and 0 elsewhere.
-    Pulse,
+    /// The value 1 between the edges, and 0 elsewhere.
+    Pulse(Edges),
 }
 
 /// Linear advection along the active axis with the combination `C`, from the profile that the
@@ -132,7 +162,8 @@ enum Profile {
 #[derive(Debug)]
 struct Advection<C>(PhantomData<C>);
 
-/// Every combination of `solver::problem::COMBINATIONS`, of which the configuration chooses one.
+/// Every advection combination of `solver::problem::COMBINATIONS`, of which the configuration
+/// chooses one.
 #[derive(Debug)]
 struct Combinations;
 
@@ -140,8 +171,10 @@ impl Compiled for Combinations {
     const SCHEMA: &'static [Key] = &SCHEMA;
 
     fn offer_each<O: Offer>(&self, offer: &mut O) {
-        // The offers below are one per entry of COMBINATIONS: a new entry needs one here too.
-        assert_eq!(COMBINATIONS.len(), 14, "the example offers every combination of the solver");
+        // The offers below are one per advection entry of COMBINATIONS, whose type names start
+        // with `Advection`: a new one needs one here too.
+        let advection = COMBINATIONS.iter().filter(|name| name.starts_with("Advection")).count();
+        assert_eq!(advection, 14, "the example offers every advection combination of the solver");
         assert!(cli::schema_holds_scheme_keys(&SCHEMA), "the configuration chooses the scheme");
         offer.offer(Advection::<AdvectionDonorCellLlf>(PhantomData));
         offer.offer(Advection::<AdvectionDonorCellHlle>(PhantomData));
@@ -175,8 +208,8 @@ impl Profile {
                 };
                 (antiderivative(high) - antiderivative(low)) / (high - low)
             }
-            Self::Pulse => {
-                let overlap = math::min(high, PULSE_END) - math::max(low, PULSE_START);
+            Self::Pulse(pulse) => {
+                let overlap = math::min(high, pulse.high) - math::max(low, pulse.low);
                 if overlap > 0.0 { overlap / (high - low) } else { 0.0 }
             }
         };
@@ -204,25 +237,51 @@ fn edges(axis: AxisGeometry, cell: u32) -> Edges {
     Edges { low, high }
 }
 
+/// The error for a value of the configuration that the problem cannot use.
+fn refused(message: String) -> InitError {
+    assert!(!message.is_empty(), "the message says what is wrong and how to fix it");
+    InitError { reason: InitReason::Configuration, message: message.into() }
+}
+
+/// The edges of the pulse that `config` gives.
+///
+/// # Errors
+///
+/// [`InitReason::Configuration`] when they do not lie in [0, 1], the start below the end.
+fn pulse_edges(config: &Config) -> Result<Edges, InitError> {
+    let (low, high) = (config.float(KEY_PULSE_START.name), config.float(KEY_PULSE_END.name));
+    if !(0.0..1.0).contains(&low) {
+        let key = KEY_PULSE_START.name;
+        return Err(refused(format!("{key} = {low} is not in [0, 1); set it in that range")));
+    }
+    if high <= low || high > 1.0 {
+        let key = KEY_PULSE_END.name;
+        return Err(refused(format!(
+            "{key} = {high} is not in ({low}, 1]; set it above {}, up to 1",
+            KEY_PULSE_START.name
+        )));
+    }
+    assert!(high - low > 0.0, "the pulse has a positive width: [{low}, {high})");
+    Ok(Edges { low, high })
+}
+
 impl<C: Combination<System = system::Advection>> Problem for Advection<C> {
     type Combination = C;
     type Settings = Profile;
 
+    const NAME: &'static str = "advection";
     const SCHEMA: &'static [Key] = &SCHEMA;
 
     fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, Profile), InitError> {
+        let pulse = pulse_edges(config)?;
         let profile = match config.text(KEY_PROFILE.name) {
             "smooth" => Profile::Smooth,
-            "pulse" => Profile::Pulse,
+            "pulse" => Profile::Pulse(pulse),
             other => {
-                let message = format!(
+                return Err(refused(format!(
                     "{} = {other:?} is not a profile; set it to \"smooth\" or \"pulse\"",
                     KEY_PROFILE.name
-                );
-                return Err(InitError {
-                    reason: InitReason::Configuration,
-                    message: message.into(),
-                });
+                )));
             }
         };
         let speed = config.float(KEY_SPEED.name);

@@ -3,6 +3,9 @@
 - Date: 2026-11-24
 - Deciders: maintainer
 - Summary: Policy lives here, with rationale and an enforcement mechanism.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: points 1 and 3 to 6, Enforcement and
+  Consequences say what holds since ADR-20261128-1856, ADR-20261129-0742, ADR-20261129-1613,
+  ADR-20261201-1517 and ADR-20261222-1352
 
 ## Context
 
@@ -10,22 +13,22 @@ nami is implemented mostly by AI coding agents. Agents cannot ask why a rule exi
 
 ## Decision
 
-1. Every decision that constrains how code is written, tested, merged or paid for is recorded as an ADR in `docs/design/NNNN-short-title.md`.
+1. Every decision that constrains how code is written, tested, merged or paid for is recorded as an ADR: a policy ADR in `docs/design/`, a technical one in `docs/decisions/` (ADR-20261129-0742). Its file is `YYYYMMDD-HHMM-<slug>.md`, after its ID, the UTC minute it was started. ADRs 0000 to 0043 keep their numbers (ADR-20261128-1856).
 2. Each ADR has the sections **Context**, **Decision**, **Enforcement**, **Consequences**, **Alternatives considered** and **Evidence**. Enforcement names the mechanism (lint, tidy rule, dylint rule, hook, CI job, CODEOWNERS) that makes the rule hold without anyone having to remember it. A rule with no mechanism must say so.
-3. Status is one of `Proposed`, `Accepted`, `Superseded by ADR-NNNN` or `Deprecated`.
-4. After an ADR is accepted, only its status line and links may change. To change a decision, write a new ADR that supersedes the old one.
-5. Agents may open PRs that propose ADRs (status `Proposed`). Only a human may accept one: `docs/design/` is code-owned (ADR-0008).
-6. `docs/design/README.md` indexes all ADRs and has to be updated in the same PR as any ADR change.
+3. An ADR has no status line, with one exception: `- Status: Superseded by ADR-<id>`, which the PR that merges its successor adds (ADR-20261129-1613).
+4. An ADR on `main` is edited in place when what it says no longer holds or its decision changes, with a `- Changed:` line in its header. A new ADR is only for a new decision (ADR-20261222-1352).
+5. Agents may open PRs that add or edit ADRs. The PR is the proposal, and the merge is the decision (ADR-20261129-1613). Only a human decides a policy ADR: `docs/design/` is code-owned (ADR-0008). A technical ADR merges like any change (ADR-20261129-0742).
+6. The index of all ADRs is not committed. `cargo xtask adr index` prints it from the ADRs' headers (ADR-20261201-1517).
 
 ## Enforcement
 
 - CODEOWNERS on `docs/design/` (ADR-0008, ADR-0009).
-- Tidy (ADR-0006) checks that every ADR file is listed in the index and has the required sections and a valid status.
+- Tidy (ADR-0006) checks that every ADR has the required sections (`adr-section`), that a status line or a `Changed` line has its form (`adr-status`, `adr-in-force`, `adr-changed`), and that no index is committed (`adr-index-doc`).
 
 ## Consequences
 
 - The ADRs are the source of truth for policy. `AGENTS.md` contains only the one-line rules and points here for the reasons.
-- Changing a policy costs one short document and one human review. That cost is intended.
+- Changing a policy costs one edit or one short document, and one human review. That cost is intended.
 
 ## Alternatives considered
 

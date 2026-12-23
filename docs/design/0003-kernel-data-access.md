@@ -3,6 +3,8 @@
 - Date: 2026-11-24
 - Deciders: maintainer
 - Summary: Kernels are `no_std` without `alloc`. No allocation after init. Data access only via pencils, `[f64; NVAR]` and typed gathers.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: point 1, Enforcement and the alternative say
+  what rejects `alloc` and `std`
 
 ## Context
 
@@ -20,7 +22,7 @@ The `windows` form was also the fastest version measured, with no bounds checks 
 
 ### Crate layout and allocation
 
-1. Numerical kernels (reconstruction, Riemann solvers, flux and update kernels, invariant reductions) live in **`kernels`**, which is `#![no_std]` with **no `extern crate alloc`**. The compiler therefore rejects `Vec`, `Box` and `String` in that crate.
+1. Numerical kernels (reconstruction, Riemann solvers, flux and update kernels, invariant reductions) live in **`kernels`**, which is `#![no_std]` with **no `extern crate alloc`**. Without `std` or `alloc`, `Vec`, `Box` and `String` do not exist in that crate. The compiler does not reject `extern crate alloc;` there, so tidy's `alloc-free-crate` ban rejects `extern crate alloc` and `alloc::` paths in it.
 2. All allocation happens in `Solver::init()` (or equivalent) in the orchestration crate: fields, ghost layers, pencil scratch buffers and output buffers. After init, nothing allocates.
 3. In test and `release-checked` builds, a counting `#[global_allocator]` (about 40 lines, in-house) **aborts** on any allocation once an `INIT_DONE` flag is set. It aborts rather than panics because panic formatting can itself allocate. A test asserts zero allocations across N timesteps.
 
@@ -38,7 +40,7 @@ Raw slice indexing (`u[i]`) is not allowed anywhere. There is no escape hatch. I
 
 ## Enforcement
 
-- `kernels` has `#![no_std]` and no `alloc`, enforced by the compiler.
+- `kernels` is `no_std` outside its tests and has no `alloc`. Tidy's `alloc-free-crate` ban rejects `extern crate alloc` and `alloc::` paths in `kernels` and `base`; tidy's `extern-crate-std` rule rejects `extern crate std` there; and CI's `bare-metal` job (`just bare-metal`) builds both crates for `x86_64-unknown-none`, which has no `std` (ADR-20261217-0827 says on which events).
 - Clippy: `indexing_slicing = "deny"` and `arithmetic_side_effects = "warn"`, one table for the whole workspace. `disallowed-methods`/`disallowed-macros` cover `Vec::push`, `Extend::extend` and `vec!` outside init code, with reasons.
 - Tidy: no `dyn` and no `fn(` pointer types in `kernels`.
 - The counting-allocator test runs in `just check`.
@@ -54,7 +56,7 @@ Raw slice indexing (`u[i]`) is not allowed anywhere. There is no escape hatch. I
 
 - **Raw indexing in kernel modules with asserts before the loop.** Rejected. Performance depends on agents remembering the asserts, which nothing enforces. It would also need a second lint table, because Cargo cannot override workspace lints per crate.
 - **Structured access by default, with per-function `#[expect(clippy::indexing_slicing)]`.** Rejected for now. Agents would use the escape hatch whenever the iterator form gets hard.
-- **Clippy `disallowed_types` only, with kernels in a std crate.** Rejected. Bans by name are easy to get around; `no_std` without `alloc` cannot be.
+- **Clippy `disallowed_types` only, with kernels in a std crate.** Rejected. Bans by name are easy to get around. `no_std` takes `std`'s allocating types out of the crate's scope, and leaves open two ways to allocate, both of which the crate must write out: `alloc`, by `extern crate alloc` or an `alloc::` path, which the `alloc-free-crate` ban covers, and `extern crate std`, which the `extern-crate-std` rule and CI's `bare-metal` job cover.
 
 ## Evidence
 

@@ -105,8 +105,7 @@ TigerStyle starts from NASA's [Power of Ten](https://spinroot.com/gerard/pdf/P10
 - **Do not use recursion,** direct or mutual. This guarantees that everything that should be
   bounded is bounded. The one exception is the drop glue of a type whose doc names the constant
   that caps how deep its values nest, and only where the walk of what the type holds finishes
-  (ADR-20261202-0649, point 2; ADR-20261202-1348). `[dylint:nami_recursion]`
-  `[planned:recursion-cross-crate]`
+  (ADR-20261202-0649, point 2). `[dylint:nami_recursion]` `[planned:recursion-cross-crate]`
 - **No `dyn Trait` and no function pointers outside `xtask`.** Static dispatch keeps the call
   graph fully resolvable for the recursion check and keeps inner loops free of indirect calls.
   Exempt are inline `#[cfg(test)]` modules, the test programs of ADR-20261204-1111 (point 3)
@@ -261,9 +260,9 @@ multiply the bug-finding power of fuzzing and seeded simulation.
 - **All memory is allocated during initialisation. Nothing is allocated, freed or reallocated
   afterwards** (ADR-0003).
   - `kernels` is `no_std` without `alloc` outside its tests, so `Vec`, `Box` and `String` do not
-    exist in its library, and `extern crate alloc`, an `alloc::` path or `extern crate std`,
-    which would bring them back, is rejected (ADR-20261211-1421). `[compiler]` `[tidy:alloc-free-crate]`
-    `[tidy:extern-crate-std]`
+    exist in its library, and `extern crate alloc`, an `alloc::` path or `extern crate std`, which
+    would bring them back, is rejected (ADR-0003, Enforcement). `[compiler]`
+    `[tidy:alloc-free-crate]` `[tidy:extern-crate-std]`
   - Elsewhere, `Solver::init()` sizes every field, ghost layer, scratch row and output buffer
     once. `[review]`
   - The time loop allocates nothing. `[review]`

@@ -10,6 +10,24 @@
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
 //!
 //! The naming rules (`abbreviation`, `qualifier-last`, `callbacks-last`) live in [`super::naming`].
+//!
+//! # Known limit of `kernel-indirection`
+//!
+//! The rule reads source text. Where another crate's signature asks for a trait object, an
+//! unsized coercion or inference introduces the `dyn` type at the call site, and no text that the
+//! rule reads writes it, so it is not reported. Nor is a function pointer that inference alone
+//! introduces. Examples of such call sites:
+//!
+//! - `app()` in `apps/taskui/src/headless.rs` and in `apps/viewer/src/headless.rs`, which call
+//!   gpui's `HeadlessAppContext::with_platform`: `Arc::new(())` coerces to `Arc<dyn AssetSource>`,
+//!   and the renderer factory returns a `Box<dyn PlatformHeadlessRenderer>`. gpui calls both
+//!   values, so a cycle through one would cross crates, which `nami_recursion` does not follow;
+//! - the solver's hand-written `Debug` impls, whose fields coerce to `&dyn Debug` in core's
+//!   `DebugStruct::field`;
+//! - `register_lints` in `lints/src/lib.rs`, which boxes each lint pass for rustc's `LintStore`.
+//!
+//! To rewrite a `dyn` so that it is only inferred, in place of asking for a row of
+//! [`INDIRECTION_EXCEPTIONS`], is a route round the check (ADR-20261222-0904, Context).
 
 use std::path::Path;
 use std::{cmp, mem};
@@ -62,16 +80,28 @@ struct IndirectionException {
     reason: &'static str,
 }
 
-/// The exceptions to `kernel-indirection`. A new row needs a policy ADR that amends
-/// ADR-20261204-1111. A row whose count no longer matches is reported, so a fix that removes an
-/// indirection also corrects or removes its row.
-const INDIRECTION_EXCEPTIONS: [IndirectionException; 1] = [IndirectionException {
-    path: "apps/taskui/src/headless.rs",
-    function: "text_system",
-    variants: &["target_os = \"linux\"", "not(target_os = \"linux\")"],
-    reason: "gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, \
-             and `gpui_platform::current_platform(..).text_system()` returns one",
-}];
+/// The exceptions to `kernel-indirection`. A new row needs a decision in a policy ADR: an edit in
+/// place of ADR-20261204-1111, or a new ADR that amends it, as ADR-20261222-0904 does for the
+/// viewer's row. A row whose variants no longer match the file is reported, so a fix that removes
+/// an indirection also corrects or removes its row.
+const INDIRECTION_EXCEPTIONS: [IndirectionException; 2] = [
+    IndirectionException {
+        path: "apps/taskui/src/headless.rs",
+        function: "text_system",
+        variants: &["target_os = \"linux\"", "not(target_os = \"linux\")"],
+        reason: "gpui's headless platform takes its text system as \
+                 `Arc<dyn PlatformTextSystem>`, and \
+                 `gpui_platform::current_platform(..).text_system()` returns one",
+    },
+    IndirectionException {
+        path: "apps/viewer/src/headless.rs",
+        function: "text_system",
+        variants: &["target_os = \"linux\"", "not(target_os = \"linux\")"],
+        reason: "gpui's headless platform takes its text system as \
+                 `Arc<dyn PlatformTextSystem>`, and \
+                 `gpui_platform::current_platform(..).text_system()` returns one",
+    },
+];
 
 /// Largest float literal that is taken for a tolerance, epsilon or floor. A literal in
 /// `(0, MAGIC_TOLERANCE_MAX]` must be a documented constant (`TIGER_STYLE.md`, Floating point).

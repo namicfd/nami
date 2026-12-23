@@ -7,17 +7,20 @@
 - Summary: For each step that fails, the fault-injection test plants the findings of all other
   steps in one judge run instead of one run each, and asserts that planting them changes no
   step's route. The step's own finding and no finding keep runs of their own.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: Enforcement, the fault-injection test is four
+  tests
 
 ## Context
 
-`xtask::ratchet no_failed_step_drops_another_step_s_finding` proves ADR-0022's claim that no
-failed step drops another step's finding, and that the code owner's approval never turns a
-dropped finding into a pass. It judged every pair of a failing step S and a finding step T
-separately, once with missing evidence and once with a refused form: 13 × 13 × 2 runs, plus 13
-for each of 7 failed `observe` phases, about 430 judge runs at about 64 ms each in a debug
-build. The test took 35 to 37 seconds locally, five times the next slowest test. It timed out at
-nextest's 120 seconds on the macOS gate (post-merge run 46819378840), and it was the long pole of
-the xtask suite in every mutation run (#94, #207).
+The fault-injection test, the tests of `xtask::ratchet` whose names start with
+`no_failed_step_drops_another_step_s_finding`, proves ADR-0022's claim that no failed step drops
+another step's finding, and that the code owner's approval never turns a dropped finding into a
+pass. It judged every pair of a failing step S and a finding step T separately, once with missing
+evidence and once with a refused form: 13 × 13 × 2 runs, plus 13 for each of 7 failed `observe`
+phases, about 430 judge runs at about 64 ms each in a debug build. The test, then a single one,
+took 35 to 37 seconds locally, five times the next slowest test. It timed out at nextest's 120
+seconds on the macOS gate (post-merge run 46819378840), and it was the long pole of the xtask
+suite in every mutation run (#94, #207).
 
 A planted finding acts only where its step reaches its body (`Verdict::reach`), and the failure
 only in the failing step's reads (`Verdict::inject`). A finding of T ≠ S therefore changes a run
@@ -40,13 +43,16 @@ ask only whether any finding is left.
 
 ## Enforcement
 
-The test itself (`xtask/tests/ratchet.rs`), with the route assertion of point 3. The
+The test itself (`xtask/tests/ratchet.rs`), with the route assertion of point 3. It is split into
+four: the first half of the failing steps and the second, `.._second_half`, and the first and the
+second half of the failing `observe` phases, `.._observing_first_half` and
+`.._observing_second_half`. What this ADR asks of the test, it asks of the four together. The
 fault-injection hook `Faults::find` is a set of steps, set only by the test.
 
 ## Consequences
 
-- The test runs 92 judge runs instead of about 430: 13.7 seconds instead of 35 to 37 locally,
-  and the xtask suite on four cores takes 31.8 seconds instead of 54.5.
+- The test, still a single one, ran 92 judge runs instead of about 430: 13.7 seconds instead of 35
+  to 37 locally, and the xtask suite on four cores took 31.8 seconds instead of 54.5.
 - A finding of T ≠ S is never planted alone. If T's finding is dropped only when it is the only
   finding, the test does not see it. No code distinguishes one finding from several today.
 - The run in which S alone finds is not route-checked against the run with none, since S

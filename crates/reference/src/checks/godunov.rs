@@ -74,6 +74,10 @@ pub(crate) enum Defect {
     /// conserves mass, since the flux still telescopes. The exact flux depends on the right state
     /// only where it is negative, so the defect changes a step only where ū₀ or ū₁ is negative.
     OffByOneRightWrap,
+    /// Shares one flux at x = 0, but swaps its states, F(ū₀, ū_{N−1}) for F(ū_{N−1}, ū₀). It
+    /// conserves mass, since the flux still telescopes. A jump there that opens into a fan takes
+    /// a shock's flux, and a shock there takes a rarefaction's.
+    SwappedWrap,
 }
 
 /// Chooses the defect of a [`Godunov`] scheme at compile time, since [`BurgersScheme::new`]
@@ -198,6 +202,14 @@ impl Flaw for OffByOneRightWrap {
     const DEFECT: Defect = Defect::OffByOneRightWrap;
 }
 
+/// Marks [`Defect::SwappedWrap`].
+#[derive(Debug)]
+pub(crate) struct SwappedWrap;
+
+impl Flaw for SwappedWrap {
+    const DEFECT: Defect = Defect::SwappedWrap;
+}
+
 /// Godunov's method for Burgers' equation on a periodic row, with the defect `F`.
 #[derive(Debug)]
 pub(crate) struct Godunov<F> {
@@ -237,7 +249,8 @@ impl<F: Flaw> BurgersScheme for Godunov<F> {
             | Defect::LateAntiDiffusive
             | Defect::NonConservative
             | Defect::OffByOneLeftWrap
-            | Defect::OffByOneRightWrap => problem.courant(),
+            | Defect::OffByOneRightWrap
+            | Defect::SwappedWrap => problem.courant(),
         };
         assert!(courant <= 1.0, "Godunov's method is monotone for ν ≤ 1");
         assert!(averages.len() >= 3, "a periodic row reads three cells per update");
@@ -319,8 +332,10 @@ impl<F: Flaw> Godunov<F> {
             let wrap = face == 0;
             let reach_left = if F::DEFECT == Defect::OffByOneLeftWrap && wrap { 2 } else { 1 };
             let reach_right = usize::from(F::DEFECT == Defect::OffByOneRightWrap && wrap);
-            let left = self.averages[(face + cells - reach_left).rem_euclid(cells)];
-            let right = self.averages[(face + reach_right).rem_euclid(cells)];
+            let before = self.averages[(face + cells - reach_left).rem_euclid(cells)];
+            let after = self.averages[(face + reach_right).rem_euclid(cells)];
+            let swapped = F::DEFECT == Defect::SwappedWrap && wrap;
+            let (left, right) = if swapped { (after, before) } else { (before, after) };
             self.fluxes[face] = match flux {
                 FaceFlux::Exact => exact_flux(Face { left, right }),
                 FaceFlux::AntiDiffusive => {

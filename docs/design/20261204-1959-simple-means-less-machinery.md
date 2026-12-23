@@ -9,6 +9,8 @@
   let it fail hard, with one plain switch back. Caches are optimisations, old and new do not
   run side by side to save resources, and an expensive check does not run on every PR. A
   reviewer does not ask for such machinery, and a PR that adds it gets a finding.
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Consequences, no mutation testing runs on a
+  pull request (ADR-20261204-2002)
 
 ## Context
 
@@ -71,10 +73,9 @@ Review only: whether a design is the simplest that works is a judgement.
 
 - Fewer review rounds spent on machinery, and designs with fewer moving parts.
 - A failure is louder until someone flips the switch back. That is the intended trade.
-- This ADR changes no check. The advisory `mutants` workflow, which runs on every pull
-  request today, and the `ratchet`'s mutation proof (ADR-0022) stay as they are until a
-  change of their own; point 5 only stops the per-PR `mutants` run from becoming blocking on
-  ADR-0009's terms.
+- This ADR changes no check. ADR-20261204-2002 removed both kinds of per-PR mutation testing: the
+  advisory `mutants` workflow, which ran on every pull request, and the `ratchet`'s mutation proof of
+  a rule-path diff.
 - ADR-0011 plans its `owner_paths` check as "advisory at first, then blocking". That plan
   stays until a change of its own. A new check is switched on blocking, with one switch
   back, not through an advisory trial period (point 2).

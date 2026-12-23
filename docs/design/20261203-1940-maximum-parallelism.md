@@ -2,9 +2,9 @@
 
 - Date: 2026-12-03
 - Deciders: maintainer
-- Amends: ADR-20261201-2148 (point 3, the stack depth of three; point 6, the rewrites an agent
-  may push), ADR-20261201-1512 (point 4, "Every other task stays on its own"), ADR-0021
-  (point 3, an issue's scope of "one small PR")
+- Amends: ADR-20261201-2148 (point 3, the stack depth of three; point 6, the rewrites an agent may
+  push), ADR-20261129-1827 (point 5, "Every other task stays on its own"), ADR-0021 (point 3, an
+  issue's scope of "one small PR")
 - Summary: Work is planned and run for maximum throughput. A serial line of tasks is stacked
   whole at once, at any depth, each task on the branch of the one below; a change below is
   merged or rebased in, and once a PR merges the branch above is rebased onto `main` and opens
@@ -12,6 +12,8 @@
   agents finish; a pending approval holds nothing back. Plans maximise parallelism, and a
   serial chain of small tasks that share files may be one task. Small, related issues may
   share one PR, which says `Fixes #<n>` for each and names each in its Summary.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: point 6 amends ADR-20261129-1827, which now
+  holds the sizing rule
 
 ## Context
 
@@ -36,8 +38,8 @@ Four things limit throughput today:
   approval", but no rule said to start every workable line, or to refill the agents as they
   finish.
 - **Long serial chains of small tasks.** Each costs a PR, a review and a merge in turn.
-  ADR-20261201-1512 point 4 keeps every task that does not wait for the code owner "on its
-  own, as small as before", so a chain of them pays that cost at every link.
+  ADR-20261129-1827 point 5 keeps every task that does not wait for the code owner "on its own, as
+  small as before", so a chain of them pays that cost at every link.
 - **One PR per issue.** ADR-0021 point 3 gives an issue the scope of "one small PR", so the
   CI reviewer blocks a PR that fixes several. Two small issues about the same
   file then cost two PRs, two reviews and two merges, and conflict with each other.
@@ -74,14 +76,14 @@ Four things limit throughput today:
    time an agent finishes it refills from the same sources. It never idles below the limit
    while work is startable. A pending approval is no reason to hold work back. The exception
    is a freeze the maintainer orders.
-6. **Plans maximise parallelism** (amends ADR-20261201-1512 point 4). A plan adds a
-   dependency only where tasks share files or one needs the other's interface, so that as
-   many tasks as possible are ready at once. A chain of small tasks that must run in series
-   because they share files is a candidate to merge into one task, as long as a reviewer can
-   read its PR in one sitting, and the merged task waits for no approval that its parts would
-   not have waited for: a chain that merges on the `ratchet`'s proof stays one that does.
-   A task is still one branch and one PR, and no PR bundles tasks: `check-pr` lets a PR set
-   only its own branch's task's `passes`, so related tasks are combined in the plan.
+6. **Plans maximise parallelism** (amends ADR-20261129-1827 point 5). A plan adds a dependency
+   only where tasks share files or one needs the other's interface, so that as many tasks as
+   possible are ready at once. A chain of small tasks that must run in series because they share
+   files is a candidate to merge into one task, as long as a reviewer can read its PR in one
+   sitting, and the merged task waits for no approval that its parts would not have waited for: a
+   chain that merges on the `ratchet`'s proof stays one that does. A task is still one branch and
+   one PR, and no PR bundles tasks: `check-pr` lets a PR set only its own branch's task's
+   `passes`, so related tasks are combined in the plan.
 7. **Small, related issues may share one PR** (amends ADR-0021 point 3, "one small PR").
    Related means that they touch the same files or the same part of the code. The PR says
    `Fixes #<n>` for each issue, and its Summary names each and what fixes it. Together they
@@ -111,7 +113,7 @@ Four things limit throughput today:
 - **Points 5 and 6:** review only. Point 5 binds the supervisor, through the `chief-of-staff`
   skill under `.claude/`, which the code owner approves. Point 6 binds plan authors, through
   `docs/exec-plans/README.md` ("Writing a plan"); the backstop is the task's own PR, as in
-  ADR-20261201-1512's Enforcement.
+  ADR-20261129-1827's Enforcement.
 - **Point 7:** `cargo xtask task ready` and `claim` already hold every issue that the
   description of an open PR by the bot or a code owner closes, whatever else it closes (they
   read the description only, not the title), and `cargo xtask pr-body` checks on
