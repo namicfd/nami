@@ -25,7 +25,11 @@
 //!   Sod's shock leaves through the face at x = 1 and its mirror image's through the one at x = 0,
 //!   so each face has a shock to pass.
 //!
-//! The Riemann problems have no measured L1 ceiling and no rate bound (the plan's open question 6).
+//! The observed order and the error ceiling are checked on smooth waves of their own ([`smooth`]).
+//! So the checks of a row against exact solutions are those of [`exact_checks`] and of
+//! [`smooth::smooth_checks`]. The Riemann problems have no measured L1 ceiling and no rate bound
+//! (the plan's open question 6).
+//!
 //! Moved correctly is also public on averages, [`moved_correctly_on_averages`], so that a test can
 //! apply it to a program's own output of one of these runs.
 //!
@@ -34,21 +38,26 @@
 //! checks, which [`checks`] lists, run on [`cases`].
 
 pub(crate) mod exact;
+pub mod smooth;
+pub(crate) mod waves;
 
 #[cfg(test)]
 pub(crate) mod controls;
+#[cfg(test)]
+pub(crate) mod plm;
 
 use core::fmt;
 
 use base::index::CellCount;
 use exact::{GAMMA, Riemann, Solution, State, component, exact_cell_averages};
+use smooth::SmoothWave;
 
 use crate::checks::euler::SteppedEuler;
 use crate::checks::invariants::sum_compensated;
 use crate::checks::{Case, Check, boundary_checks, run as run_to_end, select};
 use crate::contract::{
-    Axis, Boundary, Courant, EulerInitial, EulerProblem, EulerScheme, EulerVariable, Properties,
-    System, euler_row,
+    Axis, Boundary, Courant, EulerInitial, EulerProblem, EulerScheme, EulerVariable, Method,
+    Properties, System, euler_row,
 };
 use crate::thresholds::{
     COURANT_NUMBER, EULER_MOVED_CORRECTLY_RATIO, EULER_OUTFLOW_RATIO,
@@ -347,6 +356,17 @@ pub fn checks(properties: &Properties) -> Box<[Check]> {
     all
 }
 
+/// The Riemann solver of an Euler row, which picks its error ceilings ([`smooth`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RiemannSolver {
+    /// Local Lax–Friedrichs, with the larger magnitude of the two bounds on the fan.
+    Llf,
+    /// HLLE, with the bounds on the fan.
+    Hlle,
+    /// HLLC, which puts no dissipation but upwind's on a contact.
+    Hllc,
+}
+
 /// A check of an Euler scheme against the exact solution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EulerCheck {
@@ -357,6 +377,26 @@ pub enum EulerCheck {
     /// Sod's problem and its mirror image are near the exact solution on the whole line once their
     /// shock and the head of their rarefaction have left through the outflow boundaries.
     Outflow,
+    /// On a smooth wave, the error falls as fast as the formal order claims, up to δ.
+    Order {
+        /// The wave.
+        wave: SmoothWave,
+        /// The formal order the row claims.
+        formal_order: u8,
+        /// The scheme's family, which sets δ.
+        method: Method,
+    },
+    /// On a smooth wave, the error is under the row's ceiling.
+    ErrorCeiling {
+        /// The wave.
+        wave: SmoothWave,
+        /// The formal order the row claims.
+        formal_order: u8,
+        /// The scheme's family.
+        method: Method,
+        /// The Riemann solver, which with the method picks the ceiling.
+        solver: RiemannSolver,
+    },
 }
 
 impl EulerCheck {
@@ -367,6 +407,8 @@ impl EulerCheck {
             Self::MovedCorrectly => "moved-correctly",
             Self::ShockPosition => "shock-position",
             Self::Outflow => "outflow",
+            Self::Order { .. } => "order",
+            Self::ErrorCeiling { .. } => "error-ceiling",
         };
         assert!(
             name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-'),
@@ -376,12 +418,15 @@ impl EulerCheck {
     }
 
     /// The problems whose runs, each a [`Run`], the check reads. Outflow has runs of its own
-    /// ([`Flow::past_the_ends`]).
+    /// ([`Flow::past_the_ends`]), and so have the checks on the smooth waves
+    /// ([`smooth::SmoothRun`]).
     fn problems(self) -> &'static [RiemannProblem] {
         let problems: &[RiemannProblem] = match self {
             Self::MovedCorrectly => &RiemannProblem::ALL,
             Self::ShockPosition => &ISOLATED_SHOCKS,
-            Self::Outflow => unreachable!("{self} reads runs of its own"),
+            Self::Outflow | Self::Order { .. } | Self::ErrorCeiling { .. } => {
+                unreachable!("{self} reads runs of its own")
+            }
         };
         assert!(!problems.is_empty(), "{self} runs at least one problem");
         problems
@@ -410,8 +455,8 @@ impl fmt::Display for EulerFailure {
     }
 }
 
-/// The checks against the exact solution that an Euler row's `properties` select: all three, for
-/// every row.
+/// The checks against the exact Riemann solutions that an Euler row's `properties` select: all
+/// three, for every row. Those on the smooth waves are [`smooth::smooth_checks`]'s.
 ///
 /// # Panics
 ///
@@ -450,10 +495,23 @@ pub fn check_euler_exact<S: EulerScheme>(properties: &Properties) -> Box<[EulerF
 /// finite or a state that is not admissible.
 pub fn run_exact_check<S: EulerScheme>(check: EulerCheck) -> Result<(), EulerFailure> {
     assert!(RESOLUTIONS.is_sorted(), "the resolutions increase");
-    if check == EulerCheck::Outflow {
-        return outflow::<S>();
+    match check {
+        EulerCheck::MovedCorrectly | EulerCheck::ShockPosition => riemann::<S>(check),
+        EulerCheck::Outflow => outflow::<S>(),
+        EulerCheck::Order { wave, formal_order, method } => {
+            smooth::order::<S>(wave, formal_order, method)
+                .map_err(|message| EulerFailure { check, message })
+        }
+        EulerCheck::ErrorCeiling { .. } => smooth::ceiling::<S>(check),
     }
-    for problem in check.problems() {
+}
+
+/// Runs `check` on the scheme `S` for each of its Riemann problems at every resolution, stopping at
+/// the first failure.
+fn riemann<S: EulerScheme>(check: EulerCheck) -> Result<(), EulerFailure> {
+    let problems = check.problems();
+    assert!(!problems.is_empty(), "{check} runs at least one problem");
+    for problem in problems {
         for cells in RESOLUTIONS {
             let run = Run::new(*problem, cells);
             let averages = problem
@@ -479,7 +537,9 @@ pub(crate) fn verdict(
     let outcome = finite_and_sized(averages, cells).and_then(|()| match check {
         EulerCheck::MovedCorrectly => flow.near_exact(cells, averages, EULER_MOVED_CORRECTLY_RATIO),
         EulerCheck::ShockPosition => shock_position(run.problem, averages),
-        EulerCheck::Outflow => unreachable!("{check} reads runs of its own"),
+        EulerCheck::Outflow | EulerCheck::Order { .. } | EulerCheck::ErrorCeiling { .. } => {
+            unreachable!("{check} reads runs of its own")
+        }
     });
     if let Err(message) = &outcome {
         assert!(!message.contains('\n'), "a failure is one line: {message}");

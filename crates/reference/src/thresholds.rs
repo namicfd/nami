@@ -2,9 +2,9 @@
 //!
 //! Tolerances live here and nowhere else. Each constant's doc comment derives its value from
 //! theory or cites its source, and never takes it from the output of the code under test.
-//! ADR-20261215-2128 allows two exceptions: the order-2 error ceilings `ERROR_CEILING_PLM_*`
-//! and `ERROR_CEILING_BURGERS_PLM_*`, which have no derivation and are measured from
-//! `reference`'s own independent PLM controls, and minmod's order shortfall
+//! ADR-20261215-2128 allows two exceptions: the order-2 error ceilings `ERROR_CEILING_PLM_*`,
+//! `ERROR_CEILING_BURGERS_PLM_*` and [`ERROR_CEILINGS_EULER_PLM`], which have no derivation and are
+//! measured from `reference`'s own independent PLM controls, and minmod's order shortfall
 //! [`ORDER_SHORTFALL_MINMOD`], which is set from minmod's measured ratios. The tests below pin
 //! each value, recompute the derivations that have one and re-measure the measured ones. The
 //! values serve the reference runs of milestones M0 (ADR-0035) and M0b, and M0's plan's "How
@@ -21,7 +21,8 @@
 //! at advection's Courant number, with the time step ν Δx / max(|ū| + c) (the M2 plan, Checks).
 //! The conservation margins bound the size of each of the fluxes LLF, HLLE and HLLC and keep the
 //! largest, so neither depends on the flux a row uses. Of the `EULER_*` constants, all but the
-//! rounding of the speed serve the checks against the exact Riemann solutions (`crate::euler`).
+//! rounding of the speed serve the checks against the exact solutions (`crate::euler`), those on
+//! the smooth waves `EULER_SMOOTH_*`, `EULER_SIMPLE_WAVE_*` and `EULER_ENTROPY_*`.
 //!
 //! Notation: ε is `f64::EPSILON` (2⁻⁵²) and u = ε/2 is the unit round-off, the largest relative
 //! error of one rounding. ν is the Courant number, t the end time. FVM is R. J. `LeVeque`'s
@@ -30,6 +31,9 @@
 //! `reference` uses arithmetic only, with neither `libm` nor `kernels::math`, so the irrational
 //! values the checks need are constants here too, each correctly rounded and tested with
 //! integer or plain floating-point arithmetic.
+
+use crate::contract::{Limiter, SspRungeKutta};
+use crate::euler::RiemannSolver;
 
 /// The Courant number ν of the reference runs: Δt = ν Δx / |a|.
 ///
@@ -788,6 +792,328 @@ pub const EULER_SHOCK_POSITION_TOLERANCE: f64 = 1.0;
 /// nothing is reflected. So the check does not show that a scheme fills them before every stage.
 pub const EULER_OUTFLOW_RATIO: f64 = 0.15;
 
+/// The rounding bound of the exact cell averages of the smooth Euler waves
+/// (`crate::euler::smooth`).
+///
+/// Each is within this · N · ε of the exact average on N cells, N a power of two and at least 4, up
+/// to t = ¼, and their mean within this · ε of the total. In units of u, with |U J| ≤ 3.6, since a
+/// conserved variable is at most 3.32 on the waves of b = 0, where J = 1, and at most 2.8 on the
+/// simple wave, where J = 1 + t b φ′ ≤ 1.29:
+///
+/// - the feet of the simple wave. Its speed 1 + ⅜ φ errs by 2.9, and by 1.2 more where ξ < 0 and
+///   `y` = ξ + 1 rounds: 4.1. The product with t = ¼ is exact, and the sum ξ + t s, near the edge x
+///   ≤ 1, rounds once. So its sign changes within 2.1/0.71 < 3 of the true foot, with J ≥ 0.71. The
+///   bracket of 8 holds that change, and its rounded midpoint lies within 5 of it: 8 in all. The
+///   two feet move the cell's integral by at most 2 · 8 · 3.6 < 58, and the average by 58 N;
+/// - the ends y of a piece, which lie 9 off with their own rounding, and move the mean of U J,
+///   whose slope is at most 13.5 (4 · 1.29 from U and 2.8 · 3 from J), by 122;
+/// - the coefficients. Each product of [`crate::euler`]'s polynomials convolves terms of one sign,
+///   of which at most 5 add up, 6 a product: 1.4 for c₀ and 45 for its seventh power, 14 for u₀²
+///   and J, and 10 for the binomials, the mean and the sums. That is at most 70 of the value, 252.
+///
+/// So an average errs by at most 58 N + 374, below 76 N ε at N ≥ 4. In the mean the feet between
+/// cells cancel, and the two outer ones and the rest count: 58 + 374, or 216 ε. 256 covers both.
+/// The checks compare L1 distances of order 10⁻⁵ and more, so this bound matters only to the tests
+/// of the averages themselves.
+pub const EULER_SMOOTH_AVERAGE_ROUNDING: f64 = 256.0;
+
+/// The coefficient K of the quadrature test of the simple wave's averages (`crate::euler::smooth`).
+///
+/// Composite Simpson with step h over a cell errs by at most K h⁴ on the average of each conserved
+/// variable.
+///
+/// As [`BURGERS_QUADRATURE_COEFFICIENT`] is derived: h⁴ max |∂⁴U/∂x⁴| / 180, where the image of the
+/// kink of φ, ξ = 0, lies on a cell edge, x = t = ¼. With θ(x) = φ(ξ(x)), k = t b = 3/32 and
+/// J = 1 + k φ′ ≥ 0.711:
+///
+/// - θ′ = φ′/J, θ″ = φ″/J³, θ‴ = φ‴/J⁴ − 3k φ″²/J⁵ and θ⁗ = φ⁗/J⁵ − 10k φ″ φ‴/J⁶ + 15k² φ″³/J⁷.
+///   From |φ′| ≤ 16√3/9, |φ″| ≤ 32, |φ‴| ≤ 192 and φ⁗ = 384 they are at most 4.33, 88.9, 2331 and
+///   93 455;
+/// - U is a polynomial P of θ, by c₀ = 1 + θ/16, with ∂⁴U/∂x⁴ = P′ θ⁗ + P″ (4 θ′ θ‴ + 3 θ″²) + 6 P‴
+///   θ′² θ″ + P⁗ θ′⁴. Every coefficient of ρ, ρu and E in powers of c₀ − 1 is positive, so their
+///   derivatives are largest at the crest, θ = 1. E's bound is the largest, 161 039.
+///
+/// 161 039 / 180 < 895, and 900 rounds that up.
+pub const EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT: f64 = 900.0;
+
+/// The coefficient of the leading L1 error of donor cell with LLF and forward Euler on the entropy
+/// wave at t = ¼, summed over the five conserved variables (`crate::euler::smooth`).
+///
+/// The error is about this · Δx, and the order-1 ceiling is [`ERROR_CEILING_FACTOR`] times it, one
+/// per flux.
+///
+/// Derived, not measured. Every scheme here keeps u = p = 1 on the wave in exact arithmetic (the M2
+/// plan, Problems), so it advects ρ with the flux ½ (`ρ_L` + `ρ_R`) − ½ D (`ρ_R` − `ρ_L`), D its
+/// dissipation on a contact. Its modified equation is M0's ([`ERROR_CEILING_FACTOR`]; FVM §8.6)
+/// with a D that varies: ½ D Δx from the flux, less the ½ Δt u² of forward Euler, Δt = ν Δx / s,
+/// which gives `ρ_t` + `ρ_x` = Δx ∂x(β(ρ) `ρ_x`), β = ½ (D − ν/s). So the error of ρ at time t is
+/// t Δx (β(ρ₀) ρ₀′)′, moved by t, with the L1 norm t Δx TV(β(ρ₀) ρ₀′) over a period. With u and p
+/// uniform the error of U = (ρ, ρ, 0, 0, 5/2 + ½ρ) is (1, 1, 0, 0, ½) times that of ρ, whose
+/// magnitudes add up to 5/2. The coefficient is 5/2 · t · TV(β(ρ₀) ρ₀′).
+///
+/// ρ₀ = 1 + ½ · 16x² (1 − x)², and s = 1 + √(7/5) = 2.183 is the largest |u| + c, that of the least
+/// density, 1. The scheme's own s follows its least average, which its dissipation raises by O(Δx),
+/// so it moves the error only at O(Δx²). LLF has D = 1 + c, c = √(7/(5ρ)): on a contact the fan
+/// bounds are u ± c with the larger c of the two states. β ρ₀′ is odd about ½, with one maximum,
+/// 1.437 629 620 at x = 0.201 335, so its total variation is four times that. The value is rounded
+/// to nine decimals.
+///
+/// `reference`'s donor-cell control (`crate::euler`) measures 0.934, 0.967 and 0.984 of it at N =
+/// 64, 128 and 256, and with twice β 1.742, 1.867 and 1.933, so [`ERROR_CEILING_FACTOR`] passes the
+/// first and fails the second at every N.
+pub const EULER_ENTROPY_ERROR_COEFFICIENT_LLF: f64 = 3.594_074_050;
+
+/// The coefficient of the leading L1 error of donor cell with HLLE and forward Euler on the entropy
+/// wave at t = ¼, derived as [`EULER_ENTROPY_ERROR_COEFFICIENT_LLF`] is.
+///
+/// HLLE has D = max(c, 1). With b⁻ = min(0, 1 − c) and b⁺ = 1 + c its flux dissipates
+/// ((b⁺ + b⁻) − 2 b⁺ b⁻)/(b⁺ − b⁻), which is c where c > 1. Where ρ₀ is above 7/5, c is below 1, b⁻
+/// is 0 and the flux is upwind's. β ρ₀′ has its maximum, 0.670 805 232, at x = 0.190 267.
+///
+/// The control measures 0.971, 0.986 and 0.993 of it at N = 64, 128 and 256, and with twice β
+/// 1.875, 1.937 and 1.968.
+pub const EULER_ENTROPY_ERROR_COEFFICIENT_HLLE: f64 = 1.677_013_080;
+
+/// The coefficient of the leading L1 error of donor cell with HLLC and forward Euler on the entropy
+/// wave at t = ¼, derived as [`EULER_ENTROPY_ERROR_COEFFICIENT_LLF`] is.
+///
+/// HLLC has D = |u| = 1, upwind's, so β = ½ (1 − ν/s) is constant and TV(ρ₀′) is half of
+/// [`SMOOTH_CURVATURE_L1_NORM`]: the coefficient is (5/2)(¼)(½)(1 − ν/s) 32√3/9.
+///
+/// The control measures 0.972, 0.986 and 0.993 of it at N = 64, 128 and 256, and with twice β
+/// 1.888, 1.943 and 1.971.
+pub const EULER_ENTROPY_ERROR_COEFFICIENT_HLLC: f64 = 1.527_826_715;
+
+/// The leading term of Fromm's L1 error with SSP-RK2 on the entropy wave at t = ¼, summed over the
+/// five conserved variables, as the coefficient of Δx² (`crate::euler::smooth`).
+///
+/// The error is about this · Δx² with each of LLF, HLLE and HLLC. It anchors the PLM controls that
+/// [`ERROR_CEILINGS_EULER_PLM`] is measured from (ADR-20261215-2128, rule 3).
+///
+/// With Fromm's slope on ρ, u, v, w and p the scheme keeps u = p = 1 too, and advects ρ as in
+/// [`FROMM_ERROR_COEFFICIENT_SSP_RK2`]: its error is t Δx² (1/12 + (ν/s)²/6) ρ₀‴, with the Courant
+/// number ν/s of the speed 1. The flux's dissipation does not enter: Fromm's two face states differ
+/// by −¼ Δx³ ρ‴, so ½ D times that adds an error only at Δx³. ‖ρ₀‴‖₁ is half of
+/// [`SMOOTH_THIRD_DERIVATIVE_L1_NORM`], and the five variables' errors add up to 5/2 of ρ's
+/// ([`EULER_ENTROPY_ERROR_COEFFICIENT_LLF`]): (5/2)(¼)(48)(1/12 + (ν/s)²/6) = 5/2 + 5 (ν/s)²,
+/// rounded to nine decimals.
+///
+/// No such term is derived for the shear wave and the simple wave, where the averages' conversion
+/// to the primitive variables errs at Δx² and couples the fields, so their ceilings rest on this
+/// anchor of the same code.
+pub const EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2: f64 = 2.712_423_049;
+
+/// The leading term of Fromm's L1 error with SSP-RK3 on the entropy wave at t = ¼, as the
+/// coefficient of Δx².
+///
+/// As [`EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2`], but SSP-RK3's time error is of a higher
+/// order, which leaves the spatial term, (5/2)(¼)(48)/12 = 5/2.
+pub const EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK3: f64 = 2.5;
+
+/// The measured error ceilings of one Euler PLM row on the three smooth waves, each as the
+/// coefficient of Δx².
+#[derive(Clone, Copy, Debug)]
+pub struct EulerCeilings {
+    /// The row's limiter.
+    pub limiter: Limiter,
+    /// The row's Riemann solver.
+    pub solver: RiemannSolver,
+    /// The row's integrator.
+    pub integrator: SspRungeKutta,
+    /// The ceiling on the entropy wave.
+    pub entropy: f64,
+    /// The ceiling on the shear wave.
+    pub shear: f64,
+    /// The ceiling on the simple wave.
+    pub simple: f64,
+}
+
+/// The error ceilings of the 18 Euler PLM rows on the smooth waves at t = ¼, as coefficients of
+/// Δx².
+///
+/// Every L1 error on N = 64, 128 and 256, summed over the five conserved variables, is at most its
+/// coefficient · Δx².
+///
+/// Measured, as [`ERROR_CEILING_PLM_MINMOD_SSP_RK2`] is for advection (ADR-20261215-2128):
+/// [`ERROR_CEILING_FACTOR`] times the largest error · N² of `reference`'s own PLM control with the
+/// row's limiter, Riemann solver and integrator (`crate::euler`, written independently of
+/// `kernels`), over those resolutions at [`COURANT_NUMBER`], rounded up to two decimals. So each
+/// fails the control with twice its error. The control with Fromm's slope is held to
+/// [`EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2`] and its like by the same code, with each flux.
+///
+/// The controls' largest errors · N² were:
+///
+/// | Limiter | Solver | Integrator | Entropy wave | Shear wave | Simple wave |
+/// |---|---|---|---|---|---|
+/// | minmod | LLF | SSP-RK2 | 37.245 | 53.615 | 30.745 |
+/// | minmod | LLF | SSP-RK3 | 37.196 | 53.539 | 29.595 |
+/// | minmod | HLLE | SSP-RK2 | 20.561 | 29.481 | 30.764 |
+/// | minmod | HLLE | SSP-RK3 | 20.512 | 29.393 | 29.614 |
+/// | minmod | HLLC | SSP-RK2 | 18.803 | 27.204 | 30.759 |
+/// | minmod | HLLC | SSP-RK3 | 18.689 | 27.032 | 29.614 |
+/// | van Leer | LLF | SSP-RK2 | 10.859 | 15.728 | 13.525 |
+/// | van Leer | LLF | SSP-RK3 | 10.654 | 15.418 | 11.761 |
+/// | van Leer | HLLE | SSP-RK2 | 7.951 | 11.475 | 13.524 |
+/// | van Leer | HLLE | SSP-RK3 | 7.696 | 11.095 | 11.760 |
+/// | van Leer | HLLC | SSP-RK2 | 7.672 | 11.113 | 13.524 |
+/// | van Leer | HLLC | SSP-RK3 | 7.402 | 10.714 | 11.760 |
+/// | MC | LLF | SSP-RK2 | 5.607 | 8.107 | 10.177 |
+/// | MC | LLF | SSP-RK3 | 5.275 | 7.620 | 7.989 |
+/// | MC | HLLE | SSP-RK2 | 5.434 | 7.850 | 10.143 |
+/// | MC | HLLE | SSP-RK3 | 5.099 | 7.361 | 7.974 |
+/// | MC | HLLC | SSP-RK2 | 5.402 | 7.808 | 10.143 |
+/// | MC | HLLC | SSP-RK3 | 5.064 | 7.315 | 7.974 |
+///
+/// Provenance: measured on 2026-12-23, and re-measured on every run by
+/// `the_euler_measured_ceilings_match_their_controls`, which fails if a control's error moves a
+/// rounded value.
+pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
+    EulerCeilings {
+        limiter: Limiter::Minmod,
+        solver: RiemannSolver::Llf,
+        integrator: SspRungeKutta::Two,
+        entropy: 55.87,
+        shear: 80.43,
+        simple: 46.12,
+    },
+    EulerCeilings {
+        limiter: Limiter::Minmod,
+        solver: RiemannSolver::Llf,
+        integrator: SspRungeKutta::Three,
+        entropy: 55.8,
+        shear: 80.31,
+        simple: 44.4,
+    },
+    EulerCeilings {
+        limiter: Limiter::Minmod,
+        solver: RiemannSolver::Hlle,
+        integrator: SspRungeKutta::Two,
+        entropy: 30.85,
+        shear: 44.23,
+        simple: 46.15,
+    },
+    EulerCeilings {
+        limiter: Limiter::Minmod,
+        solver: RiemannSolver::Hlle,
+        integrator: SspRungeKutta::Three,
+        entropy: 30.77,
+        shear: 44.09,
+        simple: 44.43,
+    },
+    EulerCeilings {
+        limiter: Limiter::Minmod,
+        solver: RiemannSolver::Hllc,
+        integrator: SspRungeKutta::Two,
+        entropy: 28.21,
+        shear: 40.81,
+        simple: 46.14,
+    },
+    EulerCeilings {
+        limiter: Limiter::Minmod,
+        solver: RiemannSolver::Hllc,
+        integrator: SspRungeKutta::Three,
+        entropy: 28.04,
+        shear: 40.55,
+        simple: 44.43,
+    },
+    EulerCeilings {
+        limiter: Limiter::VanLeer,
+        solver: RiemannSolver::Llf,
+        integrator: SspRungeKutta::Two,
+        entropy: 16.29,
+        shear: 23.6,
+        simple: 20.29,
+    },
+    EulerCeilings {
+        limiter: Limiter::VanLeer,
+        solver: RiemannSolver::Llf,
+        integrator: SspRungeKutta::Three,
+        entropy: 15.99,
+        shear: 23.13,
+        simple: 17.65,
+    },
+    EulerCeilings {
+        limiter: Limiter::VanLeer,
+        solver: RiemannSolver::Hlle,
+        integrator: SspRungeKutta::Two,
+        entropy: 11.93,
+        shear: 17.22,
+        simple: 20.29,
+    },
+    EulerCeilings {
+        limiter: Limiter::VanLeer,
+        solver: RiemannSolver::Hlle,
+        integrator: SspRungeKutta::Three,
+        entropy: 11.55,
+        shear: 16.65,
+        simple: 17.65,
+    },
+    EulerCeilings {
+        limiter: Limiter::VanLeer,
+        solver: RiemannSolver::Hllc,
+        integrator: SspRungeKutta::Two,
+        entropy: 11.51,
+        shear: 16.67,
+        simple: 20.29,
+    },
+    EulerCeilings {
+        limiter: Limiter::VanLeer,
+        solver: RiemannSolver::Hllc,
+        integrator: SspRungeKutta::Three,
+        entropy: 11.11,
+        shear: 16.08,
+        simple: 17.65,
+    },
+    EulerCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: RiemannSolver::Llf,
+        integrator: SspRungeKutta::Two,
+        entropy: 8.42,
+        shear: 12.16,
+        simple: 15.27,
+    },
+    EulerCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: RiemannSolver::Llf,
+        integrator: SspRungeKutta::Three,
+        entropy: 7.92,
+        shear: 11.43,
+        simple: 11.99,
+    },
+    EulerCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: RiemannSolver::Hlle,
+        integrator: SspRungeKutta::Two,
+        entropy: 8.16,
+        shear: 11.78,
+        simple: 15.22,
+    },
+    EulerCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: RiemannSolver::Hlle,
+        integrator: SspRungeKutta::Three,
+        entropy: 7.65,
+        shear: 11.05,
+        simple: 11.97,
+    },
+    EulerCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: RiemannSolver::Hllc,
+        integrator: SspRungeKutta::Two,
+        entropy: 8.11,
+        shear: 11.72,
+        simple: 15.22,
+    },
+    EulerCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: RiemannSolver::Hllc,
+        integrator: SspRungeKutta::Three,
+        entropy: 7.6,
+        shear: 10.98,
+        simple: 11.97,
+    },
+];
+
 /// The rounding bound of the exact cell averages of Burgers' equation (`crate::burgers`).
 ///
 /// Each is within this · N · ε of the exact average on N cells, N a power of two and at least 4,
@@ -1101,16 +1427,21 @@ mod tests {
         ERROR_CEILING_PLM_MC_SSP_RK2, ERROR_CEILING_PLM_MC_SSP_RK3,
         ERROR_CEILING_PLM_MINMOD_SSP_RK2, ERROR_CEILING_PLM_MINMOD_SSP_RK3,
         ERROR_CEILING_PLM_VAN_LEER_SSP_RK2, ERROR_CEILING_PLM_VAN_LEER_SSP_RK3,
-        ERROR_RATIO_FIRST_ORDER, ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE,
+        ERROR_CEILINGS_EULER_PLM, ERROR_RATIO_FIRST_ORDER, ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE,
         ERROR_RATIO_RESIDUAL_TOLERANCE, ERROR_RATIO_SECOND_ORDER, ERROR_RATIO_SECOND_ORDER_MINMOD,
-        ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE, EULER_EXACT_AVERAGE_ROUNDING,
+        ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE, EULER_ENTROPY_ERROR_COEFFICIENT_HLLC,
+        EULER_ENTROPY_ERROR_COEFFICIENT_HLLE, EULER_ENTROPY_ERROR_COEFFICIENT_LLF,
+        EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2,
+        EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK3, EULER_EXACT_AVERAGE_ROUNDING,
         EULER_MOVED_CORRECTLY_RATIO, EULER_OUTFLOW_RATIO, EULER_SHOCK_POSITION_TOLERANCE,
-        EULER_SPEED_ROUNDING, EXACT_AVERAGE_ROUNDING, FROMM_ERROR_COEFFICIENT_SSP_RK2,
-        FROMM_ERROR_COEFFICIENT_SSP_RK3, MOVED_CORRECTLY_CEILING_COEFFICIENT,
-        MOVED_CORRECTLY_RATIO, ORDER_SHORTFALL, ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT,
-        OVERSHOOT_CONSTANT_BURGERS, OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE,
-        OVERSHOOT_CONSTANT_PLM_STAGE, SMOOTH_CURVATURE_L1_NORM, SMOOTH_THIRD_DERIVATIVE_L1_NORM,
-        STEP_COUNT_ROUNDING, STEP_RULE_ROUNDING,
+        EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT, EULER_SMOOTH_AVERAGE_ROUNDING,
+        EULER_SPEED_ROUNDING, EXACT_AVERAGE_ROUNDING, EulerCeilings,
+        FROMM_ERROR_COEFFICIENT_SSP_RK2, FROMM_ERROR_COEFFICIENT_SSP_RK3,
+        MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO, ORDER_SHORTFALL,
+        ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_BURGERS,
+        OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE, OVERSHOOT_CONSTANT_PLM_STAGE,
+        SMOOTH_CURVATURE_L1_NORM, SMOOTH_THIRD_DERIVATIVE_L1_NORM, STEP_COUNT_ROUNDING,
+        STEP_RULE_ROUNDING,
     };
     use crate::advection::{RESOLUTIONS_ORDER_TWO, smooth_errors};
     use crate::burgers::controls::{
@@ -1126,17 +1457,22 @@ mod tests {
         BurgersScheme, EulerScheme, EulerVariable, euler_row, largest_magnitude,
     };
     use crate::euler::controls::{
-        DonorCell as EulerCell, Godunov as EulerGodunov, Hllc, Hlle as EulerHlle, Llf as EulerLlf,
-        PeriodicLow, ReflectingHigh, ReflectingLow,
+        DonorCell as EulerCell, DoubleDissipation as EulerDoubled, Godunov as EulerGodunov, Hllc,
+        Hlle as EulerHlle, Llf as EulerLlf, PeriodicLow, ReflectingHigh, ReflectingLow,
+        Solver as EulerSolver,
     };
     use crate::euler::exact::{Riemann, Side, Solution, smaller};
+    use crate::euler::plm::Plm as EulerPlm;
+    use crate::euler::smooth::{SmoothWave, smooth_errors as euler_smooth_errors};
     use crate::euler::{
-        Flow, ISOLATED_SHOCKS, OUTFLOW_END_TIME, RESOLUTIONS, RiemannProblem, shock_errors,
+        Flow, ISOLATED_SHOCKS, OUTFLOW_END_TIME, RESOLUTIONS, RiemannProblem, RiemannSolver,
+        shock_errors,
     };
 
     /// Every threshold with its name, for the checks that apply to all of them. Every `pub const`
-    /// of this file belongs in this list.
-    const THRESHOLDS: [(&str, f64); 67] = [
+    /// of this file belongs in this list, but the table [`ERROR_CEILINGS_EULER_PLM`], whose every
+    /// value `the_euler_measured_ceilings_match_their_controls` checks.
+    const THRESHOLDS: [(&str, f64); 74] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("BURGERS_COURANT_NUMBER", BURGERS_COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
@@ -1181,6 +1517,19 @@ mod tests {
         ("EULER_MOVED_CORRECTLY_RATIO", EULER_MOVED_CORRECTLY_RATIO),
         ("EULER_SHOCK_POSITION_TOLERANCE", EULER_SHOCK_POSITION_TOLERANCE),
         ("EULER_OUTFLOW_RATIO", EULER_OUTFLOW_RATIO),
+        ("EULER_SMOOTH_AVERAGE_ROUNDING", EULER_SMOOTH_AVERAGE_ROUNDING),
+        ("EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT", EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT),
+        ("EULER_ENTROPY_ERROR_COEFFICIENT_LLF", EULER_ENTROPY_ERROR_COEFFICIENT_LLF),
+        ("EULER_ENTROPY_ERROR_COEFFICIENT_HLLE", EULER_ENTROPY_ERROR_COEFFICIENT_HLLE),
+        ("EULER_ENTROPY_ERROR_COEFFICIENT_HLLC", EULER_ENTROPY_ERROR_COEFFICIENT_HLLC),
+        (
+            "EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2",
+            EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2,
+        ),
+        (
+            "EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK3",
+            EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK3,
+        ),
         ("BURGERS_EXACT_AVERAGE_ROUNDING", BURGERS_EXACT_AVERAGE_ROUNDING),
         ("BURGERS_ORDER_ONE_ERROR_COEFFICIENT", BURGERS_ORDER_ONE_ERROR_COEFFICIENT),
         ("BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3", BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3),
@@ -2714,5 +3063,279 @@ mod tests {
         assert_eq!(BURGERS_TRANSONIC_RATIO.to_bits(), 0.25_f64.to_bits(), "¼");
         const { assert!(BURGERS_MOVED_CORRECTLY_RATIO < 1.0, "a no-op, at ratio 1, fails") };
         const { assert!(BURGERS_TRANSONIC_RATIO < 0.4, "Roe on problem 3, at 0.4 or more, fails") };
+    }
+
+    // Goal: each constant that the smooth Euler waves add has the value its doc comment derives, so
+    // an edited value fails. Method: the order-1 coefficients 5/2 · t · TV(β(ρ₀) ρ₀′) and Fromm's
+    // two recomputed with arithmetic only, within half a unit of the ninth decimal; the donor-cell
+    // controls within [`ERROR_CEILING_FACTOR`] of the order-1 terms either way, and twice the
+    // dissipation above it; the rounding and quadrature bounds redone from their terms.
+    #[test]
+    fn m2_constants_match_their_derivations() {
+        m2_smooth_order_one();
+        m2_smooth_fromm();
+        m2_smooth_rounding();
+        m2_smooth_quadrature();
+        m2_smooth_donor_cell::<EulerLlf>(EULER_ENTROPY_ERROR_COEFFICIENT_LLF);
+        m2_smooth_donor_cell::<EulerHlle>(EULER_ENTROPY_ERROR_COEFFICIENT_HLLE);
+        m2_smooth_donor_cell::<Hllc>(EULER_ENTROPY_ERROR_COEFFICIENT_HLLC);
+    }
+
+    /// The largest |u| + c of the entropy wave, 1 + √(7/5), at its least density, 1.
+    fn m2_entropy_speed() -> f64 {
+        let speed = 1.0 + square_root(1.4);
+        assert!((speed - 2.183).abs() < 5.0e-4, "s is 2.183, not {speed}");
+        speed
+    }
+
+    /// The value β(ρ₀) ρ₀′ at `position` for the solver's dissipation D on a contact, β = ½ (D −
+    /// ν/s).
+    fn m2_order_one_integrand(solver: RiemannSolver, position: f64) -> f64 {
+        let within = position.rem_euclid(1.0);
+        let product = within * (1.0 - within);
+        let density = 1.0 + 8.0 * (product * product);
+        assert!((1.0..=1.5).contains(&density), "ρ₀ = {density} lies in [1, 3/2]");
+        let sound = square_root(1.4 / density);
+        let dissipation = match solver {
+            RiemannSolver::Llf => 1.0 + sound,
+            RiemannSolver::Hlle => larger(sound, 1.0),
+            RiemannSolver::Hllc => 1.0,
+        };
+        let diffusion = 0.5 * (dissipation - COURANT_NUMBER / m2_entropy_speed());
+        assert!(diffusion > 0.0, "the scheme dissipates");
+        diffusion * (16.0 * product * (1.0 - 2.0 * within))
+    }
+
+    /// Each order-1 coefficient is 5/2 · ¼ · TV(β(ρ₀) ρ₀′) rounded to nine decimals, and HLLC's has
+    /// its closed form.
+    fn m2_smooth_order_one() {
+        let recorded = [
+            (RiemannSolver::Llf, EULER_ENTROPY_ERROR_COEFFICIENT_LLF),
+            (RiemannSolver::Hlle, EULER_ENTROPY_ERROR_COEFFICIENT_HLLE),
+            (RiemannSolver::Hllc, EULER_ENTROPY_ERROR_COEFFICIENT_HLLC),
+        ];
+        for (solver, coefficient) in recorded {
+            let integrand = |position: f64| m2_order_one_integrand(solver, position);
+            let computed = 2.5 * 0.25 * periodic_total_variation(&integrand);
+            assert!(
+                rounded_to_nine_decimals(coefficient, computed),
+                "{solver:?}: {coefficient} must be {computed} to nine decimals",
+            );
+        }
+        let upwind = 0.5 * (1.0 - COURANT_NUMBER / m2_entropy_speed());
+        let closed = 2.5 * 0.25 * upwind * (0.5 * SMOOTH_CURVATURE_L1_NORM);
+        assert!(
+            rounded_to_nine_decimals(EULER_ENTROPY_ERROR_COEFFICIENT_HLLC, closed),
+            "HLLC's is {closed} in closed form",
+        );
+    }
+
+    /// Fromm's coefficients on the entropy wave are 5/2 + 5 (ν/s)² to nine decimals, and 5/2.
+    fn m2_smooth_fromm() {
+        let courant = COURANT_NUMBER / m2_entropy_speed();
+        assert!(courant < COURANT_NUMBER, "the wave is slower than the sound it carries");
+        let size = 2.5 * 0.25 * (0.5 * SMOOTH_THIRD_DERIVATIVE_L1_NORM);
+        let second = size * (1.0 / 12.0 + courant * courant / 6.0);
+        assert!(
+            rounded_to_nine_decimals(EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2, second),
+            "with SSP-RK2 it is {second}",
+        );
+        let third = EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK3;
+        assert_eq!(third.to_bits(), (size / 12.0).to_bits(), "with SSP-RK3 it is 30/12");
+    }
+
+    /// The terms of `EULER_SMOOTH_AVERAGE_ROUNDING` add up as its doc comment derives, in units of
+    /// u.
+    fn m2_smooth_rounding() {
+        // The bounds: |φ′| ≤ 16√3/9 < 3.08, since 256/27 < 9.4864, and J at t b = 3/32.
+        let (stretch, slope) = (3.0 / 32.0, 3.08_f64);
+        assert!(256.0 < 27.0 * (slope * slope), "|φ′| < {slope}");
+        let (least, most) = (1.0 - stretch * slope, 1.0 + stretch * slope);
+        assert!(least >= 0.711, "J ≥ 0.711");
+        assert!(most <= 1.29, "J ≤ 1.29");
+        // The energy E of the shear wave at its crest is 5/2 + ½ · 3/2 · (1 + 1/16 + 1/64), and of
+        // the simple wave, c⁷/(γ (γ − 1)) + 25/2 · c⁵ (c − 1)² at c = 17/16.
+        let shear = 2.5 + 0.75 * (1.0 + 0.0625 + 0.015_625);
+        let crest = 1.0625_f64;
+        let fifth = crest * crest * crest * crest * crest;
+        let simple = fifth * crest * crest / (1.4 * 0.4) + 12.5 * fifth * (0.0625 * 0.0625);
+        assert!(shear <= 3.32, "the shear wave's E is at most {shear}");
+        assert!(simple <= 2.8, "the simple wave's E is at most {simple}");
+        let size = larger(shear, simple * most);
+        assert!(size <= 3.62, "|U J| is at most {size}");
+        let foot = (0.25 * 4.1 + 1.0) / least + 4.0 + 1.0;
+        assert!(foot <= 8.0, "a foot errs by {foot}");
+        let edges = 2.0 * foot * size;
+        assert!(edges <= 58.0, "the two feet move the integral by {edges}");
+        let ends = 9.0 * 13.5;
+        let coefficients = (1.4 + 45.0 + 13.6 + 10.0) * 3.6;
+        let rest = ends + coefficients;
+        assert!(rest <= 374.0, "the rest is {rest}");
+        let average = f64::midpoint(58.0, 374.0 / 4.0);
+        let mean = f64::midpoint(58.0, 374.0);
+        assert!(average <= 76.0, "an average errs by {average} N ε");
+        assert!(mean <= 216.0, "the mean errs by {mean} ε");
+        assert!(mean < EULER_SMOOTH_AVERAGE_ROUNDING, "the bound covers both");
+        assert_eq!(EULER_SMOOTH_AVERAGE_ROUNDING.to_bits(), 256.0_f64.to_bits(), "256");
+    }
+
+    /// The first four derivatives in θ of Σ `coefficients[j]` (θ/16)ʲ at θ = 1.
+    fn m2_crest_derivatives(coefficients: &[f64]) -> [f64; 4] {
+        assert!(coefficients.iter().all(|value| *value >= 0.0), "no coefficient is negative");
+        let mut derivatives = [0.0; 4];
+        for (order, total) in (1_u32..=4).zip(&mut derivatives) {
+            let powers = coefficients.iter().zip(0_u32..).filter(|(_, power)| *power >= order);
+            for (coefficient, power) in powers {
+                let falling: f64 = (0..order).map(|step| f64::from(power - step)).product();
+                let sixteenths: f64 = (0..power).map(|_| 0.0625).product();
+                *total += coefficient * falling * sixteenths;
+            }
+        }
+        assert!(derivatives.iter().all(|value| *value > 0.0), "each derivative is positive");
+        derivatives
+    }
+
+    /// `EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT` covers Simpson's term of ρ, ρu and E, and
+    /// rounds the largest up by less than 1 %.
+    fn m2_smooth_quadrature() {
+        let (stretch, slope) = (3.0 / 32.0, 3.0793_f64);
+        assert!(256.0 < 27.0 * (slope * slope), "|φ′| ≤ 16√3/9 < 3.0793");
+        let jacobian = 1.0 - stretch * slope;
+        let square = jacobian * jacobian;
+        let (fourth, fifth) = (square * square, square * square * jacobian);
+        let theta = [
+            slope / jacobian,
+            32.0 / (square * jacobian),
+            192.0 / fourth + 3.0 * stretch * 1024.0 / fifth,
+            384.0 / fifth
+                + 10.0 * stretch * 32.0 * 192.0 / (fifth * jacobian)
+                + 15.0 * (stretch * stretch) * 32_768.0 / (fifth * square),
+        ];
+        for (bound, printed) in theta.into_iter().zip([4.33, 89.0, 2332.0, 93_500.0]) {
+            assert!(bound <= printed, "a derivative of θ, {bound}, is at most {printed}");
+        }
+        // The coefficients in powers of c − 1 are those of c⁵, 5 c⁵ (c − 1), and c⁷/0.56 + 25/2 c⁵
+        // (c − 1)².
+        let density = [1.0, 5.0, 10.0, 10.0, 5.0, 1.0];
+        let momentum = [0.0, 5.0, 25.0, 50.0, 50.0, 25.0, 5.0];
+        let seventh = [1.0, 7.0, 21.0, 35.0, 35.0, 21.0, 7.0, 1.0];
+        let kinetic = [0.0, 0.0, 12.5, 62.5, 125.0, 125.0, 62.5, 12.5];
+        let energy: Vec<f64> =
+            seventh.iter().zip(kinetic).map(|(own, motion)| own / 0.56 + motion).collect();
+        let [first, second, third, last] = theta;
+        let bounds = [&density[..], &momentum[..], &energy[..]].map(|coefficients| {
+            let [one, two, three, four] = m2_crest_derivatives(coefficients);
+            one * last
+                + two * (4.0 * first * third + 3.0 * (second * second))
+                + 6.0 * three * (first * first) * second
+                + four * (first * first) * (first * first)
+        });
+        let most = bounds.into_iter().fold(0.0, larger) / 180.0;
+        let recorded = EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT;
+        assert_eq!(recorded.to_bits(), 900.0_f64.to_bits(), "900");
+        assert!(most <= recorded, "K covers Simpson's term, {most}");
+        assert!(1.01 * most >= recorded, "and no more than 1 % beyond it");
+    }
+
+    /// The donor-cell control with the flux `F` is within [`ERROR_CEILING_FACTOR`] of the derived
+    /// `coefficient` either way on the entropy wave, and twice its dissipation above that factor,
+    /// at every N.
+    fn m2_smooth_donor_cell<F: EulerSolver>(coefficient: f64) {
+        let ratios = |errors: Result<[(u32, f64); 3], String>| {
+            let found = errors.unwrap_or_else(|message| panic!("the runs are finite: {message}"));
+            found.map(|(cells, error)| error * f64::from(cells) / coefficient)
+        };
+        let solver = F::SOLVER;
+        for ratio in ratios(euler_smooth_errors::<EulerCell<F>>(SmoothWave::Entropy)) {
+            assert!(ratio <= ERROR_CEILING_FACTOR, "{solver:?} is under the ceiling: {ratio}");
+            assert!(ratio * ERROR_CEILING_FACTOR >= 1.0, "{solver:?} is within 1.5: {ratio}");
+        }
+        let doubled = euler_smooth_errors::<EulerCell<EulerDoubled<F>>>(SmoothWave::Entropy);
+        for ratio in ratios(doubled) {
+            assert!(ratio > ERROR_CEILING_FACTOR, "{solver:?}, twice β is over: {ratio}");
+            assert!(ratio <= 2.0, "{solver:?}, and at most twice the error: {ratio}");
+        }
+    }
+
+    // Goal: each measured Euler ceiling is what ADR-20261215-2128 records: 1.5 times the largest
+    // error · N² of `reference`'s own control with the row's limiter, Riemann solver and integrator
+    // on each smooth wave at N = 64, 128 and 256, rounded up to two decimals, so a change to a
+    // control or a constant fails; and the controls are anchored: with Fromm's slope and each flux
+    // the entropy wave's error is within a factor 1.5 of Fromm's derived one. Method: re-measure
+    // each control, and compare the rounded value bitwise with the one row of the table.
+    #[test]
+    fn the_euler_measured_ceilings_match_their_controls() {
+        let mut differing = Vec::new();
+        euler_ceilings::<Minmod, Rk2>(&mut differing);
+        euler_ceilings::<Minmod, Rk3>(&mut differing);
+        euler_ceilings::<VanLeer, Rk2>(&mut differing);
+        euler_ceilings::<VanLeer, Rk3>(&mut differing);
+        euler_ceilings::<Central, Rk2>(&mut differing);
+        euler_ceilings::<Central, Rk3>(&mut differing);
+        assert!(differing.is_empty(), "the recorded ceilings differ:\n{}", differing.join("\n"));
+        euler_fromm::<EulerLlf>();
+        euler_fromm::<EulerHlle>();
+        euler_fromm::<Hllc>();
+    }
+
+    /// The largest error · N² of the Euler control `S` on `wave` at N = 64, 128 and 256.
+    fn euler_scaled_error<S: EulerScheme>(wave: SmoothWave) -> f64 {
+        let errors = euler_smooth_errors::<S>(wave)
+            .unwrap_or_else(|message| panic!("the control's runs are finite: {message}"));
+        assert!(errors.is_sorted_by(|(_, coarse), (_, fine)| coarse > fine), "the error falls");
+        let largest = errors
+            .map(|(cells, error)| error * f64::from(cells) * f64::from(cells))
+            .into_iter()
+            .fold(0.0, larger);
+        assert!(largest > 0.0, "the control errs");
+        largest
+    }
+
+    /// Re-measures the ceilings of PLM with `L` and `I` with each Riemann solver, and adds a line
+    /// to `differing` for each that is not the recorded one.
+    fn euler_ceilings<L: Slope, I: Stages>(differing: &mut Vec<String>) {
+        euler_row_ceilings::<L, I, EulerLlf>(differing);
+        euler_row_ceilings::<L, I, EulerHlle>(differing);
+        euler_row_ceilings::<L, I, Hllc>(differing);
+        assert!(differing.len() <= 54, "18 rows on three waves");
+    }
+
+    /// Re-measures the ceilings of PLM with `L`, `I` and `F` on the three waves.
+    fn euler_row_ceilings<L: Slope, I: Stages, F: EulerSolver>(differing: &mut Vec<String>) {
+        let limiter = L::LIMITER.expect("a row's limiter");
+        let (solver, integrator) = (F::SOLVER, I::INTEGRATOR);
+        let mut rows = ERROR_CEILINGS_EULER_PLM.iter().filter(|row| {
+            row.limiter == limiter && row.solver == solver && row.integrator == integrator
+        });
+        let row = rows.next().expect("every control has a row");
+        assert!(rows.next().is_none(), "{limiter:?}, {solver:?}, {integrator:?} has one row");
+        let EulerCeilings { entropy, shear, simple, .. } = *row;
+        for (wave, recorded) in SmoothWave::ALL.into_iter().zip([entropy, shear, simple]) {
+            let largest = euler_scaled_error::<EulerPlm<L, I, F>>(wave);
+            let ceiling = (ERROR_CEILING_FACTOR * largest * 100.0).ceil() / 100.0;
+            assert!(ceiling >= ERROR_CEILING_FACTOR * largest, "rounded up");
+            let fromm = EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2;
+            assert!(ceiling > fromm, "a limiter's ceiling is above Fromm's leading error");
+            if ceiling.to_bits() != recorded.to_bits() {
+                differing.push(format!(
+                    "{limiter:?} {solver:?} {integrator:?} {wave:?} {largest:.6} {ceiling:.2}"
+                ));
+            }
+        }
+    }
+
+    /// The control with Fromm's slope and the flux `F` is within [`ERROR_CEILING_FACTOR`] of
+    /// Fromm's derived errors on the entropy wave either way, and SSP-RK2's error is the larger.
+    fn euler_fromm<F: EulerSolver>() {
+        let second = euler_scaled_error::<EulerPlm<Fromm, Rk2, F>>(SmoothWave::Entropy);
+        let third = euler_scaled_error::<EulerPlm<Fromm, Rk3, F>>(SmoothWave::Entropy);
+        for (measured, derived) in [
+            (second, EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2),
+            (third, EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK3),
+        ] {
+            assert!(measured <= ERROR_CEILING_FACTOR * derived, "{measured} under 1.5 · {derived}");
+            assert!(derived <= ERROR_CEILING_FACTOR * measured, "{measured} over {derived} / 1.5");
+        }
+        assert!(second > third, "SSP-RK2's time error adds to Fromm's: {second} > {third}");
     }
 }

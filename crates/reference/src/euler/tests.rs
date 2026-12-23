@@ -1,33 +1,46 @@
 //! The self-tests of `crate::euler`: the star states against Toro's table; the iterations' limits;
-//! the exact averages against a quadrature and their totals; every positive control against every
-//! check of its properties; and each negative control against the check that targets it.
+//! the exact averages against a quadrature and their totals, of the Riemann problems and of the
+//! smooth waves; every positive control against every check of its properties; and each negative
+//! control against the check that targets it.
 
-use std::panic::catch_unwind;
+use std::panic::{catch_unwind, resume_unwind};
+use std::thread;
 
 use base::index::CellCount;
 
 use super::controls::{
-    AsDeclared, DonorCell, Ends, Face, Flux, Godunov, Hllc, Hlle, Llf, PeriodicHigh, PeriodicLow,
-    ReflectingHigh, ReflectingLow,
+    AsDeclared, DonorCell, DoubleDissipation, Ends, Face, Flux, Godunov, Hllc, Hlle, Llf,
+    PeriodicHigh, PeriodicLow, ReflectingHigh, ReflectingLow, Solver,
 };
 use super::exact::{
     NEWTON_ITERATIONS_MAX, Piece, Riemann, SEVENTH_ROOT_ARGUMENT_MAX, SEVENTH_ROOT_ARGUMENT_MIN,
     Solution, State, component, exact_cell_averages, larger, seventh_power, seventh_root,
     seventh_root_within, star_pressure,
 };
+use super::plm::{Plm, WrongGasLlf};
+use super::smooth::{
+    END_TIME, SmoothRun, SmoothWave, ceiling_verdict, check_euler_smooth,
+    error_ceiling_on_averages, smooth_checks,
+};
+use super::waves::exact_smooth_averages;
 use super::{
-    EulerCheck, EulerFailure, Flow, ISOLATED_SHOCKS, RESOLUTIONS, RiemannProblem, Run, cases,
-    check_euler_exact, checks, exact_checks, moved_correctly_on_averages, outflow_verdict,
+    EulerCheck, EulerFailure, Flow, ISOLATED_SHOCKS, RESOLUTIONS, RiemannProblem, RiemannSolver,
+    Run, cases, check_euler_exact, checks, exact_checks, moved_correctly_on_averages, outflow_verdict,
     run_exact_check, shock_errors, verdict,
 };
+use crate::burgers::exact::{FOOT_ITERATIONS, Point, foot};
 use crate::checks::euler::{root_within, square_root};
 use crate::checks::invariants::sum_compensated;
+use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
 use crate::checks::rusanov::{KeepsAverages, PrimitiveUpdate, Rusanov, Sound, WrongGas};
 use crate::checks::{Check, run_euler_checks};
 use crate::contract::{
     Boundary, EulerScheme, EulerVariable, Method, Properties, System, euler_row,
 };
-use crate::thresholds::{EULER_EXACT_AVERAGE_ROUNDING, EULER_SHOCK_POSITION_TOLERANCE};
+use crate::thresholds::{
+    EULER_EXACT_AVERAGE_ROUNDING, EULER_SHOCK_POSITION_TOLERANCE,
+    EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT, EULER_SMOOTH_AVERAGE_ROUNDING,
+};
 
 /// The properties of a donor-cell Euler row that runs with both boundary types.
 const DONOR_CELL: Properties = Properties {
@@ -516,5 +529,445 @@ fn the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_state
             let not_a_number = [&*broken, along_x, along_y, along_z, energy];
             assert!(moved_correctly_on_averages(run, not_a_number).is_err(), "a density is NaN");
         }
+    }
+}
+
+/// The properties of a PLM Euler row with the slope `L` and the integrator `I` that runs with both
+/// boundary types.
+fn plm_properties<L: Slope, I: Stages>() -> Properties {
+    let method = method_of::<L, I>();
+    assert!(matches!(method, Method::Plm { .. }), "{method} is PLM");
+    Properties { formal_order: 2, method, ..DONOR_CELL }
+}
+
+/// One cell of a grid on [0, 1).
+#[derive(Clone, Copy, Debug)]
+struct GridCell {
+    /// Its index.
+    index: u32,
+    /// The number of cells N.
+    count: u32,
+}
+
+impl GridCell {
+    /// The ends of the cell, left then right.
+    fn edges(self) -> [f64; 2] {
+        assert!(self.index < self.count, "{self:?} is on its grid");
+        [self.index, self.index + 1].map(|edge| f64::from(edge) / f64::from(self.count))
+    }
+
+    /// The average of the cell in `row`.
+    fn read(self, row: &[f64]) -> f64 {
+        assert_eq!(row.len(), CellCount::new(self.count).to_usize(), "a row has every cell");
+        row[CellCount::new(self.index).to_usize()]
+    }
+}
+
+/// The mean of φʲ over `cell`, which lies in one half of [0, 1], from the
+/// monomials of φʲ = 16ʲ x²ʲ (1 − x)²ʲ, j = `power`. The right half is read through its mirror
+/// image, so that no monomial is large and little cancels.
+fn mean_of_power(power: u32, cell: GridCell) -> f64 {
+    let [start, end] = cell.edges();
+    let (low, high) = if start < 0.5 { (start, end) } else { (1.0 - end, 1.0 - start) };
+    assert!(high <= 0.5, "{cell:?} lies in one half");
+    let raised = |base: f64, exponent: u32| -> f64 { (0..exponent).map(|_| base).product() };
+    let mut binomial = 1.0;
+    let mut mean = 0.0;
+    for place in 0..=2 * power {
+        let exponent = 2 * power + place + 1;
+        let change = raised(high, exponent) - raised(low, exponent);
+        let sign = if place.is_multiple_of(2) { 1.0 } else { -1.0 };
+        mean += sign * binomial * change / f64::from(exponent);
+        binomial = binomial * f64::from(2 * power - place) / f64::from(place + 1);
+    }
+    let average = raised(16.0, power) * mean / (high - low);
+    assert!((0.0..=1.0).contains(&average), "φ lies in [0, 1], and so does the mean of a power");
+    average
+}
+
+// Goal: the averages of the entropy wave and the shear wave are those of the initial profile, moved
+// by t, so a wrong profile, coefficient or shift is caught. Method: on N = 4, 64, 128 and 256 cells
+// the averages at t = ¼ are the initial ones N/4 cells to the left, bit for bit; and the initial
+// ones are the plan's formulas in the means of φ, φ² and φ³, which come from the monomials,
+// a second way that shares no code: ρv = ¼ (φ + ½ φ²), ρw = −½ ρv and E = 5/2 + ½ ρ + ½ · 5/64
+// (φ² + ½ φ³). The monomials' rounding, below 64 N ε on a half of [0, 1], and the averages' own, 76
+// N ε, lie within `EULER_SMOOTH_AVERAGE_ROUNDING`.
+#[test]
+fn the_entropy_and_shear_wave_averages_are_the_translated_profile() {
+    let bits = |row: &[f64]| -> Vec<u64> { row.iter().map(|q| q.to_bits()).collect() };
+    for wave in [SmoothWave::Entropy, SmoothWave::Shear] {
+        for (count, quarter) in [(4, 1), (64, 16), (128, 32), (256, 64)] {
+            assert_eq!(4 * quarter, count, "t = ¼ moves the profile by a quarter of the cells");
+            let cells = CellCount::new(count);
+            let [initial, moved] =
+                [0.0, END_TIME].map(|time| exact_smooth_averages(wave, cells, time));
+            for (before, after) in initial.iter().zip(&moved) {
+                let mut expected = bits(before);
+                expected.rotate_right(CellCount::new(quarter).to_usize());
+                assert_eq!(bits(after), expected, "{wave:?}, N = {count}: moved by a quarter");
+            }
+            for index in 0..count {
+                matches_the_formulas(wave, GridCell { index, count }, &initial);
+            }
+        }
+    }
+}
+
+/// Asserts that the initial averages of `wave` in `cell` are the plan's formulas in the means of φ,
+/// φ² and φ³.
+fn matches_the_formulas(wave: SmoothWave, cell: GridCell, initial: &[Box<[f64]>; 5]) {
+    let [first, second, third] = [1, 2, 3].map(|power| mean_of_power(power, cell));
+    assert!(second <= first, "φ is at most 1, so its powers fall");
+    assert!(third <= second, "φ is at most 1, so its powers fall");
+    let density = 1.0 + 0.5 * first;
+    let across = match wave {
+        SmoothWave::Entropy => 0.0,
+        SmoothWave::Shear => 0.25 * (first + 0.5 * second),
+        SmoothWave::Simple => unreachable!("the simple wave is not moved unchanged"),
+    };
+    let swirl = if wave == SmoothWave::Shear { second + 0.5 * third } else { 0.0 };
+    let energy = 2.5 + 0.5 * density + 0.5 * (5.0 / 64.0) * swirl;
+    let formulas = [density, density, across, -0.5 * across, energy];
+    let allowed = EULER_SMOOTH_AVERAGE_ROUNDING * f64::from(cell.count) * f64::EPSILON;
+    for ((row, expected), variable) in initial.iter().zip(formulas).zip(EulerVariable::ALL) {
+        let found = cell.read(row);
+        let error = (found - expected).abs();
+        assert!(
+            error <= allowed,
+            "{wave:?}, {cell:?}: the {variable} {found} is {expected}, off by {error:e}",
+        );
+    }
+}
+
+// Goal: the feet of the simple wave's characteristics converge within their named limit and with
+// room, and are feet. Method: at every edge of every N the bisection of a bracket of t b = 3/32
+// takes at most 47 steps to 2⁻⁵⁰, below the limit of 64; the foot satisfies ξ + t s(ξ) = x within
+// 8 ε, as it lies within 8 half ulps of the true one (`EULER_SMOOTH_AVERAGE_ROUNDING`), J is at
+// most 1.29 and evaluating the left side rounds by less than 6 more. The other two waves, of a
+// uniform speed, take no step, and their feet are x − t.
+#[test]
+fn the_simple_wave_feet_converge_within_their_iteration_limit() {
+    const { assert!(FOOT_ITERATIONS >= 47 + 16, "the limit leaves room") };
+    let mut most = 0;
+    for cells in super::smooth::RESOLUTIONS {
+        for edge in 0..=cells {
+            let position = f64::from(edge) / f64::from(cells);
+            let point = Point { position, time: END_TIME };
+            let speed = SmoothWave::Simple.speed();
+            let found = foot(speed, point, FOOT_ITERATIONS);
+            let reached = found.position + END_TIME * speed.value(found.position);
+            let error = (reached - position).abs();
+            assert!(error <= 8.0 * f64::EPSILON, "x = {position}: the foot misses by {error:e}");
+            most = most.max(found.iterations);
+            for wave in [SmoothWave::Entropy, SmoothWave::Shear] {
+                let straight = foot(wave.speed(), point, FOOT_ITERATIONS);
+                assert_eq!(straight.iterations, 0, "{wave:?}: a uniform speed needs no step");
+                let expected = position - END_TIME;
+                assert_eq!(straight.position.to_bits(), expected.to_bits(), "{wave:?}: x − t");
+            }
+        }
+    }
+    assert!(most <= 47, "the feet take {most} steps");
+    assert!(most >= 40, "and are bisected: {most} steps");
+}
+
+// Goal: the bisection's convergence assertion fires for the simple wave, so a limit that is too
+// small cannot pass unnoticed (AGENTS.md, non-negotiable 1). Method: ten steps, which leave a
+// bracket of 3/32 · 2⁻¹⁰.
+#[test]
+#[should_panic(expected = "converged within 10 iterations")]
+fn the_simple_wave_bisection_fails_its_assertion_with_too_few_iterations() {
+    let point = Point { position: 0.5, time: END_TIME };
+    let found = foot(SmoothWave::Simple.speed(), point, 10);
+    assert!(found.iterations <= 10, "unreachable: the bisection must be refused");
+}
+
+/// The conserved variables of the simple wave at `point`, sampled along the
+/// characteristic through it: c = 1 + φ(ξ)/16, u = 5 (c − 1), ρ = c⁵ and p = c⁷/γ.
+fn sampled_simple_wave(point: Point) -> [f64; 5] {
+    let start = foot(SmoothWave::Simple.speed(), point, FOOT_ITERATIONS);
+    let within = start.position.rem_euclid(1.0);
+    let product = within * (1.0 - within);
+    let sound = 1.0 + product * product;
+    let density = sound * sound * sound * sound * sound;
+    let pressure = seventh_power(sound) / 1.4;
+    assert!(density >= 1.0, "the wave only compresses the gas");
+    assert!(sound <= 17.0 / 16.0, "c is at most 17/16, not {sound}");
+    State { density, velocity: [5.0 * (sound - 1.0), 0.0, 0.0], pressure }.conserved()
+}
+
+/// The integral over [0, 1] of Σ `coefficients[j]` (φ/16)ʲ, from ∫ (φ/16)ʲ = ((2j)!)²/(4j + 1)!.
+fn polynomial_total(coefficients: &[f64]) -> f64 {
+    assert!(coefficients.len() <= 8, "powers up to 7");
+    let mut moment = 1.0;
+    let mut total = 0.0;
+    for (coefficient, power) in coefficients.iter().zip(0_u32..) {
+        total += coefficient * moment;
+        let [one, two] = [2 * power + 1, 2 * power + 2].map(f64::from);
+        let below = [4 * power + 2, 4 * power + 3, 4 * power + 4, 4 * power + 5].map(f64::from);
+        moment = moment * (one * one * two * two) / below.into_iter().product::<f64>();
+    }
+    assert!(total >= 0.0, "no coefficient is negative");
+    total
+}
+
+// Goal: the closed-form averages of the simple wave are those of the solution that its
+// characteristics carry, so a wrong profile, foot, Jacobian or product is caught. Method: on every
+// cell of N = 64, 128 and 256 at t = 0, ⅛ and ¼, composite Simpson with step h = Δx/32 on the
+// solution sampled along the characteristics, whose error is at most
+// `EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT` h⁴ (the kink, at x = t, lies on a cell edge); and the
+// totals, which the periodic wave keeps, are those of the initial polynomials in φ/16, from the
+// moments of φ.
+#[test]
+fn simple_wave_averages_match_a_quadrature_of_the_characteristic_solution() {
+    let density = [1.0, 5.0, 10.0, 10.0, 5.0, 1.0];
+    let momentum = [0.0, 5.0, 25.0, 50.0, 50.0, 25.0, 5.0];
+    let pressure = [1.0, 7.0, 21.0, 35.0, 35.0, 21.0, 7.0, 1.0].map(|part| part / 0.56);
+    let motion = [0.0, 0.0, 12.5, 62.5, 125.0, 125.0, 62.5, 12.5];
+    let energy = polynomial_total(&pressure) + polynomial_total(&motion);
+    let totals = [polynomial_total(&density), polynomial_total(&momentum), 0.0, 0.0, energy];
+    for count in super::smooth::RESOLUTIONS {
+        for time in [0.0, 0.5 * END_TIME, END_TIME] {
+            let averages = exact_smooth_averages(SmoothWave::Simple, CellCount::new(count), time);
+            for index in 0..count {
+                matches_simpson(&averages, GridCell { index, count }, time);
+            }
+            for (row, total) in averages.iter().zip(totals) {
+                let mean = sum_compensated(row.iter().copied()) / f64::from(count);
+                assert!(
+                    (mean - total).abs() <= EULER_SMOOTH_AVERAGE_ROUNDING * f64::EPSILON,
+                    "N = {count}, t = {time}: the total {mean} is {total}",
+                );
+            }
+        }
+    }
+}
+
+/// Asserts that the simple wave's `averages` at `time` in `cell` are the composite
+/// Simpson rule on 32 intervals of the sampled solution.
+fn matches_simpson(averages: &[Box<[f64]>; 5], cell: GridCell, time: f64) {
+    let nodes = 32.0 * f64::from(cell.count);
+    let mut quadrature = [0.0; 5];
+    for node in 0..=32_u32 {
+        let weight = match node {
+            0 | 32 => 1.0,
+            inner if inner.is_multiple_of(2) => 2.0,
+            _ => 4.0,
+        };
+        let sampled = sampled_simple_wave(Point {
+            position: f64::from(32 * cell.index + node) / nodes,
+            time,
+        });
+        for (total, part) in quadrature.iter_mut().zip(sampled) {
+            *total += weight / 96.0 * part;
+        }
+    }
+    let step = nodes.recip();
+    assert!(quadrature[0] >= 1.0, "the weights add up to 1, and ρ is at least 1");
+    let simpson = EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT * (step * step) * (step * step);
+    let allowed = simpson + EULER_SMOOTH_AVERAGE_ROUNDING * f64::from(cell.count) * f64::EPSILON;
+    for (row, expected) in averages.iter().zip(quadrature) {
+        let found = cell.read(row);
+        let error = (found - expected).abs();
+        assert!(
+            error <= allowed,
+            "{cell:?}, t = {time}: {found} is {expected}, off by {error:e}, more than {allowed:e}",
+        );
+    }
+}
+
+/// Asserts that the control `S` with `properties` and `solver` passes every check they select: the
+/// generic and the boundary ones, those against the exact Riemann solutions, and those on the
+/// smooth waves.
+fn passes_every_smooth_check<S: EulerScheme>(properties: &Properties, solver: RiemannSolver) {
+    let ceilings = if properties.formal_order == 1 { 1 } else { 3 };
+    let selected = smooth_checks(properties, solver);
+    assert_eq!(selected.len(), 3 + ceilings, "the order on three waves, and the ceilings");
+    let report = run_euler_checks::<S>(&checks(properties), &cases());
+    let exact = check_euler_exact::<S>(properties);
+    let smooth = check_euler_smooth::<S>(properties, solver);
+    let lines: Vec<String> = report
+        .failures()
+        .iter()
+        .map(ToString::to_string)
+        .chain(exact.iter().chain(&smooth).map(ToString::to_string))
+        .collect();
+    let method = properties.method;
+    assert!(lines.is_empty(), "{method} with {solver:?} fails:\n{}", lines.join("\n"));
+}
+
+/// Asserts that PLM with `L` and `I` and each of the three rows' fluxes passes every check.
+fn plm_passes_every_smooth_check<L: Slope, I: Stages>() {
+    let properties = plm_properties::<L, I>();
+    assert_eq!(properties.formal_order, 2, "PLM is of order 2");
+    passes_every_smooth_check::<Plm<L, I, Llf>>(&properties, Llf::SOLVER);
+    passes_every_smooth_check::<Plm<L, I, Hlle>>(&properties, Hlle::SOLVER);
+    passes_every_smooth_check::<Plm<L, I, Hllc>>(&properties, Hllc::SOLVER);
+}
+
+/// Asserts that donor cell with each of the four fluxes passes every check, Godunov's under the
+/// ceiling of HLLC, whose dissipation on a contact it shares.
+fn donor_cell_passes_every_smooth_check() {
+    assert_eq!(DONOR_CELL.formal_order, 1, "donor cell is of order 1");
+    passes_every_smooth_check::<DonorCell<Llf>>(&DONOR_CELL, Llf::SOLVER);
+    passes_every_smooth_check::<DonorCell<Hlle>>(&DONOR_CELL, Hlle::SOLVER);
+    passes_every_smooth_check::<DonorCell<Hllc>>(&DONOR_CELL, Hllc::SOLVER);
+    passes_every_smooth_check::<DonorCell<Godunov>>(&DONOR_CELL, Hllc::SOLVER);
+}
+
+// Goal: every check that a row of order 1 or 2 runs passes a correct scheme, so a ceiling, an order
+// or a margin that fails everything is caught, and the PLM controls keep every state admissible.
+// Method: donor cell with the four fluxes, and PLM with each limiter, integrator and flux, against
+// every check their properties select. The controls share nothing and each is deterministic, so a
+// thread for donor cell and one for each limiter and integrator change the test's time alone.
+#[test]
+fn every_smooth_control_passes_every_check_of_its_properties() {
+    thread::scope(|scope| {
+        let running = [
+            scope.spawn(donor_cell_passes_every_smooth_check),
+            scope.spawn(plm_passes_every_smooth_check::<Minmod, Rk2>),
+            scope.spawn(plm_passes_every_smooth_check::<Minmod, Rk3>),
+            scope.spawn(plm_passes_every_smooth_check::<VanLeer, Rk2>),
+            scope.spawn(plm_passes_every_smooth_check::<VanLeer, Rk3>),
+            scope.spawn(plm_passes_every_smooth_check::<Central, Rk2>),
+            scope.spawn(plm_passes_every_smooth_check::<Central, Rk3>),
+        ];
+        assert_eq!(running.len(), 7, "a thread per family");
+        for family in running {
+            if let Err(failure) = family.join() {
+                resume_unwind(failure);
+            }
+        }
+    });
+}
+
+/// The averages of the control `S` at the end of `run`, one row per variable.
+fn smooth_averages_of<S: EulerScheme>(run: SmoothRun) -> [Box<[f64]>; 5] {
+    let averages = run.evolve::<S>().unwrap_or_else(|message| panic!("a control fails: {message}"));
+    assert_eq!(averages.len(), 5 * run.cells().to_usize(), "five averages per cell");
+    EulerVariable::ALL.map(|variable| euler_row(&averages, variable).into())
+}
+
+/// Asserts that the ceiling of the row with `properties` and `solver` on `wave` fails the control
+/// `S` at every N, with an `ERROR` line that names the check and the run.
+fn fails_every_ceiling<S: EulerScheme>(
+    properties: &Properties,
+    solver: RiemannSolver,
+    wave: SmoothWave,
+) {
+    let (formal_order, method) = (properties.formal_order, properties.method);
+    let check = EulerCheck::ErrorCeiling { wave, formal_order, method, solver };
+    assert!(smooth_checks(properties, solver).contains(&check), "the row selects {check}");
+    for cells in super::smooth::RESOLUTIONS {
+        let run = SmoothRun::new(wave, cells);
+        let averages = smooth_averages_of::<S>(run);
+        let failure = ceiling_verdict(check, run, averages.each_ref().map(|row| &**row))
+            .expect_err("the negative control is above the ceiling at every N");
+        let line = failure.to_string();
+        let prefix = format!("ERROR error-ceiling: {}, N = {cells}", wave.label());
+        assert!(line.starts_with(&prefix), "the line names the check and the run: {line}");
+        assert!(line.contains("above the ceiling"), "and why it fails: {line}");
+    }
+}
+
+/// Asserts that twice the dissipation of the flux `F` fails its row's ceiling at every N, through
+/// the entry that a row's checks run too, which passes the flux as it is.
+fn doubled_fails<F: Solver>() {
+    type Doubled<F> = DonorCell<DoubleDissipation<F>>;
+    let (wave, solver) = (SmoothWave::Entropy, F::SOLVER);
+    fails_every_ceiling::<Doubled<F>>(&DONOR_CELL, solver, wave);
+    let Properties { formal_order, method, .. } = DONOR_CELL;
+    let check = EulerCheck::ErrorCeiling { wave, formal_order, method, solver };
+    let failure = run_exact_check::<Doubled<F>>(check).expect_err("twice the dissipation fails");
+    assert_eq!(failure.check, check, "it fails as itself: {failure}");
+    assert_eq!(run_exact_check::<DonorCell<F>>(check), Ok(()), "{solver:?} itself passes");
+}
+
+// Goal: each derived order-1 ceiling catches a scheme that converges at the right order with too
+// large an error (ADR-0007). Method: donor cell with twice the dissipation β of each flux's
+// modified equation fails the entropy wave's ceiling at N = 64, 128 and 256, and the flux itself
+// passes.
+#[test]
+fn twice_the_dissipation_fails_each_order_one_ceiling() {
+    doubled_fails::<Llf>();
+    doubled_fails::<Hlle>();
+    doubled_fails::<Hllc>();
+    let selected = smooth_checks(&DONOR_CELL, RiemannSolver::Llf);
+    let ceilings = selected.iter().filter(|check| check.name() == "error-ceiling").count();
+    assert_eq!(ceilings, 1, "order 1 has a ceiling on the entropy wave alone");
+}
+
+/// Asserts that PLM with `L` and `I` of a gas of γ = 5/3 fails the simple wave's ceiling of the row
+/// with each Riemann solver.
+fn wrong_gas_fails<L: Slope, I: Stages>() {
+    let properties = plm_properties::<L, I>();
+    let solvers = [RiemannSolver::Llf, RiemannSolver::Hlle, RiemannSolver::Hllc];
+    assert!(solvers.is_sorted(), "each solver once");
+    for solver in solvers {
+        fails_every_ceiling::<Plm<L, I, WrongGasLlf>>(&properties, solver, SmoothWave::Simple);
+    }
+}
+
+// Goal: the simple wave's ceilings catch a scheme of another gas, which conserves and converges, to
+// the wrong solution. Method: PLM with γ = 5/3 for 7/5, with each limiter and integrator, fails the
+// ceiling of the row with each Riemann solver at every N; the controls of the problem's gas pass
+// them (`every_smooth_control_passes_every_check_of_its_properties`).
+#[test]
+fn a_control_with_the_wrong_gamma_fails_the_simple_wave_ceilings() {
+    wrong_gas_fails::<Minmod, Rk2>();
+    wrong_gas_fails::<Minmod, Rk3>();
+    wrong_gas_fails::<VanLeer, Rk2>();
+    wrong_gas_fails::<VanLeer, Rk3>();
+    wrong_gas_fails::<Central, Rk2>();
+    wrong_gas_fails::<Central, Rk3>();
+    const { assert!(WrongGasLlf::GAMMA > 1.6, "the control's gas is another") };
+}
+
+/// Asserts that the public ceiling of the row with `properties` and `solver` passes the averages
+/// of `S` on `run`, and fails them with a density missing.
+fn public_ceiling_passes<S: EulerScheme>(
+    properties: &Properties,
+    solver: RiemannSolver,
+    run: SmoothRun,
+) {
+    let averages = smooth_averages_of::<S>(run);
+    let rows = averages.each_ref().map(|row| &**row);
+    let judge = |given: [&[f64]; 5]| error_ceiling_on_averages(properties, solver, run, given);
+    assert_eq!(judge(rows), Ok(()), "{run:?}");
+    let [density, along_x, along_y, along_z, energy] = rows;
+    let short = [&density[1..], along_x, along_y, along_z, energy];
+    assert!(judge(short).is_err(), "{run:?}: a density is missing");
+}
+
+// Goal: the public error ceiling judges a program's own output as the check judges a scheme's: it
+// passes a correct run, and fails one with a wrong amplitude, one with an average missing, and a
+// wave for which the row has no ceiling. Method: donor cell and PLM with HLLC pass at every N; the
+// exact entropy wave with its bump of the density a quarter too high, at the same u and p, fails.
+#[test]
+fn the_public_error_ceiling_passes_a_control_and_fails_a_wrong_amplitude() {
+    let second = plm_properties::<VanLeer, Rk2>();
+    let solver = RiemannSolver::Hllc;
+    for cells in super::smooth::RESOLUTIONS {
+        let run = SmoothRun::new(SmoothWave::Entropy, cells);
+        public_ceiling_passes::<DonorCell<Hllc>>(&DONOR_CELL, solver, run);
+        for wave in SmoothWave::ALL {
+            let each = SmoothRun::new(wave, cells);
+            public_ceiling_passes::<Plm<VanLeer, Rk2, Hllc>>(&second, solver, each);
+        }
+        let [exact, _, still, _, _] = run.exact();
+        let density: Box<[f64]> = exact.iter().map(|own| 1.0 + 1.25 * (own - 1.0)).collect();
+        let energy: Box<[f64]> = density.iter().map(|own| 2.5 + 0.5 * own).collect();
+        let wrong = [&*density, &*density, &*still, &*still, &*energy];
+        for properties in [&DONOR_CELL, &second] {
+            let failure = error_ceiling_on_averages(properties, solver, run, wrong)
+                .expect_err("a quarter more amplitude is above the ceiling");
+            assert_eq!(failure.check.name(), "error-ceiling", "it fails as itself: {failure}");
+        }
+        let sheared = SmoothRun::new(SmoothWave::Shear, cells);
+        let truth = sheared.exact();
+        let rows = truth.each_ref().map(|row| &**row);
+        let none = error_ceiling_on_averages(&DONOR_CELL, solver, sheared, rows)
+            .expect_err("order 1 has no ceiling on the shear wave");
+        assert!(none.message.contains("no error ceiling"), "it says so: {none}");
     }
 }
