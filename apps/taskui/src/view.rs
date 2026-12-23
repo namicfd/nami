@@ -67,11 +67,11 @@ struct Palette {
     card: u32,
     /// The selected card's background.
     selected: u32,
-    /// A heading, a card's task ID and the details' text.
+    /// A heading, a card's task ID, and the name and text in the details.
     label: u32,
-    /// A card's state word and the details' headings.
+    /// A card's state word, and the title and headings in the details.
     note: u32,
-    /// The line of a dependency, and the line below a heading.
+    /// The line of a dependency, the line below a heading and the left border of the details.
     line: u32,
     /// The line of a dependency in the selected task's chain.
     chain: u32,

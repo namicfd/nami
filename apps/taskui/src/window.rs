@@ -132,7 +132,7 @@ mod tests {
 
     // Goal: a display is accepted only if something answers on its socket, whose name is absolute
     // or lies in the runtime directory, and a refusal says what is missing, so that gpui does not
-    // panic or wait without a window. Method: a listening socket, and environments that name it.
+    // panic. Method: a listening socket, and environments that name it.
     #[test]
     fn a_display_that_does_not_answer_is_refused() {
         let directory = env::temp_dir().join(format!("taskui-display-{}", process::id()));

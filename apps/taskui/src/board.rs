@@ -1,4 +1,7 @@
-//! The board that taskui draws: lanes of task cards, and where each label sits in the window.
+//! The lanes of task cards that taskui draws, and where each label of the fixed board sits.
+//!
+//! [`Chart::new`](crate::chart::Chart::new) places the lanes and cards of the plans by their
+//! dependencies instead.
 //!
 //! Plain data, so that tests check it without rendering. [`Board::from_model`] gives the lanes of
 //! the plans and claims, and [`fixed`] a board that needs neither. A card's state is the state that
@@ -22,7 +25,7 @@ pub const FULL_SIZE: u16 = 100;
 /// The space around the lanes and between them, in logical pixels.
 pub const GAP: u16 = 16;
 
-/// The width of a lane and of its cards, in logical pixels.
+/// The width of a card, of a heading and of a lane with one card in each row, in logical pixels.
 pub const LANE_WIDTH: u16 = 260;
 
 /// The height of a lane's heading, in logical pixels.
@@ -34,10 +37,10 @@ pub const CARD_HEIGHT: u16 = 48;
 /// The space between two cards, in logical pixels.
 pub const CARD_GAP: u16 = 8;
 
-/// A board: one lane per plan, left to right.
+/// A board: one lane per plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
-    /// The lanes, left to right.
+    /// The lanes: those of the fixed board from left to right, others in the plans' order.
     pub lanes: Vec<Lane>,
 }
 
@@ -46,7 +49,7 @@ pub struct Board {
 pub struct Lane {
     /// The lane's heading: the plan's name.
     pub plan: String,
-    /// The plan's tasks, top to bottom.
+    /// The plan's tasks: those of the fixed board from top to bottom, others in the plan's order.
     pub cards: Vec<Card>,
 }
 

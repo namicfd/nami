@@ -39,8 +39,8 @@ pub fn to_json(state: &State) -> String {
 ///
 /// # Errors
 ///
-/// As [`model::from_json`], when a key of the view is missing or holds another kind of value, or
-/// as [`State::new`].
+/// As [`model::from_json`], when a key of the view other than `scroll` and `theme` is missing, when
+/// one holds another kind of value, or as [`State::new`].
 pub fn from_json(text: &str) -> Result<State> {
     let board = model::from_json(text)?;
     let document = json::parse(text)
@@ -163,7 +163,7 @@ mod tests {
     // Goal: the snapshot has one line for each element that the window shows, a card with its
     // task's ID, its state and its place, and none for a card outside the window or in a folded
     // lane. Method: the lines written out by hand for the whole board, then for a view that
-    // cuts the first card, folds the second lane and selects a card.
+    // cuts the headings, folds the second lane and selects a card, and for one that cuts that card.
     #[test]
     fn the_text_snapshot_names_every_visible_card() {
         let whole = "edge a-done->a-held \"\" at 44,100 1x9\n\
@@ -226,8 +226,8 @@ mod tests {
         assert_eq!(from_json(&bare).expect("a board"), state(), "the first state");
     }
 
-    // Goal: a view that lacks a key, holds another kind of value or does not fit the board is an
-    // error that says which. Method: spoil the JSON of a state.
+    // Goal: a view that lacks a key other than `scroll` and `theme`, holds another kind of value or
+    // does not fit the board is an error that says which. Method: spoil the JSON of a state.
     #[test]
     fn a_spoiled_view_is_refused() {
         let json = to_json(&after(&[Action::Select("a-held".to_owned())]));
