@@ -92,9 +92,16 @@ ratchet and the nightly's cargo-gamma on cargo for now.
     fix or the revert. ADR-20261217-0159 decided this.
   - No pull request's check builds the whole workspace with cargo, the known gap of
     ADR-20261217-0159, Consequences. Miri and cargo-gamma build with it after the merge.
-  - A passing result of an acceptance test that Bazel has cached counts, as it does for the gate.
-    Before, check-pr ran the tests anew each time. A cached result is of the same inputs.
+  - A passing result that Bazel has cached counts for an acceptance test and for the determinism
+    hash, as it does for the rest of the gate. Before, check-pr ran the tests anew each time, and
+    each run of the gate ran the problem set twice. A cached result is of the same inputs, but
+    the same-seed rerun now happens only when an input changes.
   - An acceptance test has Bazel's limit, not 120 s.
+  - A format, clippy, rustdoc or test failure no longer ends with the sentence of ADR-0033,
+    point 8, as it did under `just`. `bazel/check.sh` never printed it; the stop hook, which runs
+    that script, still does (point 6).
+  - Tidy's `cross-ref` no longer reports a citation, below `docs/`, of the three deleted commands
+    and the three deleted files named at the end of this section.
 - **`.config/nextest.toml` has no gate that reads it.** It stays as it is, by the ruling, for whoever
   runs nextest by hand.
 - **On GitHub's runners the gate builds cold.** A fork's pull request, and every run while
@@ -113,8 +120,10 @@ ratchet and the nightly's cargo-gamma on cargo for now.
   builds. The recipe `just doc`, its cargo form, goes with the `justfile`.
 - **Other ADRs still name a recipe or a job of the cargo path in passing,** such as ADR-0006's
   `just check`. Those names are of their time: `bazel/README.md`, Commands, lists the command
-  of each check. Tidy's `cross-ref` lets the records below `docs/` go on naming the three
-  deleted commands and the three deleted files that they cite (`xtask/src/tidy/docs.rs`).
+  of each check. Tidy's `cross-ref` lets every file below `docs/`, runbooks and playbooks
+  included, go on naming the deleted commands `deny`, `test` and `way-out` of `cargo xtask`, and
+  the deleted files `bazel/measure.sh`, `xtask/src/deny.rs` and `xtask/tests/ci_gate_recipes.rs`
+  (`xtask/src/tidy/docs.rs`): the older ADRs cite them.
 - **The runner image** no longer needs `just`, cargo-nextest or cargo-deny for any job.
 
 ## Alternatives considered
