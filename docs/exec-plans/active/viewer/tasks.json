@@ -266,7 +266,7 @@
         "viewer_core::producer::tests::a_shift_past_one_period_is_reduced_before_the_call",
         "viewer_core::producer::tests::a_negative_speed_matches_references_averages"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "compare-view",
