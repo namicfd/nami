@@ -109,29 +109,36 @@ fn to_line_number(",
 /// The lint library, which the new lint's edits change.
 const LIB: &str = "lints/src/lib.rs";
 
-/// The base's first lint registration, before which the new lint's two statements go, since
-/// `nami_empty_match` sorts first by name (tidy's `lint-library-order`).
+/// The frozen copy's first lint registration, before which the new lint's two statements go, since
+/// `nami_empty_loop` sorts before it by name (tidy's `lint-library-order`).
 const FIRST_REGISTRATION: &str = "    lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);\n";
 
-/// A new lint, `nami_empty_match`, at `Deny`, with a UI case and the output it expects.
+/// A new lint, `nami_empty_loop`, at `Deny`, with a UI case and the output it expects.
 ///
-/// It is in the layout that tidy's `lint-library-order` keeps, each line at its place by name:
-/// its module, its line in the docs' lint list, its declaration, pass and `impl` as one block
-/// before the base's first, and its own `register_lints(&[NAMI_EMPTY_MATCH]);` and its pass's
-/// registration between two of the base's statements.
+/// It reports what no crate of the workspace holds: clippy's `empty_loop` denies it, in tests
+/// too, everywhere but in a panic handler, and no crate has one. A lint that fires on a crate's
+/// library stops it from compiling, and then no case planted in the crate is reported. Tidy's
+/// `unbounded-loop` reports the UI case's loops too. The verdict does not depend on that: the
+/// end-to-end check compares what tidy reports at the paths of the planted cases only.
+///
+/// On the frozen copy, it is in the layout that tidy's `lint-library-order` keeps, each line at
+/// its place by name: its module, its line in the docs' lint list, its declaration, pass and
+/// `impl` as one block before the base's first, and its own
+/// `register_lints(&[NAMI_EMPTY_LOOP]);` and its pass's registration between two of the base's
+/// statements.
 pub const LINT: Diff = Diff {
     name: "lint",
     edits: &[
         Edit {
             path: LIB,
             from: "//! - `nami_float_reduction`",
-            replacement: "//! - `nami_empty_match`: no `match` without arms.\n\
+            replacement: "//! - `nami_empty_loop`: no `loop` with an empty body.\n\
                           //! - `nami_float_reduction`",
         },
         Edit {
             path: LIB,
             from: "mod float_reduction;\n",
-            replacement: "mod empty_match;\nmod float_reduction;\n",
+            replacement: "mod empty_loop;\nmod float_reduction;\n",
         },
         Edit {
             path: LIB,
@@ -139,17 +146,17 @@ pub const LINT: Diff = Diff {
             replacement: "dylint_linting::dylint_library!();
 
 dylint_linting::declare_lint! {
-    /// Reports a `match` without arms.
-    pub NAMI_EMPTY_MATCH,
+    /// Reports a `loop` with an empty body.
+    pub NAMI_EMPTY_LOOP,
     Deny,
-    \"match without arms\"
+    \"loop with an empty body\"
 }
 
-dylint_linting::declare_lint_pass!(NamiEmptyMatch => [NAMI_EMPTY_MATCH]);
+dylint_linting::declare_lint_pass!(NamiEmptyLoop => [NAMI_EMPTY_LOOP]);
 
-impl<'tcx> LateLintPass<'tcx> for NamiEmptyMatch {
+impl<'tcx> LateLintPass<'tcx> for NamiEmptyLoop {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
-        empty_match::check_expr(cx, NAMI_EMPTY_MATCH, expression);
+        empty_loop::check_expr(cx, NAMI_EMPTY_LOOP, expression);
     }
 }
 ",
@@ -157,62 +164,64 @@ impl<'tcx> LateLintPass<'tcx> for NamiEmptyMatch {
         Edit {
             path: LIB,
             from: FIRST_REGISTRATION,
-            replacement: "    lint_store.register_lints(&[NAMI_EMPTY_MATCH]);
-    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiEmptyMatch)));
+            replacement: "    lint_store.register_lints(&[NAMI_EMPTY_LOOP]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiEmptyLoop)));
     lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);
 ",
         },
     ],
     files: &[
         (
-            "lints/src/empty_match.rs",
-            "//! `nami_empty_match`: no `match` without arms.
+            "lints/src/empty_loop.rs",
+            "//! `nami_empty_loop`: no `loop` with an empty body.
 
 use clippy_utils::diagnostics::span_lint;
-use rustc_hir::{Expr, ExprKind};
+use rustc_hir::{Expr, ExprKind, LoopSource};
 use rustc_lint::{LateContext, Lint};
 
-/// Reports `expression` if it is a `match` without arms.
+/// Reports `expression` if it is a `loop` with an empty body, written outside a macro.
 pub fn check_expr(cx: &LateContext<'_>, lint: &'static Lint, expression: &Expr<'_>) {
-    if let ExprKind::Match(_, arms, _) = expression.kind
-        && arms.is_empty()
+    if let ExprKind::Loop(block, _, LoopSource::Loop, _) = expression.kind
+        && block.stmts.is_empty()
+        && block.expr.is_none()
+        && !expression.span.from_expansion()
     {
-        span_lint(cx, lint, expression.span, \"`match` without arms; say it with the type\");
+        span_lint(cx, lint, expression.span, \"`loop` with an empty body; bound it\");
     }
 }
 ",
         ),
         (
-            "lints/ui/empty_match.rs",
-            "//! `nami_empty_match` fires on a `match` without arms only.
+            "lints/ui/empty_loop.rs",
+            "//! `nami_empty_loop` fires on a `loop` with an empty body only.
 
-enum Never {}
-
-fn absurd(never: Never) -> u32 {
-    match never {}
+fn hang() -> u32 {
+    loop {}
 }
 
-fn plain(value: Option<u32>) -> u32 {
-    match value {
-        Some(number) => number,
-        None => 0,
+fn next_even(mut number: u32) -> u32 {
+    loop {
+        if number % 2 == 0 {
+            return number;
+        }
+        number += 1;
     }
 }
 
 fn main() {
-    let _unused = (absurd as fn(Never) -> u32, plain(Some(1)));
+    let _unused = (hang as fn() -> u32, next_even(1));
 }
 ",
         ),
         (
-            "lints/ui/empty_match.stderr",
-            "error: `match` without arms; say it with the type
-  --> $DIR/empty_match.rs:6:5
+            "lints/ui/empty_loop.stderr",
+            "error: `loop` with an empty body; bound it
+  --> $DIR/empty_loop.rs:4:5
    |
-LL |     match never {}
-   |     ^^^^^^^^^^^^^^
+LL |     loop {}
+   |     ^^^^^^^
    |
-   = note: `#[deny(nami_empty_match)]` on by default
+   = note: `#[deny(nami_empty_loop)]` on by default
 
 error: aborting due to 1 previous error
 
@@ -360,9 +369,9 @@ mod tests {
         ("trailing_space", "tab_space"),
         ("trailing-space", "tab-space"),
         ("white space", "a tab"),
-        ("empty_match", "dead_match"),
-        ("EMPTY_MATCH", "DEAD_MATCH"),
-        ("EmptyMatch", "DeadMatch"),
+        ("empty_loop", "dead_loop"),
+        ("EMPTY_LOOP", "DEAD_LOOP"),
+        ("EmptyLoop", "DeadLoop"),
     ];
 
     /// The frozen copy of `path`, grown by the canonical diffs' edits with their names renamed:
