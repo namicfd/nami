@@ -2,6 +2,7 @@
 //! it trusts an output, and the listing of a run's finished outputs (ADR-20261217-0001, points
 //! 3, 5, 6 and 7; ADR-20261217-0003, points 2 to 7).
 
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io, process, thread};
 
@@ -788,4 +789,302 @@ fn a_problem_with_a_line_break_is_refused() {
     let place = Place { path: Path::new("restart/000000.ndf/index.toml"), line: Some(3) };
     let error = Error::new(Reason::Damaged, place, "the first line\nand the second", FIX_DAMAGED);
     panic!("the error was made: {error}");
+}
+
+/// The time and the steps that [`write`] gives an output time.
+const MOMENT: Moment = Moment { time: 0.25, steps: 40 };
+
+/// An output's directory below `scratch` whose path takes `bytes` bytes. Its parent exists, and
+/// it does not.
+fn long_directory(scratch: &Path, bytes: u32) -> PathBuf {
+    let length = usize::try_from(bytes).expect("a u32 fits in usize");
+    let mut directory = scratch.to_path_buf();
+    // A name takes at most 255 bytes, so the path is padded by a parent and by its own name.
+    let missing = length - directory.as_os_str().len() - 2;
+    let half = missing.div_euclid(2);
+    directory.push("p".repeat(half));
+    fs::create_dir(&directory).expect("the parent can be created");
+    directory.push("o".repeat(missing - half));
+    assert_eq!(directory.as_os_str().len(), length, "the path's bytes");
+    assert!(!directory.exists(), "begin makes the output's directory");
+    directory
+}
+
+/// Checks that `error` is the operating system's and names the path that ends in `place`.
+fn system_refused(error: &Error, place: &str) {
+    assert_eq!(error.reason, Reason::System, "{}", error.message);
+    assert!(error.message.contains(&format!("{place}: ")), "names {place}: {}", error.message);
+}
+
+/// Leaves the output time directory `name` in the output directory `output`, with `files` in it.
+fn left(output: &Path, name: &str, files: &[&str]) -> PathBuf {
+    assert!(!output.exists(), "the test leaves the output's only directory");
+    let directory = output.join(name);
+    fs::create_dir_all(&directory).expect("a left directory");
+    for file in files {
+        fs::write(directory.join(file), b"left by a crash").expect("a left file");
+    }
+    assert_eq!(names(&directory).len(), files.len(), "the files are there");
+    directory
+}
+
+// Goal: begin gives each record file the length of its records before any value is written, so
+// that a disk without room for them can refuse at the start.
+#[test]
+fn a_begun_output_time_has_its_record_files_at_their_length() {
+    let directory = scratch("begun");
+    let output_directory = directory.0.join("restart");
+    let description = refusal_description();
+    let mut writer = refusal_writer(&output_directory, &description);
+    let _: OutputWrite<'_> = writer.begin(0, MOMENT).expect("the output begins");
+    let partial = output_directory.join("000000.ndf.partial");
+    let sizes = ["data-000", "data-001"]
+        .map(|name| fs::metadata(partial.join(name)).expect("the file exists").len());
+    let length = description.record_length();
+    assert_eq!(sizes, [2 * length, length], "two records, then one");
+}
+
+// Goal: an output of a single block, the fewest there can be, reads back bit for bit.
+#[test]
+fn an_output_of_one_block_reads_back_bitwise() {
+    let directory = scratch("one-block");
+    let description = description(vec![cell_f64("u")], 1);
+    let path = write(&directory.0.join("restart"), 0, &description, 1);
+    let output = read_back(&path, &description, 1);
+    assert_eq!(output.records.len(), 1, "one block");
+}
+
+// Goal: an output without blocks is the caller's bug, which an assertion names.
+#[test]
+#[should_panic(expected = "an output holds 1 to 4294967295 blocks, not 0")]
+fn an_output_without_blocks_is_refused() {
+    let layout = Layout { keys: &[], file_count: 1 };
+    let directory = Path::new("restart");
+    drop(Writer::new(directory, &refusal_description(), layout, CONFIGURATION));
+}
+
+// Goal: an output's directory may take 345 bytes: with the longest names of a directory and a
+// file in it, 18 bytes each, and two separators, a path then takes 383, one below the limit.
+#[test]
+fn an_output_whose_paths_stay_just_under_the_limit_is_written() {
+    let directory = scratch("longest");
+    let output_directory = long_directory(&directory.0, 345);
+    let description = refusal_description();
+    let path = write(&output_directory, 7, &description, 2);
+    drop(read_back(&path, &description, 2));
+}
+
+// Goal: an output's directory of 346 bytes, whose longest path would reach the limit of 384, is
+// refused at init, not at the first write.
+#[test]
+#[should_panic(expected = "an output's paths stay under 384 bytes")]
+fn an_output_whose_paths_reach_the_limit_is_refused() {
+    let directory = scratch("too-long");
+    drop(refusal_writer(&long_directory(&directory.0, 346), &refusal_description()));
+}
+
+// Goal: a description whose index the reader would refuse, here since the bytes of its blocks
+// in all are more than a 64-bit count holds, is refused at init, not once a run has written it.
+#[test]
+#[should_panic(expected = "the index's text must read back")]
+fn a_description_that_does_not_read_back_is_refused() {
+    let mut description = refusal_description();
+    description.mesh.block_cells = [1 << 30, 1 << 29, 1];
+    assert_eq!(description.record_length(), 1 << 63, "one record's bytes fit");
+    let layout = Layout { keys: &keys(3), file_count: 3 };
+    drop(Writer::new(Path::new("restart"), &description, layout, CONFIGURATION));
+}
+
+// Goal: 1000 record files, the most whose numbers take three digits, are named `data-000` to
+// `data-999`, as the reader names them.
+#[test]
+fn a_thousand_record_files_have_names_of_three_digits() {
+    let directory = scratch("thousand");
+    let output_directory = directory.0.join("restart");
+    let description = description(vec![cell_f64("u")], 1000);
+    let block_keys = keys(1000);
+    let layout = Layout { keys: &block_keys, file_count: 1000 };
+    let mut writer = Writer::new(&output_directory, &description, layout, CONFIGURATION);
+    let _: OutputWrite<'_> = writer.begin(0, MOMENT).expect("the output begins");
+    let expected: Vec<String> = (0..1000).map(|file| format!("data-{file:03}")).collect();
+    assert_eq!(names(&output_directory.join("000000.ndf.partial")), expected);
+}
+
+// Goal: a left directory with 1000 record files, as many as three digits number, is removed
+// whole, and nothing past them is looked for by a name of three digits.
+#[test]
+fn a_left_directory_with_a_thousand_record_files_is_removed() {
+    let directory = scratch("thousand-left");
+    let output_directory = directory.0.join("restart");
+    let mut writer = refusal_writer(&output_directory, &refusal_description());
+    let numbered: Vec<String> = (0..1000).map(|file| format!("data-{file:03}")).collect();
+    let files: Vec<&str> = numbered.iter().map(String::as_str).collect();
+    let old = left(&output_directory, "000000.ndf.old", &files);
+    let _: OutputWrite<'_> = writer.begin(0, MOMENT).expect("the output begins");
+    assert!(!old.exists(), "the left directory is gone");
+}
+
+// Goal: record files past a gap in the numbers, which no writer leaves, are kept, and the error
+// says that the directory holds a file that the writer does not write.
+#[test]
+fn record_files_past_a_gap_are_kept() {
+    let directory = scratch("gap");
+    let output_directory = directory.0.join("restart");
+    let mut writer = refusal_writer(&output_directory, &refusal_description());
+    let files = ["data-000", "data-002", "data-003"];
+    let old = left(&output_directory, "000000.ndf.old", &files);
+    let error = writer.begin(0, MOMENT).expect_err("the files past the gap are foreign");
+    assert_eq!(error.reason, Reason::Foreign, "{}", error.message);
+    assert_eq!(names(&old), ["data-002", "data-003"], "the files past the gap are kept");
+}
+
+// Goal: a removal that the system refuses partway, here of a directory in a file's place, is an
+// error that names it, and the index went first: what is left has no index to read.
+#[test]
+fn a_refused_removal_of_a_file_is_an_error_after_the_index_is_gone() {
+    let directory = scratch("refused-file");
+    let output_directory = directory.0.join("restart");
+    let mut writer = refusal_writer(&output_directory, &refusal_description());
+    let old = left(&output_directory, "000000.ndf.old", &["blocks", "index.toml"]);
+    fs::create_dir(old.join("configuration.toml")).expect("a directory in the file's place");
+    let error = writer.begin(0, MOMENT).expect_err("a directory is not removed as a file");
+    system_refused(&error, "/000000.ndf.old/configuration.toml");
+    assert_eq!(names(&old), ["blocks", "configuration.toml"], "only the index is gone");
+}
+
+// Goal: record files are removed from the last down, so that a removal that stops partway
+// leaves no gap in the numbers, and the refusal is an error that names the file.
+#[test]
+fn a_refused_removal_of_a_record_file_leaves_no_gap() {
+    let directory = scratch("refused-record");
+    let output_directory = directory.0.join("restart");
+    let mut writer = refusal_writer(&output_directory, &refusal_description());
+    let old = left(&output_directory, "000000.ndf.old", &["data-000", "data-002"]);
+    fs::create_dir(old.join("data-001")).expect("a directory in the file's place");
+    let error = writer.begin(0, MOMENT).expect_err("a directory is not removed as a file");
+    system_refused(&error, "/000000.ndf.old/data-001");
+    assert_eq!(names(&old), ["data-000", "data-001"], "only the last file is gone");
+}
+
+// Goal: a left directory that the system refuses to remove for another reason than a file in
+// it, here since it is a symbolic link, is the system's error, not a foreign file's.
+#[test]
+fn a_link_in_the_place_of_a_left_directory_is_an_error() {
+    let directory = scratch("link");
+    let output_directory = directory.0.join("restart");
+    let mut writer = refusal_writer(&output_directory, &refusal_description());
+    let target = left(&output_directory, "elsewhere", &[]);
+    symlink(&target, output_directory.join("000000.ndf.old")).expect("a link can be made");
+    let error = writer.begin(0, MOMENT).expect_err("a link is not removed as a directory");
+    system_refused(&error, "/000000.ndf.old");
+    assert!(target.is_dir(), "the link's target is kept");
+}
+
+// Goal: an output in a run's directory that does not exist is an error that names the output's
+// directory, which begin could not create.
+#[test]
+fn an_output_in_a_missing_run_directory_is_an_error() {
+    let directory = scratch("no-run");
+    let output_directory = directory.0.join("run").join("restart");
+    let mut writer = refusal_writer(&output_directory, &refusal_description());
+    let error = writer.begin(0, MOMENT).expect_err("the run's directory is missing");
+    system_refused(&error, "/run/restart");
+}
+
+// Goal: a partial directory that cannot be created, here since the output's directory is a link
+// to nothing, is an error that names it, not a panic.
+#[test]
+fn a_partial_directory_that_cannot_be_created_is_an_error() {
+    let directory = scratch("dangling");
+    let output_directory = directory.0.join("restart");
+    let mut writer = refusal_writer(&output_directory, &refusal_description());
+    symlink(directory.0.join("missing"), &output_directory).expect("a link can be made");
+    let error = writer.begin(0, MOMENT).expect_err("the output's directory leads nowhere");
+    system_refused(&error, "/restart/000000.ndf.partial");
+}
+
+// Goal: a file of the index's text that cannot be created is an error that names it, and no
+// output time is put in place.
+#[test]
+fn a_table_that_cannot_be_created_is_an_error() {
+    let directory = scratch("no-table");
+    let output_directory = directory.0.join("restart");
+    let description = refusal_description();
+    let mut writer = refusal_writer(&output_directory, &description);
+    let output = writer.begin(0, MOMENT).expect("the output begins");
+    (0..3).for_each(|block| block_write(&output, &description, BlockNumber::new(block)));
+    let partial = output_directory.join("000000.ndf.partial");
+    fs::create_dir(partial.join("blocks")).expect("a directory in the file's place");
+    let error = output.finish().expect_err("a directory is there");
+    system_refused(&error, "/000000.ndf.partial/blocks");
+    assert_eq!(names(&output_directory), ["000000.ndf.partial"], "nothing is put in place");
+}
+
+// Goal: an output time that cannot be moved aside, here since a file has the old one's name, is
+// an error that names it, and it stays in place with its bytes.
+#[test]
+fn an_output_time_that_cannot_be_moved_aside_stays_in_place() {
+    let directory = scratch("not-aside");
+    let output_directory = directory.0.join("restart");
+    let description = refusal_description();
+    let mut writer = refusal_writer(&output_directory, &description);
+    let path = write(&output_directory, 4, &description, 2);
+    let output = writer.begin(4, MOMENT).expect("the output begins");
+    (0..3).for_each(|block| block_write(&output, &description, BlockNumber::new(block)));
+    fs::write(output_directory.join("000004.ndf.old"), b"a file").expect("a file");
+    let error = output.finish().expect_err("a directory does not replace a file");
+    system_refused(&error, "/restart/000004.ndf");
+    drop(read_back(&path, &description, 2));
+}
+
+// Goal: an output time that a write replaces keeps a file that the writer does not write, in the
+// `.old` directory, and the error names the file and says why; the new output time is in place.
+#[test]
+fn a_replaced_output_time_keeps_another_file() {
+    let directory = scratch("replaced-foreign");
+    let output_directory = directory.0.join("restart");
+    let description = refusal_description();
+    let mut writer = refusal_writer(&output_directory, &description);
+    let path = write(&output_directory, 4, &description, 2);
+    fs::write(path.join("notes.txt"), b"mine").expect("a file");
+    let output = writer.begin(4, MOMENT).expect("the output begins");
+    (0..3).for_each(|block| block_write(&output, &description, BlockNumber::new(block)));
+    let error = output.finish().expect_err("the old output time holds another file");
+    assert_eq!(error.reason, Reason::Foreign, "{}", error.message);
+    let words = "/000004.ndf.old/notes.txt: the writer removes this directory, but does not write \
+                 this file in it: ";
+    assert!(error.message.contains(words), "{}", error.message);
+    assert_eq!(names(&output_directory.join("000004.ndf.old")), ["notes.txt"], "it is kept");
+    drop(read_back(&path, &description, 2));
+}
+
+/// Writes `values` as the first block's variable `variable` of an output of an `f64` and an
+/// `f32` one, in the scratch directory of `test`.
+fn block_write_first(test: &str, variable: u32, values: Values<'_>) -> Result<(), Error> {
+    let directory = scratch(test);
+    let single = Variable { value_type: ValueType::F32, ..cell_f64("v") };
+    let description = description(vec![cell_f64("u"), single], 3);
+    let mut writer = refusal_writer(&directory.0.join("restart"), &description);
+    let output = writer.begin(0, MOMENT).expect("the output begins");
+    output.write(BlockNumber::new(0), VariableNumber::new(variable), values)
+}
+
+// Goal: one `f64` that is not finite among finite ones is a bug, which an assertion stops before
+// it is written (ADR-0005).
+#[test]
+#[should_panic(expected = "a value to write is not finite")]
+fn one_f64_that_is_not_finite_is_refused() {
+    let values = [1.0, 2.0, 3.0, f64::NAN, 5.0, 6.0, 7.0, 8.0];
+    let written = block_write_first("nan-f64", 0, Values::F64(&values));
+    panic!("the values were taken: {written:?}");
+}
+
+// Goal: one `f32` that is not finite among finite ones is a bug, which an assertion stops before
+// it is written (ADR-0005).
+#[test]
+#[should_panic(expected = "a value to write is not finite")]
+fn one_f32_that_is_not_finite_is_refused() {
+    let values = [1.0, 2.0, 3.0, f32::INFINITY, 5.0, 6.0, 7.0, 8.0];
+    let written = block_write_first("infinite-f32", 1, Values::F32(&values));
+    panic!("the values were taken: {written:?}");
 }
