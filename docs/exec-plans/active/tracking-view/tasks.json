@@ -126,7 +126,10 @@
       ],
       "owner_paths": [
         "apps/taskui/src",
-        "apps/taskui/tests"
+        "apps/taskui/tests",
+        "bazel/README.md",
+        "bazel/cargo_package.bzl",
+        "xtask/tests/bazel_hermetic.rs"
       ],
       "acceptance": [
         "taskui::live::tests::a_new_claim_appears_after_a_refresh",
