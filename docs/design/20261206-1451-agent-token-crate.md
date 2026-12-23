@@ -4,9 +4,9 @@
 - Deciders: maintainer
 - Amends: ADR-0001 (the tooling crates: `rsa`, `base64ct` and their dependencies, for
   `agent-token` only); ADR-0023 (Enforcement: the mint is the `agent-token` crate, which the
-  key-job rule names `target/debug/agent-token`); ADR-20261204-1501 (point 1: the expect budget is
-  6, one more for the JWT's clock); ADR-0021, ADR-0022, ADR-0032 and ADR-20261205-0519 (where they
-  name the script, point 5)
+  key-job rule names `target/debug/agent-token`); ADR-20261204-1501 (point 1: the expect budget
+  rises by one more, for the JWT's clock); ADR-0021, ADR-0022, ADR-0032 and ADR-20261205-0519
+  (where they name the script, point 5)
 - Summary: `xtask/agent-token.sh` is gone. Agents mint a token with
   `GH_TOKEN=$(cargo run -q --locked -p agent-token)`, git's credential helper runs the same
   crate, and the CI key jobs build it and run `target/debug/agent-token`. It signs the apps'
@@ -18,6 +18,8 @@
   on the freeze of ADRs that ADR-20261222-1352 ended
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, which files of the crate have a
   code owner (ADR-20261222-1353)
+- Changed: 2026-12-23, #1197, ruled by the maintainer: Amends and point 4, the expect budget is
+  not 6
 
 ## Context
 
@@ -58,9 +60,8 @@ toolchain to the tools.
   of them up only through a manifest edit, which the code owner reviews too.
 4. **The clock** (amends ADR-20261204-1501, point 1). A JWT's `iat` and `exp` are wall-clock
    times that GitHub checks, so `agent-token` reads the clock once per JWT, through one
-   `#[expect(clippy::disallowed_methods)]` on `jwt::now`, with that reason. The expect budget
-   is 6. The three expects of ADR-20261204-1501 still return their three places when #342
-   lands, which leaves 3.
+   `#[expect(clippy::disallowed_methods)]` on `jwt::now`, with that reason. It
+   takes one place in the expect budget.
 5. **Earlier ADRs.** Where ADR-0021, ADR-0022, ADR-0023, ADR-0032 and ADR-20261205-0519 name
    `xtask/agent-token.sh`, read the `agent-token` crate. In the key-job rule (tidy's
    `workflow-key-job`, ADR-0023, Enforcement), the program that mints is

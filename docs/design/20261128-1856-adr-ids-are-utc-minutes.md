@@ -11,6 +11,7 @@
   (ADR-20261201-1517), ADRs live in two directories (ADR-20261129-0742) and only `Superseded by` is
   a status (ADR-20261129-1613): the Summary, points 1 to 7, Enforcement and Consequences; Amends no
   longer names ADR-0000, which says so itself
+- Changed: 2026-12-23, #1197, ruled by the maintainer: Enforcement, the expect budget is not 2
 
 ## Context
 
@@ -99,8 +100,8 @@ ADR merged, so that the change lands in one go.
 - **The `adr clashes` job** in `.github/workflows/queue.yml` runs `queue clashes`
   on every PR and fails the one that moves. It is not a required check: it runs on pull requests
   only, not in the merge queue, where tidy's `adr-number` fails the clash instead.
-- **Clippy and tidy's `expect-budget`** hold the clock read to the one function, and the budget
-  to 2.
+- **Clippy and tidy's `expect-budget`** hold the clock read to the one function, whose
+  `#[expect]` takes one place in the budget.
 - CODEOWNERS on `docs/design/` (ADR-0008).
 
 ## Consequences
