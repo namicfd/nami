@@ -498,7 +498,8 @@ impl Writer {
             .map_err(|refusal| Error::system(partial.path(), &refusal, FIX_WRITE))?;
         let slots = self.files.iter_mut().zip(&self.file_lengths);
         // #[gamma::skip(range.exclusive_to_inclusive, reason = "zip ends with the slots")]
-        for (position, (slot, &length)) in (0..file_count).zip(slots) {
+        let positions = 0..file_count;
+        for (position, (slot, &length)) in positions.zip(slots) {
             let name = FileName::Record(FileNumber::new(position));
             let path = paths.file(number, PARTIAL_SUFFIX, name);
             let refused = |refusal: io::Error| Error::system(path.path(), &refusal, FIX_WRITE);

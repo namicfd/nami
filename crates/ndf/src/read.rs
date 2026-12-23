@@ -10,7 +10,7 @@
 //! refuses a value that is not finite, since NaN is always a bug (ADR-0005). The reader
 //! allocates: only readers outside the time loop use it.
 
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
@@ -199,9 +199,16 @@ fn record_file_open(path: &Path, length: u64) -> Result<File, Error> {
     let named =
         path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(RECORD_FILE_PREFIX));
     assert!(named, "the file is a record file");
-    let refused = |refusal: io::Error| Error::system(path, &refusal, FIX_READ);
-    let file = File::open(path).map_err(refused)?;
-    let held = file.metadata().map_err(refused)?.len();
+    let file = File::open(path).map_err(|refusal| Error::system(path, &refusal, FIX_READ))?;
+    size_check(path, file.metadata(), length)?;
+    Ok(file)
+}
+
+/// Checks that the record file at `path` holds `length` bytes, as `metadata` says, which is the
+/// operating system's answer for the open file.
+fn size_check(path: &Path, metadata: io::Result<Metadata>, length: u64) -> Result<(), Error> {
+    assert!(path.file_name().is_some(), "a record file has a name");
+    let held = metadata.map_err(|refusal| Error::system(path, &refusal, FIX_READ))?.len();
     if held != length {
         let text = format!(
             "the record file holds {held} bytes, but its records hold {length}: it was cut \
@@ -209,7 +216,7 @@ fn record_file_open(path: &Path, length: u64) -> Result<File, Error> {
         );
         return Err(Error::from_problem(path, &Problem::damaged(text)));
     }
-    Ok(file)
+    Ok(())
 }
 
 /// Checks that `records` fit what `index` says: the count of record files is the table's, each
@@ -254,4 +261,21 @@ fn layout_check(index: &Index, records: &[Record]) -> Result<Box<[u64]>, Problem
     let total = lengths.iter().sum::<u64>();
     assert_eq!(total, u64::from(index.table.count) * expected, "the files hold every record");
     Ok(lengths.into_boxed_slice())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Reason;
+
+    // Goal: when the operating system opens a record file but refuses to give its size, as a file
+    // system on the network may, the reader returns an error that names the file.
+    #[test]
+    fn a_record_file_whose_size_cannot_be_read_is_refused() {
+        let path = Path::new("restart/000000.ndf/data-000");
+        let refusal = io::Error::from(io::ErrorKind::StaleNetworkFileHandle);
+        let error = size_check(path, Err(refusal), 8).expect_err("the size is refused");
+        assert_eq!(error.reason, Reason::System, "{error}");
+        assert!(error.to_string().contains("restart/000000.ndf/data-000"), "{error}");
+    }
 }
