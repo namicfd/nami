@@ -313,10 +313,11 @@ fn every_riemann_control_passes_every_check_of_its_properties() {
     passes_every_check::<Godunov>("Godunov's flux");
 }
 
-// Goal: at S* = 0 HLLC's flux is defined and symmetric, which no run is sure to reach (the plan's
-// Numerics, HLLC). Method: the 123 problem's jump, whose contact stands still by its symmetry: the
-// flux carries no mass, no transverse momentum and no energy, and the mirrored face has the same
-// normal momentum flux, bit for bit.
+// Goal: at S* = 0, as between two equal states at rest, HLLC's flux is defined and symmetric (the
+// plan's Numerics, HLLC), which the runs' checks show only through whole runs. Method: the 123
+// problem's jump, whose contact stands still by its symmetry: the flux carries no mass, no
+// transverse momentum and no energy, and the mirrored face has the same normal momentum flux, bit
+// for bit.
 #[test]
 fn hllc_is_symmetric_where_its_contact_stands_still() {
     let Riemann { left, right, .. } = RiemannProblem::ToroTwo.riemann();

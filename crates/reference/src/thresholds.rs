@@ -730,7 +730,7 @@ pub const EULER_SPEED_ROUNDING: f64 = 6.0 * f64::EPSILON;
 ///
 /// So an average errs by at most 224 N + 158, below 115 N ε at N ≥ 32. In the mean each place
 /// counts once and each state at most once, 224 + 158, and the mean that it is compared with adds
-/// 20, which makes 201 ε. 256 covers both. The checks compare L1 distances of order 10⁻² `M_k` and
+/// 20, which makes 201 ε. 256 covers both. The checks compare L1 distances of order 10⁻³ `M_k` and
 /// more, so this bound matters only to the tests of the averages themselves.
 pub const EULER_EXACT_AVERAGE_ROUNDING: f64 = 256.0;
 
