@@ -60,7 +60,7 @@ build:rustfmt --output_groups=+rustfmt_checks
 
 # --config=check: `bazel test //... --config=check` is `just check`: formatting, clippy, tidy
 # (//:tidy_*) and every test and doctest. It also runs cargo deny (//:deny_*), and rustdoc on every
-# crate with warnings denied (the `_rustdoc` targets).
+# workspace crate with warnings denied (the `_rustdoc` targets).
 build:check --config=clippy
 build:check --config=rustfmt
 

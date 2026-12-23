@@ -239,7 +239,7 @@ that part reads:
 |---|---|---|---|
 | `//:tidy_sources` | every walked file's rules, the `#[expect]` budget, assertion density | everything but `docs/` and `.claude/` | a source edit |
 | `//:tidy_documents` | the ADRs, plans, style guide and generated documents | `docs/design`, `docs/decisions`, `docs/exec-plans`, the style guide, the manifests, `lints/src` | an edit to those |
-| `//:tidy_references` | `adr-reference`: every cited ADR exists | the whole checkout | any edit (it only scans text) |
+| `//:tidy_references` | `adr-reference` and `cross-ref`: what a file cites exists; the file-tree rules | the whole checkout | any edit |
 
 Their violations together are plain `cargo xtask tidy`'s; a unit test of tidy checks that.
 Bazel's convenience links are in `.bazel/` (`--symlink_prefix`), which tidy and the ratchet

@@ -2,8 +2,8 @@
 # The Bazel equivalent of `just check dylint`, the stop gate: bazel/check.sh [extra bazel flags...]
 #
 # 1. `bazel test //... --config=check`: formatting (//:fmt_check and the rustfmt aspect), clippy,
-#    tidy's three parts, cargo deny, every test and doctest, and rustdoc on every crate, private
-#    items included, with warnings denied;
+#    tidy's three parts, cargo deny, every test and doctest, and rustdoc on every workspace
+#    crate, private items included, with warnings denied;
 # 2. `bazel build --config=dylint`: the dylint library on the workspace's targets, as
 #    `just dylint` (taskui and viewer left out: gpui does not build on the nightly; viewer-core
 #    is linted), and clippy on the dylint library and its test code (//lints:clippy), the part
