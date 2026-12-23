@@ -140,8 +140,9 @@ GUI apps' tests get none of it: the tests that render are compiled only off macO
 would render with Metal. The apps' doc tests get none of it either. A doc test's runner, which
 rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs` writes, starts rustdoc's
 process wrapper with `env -`, which clears the environment. It passes through only Bazel's
-`TEST_*` and `RUNFILES_*` variables, and it adds fixed values of its own and, when `TEST_TMPDIR`
-is set, `TMPDIR`, `TMP` and `TEMP` set to it. So none of the pinned environment would reach a
+`TEST_*` and `RUNFILES_*` variables, `TEST_TMPDIR` as `crate_test.sh` set it, and it adds
+fixed values of its own and, when `TEST_TMPDIR` is set, `TMPDIR`, `TMP` and `TEMP` set to it.
+So none of the pinned environment would reach a
 doc example. Neither app has a doc example, and `taskui_has_no_doc_example` and
 `viewer_has_no_doc_example` (`xtask/tests/bazel_hermetic.rs`) keep it so: each fails on what
 rustdoc could run as one (a fenced or indented code block in a line doc comment, a block doc
