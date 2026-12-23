@@ -6,7 +6,8 @@
 //! - `select`, with the ID of a task as `task`, and `deselect`;
 //! - `pan`, which moves the board `left` pixels to the right and `top` pixels down;
 //! - `zoom`, with the zoom to set as `percent`;
-//! - `toggle-lane`, with the name of a plan as `plan`, which folds its lane or unfolds it.
+//! - `toggle-lane`, with the name of a plan as `plan`, which folds its lane or unfolds it. An
+//!   active and a completed plan of one name fold together.
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use task_model::json::{self, Value};

@@ -44,7 +44,8 @@ pub struct View {
     /// The zoom in percent, from [`ZOOM_MIN`] to [`ZOOM_MAX`]. The board grows from its top left
     /// corner, which stays where it is.
     pub zoom: u16,
-    /// The names of the plans whose lanes show only their heading.
+    /// The names of the plans whose lanes show only their heading. An active and a completed
+    /// plan of one name fold together.
     pub folded: BTreeSet<String>,
 }
 
