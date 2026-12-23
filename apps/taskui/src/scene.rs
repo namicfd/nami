@@ -10,13 +10,20 @@ use task_model::State;
 
 use crate::app::{Pan, Point, Theme, View};
 use crate::board;
-use crate::chart::{Chart, ChartLane, Corner, Edge, Frame};
+use crate::chart::{Chart, ChartLane, Corner, Edge, Frame, Hidden};
 use crate::details::Line;
 use crate::headless::WindowSize;
 
 /// The width of the details, in logical pixels; in a window less than twice as wide, half of it.
 /// The zoom does not change it.
 const DETAILS_WIDTH: u16 = 380;
+
+/// The height of the status line at the window's bottom, in logical pixels. The zoom does not
+/// change it.
+const STATUS_HEIGHT: u16 = 28;
+
+/// The ID of the status line.
+const STATUS: &str = "status";
 
 /// How far outside the window an edge's corners are kept, in logical pixels: farther than its line
 /// is thick and its turns are round at any zoom, so that nothing of either shows.
@@ -30,7 +37,7 @@ pub const WINDOW_SIDE_MAX: u16 = 32_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scene {
     /// The elements that lie in the window, or partly so: the edges, then each lane's heading and
-    /// cards, then the details over them.
+    /// cards, then the status line and the details over them.
     pub elements: Vec<Element>,
     /// The line below each lane's heading, as wide as the lane, where the window shows it. It
     /// tells nothing that the heading does not, so it is no element.
@@ -41,13 +48,28 @@ pub struct Scene {
     pub theme: Theme,
 }
 
+/// What stands out in a scene, or lies over the board.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Highlights {
+    /// The IDs of the tasks that stay bright while the other cards are dimmed; `None` if nothing
+    /// is dimmed.
+    pub bright: Option<BTreeSet<String>>,
+    /// The IDs along the critical path while that is what stays bright: of the edges, only its
+    /// steps then do. `None` if each edge between two bright tasks does.
+    pub path: Option<Vec<String>>,
+    /// The selection, if any.
+    pub focus: Option<Focus>,
+    /// The text of the status line, if there is one.
+    pub status: Option<String>,
+}
+
 /// What a selection adds to a scene.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Focus {
     /// The ID of the selected task.
     pub task: String,
-    /// The IDs of the tasks in its chain, its own included. The other cards are dimmed.
-    pub chain: BTreeSet<String>,
+    /// Its state.
+    pub state: State,
     /// Every line of its details.
     pub details: Vec<Line>,
 }
@@ -56,12 +78,12 @@ pub struct Focus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Element {
     /// Its stable ID: the plan's name for a lane's heading, the task's ID for a card and for the
-    /// details, and `<dependency>-><dependent>` for an edge.
+    /// details, `<dependency>-><dependent>` for an edge, and `status` for the status line.
     pub identifier: String,
     /// What it is.
     pub kind: Kind,
-    /// The text it shows: a lane's heading, the state on a card, below the task's ID, or the lines
-    /// of the details. An edge has none.
+    /// The text it shows: a lane's heading, the state on a card, below the task's ID, the status
+    /// line's text or the lines of the details. An edge has none.
     pub text: String,
     /// Where it sits; for an edge, the box around the part of it in the window.
     pub area: Area,
@@ -78,6 +100,8 @@ pub enum Kind {
         state: State,
         /// True for the selected task.
         selected: bool,
+        /// True for a task that a refresh changed and that was not selected since.
+        changed: bool,
         /// How it stands out.
         emphasis: Emphasis,
     },
@@ -88,6 +112,8 @@ pub enum Kind {
         /// How it stands out.
         emphasis: Emphasis,
     },
+    /// The line at the window's bottom that tells of a search, the critical path and refreshes.
+    Status,
     /// The side panel with the selected task's details.
     Details(Details),
 }
@@ -101,12 +127,13 @@ pub struct Details {
     pub lines: Vec<Line>,
 }
 
-/// How a card or an edge stands out while a task is selected.
+/// How a card or an edge stands out while some tasks are highlighted: those that a search finds,
+/// the critical path, or the selected task's chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Emphasis {
-    /// Nothing is selected.
+    /// Nothing is highlighted.
     Plain,
-    /// It belongs to the selected task's chain.
+    /// It belongs to what is highlighted.
     Chained,
     /// It does not.
     Dimmed,
@@ -147,10 +174,11 @@ struct Viewport {
 }
 
 impl Scene {
-    /// What a window of `window`'s size shows of `chart` in the view `view`, with `focus` for the
-    /// selection of the view.
+    /// What a window of `window`'s size shows of `chart` in the view `view`, with the `highlights`
+    /// of the view.
     #[must_use]
-    pub fn new(chart: &Chart, view: &View, focus: Option<Focus>, window: WindowSize) -> Self {
+    pub fn new(chart: &Chart, view: &View, highlights: Highlights, window: WindowSize) -> Self {
+        let Highlights { bright, path, focus, status } = highlights;
         assert!(view.zoom > 0, "a zoom is positive");
         let longest = window.width.max(window.height);
         assert!(longest <= WINDOW_SIDE_MAX, "a window is not {longest} pixels long");
@@ -160,15 +188,22 @@ impl Scene {
         // The details cover the board, so what lies only behind them is not visible.
         let size = WindowSize { width: window.width - panel, ..window };
         let viewport = Viewport { size, pan: view.pan, zoom: view.zoom };
-        let mut elements = edges(chart, view, focus.as_ref(), viewport);
+        let chained = |edge: &Edge| {
+            emphasis(bright.as_ref(), |names| {
+                let both = names.contains(&edge.dependency) && names.contains(&edge.dependent);
+                both && path.as_ref().is_none_or(|tasks| is_step(tasks, edge))
+            })
+        };
+        let mut elements = edges(chart, view, viewport, chained);
         for lane in &chart.lanes {
-            elements.extend(lane_elements(lane, view, focus.as_ref(), viewport));
+            elements.extend(lane_elements(lane, view, bright.as_ref(), viewport));
         }
         let rulings = chart.lanes.iter().filter_map(|lane| viewport.ruling(lane)).collect();
+        elements.extend(status.and_then(|text| status_line(text, size)));
         elements.extend(focus.and_then(|focused| {
             let left = i16::try_from(size.width).expect("the panel begins in the window");
             let area = Area { left, top: 0, width: panel, height: window.height };
-            details(chart, view, focused, area)
+            details(view, focused, area)
         }));
         Self { elements, rulings, zoom: view.zoom, theme: view.theme }
     }
@@ -193,6 +228,15 @@ impl Scene {
         let mut elements = self.elements.iter();
         elements.any(|one| matches!(one.kind, Kind::Details(_)) && one.area.contains(place))
     }
+
+    /// True if `place` lies on what covers the board: the details or the status line.
+    #[must_use]
+    pub fn is_covered(&self, place: Point) -> bool {
+        let mut elements = self.elements.iter();
+        let status =
+            elements.any(|one| matches!(one.kind, Kind::Status) && one.area.contains(place));
+        status || self.on_details(place)
+    }
 }
 
 impl Area {
@@ -206,18 +250,33 @@ impl Area {
     }
 }
 
-/// How something that belongs to the chain of `focus`, or not, stands out.
-fn emphasis(focus: Option<&Focus>, chained: impl Fn(&BTreeSet<String>) -> bool) -> Emphasis {
-    match focus {
+/// How something that belongs to the tasks `bright`, or not, stands out.
+fn emphasis(
+    bright: Option<&BTreeSet<String>>,
+    chained: impl Fn(&BTreeSet<String>) -> bool,
+) -> Emphasis {
+    match bright {
         None => Emphasis::Plain,
-        Some(focused) if chained(&focused.chain) => Emphasis::Chained,
+        Some(names) if chained(names) => Emphasis::Chained,
         Some(_) => Emphasis::Dimmed,
     }
 }
 
-/// The visible edges of `chart`, those of the chain after the others, so that they lie on top. An
-/// edge of a card in a folded lane is hidden with it.
-fn edges(chart: &Chart, view: &View, focus: Option<&Focus>, viewport: Viewport) -> Vec<Element> {
+/// True if `edge` joins two tasks that follow each other in `path`.
+fn is_step(path: &[String], edge: &Edge) -> bool {
+    path.iter()
+        .zip(path.iter().skip(1))
+        .any(|(one, next)| *one == edge.dependency && *next == edge.dependent)
+}
+
+/// The visible edges of `chart`, which stand out as `chained` says, the highlighted ones after the
+/// others, so that they lie on top. An edge of a card in a folded lane is hidden with it.
+fn edges(
+    chart: &Chart,
+    view: &View,
+    viewport: Viewport,
+    chained: impl Fn(&Edge) -> Emphasis,
+) -> Vec<Element> {
     let folded = chart.lanes.iter().filter(|lane| view.folded.contains(&lane.plan));
     let hidden: BTreeSet<&str> =
         folded.flat_map(|lane| &lane.cards).map(|(card, _)| card.task.as_str()).collect();
@@ -227,17 +286,15 @@ fn edges(chart: &Chart, view: &View, focus: Option<&Focus>, viewport: Viewport) 
     let drawn = shown.filter_map(|edge| {
         let Edge { dependency, dependent, route } = edge;
         let area = viewport.edge_area(route)?;
-        let both =
-            |chain: &BTreeSet<String>| chain.contains(dependency) && chain.contains(dependent);
         let corners = route.iter().map(|&corner| viewport.spot(corner)).collect();
-        let kind = Kind::Edge { route: corners, emphasis: emphasis(focus, both) };
+        let kind = Kind::Edge { route: corners, emphasis: chained(edge) };
         let identifier = format!("{dependency}->{dependent}");
         Some(Element { identifier, kind, text: String::new(), area })
     });
-    let (chained, mut others): (Vec<Element>, Vec<Element>) = drawn.partition(|element| {
+    let (on_top, mut others): (Vec<Element>, Vec<Element>) = drawn.partition(|element| {
         matches!(element.kind, Kind::Edge { emphasis: Emphasis::Chained, .. })
     });
-    others.extend(chained);
+    others.extend(on_top);
     others
 }
 
@@ -245,43 +302,63 @@ fn edges(chart: &Chart, view: &View, focus: Option<&Focus>, viewport: Viewport) 
 fn lane_elements(
     lane: &ChartLane,
     view: &View,
-    focus: Option<&Focus>,
+    bright: Option<&BTreeSet<String>>,
     viewport: Viewport,
 ) -> Vec<Element> {
     let folded = view.folded.contains(&lane.plan);
-    let text = if folded {
-        format!("{}: {} folded", lane.plan, lane.cards.len())
-    } else {
-        lane.plan.clone()
-    };
     let heading = viewport.area(lane.heading).map(|area| Element {
         identifier: lane.plan.clone(),
         kind: Kind::Lane,
-        text,
+        text: heading_text(lane, if folded { lane.cards.len() } else { 0 }),
         area,
     });
     let cards = lane.cards.iter().filter(|_| !folded).filter_map(|(card, place)| {
         let area = viewport.area(*place)?;
-        let selected = focus.is_some_and(|focused| focused.task == card.task);
-        let stands = emphasis(focus, |chain| chain.contains(&card.task));
-        let kind = Kind::Card { state: card.state.clone(), selected, emphasis: stands };
+        let selected = view.selected.as_ref() == Some(&card.task);
+        let changed = view.changed.contains(&card.task);
+        let stands = emphasis(bright, |names| names.contains(&card.task));
+        let kind = Kind::Card { state: card.state.clone(), selected, changed, emphasis: stands };
         let state = board::state_text(&card.state);
         Some(Element { identifier: card.task.clone(), kind, text: state, area })
     });
     heading.into_iter().chain(cards).collect()
 }
 
+/// The heading of `lane`, of which `folded` cards are folded: its plan, and how many of its tasks
+/// have no card, as in `guardrails: 3 done`.
+fn heading_text(lane: &ChartLane, folded: usize) -> String {
+    let Hidden { done, later } = lane.hidden;
+    let counts = [(folded, "folded"), (done, "done"), (later, "later")];
+    let parts: Vec<String> = counts
+        .into_iter()
+        .filter(|&(count, _)| count > 0)
+        .map(|(count, word)| format!("{count} {word}"))
+        .collect();
+    if parts.is_empty() {
+        return lane.plan.clone();
+    }
+    format!("{}: {}", lane.plan, parts.join(", "))
+}
+
+/// The status line with `text` at the bottom of the board's part of the window, which has the size
+/// `size`; `None` in a window too small for it.
+fn status_line(text: String, size: WindowSize) -> Option<Element> {
+    assert!(!text.is_empty(), "a status line says something");
+    let top = i16::try_from(size.height.checked_sub(STATUS_HEIGHT)?).ok()?;
+    let area = Area { left: 0, top, width: size.width, height: STATUS_HEIGHT };
+    let shown = Element { identifier: STATUS.to_owned(), kind: Kind::Status, text, area };
+    (size.width > 0).then_some(shown)
+}
+
 /// The details of `focus` in the panel `area`; `None` in a window too small for a panel.
-fn details(chart: &Chart, view: &View, focus: Focus, area: Area) -> Option<Element> {
+fn details(view: &View, focus: Focus, area: Area) -> Option<Element> {
     if area.width == 0 || area.height == 0 {
         return None;
     }
-    let mut cards = chart.lanes.iter().flat_map(|lane| &lane.cards);
-    let (card, _) = cards.find(|(card, _)| card.task == focus.task).expect("a selected card");
     let lines: Vec<Line> = focus.details.into_iter().skip(view.scroll.into()).collect();
     let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
     let text = texts.join("\n");
-    let kind = Kind::Details(Details { state: card.state.clone(), lines });
+    let kind = Kind::Details(Details { state: focus.state, lines });
     Some(Element { identifier: focus.task, kind, text, area })
 }
 

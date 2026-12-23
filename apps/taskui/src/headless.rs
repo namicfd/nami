@@ -19,7 +19,7 @@ use image::RgbaImage;
 use crate::app::View;
 use crate::board::Board;
 use crate::chart::Chart;
-use crate::scene::Scene;
+use crate::scene::{Highlights, Scene};
 use crate::view::BoardView;
 
 /// The font that the Linux text system falls back to when a style names none it has.
@@ -148,6 +148,12 @@ fn app() -> HeadlessAppContext {
     )
 }
 
+/// The app of [`app`], for the other modules' tests that render.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn headless_app() -> HeadlessAppContext {
+    app()
+}
+
 /// Draws `board` with `headless` in a window of `window`'s size.
 ///
 /// # Errors
@@ -158,7 +164,12 @@ fn draw(
     board: &Board,
     window: WindowSize,
 ) -> anyhow::Result<Shot> {
-    let scene = Scene::new(&Chart::of_columns(board.clone()), &View::initial(), None, window);
+    let scene = Scene::new(
+        &Chart::of_columns(board.clone()),
+        &View::initial(),
+        Highlights::default(),
+        window,
+    );
     let (handle, bounds) = open(headless, BoardView::showing(scene), window)?;
     capture(headless, handle.into(), bounds)
 }

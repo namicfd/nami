@@ -126,7 +126,10 @@
       ],
       "owner_paths": [
         "apps/taskui/src",
-        "apps/taskui/tests"
+        "apps/taskui/tests",
+        "bazel/README.md",
+        "bazel/cargo_package.bzl",
+        "xtask/tests/bazel_hermetic.rs"
       ],
       "acceptance": [
         "taskui::live::tests::a_new_claim_appears_after_a_refresh",
@@ -134,7 +137,7 @@
         "taskui::board::tests::search_dims_the_cards_that_do_not_match",
         "taskui::model::tests::the_critical_path_is_the_longest_unfinished_chain"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

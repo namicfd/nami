@@ -1,15 +1,15 @@
 //! The `taskui` app: a gpui board of nami's plans and claims (ADR-20261201-2115).
 //!
 //! The plans and claims are read into the [`model`], and the state ([`app`]) says how the window
-//! shows them. It is plain Rust, as are its actions, what the mouse means ([`input`]) and the
-//! visible elements ([`scene`]); gpui only draws those and hands over the input ([`view`]). Every
-//! state also renders headlessly to an image ([`headless`]), runs a script of actions
-//! ([`script`]), and is written as JSON and text ([`snapshot`]), so that agents, who cannot see a
-//! window, can test it.
+//! shows them. It is plain Rust, as are its actions, what the mouse and the keys mean
+//! ([`input`]) and the visible elements ([`scene`]); gpui only draws those and hands over the input
+//! ([`view`]). Every state also renders headlessly to an image ([`headless`]), runs a script of
+//! actions ([`script`]), and is written as JSON and text ([`snapshot`]), so that agents, who cannot
+//! see a window, can test it.
 //!
 //! The cards ([`board`]) stand in a lane per plan, in rows by their dependencies ([`layout`]), with
 //! an edge for each dependency ([`chart`]), and a panel shows the selected task ([`details`]).
-//! [`window`] opens the board on the desktop.
+//! [`window`] opens the board on the desktop, and [`live`] reads it again while it is open.
 
 pub mod app;
 pub mod board;
@@ -18,6 +18,7 @@ pub mod details;
 pub mod headless;
 pub mod input;
 pub mod layout;
+pub mod live;
 pub mod model;
 pub mod scene;
 pub mod script;
@@ -27,7 +28,9 @@ pub mod window;
 
 /// The usage of the commands other than `taskui <png>`.
 const USAGE: &str = "usage: taskui open [--board <state.json>]: opens a window on that state, or \
-                     on the board of the plans and claims\n\
+                     on the board of the plans and claims, and reads it again every 30 seconds. \
+                     Keys: / searches and escape ends the search, r reads the board again, a shows \
+                     every task or the now view, c highlights the critical path\n\
                      usage: taskui state: prints the board of the plans and claims as JSON\n\
                      usage: taskui shot [--board <state.json>] --out <file.png>: renders that \
                      state, or the board of the plans and claims, to that PNG file\n\

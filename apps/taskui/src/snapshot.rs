@@ -11,25 +11,45 @@ use std::str::FromStr;
 use anyhow::{Context as _, Result, anyhow};
 use task_model::json::{self, Value};
 
-use crate::app::{Pan, Point, Rest, State, Theme, View};
+use crate::app::{Pan, Point, Rest, Scope, State, Theme, View};
 use crate::model::{self, list_json, object_json, string, strings};
 use crate::scene::{Area, Element, Emphasis, Kind, Scene};
 
 /// `state` as one line of JSON.
 #[must_use]
 pub fn to_json(state: &State) -> String {
-    let View { selected, pan, rest, zoom, scroll, theme, folded } = state.view();
-    let names: Vec<String> = folded.iter().cloned().collect();
+    let View {
+        selected,
+        pan,
+        rest,
+        zoom,
+        scroll,
+        theme,
+        folded,
+        scope,
+        query,
+        critical,
+        changed,
+        problem,
+    } = state.view();
+    let names = |set: &BTreeSet<String>| list_json(&set.iter().cloned().collect::<Vec<String>>());
+    let optional =
+        |text: &Option<String>| text.as_deref().map_or_else(|| "null".to_owned(), json::quote);
     let distance = [("left", pan.left.to_string()), ("top", pan.top.to_string())];
     let part = [("left", rest.left.to_string()), ("top", rest.top.to_string())];
     let view = object_json(&[
-        ("selected", selected.as_deref().map_or_else(|| "null".to_owned(), json::quote)),
+        ("selected", optional(selected)),
         ("pan", object_json(&distance)),
         ("rest", object_json(&part)),
         ("zoom", zoom.to_string()),
         ("scroll", scroll.to_string()),
         ("theme", json::quote(theme.name())),
-        ("folded", list_json(&names)),
+        ("folded", names(folded)),
+        ("scope", json::quote(scope.name())),
+        ("query", optional(query)),
+        ("critical_path", critical.to_string()),
+        ("changed", names(changed)),
+        ("problem", optional(problem)),
     ]);
     let plans = model::plans_json(state.board());
     let text = object_json(&[("plans", plans), ("view", view)]) + "\n";
@@ -41,8 +61,8 @@ pub fn to_json(state: &State) -> String {
 ///
 /// # Errors
 ///
-/// As [`model::from_json`], when a key of the view other than `rest`, `scroll` and `theme` is
-/// missing, when one holds another kind of value, or as [`State::new`].
+/// As [`model::from_json`], when the view lacks `selected`, `pan`, `zoom` or `folded`, when a key
+/// holds another kind of value, or as [`State::new`].
 pub fn from_json(text: &str) -> Result<State> {
     let board = model::from_json(text)?;
     let document = json::parse(text)
@@ -51,7 +71,9 @@ pub fn from_json(text: &str) -> Result<State> {
     State::new(board, view.unwrap_or_else(View::initial))
 }
 
-/// The view that `value` describes. One without `rest`, `scroll` or `theme` has the first view's.
+/// The view that `value` describes. One without `rest`, `scroll` or `theme` has the first
+/// view's. One without `scope` shows every task, as each view did before there were scopes; without
+/// the other later keys there is no search and nothing changed.
 fn view_from(value: &Value) -> Result<View> {
     let first = View::initial();
     Ok(View {
@@ -74,7 +96,40 @@ fn view_from(value: &Value) -> Result<View> {
             Some(_) => theme_from(value)?,
         },
         folded: strings(value, "folded")?.into_iter().collect::<BTreeSet<String>>(),
+        scope: match value.get("scope") {
+            None => Scope::Everything,
+            Some(_) => scope_from(value)?,
+        },
+        query: optional_string(value, "query")?,
+        critical: match value.get("critical_path") {
+            None => first.critical,
+            Some(shown) => shown.as_bool().context("`critical_path` is not a boolean")?,
+        },
+        changed: match value.get("changed") {
+            None => first.changed,
+            Some(_) => strings(value, "changed")?.into_iter().collect(),
+        },
+        problem: optional_string(value, "problem")?,
     })
+}
+
+/// The string that `value` holds under `key`; `None` if it is null or missing.
+fn optional_string(value: &Value, key: &str) -> Result<Option<String>> {
+    match value.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => string(value, key).map(Some),
+    }
+}
+
+/// The scope that `value` names under `scope`.
+///
+/// # Errors
+///
+/// When it is missing, no string or no scope's name; the message says the names.
+pub(crate) fn scope_from(value: &Value) -> Result<Scope> {
+    let name = string(value, "scope")?;
+    let known = Scope::ALL.into_iter().find(|scope| scope.name() == name);
+    known.with_context(|| format!("`scope` is {name:?}; the scopes are: now, everything"))
 }
 
 /// The theme that `value` names under `theme`.
@@ -122,10 +177,12 @@ pub(crate) fn integer<Integer: FromStr>(value: &Value, key: &str) -> Result<Inte
 /// `scene` as text, one line per visible element with its kind, ID, text and place.
 ///
 /// Such a line is `card a-held "claimed 5 hours ago" at 16,108 260x48`. The line of the selected
-/// card ends in ` selected`, and that of a card or an edge outside its chain in ` dimmed`. An edge
-/// is named `<dependency>-><dependent>` and has no text; the details are named after their task,
-/// and their text is every line from the first one that the panel shows, with those below its end.
-/// Places are in logical pixels, of which each is two by two pixels of the PNG.
+/// card ends in ` selected`, that of a card or an edge outside what is highlighted in ` dimmed`,
+/// and that of a changed task's card in ` changed`, in this order. An edge is named
+/// `<dependency>-><dependent>` and has no text; the status line is named `status`; the details are
+/// named after their task, and their text is every line from the first one that the panel shows,
+/// with those below its end. Places are in logical pixels, of which each is two by two pixels of
+/// the PNG.
 #[must_use]
 pub fn text(scene: &Scene) -> String {
     let mut lines = String::new();
@@ -138,15 +195,19 @@ pub fn text(scene: &Scene) -> String {
 
 /// `element` as one line of text.
 fn describe(element: &Element) -> String {
-    let (kind, mark) = match &element.kind {
-        Kind::Lane => ("lane", ""),
-        Kind::Card { selected: true, .. } => ("card", " selected"),
-        Kind::Card { emphasis: Emphasis::Dimmed, .. } => ("card", " dimmed"),
-        Kind::Card { .. } => ("card", ""),
-        Kind::Edge { emphasis: Emphasis::Dimmed, .. } => ("edge", " dimmed"),
-        Kind::Edge { .. } => ("edge", ""),
-        Kind::Details(_) => ("details", ""),
+    let plain = (false, Emphasis::Plain, false);
+    let (kind, (selected, emphasis, changed)) = match &element.kind {
+        Kind::Lane => ("lane", plain),
+        Kind::Card { selected, emphasis, changed, .. } => {
+            ("card", (*selected, *emphasis, *changed))
+        }
+        Kind::Edge { emphasis, .. } => ("edge", (false, *emphasis, false)),
+        Kind::Status => ("status", plain),
+        Kind::Details(_) => ("details", plain),
     };
+    let marks =
+        [(selected, " selected"), (emphasis == Emphasis::Dimmed, " dimmed"), (changed, " changed")];
+    let mark: String = marks.into_iter().filter(|(set, _)| *set).map(|(_, word)| word).collect();
     let Area { left, top, width, height } = element.area;
     // An ID comes from a file, and one that holds a line break must not start a line.
     let name = element.identifier.escape_debug();
@@ -157,7 +218,7 @@ fn describe(element: &Element) -> String {
 mod tests {
     use super::{from_json, text, to_json};
     use crate::app::testing::state;
-    use crate::app::{Action, Pan, Point, Rest, State, Theme, WINDOW};
+    use crate::app::{Action, Pan, Point, Rest, Scope, State, Theme, View, WINDOW};
     use crate::model;
 
     /// The state after `actions`.
@@ -229,12 +290,12 @@ mod tests {
         }
         let bare = model::to_json(state().board());
         assert!(!bare.contains("view"), "the board's JSON has no view: {bare}");
-        assert_eq!(from_json(&bare).expect("a board"), state(), "the first state");
+        let first = State::new(state().board().clone(), View::initial()).expect("a valid state");
+        assert_eq!(from_json(&bare).expect("a board"), first, "the first state");
     }
 
-    // Goal: a view that lacks a key other than `rest`, `scroll` and `theme`, holds another kind of
-    // value or does not fit the board is an error that says which. Method: spoil the JSON of a
-    // state.
+    // Goal: a view that lacks a key that it needs, holds another kind of value or does not fit the
+    // board is an error that says which. Method: spoil the JSON of a state.
     #[test]
     fn a_spoiled_view_is_refused() {
         let json = to_json(&after(&[Action::Select("a-held".to_owned())]));
@@ -292,6 +353,39 @@ mod tests {
             (scroll, "\"scroll\": -1, ", "`scroll` is -1, which is no integer in its range"),
             (theme, "\"theme\": \"blue\", ", "`theme` is \"blue\"; the themes are: dark, light"),
         ] {
+            let error = from_json(&json.replacen(from, into, 1)).expect_err("it is spoiled");
+            assert!(format!("{error:#}").ends_with(expected), "{error:#}");
+        }
+    }
+
+    // Goal: the scope, the search, the critical path, the changed tasks and a failed refresh are in
+    // the state's JSON. A view without them, as older ones are, shows every task, and another value
+    // is refused.
+    #[test]
+    fn the_live_parts_of_a_view_round_trip() {
+        let mut plans = state().board().plans().to_vec();
+        plans[1].tasks[0].title.push('!');
+        let board = model::Board::new(plans).expect("a valid board");
+        let changed = after(&[
+            Action::Show(Scope::Now),
+            Action::Search(Some("a \"b\"".to_owned())),
+            Action::ToggleCriticalPath,
+        ]);
+        let failed = changed.refreshed(board).expect("valid").not_refreshed("no\nway".to_owned());
+        let json = to_json(&failed);
+        assert_eq!(from_json(&json).expect("its own JSON"), failed, "{json}");
+        let live = ", \"scope\": \"now\", \"query\": \"a \\\"b\\\"\", \"critical_path\": true, \
+                    \"changed\": [\"b-ready\"], \"problem\": \"no\\nway\"";
+        assert!(json.contains(live), "{json}");
+        let old = from_json(&json.replace(live, "")).expect("an older state");
+        assert_eq!(old.view(), state().view(), "every task, and nothing else");
+        for (from, into, expected) in [
+            ("\"now\"", "\"soon\"", "`scope` is \"soon\"; the scopes are: now, everything"),
+            ("\"critical_path\": true", "\"critical_path\": 1", "`critical_path` is not a boolean"),
+            ("[\"b-ready\"]", "[\"x\"]", "the board has no task `x`"),
+            ("\"no\\nway\"", "1", "`problem` is not a string"),
+        ] {
+            assert!(json.contains(from), "the state's JSON holds {from}");
             let error = from_json(&json.replacen(from, into, 1)).expect_err("it is spoiled");
             assert!(format!("{error:#}").ends_with(expected), "{error:#}");
         }

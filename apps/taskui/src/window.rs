@@ -1,4 +1,5 @@
-//! The window on the desktop that shows a board and takes the mouse's input.
+//! The window on the desktop that shows a live board and takes the mouse's and the keyboard's
+//! input.
 //!
 //! On Linux it needs a Wayland display. gpui panics when it cannot connect to one, so [`run`] looks
 //! first and says what is missing.
@@ -16,13 +17,16 @@ use gpui::{
 use gpui::{GraphicalEnvironment, WindowingModes};
 
 use crate::app::{State, WINDOW};
+use crate::live::Source;
 use crate::view::BoardView;
 
 /// The window's title.
 const TITLE: &str = "nami tasks";
 
-/// Shows `state` in a window, in the desktop's theme, until the window is closed. On macOS it does
-/// not return: gpui ends the process itself then.
+/// Shows `state` in a window, in the desktop's theme, until the window is closed.
+///
+/// It reads the state's board from `source` again every [`PERIOD`](crate::live::PERIOD) and for a
+/// key. On macOS it does not return: gpui ends the process itself then.
 ///
 /// Call it on the main thread only. If gpui cannot make the window, as without a graphics driver,
 /// it panics with the reason: gpui is running by then, and passes no error on.
@@ -31,7 +35,7 @@ const TITLE: &str = "nami tasks";
 ///
 /// When there is no display to open a window on, or the app ends before its window is closed, as
 /// when the compositor goes away.
-pub fn run(state: State) -> Result<()> {
+pub fn run(state: State, source: Source) -> Result<()> {
     #[cfg(target_os = "linux")]
     check(&GraphicalEnvironment::detect())?;
     let application = application().with_quit_mode(QuitMode::LastWindowClosed);
@@ -41,7 +45,7 @@ pub fn run(state: State) -> Result<()> {
             sender.send(()).expect("the receiver lives until the app ends");
         })
         .detach();
-        let _: WindowHandle<BoardView> = open(state, app).expect("gpui opens the window");
+        let _: WindowHandle<BoardView> = open(state, source, app).expect("gpui opens the window");
         app.activate(true);
     });
     closed.try_recv().context("the app ended before its window was closed")
@@ -86,12 +90,12 @@ fn check(environment: &GraphicalEnvironment) -> Result<()> {
     Ok(())
 }
 
-/// Opens the window of `state` in `app`.
+/// Opens the window of `state`, live from `source`, in `app`.
 ///
 /// # Errors
 ///
 /// A window that gpui cannot make.
-fn open(state: State, app: &mut App) -> Result<WindowHandle<BoardView>> {
+fn open(state: State, source: Source, app: &mut App) -> Result<WindowHandle<BoardView>> {
     let full = size(px(f32::from(WINDOW.width)), px(f32::from(WINDOW.height)));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, full, app))),
@@ -108,7 +112,7 @@ fn open(state: State, app: &mut App) -> Result<WindowHandle<BoardView>> {
                     view.follow(changed.appearance(), updates);
                 })
                 .detach();
-            let mut view = BoardView::interactive(state);
+            let mut view = BoardView::live(state, source, context);
             view.follow(window.appearance(), context);
             view
         })

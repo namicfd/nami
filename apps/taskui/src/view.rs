@@ -1,10 +1,18 @@
-//! The gpui view of a board: it draws the elements of a [`Scene`], at their places, and hands the
-//! mouse's input to [`Pointer`], whose actions it applies to its state.
+//! The gpui view of a board: it draws the elements of a [`Scene`] and applies the input's actions.
+//!
+//! It hands the mouse's and the keyboard's input to [`input`], which says what it means. A live
+//! view also reads its board again, every [`PERIOD`] and for a key.
 
+use std::future::{self, Future as _};
+use std::pin::Pin;
+use std::task::{self, Poll, ready};
+
+use anyhow::Result;
 use gpui::{
-    Context, Div, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, PinchEvent, Pixels, Render,
-    ScrollEvent, Styled as _, Window, WindowAppearance, canvas, div, point, px, rgb, size,
+    AppContext as _, AsyncApp, Context, Div, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, PathBuilder, PinchEvent, Pixels, Render, ScrollEvent, Styled as _, Task,
+    WeakEntity, Window, WindowAppearance, canvas, div, point, px, rgb, size,
 };
 use task_model::State;
 
@@ -13,8 +21,10 @@ use crate::board::{Board, FULL_SIZE};
 use crate::chart::Chart;
 use crate::details::{Line, Style};
 use crate::headless::WindowSize;
-use crate::input::{Pointer, Shown, TURNS_PER_PINCH, TURNS_PER_PIXEL};
-use crate::scene::{Area, Details, Element, Emphasis, Kind, Scene, Spot};
+use crate::input::{self, Pointer, Shown, TURNS_PER_PINCH, TURNS_PER_PIXEL};
+use crate::live::{PERIOD, Source};
+use crate::model;
+use crate::scene::{Area, Details, Element, Emphasis, Highlights, Kind, Scene, Spot};
 
 /// A card's background colour in the dark theme.
 const CARD: u32 = 0x001F_2430;
@@ -52,6 +62,12 @@ const TURN: f32 = 3.0;
 /// How much of a dimmed card or edge is left: enough to find it, too little to distract.
 const DIMMED: f32 = 0.3;
 
+/// The colour of the dot on a changed task's card, in both themes: no state's.
+const CHANGED: u32 = 0x00E0_4F9E;
+
+/// The width and height of that dot, in logical pixels at full size.
+const DOT: f32 = 10.0;
+
 /// The space around the details, in logical pixels.
 const DETAILS_PADDING: f32 = 16.0;
 
@@ -67,15 +83,17 @@ struct Palette {
     card: u32,
     /// The selected card's background.
     selected: u32,
-    /// A heading, a card's task ID, and the name and text in the details.
+    /// A heading, a card's task ID, the name and text in the details, and the status line's text.
     label: u32,
     /// A card's state word, and the title and headings in the details.
     note: u32,
-    /// The line of a dependency, the line below a heading and the left border of the details.
+    /// The line of a dependency, the line below a heading, the left border of the details and the
+    /// upper one of the status line.
     line: u32,
-    /// The line of a dependency in the selected task's chain.
+    /// The line of a highlighted dependency: a step of the critical path, or one between two tasks
+    /// of the selected task's chain or that a search finds.
     chain: u32,
-    /// The background of the details.
+    /// The background of the details and of the status line.
     panel: u32,
 }
 
@@ -103,40 +121,68 @@ const LIGHT: Palette = Palette {
     panel: 0x00F8_FAFC,
 };
 
-/// The gpui view of one scene, or of a state that the mouse changes.
+/// What the window says when a refresh is due while the one before it still reads.
+const STILL_READING: &str = "the one before it is still reading";
+
+/// The gpui view of one scene, or of a state that the mouse, the keyboard and refreshes change.
 #[derive(Debug)]
 pub struct BoardView {
     /// The scene it draws.
     scene: Scene,
-    /// The state that the scene shows and the mouse changes; `None` for a scene that takes no
-    /// input.
+    /// The state that the scene shows, and that the mouse, the keyboard and refreshes change;
+    /// `None` for a scene that takes no input.
     state: Option<app::State>,
     /// The mouse.
     pointer: Pointer,
+    /// The keyboard's focus, which a view that takes input asks for when it is first drawn.
+    keyboard: Option<FocusHandle>,
+    /// Where a refresh reads the board; `None` for a view that never refreshes.
+    source: Option<Source>,
+    /// True while a refresh reads, so that a second one does not start.
+    reading: bool,
 }
 
 impl BoardView {
-    /// A view that draws `board` in the view that the app starts with, for a window of [`WINDOW`]'s
-    /// size.
+    /// A view that draws every card of `board`, with the pan, zoom and theme that the app starts
+    /// with, for a window of [`WINDOW`]'s size.
     #[must_use]
     pub fn new(board: Board) -> Self {
-        Self::showing(Scene::new(&Chart::of_columns(board), &View::initial(), None, WINDOW))
+        let chart = Chart::of_columns(board);
+        Self::showing(Scene::new(&chart, &View::initial(), Highlights::default(), WINDOW))
     }
 
     /// A view that draws `scene`.
     #[must_use]
     pub fn showing(scene: Scene) -> Self {
-        Self { scene, state: None, pointer: Pointer::idle() }
+        let pointer = Pointer::idle();
+        Self { scene, state: None, pointer, keyboard: None, source: None, reading: false }
     }
 
-    /// A view that draws `state` in its window, whatever its size, and that the mouse changes.
+    /// A view that draws `state` in its window, whatever its size, and that the mouse and the
+    /// keyboard change. It has nothing to refresh from.
     #[must_use]
     pub fn interactive(state: app::State) -> Self {
         let scene = state.scene(WINDOW);
-        Self { scene, state: Some(state), pointer: Pointer::idle() }
+        Self { state: Some(state), ..Self::showing(scene) }
     }
 
-    /// The state that the mouse has led to; `None` for a scene that takes no input.
+    /// An interactive view of `state` that reads its board from `source` again every [`PERIOD`], as
+    /// long as its window is open, and for a key.
+    #[must_use]
+    pub fn live(state: app::State, source: Source, context: &Context<'_, Self>) -> Self {
+        // The app waits through futures: gpui calls these plain functions whenever there may be
+        // news, and each runs to its end every time.
+        let ticking = context.spawn(|view: WeakEntity<Self>, app: &mut AsyncApp| {
+            let mut updates = app.clone();
+            let mut timer = updates.background_executor().timer(PERIOD);
+            future::poll_fn(move |waiting| tick(&view, &mut updates, &mut timer, waiting))
+        });
+        ticking.detach();
+        Self { source: Some(source), ..Self::interactive(state) }
+    }
+
+    /// The state that the input and the refreshes have led to; `None` for a scene that takes no
+    /// input.
     #[must_use]
     pub fn state(&self) -> Option<&app::State> {
         self.state.as_ref()
@@ -157,9 +203,54 @@ impl BoardView {
         self.act(Some(&Action::SetTheme(theme)), context);
     }
 
+    /// Starts to read the board again, if there is something to read it from. The window goes on
+    /// meanwhile: git asks the remote, which takes a while. While an earlier refresh still reads,
+    /// none starts, and the window says so: git has no time limit, so a stalled one would
+    /// otherwise leave an old board that looks live.
+    fn refresh(&mut self, context: &mut Context<'_, Self>) {
+        let Some(source) = self.source.clone() else { return };
+        if self.reading {
+            let waiting = |state: &app::State| state.not_refreshed(STILL_READING.to_owned());
+            self.state = self.state.as_ref().map(waiting);
+            context.notify();
+            return;
+        }
+        self.reading = true;
+        let mut read =
+            context.background_spawn(future::poll_fn(move |_| Poll::Ready(source.read())));
+        let receiving = context.spawn(|view: WeakEntity<Self>, app: &mut AsyncApp| {
+            let mut updates = app.clone();
+            future::poll_fn(move |waiting| {
+                let found = ready!(Pin::new(&mut read).poll(waiting));
+                // Without a window, nobody waits for the board.
+                let shown = view.update(&mut updates, |board, own| board.receive(found, own));
+                shown.unwrap_or(());
+                Poll::Ready(())
+            })
+        });
+        receiving.detach();
+    }
+
+    /// Draws the board that a refresh `found`, or why it found none.
+    fn receive(&mut self, found: Result<model::Board>, context: &mut Context<'_, Self>) {
+        assert!(self.reading, "a refresh was reading");
+        self.reading = false;
+        if let Some(state) = &self.state {
+            let next = found.and_then(|board| state.refreshed(board));
+            let failed = |error: anyhow::Error| state.not_refreshed(format!("{error:#}"));
+            self.state = Some(next.unwrap_or_else(failed));
+            context.notify();
+        }
+    }
+
     /// Does `action`, if there is one, and draws the state after it. The mouse can lead out of the
-    /// pan's range, which the state refuses: the board then stays where it is.
+    /// pan's range, and a key past a search's longest text or to more cards than a chart holds,
+    /// which the state refuses: it then stays as it is.
     fn act(&mut self, action: Option<&Action>, context: &mut Context<'_, Self>) {
+        if action == Some(&Action::Refresh) {
+            self.refresh(context);
+            return;
+        }
         let after = self.state.as_ref().zip(action).map(|(state, wanted)| state.after(wanted));
         if let Some(Ok(state)) = after {
             self.state = Some(state);
@@ -171,6 +262,31 @@ impl BoardView {
     fn turn(&mut self, turn: i32, place: Point, context: &mut Context<'_, Self>) {
         let Some(state) = &self.state else { return };
         let action = self.pointer.turn(turn, place, Shown { state, scene: &self.scene });
+        self.act(action.as_ref(), context);
+    }
+
+    /// The keyboard's focus, which it asks `window` for the first time.
+    fn focused(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> FocusHandle {
+        if let Some(handle) = &self.keyboard {
+            return handle.clone();
+        }
+        let handle = context.focus_handle();
+        window.focus(&handle, context);
+        self.keyboard = Some(handle.clone());
+        handle
+    }
+
+    /// Does what the key of `event` means. One with control or the platform's key held means
+    /// nothing, nor does one with alt that types nothing.
+    fn press_key(&mut self, event: &KeyDownEvent, context: &mut Context<'_, Self>) {
+        let stroke = &event.keystroke;
+        let held = stroke.modifiers;
+        if held.control || held.platform || (held.alt && stroke.key_char.is_none()) {
+            return;
+        }
+        let view = self.state.as_ref().map(app::State::view);
+        let action =
+            view.and_then(|shown| input::key(&stroke.key, stroke.key_char.as_deref(), shown));
         self.act(action.as_ref(), context);
     }
 
@@ -224,11 +340,36 @@ impl Render for BoardView {
         let rulings = self.scene.rulings.iter().map(|area| placed(*area).bg(rgb(palette.line)));
         let elements = self.scene.elements.iter().filter_map(|element| pen.drawn(element));
         let root = div().relative().size_full().overflow_hidden().bg(rgb(palette.background));
-        Self::listening(root, cx)
+        let drawn = Self::listening(root, cx)
             .child(pen.lines(&self.scene.elements))
             .children(rulings)
-            .children(elements)
+            .children(elements);
+        if self.state.is_none() {
+            return drawn;
+        }
+        let pressed = cx.listener(|view, event: &KeyDownEvent, _, view_context| {
+            view.press_key(event, view_context);
+        });
+        drawn.track_focus(&self.focused(window, cx)).on_key_down(pressed)
     }
+}
+
+/// Refreshes `view` and starts `timer` again if it is over. It is ready, and called no more, once
+/// the view's window is closed; else `waiting` is called when the timer is over.
+fn tick(
+    view: &WeakEntity<BoardView>,
+    app: &mut AsyncApp,
+    timer: &mut Task<()>,
+    waiting: &mut task::Context<'_>,
+) -> Poll<()> {
+    ready!(Pin::new(&mut *timer).poll(waiting));
+    if view.update(app, BoardView::refresh).is_err() {
+        return Poll::Ready(());
+    }
+    *timer = app.background_executor().timer(PERIOD);
+    // The new timer knows whom to call only once it was asked.
+    waiting.waker().wake_by_ref();
+    Poll::Pending
 }
 
 /// The size of the content of `window`, in whole logical pixels.
@@ -272,7 +413,7 @@ impl Pen {
                 .text_size(px(HEADING_TEXT * zoom))
                 .text_color(rgb(palette.label))
                 .child(text),
-            Kind::Card { state, selected, emphasis } => place
+            Kind::Card { state, selected, changed, emphasis } => place
                 .flex()
                 .flex_col()
                 .px(px(PADDING * zoom))
@@ -282,9 +423,25 @@ impl Pen {
                 .border_color(rgb(state_colour(state)))
                 .opacity(if *emphasis == Emphasis::Dimmed { DIMMED } else { 1.0 })
                 .child(line(LABEL_TEXT * zoom, palette.label).child(element.identifier.clone()))
-                .child(line(NOTE_TEXT * zoom, palette.note).child(text)),
+                .child(line(NOTE_TEXT * zoom, palette.note).child(text))
+                .children(changed.then(|| self.dot())),
+            Kind::Status => place
+                .px(px(PADDING))
+                .flex()
+                .items_center()
+                .bg(rgb(palette.panel))
+                .border_t_1()
+                .border_color(rgb(palette.line))
+                .child(line(NOTE_TEXT, palette.label).child(text)),
             Kind::Details(details) => self.panel(place, details),
         })
+    }
+
+    /// The dot in the upper right corner of a changed task's card.
+    fn dot(self) -> Div {
+        let length = px(DOT * self.zoom);
+        let away = px(PADDING * self.zoom);
+        div().absolute().top(away).right(away).size(length).rounded_full().bg(rgb(CHANGED))
     }
 
     /// `place` as the panel that shows `details`. The zoom does not change it.
@@ -326,7 +483,7 @@ impl Pen {
             .iter()
             .filter_map(|element| match &element.kind {
                 Kind::Edge { route, emphasis } => Some((route.clone(), *emphasis)),
-                Kind::Lane | Kind::Card { .. } | Kind::Details(_) => None,
+                Kind::Lane | Kind::Card { .. } | Kind::Status | Kind::Details(_) => None,
             })
             .collect();
         canvas(
@@ -437,11 +594,21 @@ mod colours {
 /// The tests that render; on macOS only the main thread renders, so they are not compiled there.
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
-    use gpui::{Bounds, point, px, size};
+    use std::path::PathBuf;
+    use std::{env, fs, process};
+
+    use gpui::{
+        AppContext as _, Bounds, HeadlessAppContext, InputEvent as _, KeyDownEvent, Keystroke,
+        WindowHandle, point, px, size,
+    };
     use image::Rgba;
 
+    use super::{BoardView, STILL_READING};
+    use crate::app::{self, Scope, testing};
     use crate::board::{self, Board, Rect};
-    use crate::headless::{Shot, WINDOW, render};
+    use crate::headless::{Shot, WINDOW, headless_app, render};
+    use crate::live::{PERIOD, Source};
+    use crate::model;
 
     /// The colour, as `0x00RRGGBB`, of the device pixel at the logical point `(left, top)`.
     fn colour_at(shot: &Shot, left: u16, top: u16) -> u32 {
@@ -548,5 +715,96 @@ mod tests {
                 assert!(pixels_of(&shot, bottom, note) > 0, "{}'s state word", card.task);
             }
         }
+    }
+
+    /// A headless window of a live view of a board in a file that this writes for the test `name`,
+    /// and that file.
+    fn live(name: &str) -> (HeadlessAppContext, WindowHandle<BoardView>, PathBuf) {
+        let start = testing::state();
+        let file = env::temp_dir().join(format!("taskui-live-{name}-{}.json", process::id()));
+        fs::write(&file, model::to_json(start.board())).expect("the board is written");
+        let mut headless = headless_app();
+        let bounds = size(px(1280.0), px(800.0));
+        let source = Source::File(file.clone());
+        let opened = headless.open_window(bounds, |_, app| {
+            app.new(|context| BoardView::live(start, source, context))
+        });
+        let handle = opened.expect("it opens (see headless.rs's tests)");
+        headless.run_until_parked();
+        (headless, handle, file)
+    }
+
+    /// The view of the state that `window` shows, once everything that can run has.
+    fn shown(headless: &mut HeadlessAppContext, window: WindowHandle<BoardView>) -> app::View {
+        headless.run_until_parked();
+        let state = window.update(headless, |view, _, _| view.state().cloned());
+        state.expect("the window is open").expect("a state").view().clone()
+    }
+
+    /// Presses the key `key`, with its modifiers before it, in `window`.
+    fn press(
+        headless: &mut HeadlessAppContext,
+        window: WindowHandle<BoardView>,
+        key: &'static str,
+    ) {
+        let keystroke = Keystroke::parse(key).expect("a key");
+        let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+        let sent = headless.update_window(window.into(), |_, target, app| {
+            target.dispatch_event(event.to_platform_input(), app)
+        });
+        assert!(sent.is_ok(), "the window is open");
+    }
+
+    // Goal: the keyboard drives a window without a click first: `/` begins a search, letters are
+    // its text, escape ends it, and `a` and `c` are commands again; a key with control is none.
+    #[test]
+    fn the_keyboard_drives_the_window() {
+        let (mut headless, window, file) = live("keys");
+        for key in ["/", "a", "c", "ctrl-r", "x", "backspace"] {
+            press(&mut headless, window, key);
+        }
+        let searching = shown(&mut headless, window);
+        assert_eq!(searching.query.as_deref(), Some("ac"), "the text");
+        assert_eq!(searching.scope, Scope::Everything, "no command");
+        for key in ["escape", "a", "c"] {
+            press(&mut headless, window, key);
+        }
+        let after = shown(&mut headless, window);
+        fs::remove_file(&file).expect("the test's file is removed");
+        assert_eq!((after.query, after.scope, after.critical), (None, Scope::Now, true));
+    }
+
+    // Goal: a live window reads its board again by itself after each period and at once for a key,
+    // and when it cannot be read, says so and keeps the board, until it can. While a refresh reads,
+    // the next one says that it waits. Method: a file as the source, changed between the refreshes,
+    // and gpui's test clock, on which nothing is read before the test lets it.
+    #[test]
+    fn a_live_window_refreshes_by_itself_and_for_a_key() {
+        let (mut headless, window, file) = live("refresh");
+        let first = model::to_json(testing::state().board());
+        fs::write(&file, first.replace("The task a-wait", "More")).expect("writable");
+        assert!(shown(&mut headless, window).changed.is_empty(), "the period is not over");
+        headless.advance_clock(PERIOD);
+        let ticked = shown(&mut headless, window);
+        assert!(ticked.changed.iter().eq(["a-wait"]), "after a period: {:?}", ticked.changed);
+        fs::write(&file, first.replace("The task b-ready", "More")).expect("writable");
+        press(&mut headless, window, "r");
+        press(&mut headless, window, "r");
+        let waiting = window.update(&mut headless, |view, _, _| view.state().cloned());
+        let stalled = waiting.expect("the window is open").expect("a state").view().problem.clone();
+        assert_eq!(stalled.as_deref(), Some(STILL_READING), "the first one still reads");
+        let keyed = shown(&mut headless, window);
+        assert!(keyed.changed.iter().eq(["a-wait", "b-ready"]), "for a key: {:?}", keyed.changed);
+        assert_eq!(keyed.problem, None, "it was read after all");
+        fs::remove_file(&file).expect("the test's file is removed");
+        headless.advance_clock(PERIOD);
+        let failed = shown(&mut headless, window);
+        let problem = failed.problem.expect("there is no file");
+        assert!(problem.starts_with("cannot read "), "{problem}");
+        fs::write(&file, first).expect("writable");
+        headless.advance_clock(PERIOD);
+        let again = shown(&mut headless, window);
+        fs::remove_file(&file).expect("the test's file is removed");
+        assert_eq!(again.problem, None, "the second period after it");
     }
 }

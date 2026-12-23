@@ -1,10 +1,11 @@
-//! What the mouse means: it turns presses, moves, wheel turns and pinches into [`Action`]s.
+//! What the mouse and the keys mean: they turn presses, moves, wheel turns, pinches and keystrokes
+//! into [`Action`]s.
 //!
 //! Plain Rust, so that tests check it without a window. A press that moves drags the board; one
 //! that does not is a click, on a card, a heading or the background. The wheel zooms around the
-//! cursor, or scrolls the details when it is above them.
+//! cursor, or scrolls the details when it is above them. [`key`] lists the keys.
 
-use crate::app::{Action, Point, State, ZOOM_MAX, ZOOM_MIN};
+use crate::app::{Action, Point, Scope, State, View, ZOOM_MAX, ZOOM_MIN};
 use crate::scene::{Kind, Scene};
 
 /// How far the mouse moves from where it was pressed before the press is a drag, in logical
@@ -62,10 +63,10 @@ impl Pointer {
         Self { press: None, zoom_rest: 0, line_rest: 0 }
     }
 
-    /// The button goes down at `place` in a window that shows `scene`. A press on the details is
-    /// none on the board below them.
+    /// The button goes down at `place` in a window that shows `scene`. A press on the details or
+    /// the status line is none on the board below them.
     pub fn press(&mut self, place: Point, scene: &Scene) {
-        let covered = scene.on_details(place);
+        let covered = scene.is_covered(place);
         self.press = (!covered).then_some(Press { start: place, last: place, dragging: false });
     }
 
@@ -94,7 +95,7 @@ impl Pointer {
     /// click on what lies there.
     pub fn release(&mut self, place: Point, scene: &Scene) -> Option<Action> {
         let press = self.press.take()?;
-        if press.dragging || scene.on_details(place) {
+        if press.dragging || scene.is_covered(place) {
             return None;
         }
         let clicked = scene.elements.iter().rev().find(|element| {
@@ -132,6 +133,41 @@ pub struct Shown<'window> {
     pub scene: &'window Scene,
 }
 
+/// What the key `name` does in the view `view`, where `typed` is the text that it types, if any.
+///
+/// `/` begins a search. During one, a key that types adds to its text, backspace takes the last
+/// character away, and escape ends it. Otherwise `r` refreshes, `a` shows every task or the now
+/// view again, `c` highlights the critical path or no longer, and escape deselects.
+#[must_use]
+pub fn key(name: &str, typed: Option<&str>, view: &View) -> Option<Action> {
+    let text = typed.unwrap_or(name);
+    if let Some(query) = &view.query {
+        let mut next = query.clone();
+        match name {
+            "escape" => return Some(Action::Search(None)),
+            "backspace" => {
+                let _: Option<char> = next.pop();
+            }
+            // A key that types nothing, such as an arrow, has a name of several letters.
+            _ if typed.is_none() && name.chars().count() > 1 => return None,
+            _ if text.chars().any(char::is_control) => return None,
+            _ => next.push_str(text),
+        }
+        return (next != *query).then_some(Action::Search(Some(next)));
+    }
+    match (name, text) {
+        ("escape", _) => Some(Action::Deselect),
+        (_, "/") => Some(Action::Search(Some(String::new()))),
+        (_, "r") => Some(Action::Refresh),
+        (_, "a") => Some(Action::Show(match view.scope {
+            Scope::Now => Scope::Everything,
+            Scope::Everything => Scope::Now,
+        })),
+        (_, "c") => Some(Action::ToggleCriticalPath),
+        _ => None,
+    }
+}
+
 /// How many whole steps of `size` the turns `rest` and `turn` make together. What is left over
 /// stays in `rest`.
 fn whole_steps(rest: &mut i32, turn: i32, size: i32) -> i32 {
@@ -161,9 +197,9 @@ fn zoomed(zoom: u16, steps: i32) -> u16 {
 mod tests {
     use std::iter::successors;
 
-    use super::{Pointer, STEPS_MAX, Shown, TURN_LINE, TURN_ZOOM, zoomed};
+    use super::{Pointer, STEPS_MAX, Shown, TURN_LINE, TURN_ZOOM, key, zoomed};
     use crate::app::testing::state;
-    use crate::app::{Action, Pan, Point, State, WINDOW, ZOOM_MAX, ZOOM_MIN};
+    use crate::app::{Action, Pan, Point, Scope, State, View, WINDOW, ZOOM_MAX, ZOOM_MIN};
 
     /// The point `left` pixels right and `top` pixels down in the window.
     const fn spot(left: i32, top: i32) -> Point {
@@ -281,5 +317,50 @@ mod tests {
         let far = shown.after(&Action::Zoom(ZOOM_MAX)).expect("a zoom");
         let end = Shown { state: &far, scene: &scene };
         assert_eq!(pointer.turn(TURN_ZOOM, place, end), None, "no farther");
+    }
+
+    // Goal: a click on the status line does nothing to the board behind it.
+    #[test]
+    fn a_click_on_the_status_line_is_none() {
+        let shown = state().after(&Action::ToggleCriticalPath).expect("valid");
+        assert_eq!(click(&shown, spot(700, 780)), None, "on the line");
+        assert_eq!(click(&shown, spot(700, 771)), Some(Action::Deselect), "above it");
+    }
+
+    // Goal: each key does what it is for: the commands outside a search, and during one the text,
+    // whose keys are then no commands. Method: each command's key outside a
+    // search, and during one letters and the keys that change or end it.
+    #[test]
+    fn keys_command_or_type() {
+        let now = View::initial();
+        let whole = View { scope: Scope::Everything, ..View::initial() };
+        let search = |text: &str| Some(Action::Search(Some(text.to_owned())));
+        for (name, typed, expected) in [
+            ("r", Some("r"), Some(Action::Refresh)),
+            ("r", None, Some(Action::Refresh)),
+            ("a", Some("a"), Some(Action::Show(Scope::Everything))),
+            ("c", Some("c"), Some(Action::ToggleCriticalPath)),
+            ("7", Some("/"), search("")),
+            ("escape", None, Some(Action::Deselect)),
+            ("backspace", None, None),
+            ("x", Some("x"), None),
+        ] {
+            assert_eq!(key(name, typed, &now), expected, "{name} outside a search");
+        }
+        assert_eq!(key("a", None, &whole), Some(Action::Show(Scope::Now)), "the now view again");
+        let searching = View { query: Some("ab".to_owned()), ..View::initial() };
+        for (name, typed, expected) in [
+            ("r", Some("r"), search("abr")),
+            ("space", Some(" "), search("ab ")),
+            ("/", None, search("ab/")),
+            ("backspace", None, search("a")),
+            ("escape", None, Some(Action::Search(None))),
+            ("left", None, None),
+            ("enter", Some("\n"), None),
+        ] {
+            assert_eq!(key(name, typed, &searching), expected, "{name} during a search");
+        }
+        let begun = View { query: Some(String::new()), ..View::initial() };
+        assert_eq!(key("backspace", None, &begun), None, "nothing to take away");
     }
 }
