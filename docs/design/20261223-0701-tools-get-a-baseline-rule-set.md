@@ -50,9 +50,11 @@ compute no result, and their mistakes show as a failing check.
    that read only `crates/` reads more or less than before.
 2. **The tools' baseline** is rustfmt, compiler warnings as errors, and a `[lints]` table in each
    tool's own manifest: `clippy::pedantic`, `unwrap_used`, `todo`, `dbg_macro`, `allow_attributes`,
-   `allow_attributes_without_reason` and the `disallowed_*` lints with today's `clippy.toml`. The two
-   `allow_attributes` lints are there because an `#[allow]` would otherwise escape `expect-budget`,
-   which the maintainer keeps. dylint does not run on the tools.
+   `allow_attributes_without_reason` and the `disallowed_*` lints with today's `clippy.toml`. The
+   two `allow_attributes` lints are there because an `#[allow]` would otherwise escape
+   `expect-budget`, which the maintainer keeps. `lints` also allows `no_mangle_with_rust_abi` and
+   `option_option`, for the entry points and the query types that dylint and rustc prescribe. dylint
+   does not run on the tools.
 3. **These tidy rules read the product only:** `unbounded-loop`, `test-goal` and `assertion-shape`.
    Every other rule that read the tools still does: they cost the tools nothing today.
 4. **Two rules read less:**
@@ -85,71 +87,239 @@ compute no result, and their mistakes show as a failing check.
 6. **Kept, although the report would drop or replace them:**
    - `workflow-key-job`, `expect-budget`, `expect-listed`, `gamma-reason`, `gamma-variable` and
      `document-suppression`: the maintainer's ruling;
-   - `assertion-shape`: its replacement, `clippy::manual_assert_eq`, is silent when the assertion has
-     a message, and every nami assertion has one;
-   - the part of `unbounded-loop` that reads `for`: `nami_unbounded_for` does not run on `taskui` and
-     `viewer`;
+   - `assertion-shape`: its replacement, `clippy::manual_assert_eq`, is silent when the assertion
+     has a message, and every nami assertion has one;
+   - the part of `unbounded-loop` that reads `for`: `nami_unbounded_for` does not run on `taskui`
+     and `viewer`;
    - `unbounded-parse` and the bound on nesting: the ratchet's proof parses through them;
    - `runtime-dependency`, `dependency-override`, `cargo-feature`, `cargo-target-table`,
-     `cargo-config-override` and `build-file-form`: neither `cargo metadata` nor `Cargo.lock` shows a
-     `[source]` table that replaces crates.io, and the full `cargo metadata` needs a registry, which a
-     hermetic test does not have. So the TOML reader would stay either way;
+     `cargo-config-override` and `build-file-form`: neither `cargo metadata` nor `Cargo.lock` shows
+     a `[source]` table that replaces crates.io, and the full `cargo metadata` needs a registry,
+     which a hermetic test does not have. So the TOML reader would stay either way;
    - `executable`: ADR-20261222-1448 gave its list an owner;
    - `cargo-locked` and `bazel-lockfile-fresh`: the report ties them to a later step;
-   - `nami_recursion`, `kernel-indirection` and `compile-time-path` as they are: a shorter form would
-     weaken a rule that stays;
+   - `nami_recursion`, `kernel-indirection` and `compile-time-path` as they are: a shorter form
+     would weaken a rule that stays;
    - the registry's table `PLANNED`: the ratchet refuses a registry without it.
 7. **The cuts.** A code owner approves them on the exact head (ADR-20261222-1448, point 2).
 
+```ratchet-cuts
+lint nami_constant_eq: removed
+lint nami_generated_indirection: removed
+lint nami_test_gate_in_body: removed
+tidy rule abbreviation: removed
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at lints/src/snapshot.rs, line 15
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at lints/src/snapshot.rs, line 5
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at lints/src/snapshot.rs, line 7
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at lints/src/snapshot.rs, line 8
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at task-model/src/snapshot.rs, line 15
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at task-model/src/snapshot.rs, line 5
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at task-model/src/snapshot.rs, line 7
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at task-model/src/snapshot.rs, line 8
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at xtask/src/snapshot.rs, line 15
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at xtask/src/snapshot.rs, line 5
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at xtask/src/snapshot.rs, line 7
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at xtask/src/snapshot.rs, line 8
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at xtask/tests/snapshot.rs, line 15
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at xtask/tests/snapshot.rs, line 5
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at xtask/tests/snapshot.rs, line 7
+tidy rule assertion-shape: not in the snapshot of the fires case of assertion-shape at xtask/tests/snapshot.rs, line 8
+tidy rule assertion-shape: not reported by `tidy --root` on xtask/fixtures/tidy/assertion-shape.fires.fixture:15
+tidy rule assertion-shape: not reported by `tidy --root` on xtask/fixtures/tidy/assertion-shape.fires.fixture:5
+tidy rule assertion-shape: not reported by `tidy --root` on xtask/fixtures/tidy/assertion-shape.fires.fixture:7
+tidy rule assertion-shape: not reported by `tidy --root` on xtask/fixtures/tidy/assertion-shape.fires.fixture:8
+tidy rule assertion-shape: not reported on xtask/fixtures/tidy/assertion-shape.fires.fixture:15
+tidy rule assertion-shape: not reported on xtask/fixtures/tidy/assertion-shape.fires.fixture:5
+tidy rule assertion-shape: not reported on xtask/fixtures/tidy/assertion-shape.fires.fixture:7
+tidy rule assertion-shape: not reported on xtask/fixtures/tidy/assertion-shape.fires.fixture:8
+tidy rule callbacks-last-imported: removed
+tidy rule callbacks-last: removed
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at crates/alloc-guard/src/snapshot.rs, line 4
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at crates/alloc-guard/tests/snapshot.rs, line 4
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at crates/base/src/snapshot.rs, line 4
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at crates/kernels/src/snapshot.rs, line 4
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at crates/kernels/tests/snapshot.rs, line 4
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at crates/reference/src/snapshot.rs, line 4
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at crates/solver/src/snapshot.rs, line 4
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at home, line 4
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at lints/src/snapshot.rs, line 4
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at task-model/src/snapshot.rs, line 4
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at xtask/src/snapshot.rs, line 4
+tidy rule comment-history: not in the snapshot of the fires case of comment-history at xtask/tests/snapshot.rs, line 4
+tidy rule comment-history: not reported by `tidy --root` on xtask/fixtures/tidy/comment-history.fires.fixture:5
+tidy rule comment-history: not reported on xtask/fixtures/tidy/comment-history.fires.fixture:5
+tidy rule comment-sentence: removed
+tidy rule doc-attribute-value: removed
+tidy rule doc-tag: removed
+tidy rule doc-tool-name: removed
+tidy rule extern-crate-std: removed
+tidy rule file-kind: removed
+tidy rule file-size: removed
+tidy rule float-eq-in-eq-fn: removed
+tidy rule float-literal-form: removed
+tidy rule function-length: removed
+tidy rule host-program: removed
+tidy rule ignore-reason: removed
+tidy rule kernel-float-alias: removed
+tidy rule kill-program: removed
+tidy rule line-length: removed
+tidy rule lint-library-order: removed
+tidy rule orphan-module: removed
+tidy rule planned-task: removed
+tidy rule qualifier-last: removed
+tidy rule shell-host-program: removed
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/alloc-guard/src/snapshot.rs, line 20
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/alloc-guard/src/snapshot.rs, line 27
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/alloc-guard/src/snapshot.rs, line 31
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/alloc-guard/tests/snapshot.rs, line 20
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/alloc-guard/tests/snapshot.rs, line 27
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/alloc-guard/tests/snapshot.rs, line 31
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/base/src/snapshot.rs, line 20
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/base/src/snapshot.rs, line 27
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/base/src/snapshot.rs, line 31
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/kernels/src/snapshot.rs, line 20
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/kernels/src/snapshot.rs, line 27
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/kernels/src/snapshot.rs, line 31
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/kernels/tests/snapshot.rs, line 20
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/kernels/tests/snapshot.rs, line 27
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/kernels/tests/snapshot.rs, line 31
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/reference/src/snapshot.rs, line 20
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/reference/src/snapshot.rs, line 27
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/reference/src/snapshot.rs, line 31
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/solver/src/snapshot.rs, line 20
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/solver/src/snapshot.rs, line 27
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at crates/solver/src/snapshot.rs, line 31
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at home, line 20
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at home, line 27
+tidy rule target-cfg: not in the snapshot of the fires case of target-cfg at home, line 31
+tidy rule target-cfg: not reported by `tidy --root` on xtask/fixtures/tidy/target-cfg.fires.fixture:20
+tidy rule target-cfg: not reported by `tidy --root` on xtask/fixtures/tidy/target-cfg.fires.fixture:27
+tidy rule target-cfg: not reported by `tidy --root` on xtask/fixtures/tidy/target-cfg.fires.fixture:31
+tidy rule target-cfg: not reported on xtask/fixtures/tidy/target-cfg.fires.fixture:20
+tidy rule target-cfg: not reported on xtask/fixtures/tidy/target-cfg.fires.fixture:27
+tidy rule target-cfg: not reported on xtask/fixtures/tidy/target-cfg.fires.fixture:31
+tidy rule taskui-doc-example: removed
+tidy rule test-goal: not in the snapshot of the fires case of test-goal at lints/src/snapshot.rs, line 4
+tidy rule test-goal: not in the snapshot of the fires case of test-goal at task-model/src/snapshot.rs, line 4
+tidy rule test-goal: not in the snapshot of the fires case of test-goal at xtask/src/snapshot.rs, line 4
+tidy rule test-goal: not in the snapshot of the fires case of test-goal at xtask/tests/snapshot.rs, line 4
+tidy rule test-goal: not reported by `tidy --root` on xtask/fixtures/tidy/test-goal.fires.fixture:4
+tidy rule test-goal: not reported on xtask/fixtures/tidy/test-goal.fires.fixture:4
+tidy rule text-bytes: removed
+tidy rule unasserted-function: removed
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at lints/src/snapshot.rs, line 10
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at lints/src/snapshot.rs, line 14
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at lints/src/snapshot.rs, line 18
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at lints/src/snapshot.rs, line 22
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at lints/src/snapshot.rs, line 26
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at lints/src/snapshot.rs, line 30
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at lints/src/snapshot.rs, line 34
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at lints/src/snapshot.rs, line 38
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at lints/src/snapshot.rs, line 6
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at task-model/src/snapshot.rs, line 10
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at task-model/src/snapshot.rs, line 14
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at task-model/src/snapshot.rs, line 18
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at task-model/src/snapshot.rs, line 22
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at task-model/src/snapshot.rs, line 26
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at task-model/src/snapshot.rs, line 30
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at task-model/src/snapshot.rs, line 34
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at task-model/src/snapshot.rs, line 38
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at task-model/src/snapshot.rs, line 6
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/src/snapshot.rs, line 10
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/src/snapshot.rs, line 14
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/src/snapshot.rs, line 18
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/src/snapshot.rs, line 22
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/src/snapshot.rs, line 26
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/src/snapshot.rs, line 30
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/src/snapshot.rs, line 34
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/src/snapshot.rs, line 38
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/src/snapshot.rs, line 6
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/tests/snapshot.rs, line 10
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/tests/snapshot.rs, line 14
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/tests/snapshot.rs, line 18
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/tests/snapshot.rs, line 22
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/tests/snapshot.rs, line 26
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/tests/snapshot.rs, line 30
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/tests/snapshot.rs, line 34
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/tests/snapshot.rs, line 38
+tidy rule unbounded-loop: not in the snapshot of the fires case of unbounded-loop at xtask/tests/snapshot.rs, line 6
+tidy rule unbounded-loop: not reported by `tidy --root` on xtask/fixtures/tidy/unbounded-loop.fires.fixture:10
+tidy rule unbounded-loop: not reported by `tidy --root` on xtask/fixtures/tidy/unbounded-loop.fires.fixture:14
+tidy rule unbounded-loop: not reported by `tidy --root` on xtask/fixtures/tidy/unbounded-loop.fires.fixture:18
+tidy rule unbounded-loop: not reported by `tidy --root` on xtask/fixtures/tidy/unbounded-loop.fires.fixture:22
+tidy rule unbounded-loop: not reported by `tidy --root` on xtask/fixtures/tidy/unbounded-loop.fires.fixture:26
+tidy rule unbounded-loop: not reported by `tidy --root` on xtask/fixtures/tidy/unbounded-loop.fires.fixture:30
+tidy rule unbounded-loop: not reported by `tidy --root` on xtask/fixtures/tidy/unbounded-loop.fires.fixture:34
+tidy rule unbounded-loop: not reported by `tidy --root` on xtask/fixtures/tidy/unbounded-loop.fires.fixture:38
+tidy rule unbounded-loop: not reported by `tidy --root` on xtask/fixtures/tidy/unbounded-loop.fires.fixture:6
+tidy rule unbounded-loop: not reported on xtask/fixtures/tidy/unbounded-loop.fires.fixture:10
+tidy rule unbounded-loop: not reported on xtask/fixtures/tidy/unbounded-loop.fires.fixture:14
+tidy rule unbounded-loop: not reported on xtask/fixtures/tidy/unbounded-loop.fires.fixture:18
+tidy rule unbounded-loop: not reported on xtask/fixtures/tidy/unbounded-loop.fires.fixture:22
+tidy rule unbounded-loop: not reported on xtask/fixtures/tidy/unbounded-loop.fires.fixture:26
+tidy rule unbounded-loop: not reported on xtask/fixtures/tidy/unbounded-loop.fires.fixture:30
+tidy rule unbounded-loop: not reported on xtask/fixtures/tidy/unbounded-loop.fires.fixture:34
+tidy rule unbounded-loop: not reported on xtask/fixtures/tidy/unbounded-loop.fires.fixture:38
+tidy rule unbounded-loop: not reported on xtask/fixtures/tidy/unbounded-loop.fires.fixture:6
+tidy rule workflow-event: removed
+xtask/src/tidy/rust_source.rs: Visitor::check_body no longer calls self.check_float_equality
+xtask/src/tidy/rust_source.rs: Visitor::visit_impl_item_fn no longer calls self.check_body
+xtask/src/tidy/rust_source.rs: Visitor::visit_item_fn no longer calls self.check_body
+xtask/src/tidy/rust_source.rs: Visitor::visit_trait_item_fn no longer calls self.check_body
+xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
+```
+
 ## Enforcement
 
-- Points 1 and 2: the manifests. The root's `[workspace.lints]` holds for the crates and apps that say
-  `workspace = true`, and each tool's manifest holds its own table. Tidy's `crate-header` and the code
-  owner's review of every manifest keep them so. `xtask/src/dylint.rs`, `bazel/check.sh` and
-  `bazel/check-full.sh` name what dylint runs on.
+- Points 1 and 2: the manifests. The root's `[workspace.lints]` holds for the crates and apps that
+  say `workspace = true`, and each tool's manifest holds its own table. Tidy's `crate-header` and
+  the code owner's review of every manifest keep them so. `xtask/src/dylint.rs`, `bazel/check.sh`
+  and `bazel/check-full.sh` name what dylint runs on.
 - Points 1 and 3: `tidy::is_product`, which the rules of point 3 ask, with a test for each rule on a
   path of the product and of a tool, and the rules' snapshots.
-- Points 4 to 6: tidy's registry and `lints/src/lib.rs`. The ratchet fails a later change that removes
-  or narrows a rule that is left.
+- Points 4 to 6: tidy's registry and `lints/src/lib.rs`. The ratchet fails a later change that
+  removes or narrows a rule that is left.
 - Point 7: the ratchet compares the list with its findings.
 - That a new rule spares the tools has no check: `docs/playbooks/add-a-guardrail.md` asks for it.
 
 ## Consequences
 
-- A change to a tool passes the gate with fewer rounds, and the rule code is about a third as long.
-- **The style guide's tags are prose.** Nothing checks that a tag names a mechanism that exists. A pull
-  request that removes a check removes its tags.
+- A change to a tool passes the gate with fewer rounds. The code of the rules and lints, with their
+  cases, is about 45% shorter: 30,688 lines, from 56,039.
+- **The style guide's tags are prose.** Nothing checks that a tag names a mechanism that exists. A
+  pull request that removes a check removes its tags.
 - **A test file that no `mod` reaches runs no test, and no check says so.** Rust ignores the file
   without a word. `cargo xtask test-integrity` still counts its tests, so it does not see that
   `mod tests;` was removed.
 - **An abbreviation inside a longer name,** such as `cell_idx`, passes the checks.
-- **A `dyn` or function pointer that a macro writes** is not reported. `nami_recursion` does not follow
-  a call through one, so a cycle there is a gap again. On 2026-12-17 the crates held six, all from
-  core's `#[derive(Debug)]`.
-- **The tools may recurse,** and only review sees it. Tidy still bounds how deep a file nests before a
-  parser recurses over it.
-- **A clippy lint that stops firing is not noticed.** clippy itself warns when a path in `clippy.toml`
-  does not resolve, and that fails the gate.
+- **A `dyn` or function pointer that a macro writes** is not reported. `nami_recursion` does not
+  follow a call through one, so a cycle there is a gap again. On 2026-12-17 the crates held six, all
+  from core's `#[derive(Debug)]`.
+- **The tools may recurse,** and only review sees it. Tidy still bounds how deep a file nests before
+  a parser recurses over it.
+- **A clippy lint that stops firing is not noticed.** clippy itself warns when a path in
+  `clippy.toml` does not resolve, and that fails the gate.
 
 ## Alternatives considered
 
 - **Keep one lint level for every crate** (ADR-0033, point 1). It rejected a looser tier for `xtask`
   because agents copy what they find. A month of transcripts shows the price: most of the fires, and
   most of the lines changed for style, were in the tools.
-- **Give `apps/` the baseline too,** as the report proposed. Declined by the maintainer: the apps are
-  what users see.
+- **Give `apps/` the baseline too,** as the report proposed. Declined by the maintainer: the apps
+  are what users see.
 - **Drop dylint.** Declined by the maintainer. `nami_float_reduction`, `nami_recursion`,
   `nami_same_type_params`, `nami_unbounded_for` and `nami_underscore_must_use` stay.
-- **Drop the tidy rules that still read the tools,** such as `direct-libm`. Not done: they need no work
-  in the tools, and each would be one more cut.
+- **Drop the tidy rules that still read the tools,** such as `direct-libm`. Not done: they need no
+  work in the tools, and each would be one more cut.
 
 ## Evidence
 
 - The maintainer's rulings 1 to 3 of 2026-12-22, and line 5 of their work order.
-- **What each dropped rule caught.** A recount on 2026-12-23 over 4,214 agent transcripts. A fire is one
-  transcript in which the rule reported a file that git has; the product's share is in the second
-  column. It is a lower bound, because agents often cut output short, and it may include violations that
-  someone planted. A lint's fires are looser: the transcript names the lint next to the file.
+- **What each dropped rule caught.** A recount on 2026-12-23 over 4,214 agent transcripts. A fire is
+  one transcript in which the rule reported a file that git has; the product's share is in the
+  second column. It is a lower bound, because agents often cut output short, and it may include
+  violations that someone planted. A lint's fires are looser: the transcript names the lint next to
+  the file.
 
   | Rule or lint | Fires | In the product |
   |---|---|---|
@@ -173,11 +343,11 @@ compute no result, and their mistakes show as a failing check.
   | `doc-tag`, `file-kind`, `float-eq-in-eq-fn`, `kill-program`, `orphan-module`, `planned-task` | 0: only on files that git does not have, such as a test's own | 0 |
   | `callbacks-last-imported`, `doc-attribute-value`, `extern-crate-std`, `ignore-reason`, `kernel-float-alias`, `shell-host-program`, `taskui-doc-example` | never fired | 0 |
 
-- **`unasserted-function` and `qualifier-last` fired on the product only, and made it worse in places.**
-  The first made an error type's `Display::fmt` assert while it formats an error
-  (`crates/mesh/src/pool.rs`), and the second turned `total_variation`, the term of the literature, into
-  `variation_total`.
-- **Trials on 2026-12-23,** with the pinned tools: `ignore_without_reason` fires on a bare `#[ignore]`;
-  `disallowed_names` fires on `tmp`; a ban whose path does not resolve gives a warning;
-  `manual_assert_eq` fires without a message and not with one; rustfmt reports a comment and a string
-  over 100 columns.
+- **`unasserted-function` and `qualifier-last` fired on the product only, and made it worse in
+  places.** The first made an error type's `Display::fmt` assert while it formats an error
+  (`crates/mesh/src/pool.rs`), and the second turned `total_variation`, the term of the literature,
+  into `variation_total`.
+- **Trials on 2026-12-23,** with the pinned tools: `ignore_without_reason` fires on a bare
+  `#[ignore]`; `disallowed_names` fires on `tmp`; a ban whose path does not resolve gives a warning;
+  `manual_assert_eq` fires without a message and not with one; rustfmt reports a comment and a
+  string over 100 columns.
