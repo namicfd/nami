@@ -1273,7 +1273,7 @@ fn a_group_is_judged_inside_and_a_recipe_past_an_empty_line() {
 /// step, as any group: after `;`, `bash -e` ends the recipe at a failing step, and after `&&`, the
 /// `&&` skips the way-out. So in `{ cat log; <way-out>; }` and `{ cat log && <way-out>; }`, `cat
 /// log` is reported. Any other handler is not judged: the step before it is judged instead. Groups
-/// are judged through a work list (no recursion, ADR-0006). A step that is the way-out itself is
+/// are judged through a work list (no recursion). A step that is the way-out itself is
 /// named. An empty command or group, and a list that does not read, is one unnamed step, as it
 /// names nothing. A leading `@` or `-`, just's prefixes, is dropped.
 ///

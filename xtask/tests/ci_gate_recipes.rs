@@ -12,8 +12,8 @@
 use std::fs;
 use std::panic::{UnwindSafe, catch_unwind};
 
-/// The most recipes that the expansion of `check-full` may visit: a bound on its loop
-/// (ADR-0006), far above the dozen the justfile has.
+/// The most recipes that the expansion of `check-full` may visit: a bound on its loop,
+/// far above the dozen the justfile has.
 const VISIT_LIMIT: u32 = 64;
 
 /// A recipe of the justfile: its name, the recipes it depends on, and whether it has a body.

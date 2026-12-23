@@ -1,9 +1,9 @@
 //! Rules that need the syntax tree, parsed with `syn`.
 //!
-//! The visitor walks the syntax tree recursively through `syn::visit`. That is the tooling
-//! exception to the no-recursion rule: the depth is bounded by the nesting of one source file,
-//! which [`super::nesting`] bounds before `syn` parses it, and the recursion happens inside
-//! `syn`, not in a function of this crate. Everything written here is a loop over a bounded
+//! The visitor walks the syntax tree recursively through `syn::visit`. A tool may recurse
+//! (ADR-20261223-0701), and here the depth is bounded by the nesting of one source file, which
+//! [`super::nesting`] bounds before `syn` parses it. The recursion happens inside `syn`, not in a
+//! function of this crate. Everything written here is a loop over a bounded
 //! range.
 //!
 //! `syn` does not parse the arguments of a macro invocation, so the rules that can be decided on

@@ -373,7 +373,7 @@ fn expect_kind(arguments: TokenStream) -> String {
 }
 
 /// Every token sequence in `stream`: the stream itself and the content of every group inside
-/// it, at any depth, with an explicit work list (no recursion, ADR-0006).
+/// it, at any depth, with an explicit work list (no recursion).
 fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
     let mut pending = vec![stream];
     let mut found = Vec::new();

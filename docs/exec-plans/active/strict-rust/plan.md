@@ -24,10 +24,19 @@ and share files are one task: a reviewer reads it in one sitting, and one agent 
 it. The tasks that merge on the ratchet's proof stay on their own, so that none of them waits for
 the owner.
 
+**Narrowed by ADR-20261223-0701** (2026-12-23). The full rule set is for `crates/` and `apps/`, and
+the tools have a baseline. Of the rules that this plan built, these are gone: `qualifier-last`,
+`abbreviation`, `callbacks-last`, `comment-sentence`, `float-literal-form`, `file-kind`,
+`text-bytes`, `file-size`, `ignore-reason`, `nami_test_gate_in_body` and `nami_constant_eq`.
+`assertion-shape` and `orphan-module` read `crates/` and `apps/` only, and neither the workspace
+lint table nor dylint covers the tools. The section of a finished task says what its pull request
+built, not what holds now.
+
 ## Rules for every task
 
-- **A lint or rule lands with its firings fixed,** in the same PR, in every crate it applies to,
-  `xtask/` included (AGENTS.md, When a check is missing). Never narrow it to make it pass.
+- **A lint or rule lands with its firings fixed,** in the same PR, in every crate it applies to
+  (AGENTS.md, When a check is missing). A style rule applies to `crates/` and `apps/`, not to the
+  tools (ADR-20261223-0701). Never narrow it to make it pass.
 - **A task with parts puts each part in commits of its own,** in the order of its section, so
   that a reviewer can read them one at a time.
 - **A new clippy lint or ban gets a planted violation** in the harness of guardrails task
@@ -1064,20 +1073,19 @@ With code blocks skipped, it fires nowhere today.
 ### retag-style-guide
 
 One PR to the core: tag in `docs/TIGER_STYLE.md` every rule of this plan that a tidy rule or a
-dylint lint now checks and that its task did not tag (`crate-header`, `qualifier-last`,
-`abbreviation`, `callbacks-last`, `kernel-shape`, `assertion-shape`, `float-literal-form`,
-`target-cfg`, `comment-sentence`, `comment-history`, `markdown-title`, `nami_same_type_params`,
-`nami_test_gate_in_body`, `nami_constant_eq`), replacing `[review]` where the check covers the
-whole rule. Add a style-guide test that names each of these rules and requires its tag. If #77
-has moved the tags into the registry by then, tag the rows there instead, and the PR may merge
-on the ratchet.
+dylint lint now checks and that its task did not tag (`crate-header`, `kernel-shape`,
+`assertion-shape`, `target-cfg`, `comment-history`, `markdown-title`, `nami_same_type_params`),
+replacing `[review]` where the check covers the whole rule. Add a test beside the registry's that
+names each of these rules and requires its tag in the style guide, since nothing checks a `tidy` or
+`dylint` tag any more (ADR-20261223-0701). If #77 has moved the tags into the registry by then,
+tag the rows there instead, and the PR may merge on the ratchet.
 
 ### review-tag-ratchet
 
-Tidy rule `review-ratchet`: the number of `[review]` tags in `docs/TIGER_STYLE.md` is at most the
-number written in the rule's function, after `retag-style-guide` has lowered it. A PR that
-mechanises a rule lowers the number. A PR that adds a review-only rule has to raise it, which is
-an edit of the rule, so the code owner sees it.
+Tidy rule `review-ratchet`, in `docs.rs`: the number of `[review]` tags in `docs/TIGER_STYLE.md`
+is at most the number written in the rule's function, after `retag-style-guide` has lowered it. A
+PR that mechanises a rule lowers the number. A PR that adds a review-only rule has to raise it,
+which is an edit of the rule, so the code owner sees it.
 
 ### determinism-matrix
 

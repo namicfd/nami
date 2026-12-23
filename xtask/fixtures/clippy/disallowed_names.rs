@@ -1,10 +1,11 @@
 // expect: clippy::disallowed_names
-// An abbreviation that `disallowed-names` in `clippy.toml` lists, and one of the names that clippy
-// lists by default (ADR-20261223-0701).
+// Every abbreviation that `disallowed-names` in `clippy.toml` lists, and one of the names that
+// clippy lists by default (ADR-20261223-0701).
 
-/// The sum of a count and one.
+/// The sum of the counts and one.
 #[must_use]
-pub fn next_count(cnt: u32) -> u32 {
+pub fn sum_counts(counts: [u32; 12]) -> u32 {
+    let [tmp, temp, val, idx, ctx, cfg, src, cnt, res, ret, data, info] = counts;
     let foo = 1;
-    cnt.saturating_add(foo)
+    foo + tmp + temp + val + idx + ctx + cfg + src + cnt + res + ret + data + info
 }

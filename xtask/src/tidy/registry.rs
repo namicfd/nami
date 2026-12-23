@@ -13,7 +13,7 @@
 //!
 //! [`PLANNED`] lists the mechanisms that the documents promise and nobody has built. The style
 //! guide tags a rule `[planned:<id>]` instead of claiming a check that does not exist, and each
-//! entry has a task, so the backlog is visible and cannot be forgotten.
+//! entry has a task, so the backlog is visible. Review holds that; no check does.
 //!
 //! The tables are plain Rust constants, so that adding a rule needs no parser and the compiler
 //! checks the rows. `cargo xtask rules` prints the rules document from them.

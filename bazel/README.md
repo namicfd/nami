@@ -115,8 +115,9 @@ that `TMPDIR` with `TEST_TMPDIR` itself, which holds the wrapper's `bin` and `tm
 is described under taskui's doc test below). The
 compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `--test_tag_filters` leaves out, so `bazel test` never runs one on its own; doc tests' are
-`manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
-rustfmt and dylint aspects check the test code.
+`manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy and
+rustfmt aspects check the test code, and the dylint aspect that of the packages it is run on
+(dylint, below).
 
 taskui's and viewer's tests render with wgpu, which on Linux needs a Vulkan driver and fonts;
 both apps' tests get Mesa's software driver, lavapipe, the
@@ -411,12 +412,13 @@ Starlark file, script or workflow without an edit of `xtask/BUILD.bazel`.
 
 ## dylint
 
-`--config=dylint` runs `lints/` on every target through an aspect
-(`bazel/dylint/dylint.bzl`, rules_rust's clippy aspect with the dylint driver in clippy's
-place). The whole build switches to nightly-2026-08-20 with rustc-dev, because the driver is
-that nightly's rustc. The library is an input of every check, so a lint change reruns all of
-them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018). taskui and viewer are
-left out (`-//apps/taskui/... -//apps/viewer/...`), as `just dylint` leaves them out;
+`--config=dylint` runs `lints/` through an aspect on the targets that the command names. The gate
+names `//crates/...` and `//apps/...` only: the tools have a baseline without these lints
+(ADR-20261223-0701). The aspect (`bazel/dylint/dylint.bzl`) is rules_rust's clippy aspect with
+the dylint driver in clippy's place. The whole build switches to nightly-2026-08-20 with
+rustc-dev, because the driver is that nightly's rustc. The library is an input of every check, so
+a lint change reruns all of them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018).
+taskui and viewer are left out (`-//apps/taskui/... -//apps/viewer/...`), as `just dylint` leaves them out;
 viewer-core, which has no gpui, is linted.
 
 `--config=dylint` also passes `-Dwarnings` to clippy, so that `//lints:clippy`, which

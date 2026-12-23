@@ -4,7 +4,7 @@
 //! toolchain bump can rename a lint or stop a path from resolving, and the check then goes
 //! silent. `xtask/fixtures/clippy/` holds one file per lint that the lint table sets to `warn`
 //! or `deny`, which must cover every lint that a `[clippy:..]` or `[rustc:..]` tag in the style
-//! guide names, and the banned paths of `disallowed_<kind>` in `disallowed_<kind>.rs`. Each
+//! guide names, and each entry of a list `disallowed-<kind>` in `disallowed_<kind>.rs`. Each
 //! file's first line names the diagnostic it plants (`// expect: clippy::float_cmp`);
 //! `pedantic.rs` plants one lint of the group. The test builds a crate of those files under the
 //! root's lint table and `clippy.toml`, runs clippy on it and expects every planted diagnostic
@@ -36,6 +36,12 @@ const BAN_LISTS: [(&str, &str); 3] = [
     ("disallowed-methods", "disallowed_methods"),
     ("disallowed-types", "disallowed_types"),
 ];
+
+/// The names that `clippy.toml`'s `disallowed-names` adds to clippy's own list: the abbreviations
+/// that the style guide forbids, but for `buf`, `dst` and `ptr`, which traits choose
+/// (ADR-20261223-0701).
+const ABBREVIATIONS: [&str; 12] =
+    ["tmp", "temp", "val", "idx", "ctx", "cfg", "src", "cnt", "res", "ret", "data", "info"];
 
 /// The lint tables of the root manifest, as in `[workspace.lints.<table>]`.
 const LINT_TABLES: [&str; 2] = ["rust", "clippy"];
@@ -263,6 +269,38 @@ fn escape_hatch_bans_fire() {
 fn float_selection_bans_fire() {
     let paths = ["f64::min", "f64::max", "f64::clamp", "f64::is_nan"];
     assert_methods_banned(&paths, "float-selection");
+}
+
+// Goal: each forbidden abbreviation, and clippy's own placeholder names, stay disallowed
+// (ADR-20261223-0701): `clippy.toml` lists exactly [`ABBREVIATIONS`] and the `..` that keeps
+// clippy's list, and clippy reports each abbreviation and `foo`, a name of its own list. Method:
+// clippy on the `disallowed_names` fixture alone.
+#[test]
+fn abbreviations_fire() {
+    let root = xtask::workspace_root();
+    let manifest = read(&root.join("Cargo.toml"));
+    let configuration = read(&root.join("clippy.toml"));
+    let (_before, after) =
+        configuration.split_once("\ndisallowed-names = [").expect("clippy.toml disallows names");
+    let (list, _after) = after.split_once(']').expect("the list of names is closed");
+    let listed: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+    let expected: Vec<&str> = [".."].into_iter().chain(ABBREVIATIONS).collect();
+    assert_eq!(listed, expected, "clippy.toml's `disallowed-names` and this test's names differ");
+    let fixtures: Vec<(String, String)> =
+        fixtures(&root).into_iter().filter(|(name, _text)| name == "disallowed_names").collect();
+    assert_eq!(fixtures.len(), 1, "the fixture of disallowed_names");
+    let diagnostics = run_clippy(&root, &manifest, &configuration, &fixtures);
+    let silent: Vec<&str> = ABBREVIATIONS
+        .into_iter()
+        .chain(["foo"])
+        .filter(|name| {
+            let named = format!("`{name}`");
+            !diagnostics.iter().any(|found| {
+                found.code == "clippy::disallowed_names" && found.message.contains(&named)
+            })
+        })
+        .collect();
+    assert!(silent.is_empty(), "these disallowed names did not fire: {silent:?}");
 }
 
 /// Asserts that clippy.toml's `disallowed-methods` lists each of `paths`, and that clippy reports

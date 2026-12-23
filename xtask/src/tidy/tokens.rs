@@ -7,9 +7,9 @@
 //! type through the file's type aliases, by path.
 //!
 //! Token trees nest. Every walk over tokens here uses an explicit work list with a bound and no
-//! recursion (ADR-0006). The walks over a whole syntax tree, the `assertion-shape` rule's search
+//! recursion. The walks over a whole syntax tree, the `assertion-shape` rule's search
 //! for `assert!` and `debug_assert!` invocations and the search for a file's type aliases and
-//! `use` items, go through `syn::visit` under the tooling exception that `rust_source` states:
+//! `use` items, go through `syn::visit`, which recurses, as `rust_source` says:
 //! the depth is bounded by the nesting of one file, and the recursion happens inside `syn`. That
 //! rule then reads each condition's tokens. `kernel-shape`'s reading of an output's type steps
 //! through the type's parts and aliases in bounded loops.
