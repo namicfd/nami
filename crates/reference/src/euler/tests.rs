@@ -944,11 +944,12 @@ fn fails_the_shear_wave_alone<S: EulerScheme>(properties: &Properties, solver: R
     assert!(ran, "each run ends, and its error is too large: {failures:?}");
 }
 
-// Goal: the shear wave catches a scheme that never updates ρv and ρw, which no Riemann problem
-// shows (`EULER_MOVED_CORRECTLY_RATIO`). Method: donor cell with each of the four fluxes, and PLM
-// with minmod, whose order and ceilings are the loosest, under SSP-RK2 with each of its three; the
-// two momenta are put back after each step. Each fails the observed order on the shear wave, PLM
-// its ceiling there too, and none fails a check on the other two waves, where ρv and ρw are 0.
+// Goal: the shear wave catches a scheme that never updates ρv and ρw, which passes the checks on
+// the Riemann problems as donor cell (`EULER_MOVED_CORRECTLY_RATIO`). Method: donor cell with each
+// of the four fluxes, and PLM with minmod, whose order and ceilings are the loosest, under SSP-RK2
+// with each of its three; the two momenta are put back after each step. Each fails the observed
+// order on the shear wave, PLM its ceiling there too, and none fails a check on the other two
+// waves, where ρv and ρw are 0.
 #[test]
 fn a_scheme_that_leaves_the_transverse_momenta_fails_on_the_shear_wave_alone() {
     type StillDonor<F> = Stepping<StillAcross<Donor<F, AsDeclared>>>;
