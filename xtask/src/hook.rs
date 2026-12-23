@@ -797,7 +797,7 @@ fn stop_failed(attempts: Option<&Path>, stop_hook: StopHook, output_tail: &str) 
 }
 
 /// What the stop hook says when the gate fails with `decision`: the gate's last output
-/// `output_tail`, and the sentence that ends every gate failure (ADR-0033, point 8) last.
+/// `output_tail`, and the way-out sentence (ADR-0033, point 8) last.
 fn failure_message(decision: Failure, output_tail: &str) -> String {
     let mut lines = Vec::new();
     match decision {
@@ -2131,8 +2131,8 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::IsADirectory, "the directory's own error");
     }
 
-    // Goal: a blocked stop and a stop the hook gives up on both end with the sentence that ends
-    // every gate failure, after the gate's output (ADR-0033, point 8).
+    // Goal: a blocked stop and a stop the hook gives up on both end with the way-out sentence,
+    // after the gate's output (ADR-0033, point 8).
     #[test]
     fn stop_hook_block_names_the_way_out() {
         let block = failure_message(Failure::Block { attempt: 1 }, "error");

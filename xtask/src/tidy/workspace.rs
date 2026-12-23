@@ -840,7 +840,7 @@ const BAZEL_LOCKFILE_ENTRY: &str = "\"FILE:@@//";
 /// `bazel-lockfile-fresh`: every workspace file that `MODULE.bazel.lock` records by SHA-256
 /// still has that SHA-256 (ADR-20261204-1031). An edit to a `Cargo.toml` or `Cargo.lock`,
 /// even a comment, leaves the lockfile stale, and `--lockfile_mode=error` (`--config=ci`)
-/// then fails every Bazel run; this catches it without Bazel, on the cargo path too. A tree
+/// then fails every Bazel run; this catches it without Bazel, and names the file. A tree
 /// without `MODULE.bazel` and its lockfile passes; one with `MODULE.bazel` and no lockfile
 /// fails. The entries are found by their text, every one on every line, not by parsing the
 /// JSON: a lockfile that holds none in this form is reported too, so that a new form, after a

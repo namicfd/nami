@@ -9,14 +9,14 @@ bazel/check-full.sh, CI's form of the build, also names the target, which then f
 clippy and rustfmt aspects of --config=check follow `deps`, not `libraries`, and the dylint
 aspect of --config=dylint follows no attribute: they check the libraries in the build's own
 platform only. The rustc flags are the build's own, so on Linux .bazelrc's
-`-Ctarget-cpu=x86-64-v3` applies here too, which cargo's build for the target does not pass.
+`-Ctarget-cpu=x86-64-v3` applies here too.
 """
 
 def _bare_metal_transition_impl(_settings, _attr):
     return {
         "//command_line_option:platforms": [Label("//bazel:x86_64-unknown-none")],
         # The pinned nightly of --config=dylint has no standard library for the triple in
-        # MODULE.bazel; cargo's bare-metal build is on the stable toolchain too.
+        # MODULE.bazel, so the build is always on the stable toolchain.
         "@rules_rust//rust/toolchain/channel": "stable",
     }
 

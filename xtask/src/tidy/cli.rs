@@ -129,8 +129,8 @@ fn report(result: io::Result<Vec<Violation>>) -> ExitCode {
     }
 }
 
-/// The summary that ends a run with `count` violations: their number, then the sentence that
-/// ends every gate failure (ADR-0033, point 8).
+/// The summary that ends a run with `count` violations: their number, then the way-out sentence
+/// (ADR-0033, point 8).
 #[must_use]
 pub fn failure_summary(count: usize) -> String {
     assert!(count > 0, "a failure has a violation");
@@ -231,8 +231,8 @@ mod tests {
         );
     }
 
-    // Goal: tidy's summary of a failed run ends with the sentence that ends every gate failure,
-    // after the number of violations (ADR-0033, point 8).
+    // Goal: tidy's summary of a failed run ends with the way-out sentence, after the number of
+    // violations (ADR-0033, point 8).
     #[test]
     fn failure_summary_names_the_way_out() {
         let summary = failure_summary(3);
