@@ -17,6 +17,17 @@ pub fn sqrt(value: f64) -> f64 {
     root
 }
 
+/// Natural logarithm of a positive, finite value, subnormal ones included. The bits are those of
+/// `libm::log` on every platform, whose result need not be the correctly rounded one.
+#[must_use]
+pub fn log(value: f64) -> f64 {
+    assert!(value.is_finite(), "log argument must be finite, got {value}");
+    assert!(value > 0.0, "log argument must be positive, got {value}");
+    let logarithm = libm::log(value);
+    assert!(logarithm.is_finite(), "log result must be finite, got {logarithm}");
+    logarithm
+}
+
 /// The smaller of two finite values, `first` when they compare equal.
 ///
 /// `f64::min` is banned (ADR-0033, point 5): it returns the other argument for a NaN, which hides
@@ -54,7 +65,7 @@ pub fn max(first: f64, second: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{max, min, sqrt};
+    use super::{log, max, min, sqrt};
 
     // Goal: for two equal zeros, the result is the first argument, bit for bit, so that the sign
     // of a zero result does not depend on the platform (ADR-0033, point 5).
@@ -114,5 +125,37 @@ mod tests {
     fn sqrt_rejects_nan() {
         let root = sqrt(f64::NAN);
         unreachable!("sqrt must panic, not return {root}");
+    }
+
+    // Goal: the wrapper returns `libm::log`'s bits unchanged, over the whole domain. Method:
+    // compare the bits at both ends of the domain, in the subnormals, around 1, where the
+    // logarithm changes sign, and between; and pin log(1), which is exactly +0.
+    #[test]
+    fn log_is_libms_log_bitwise() {
+        let around_one = [1.0 - f64::EPSILON / 2.0, 1.0, 1.0 + f64::EPSILON];
+        let ends = [f64::from_bits(1), f64::MIN_POSITIVE, f64::MAX];
+        let between = [1.0e-300, 1.0e-16, 0.1, 0.5, 2.0, 10.0, 1024.0, 1.0e22];
+        for value in around_one.into_iter().chain(ends).chain(between) {
+            assert_eq!(log(value).to_bits(), libm::log(value).to_bits(), "the log of {value:e}");
+        }
+        assert_eq!(log(1.0).to_bits(), 0.0_f64.to_bits(), "log(1) is +0");
+        assert!(log(0.5) < 0.0, "a value below 1 has a negative logarithm");
+        assert!(log(2.0) > 0.0, "a value above 1 has a positive logarithm");
+    }
+
+    // Goal: zero, whose logarithm is not finite, is outside the domain.
+    #[test]
+    #[should_panic(expected = "log argument must be positive")]
+    fn log_rejects_zero() {
+        let logarithm = log(0.0);
+        unreachable!("log must panic, not return {logarithm}");
+    }
+
+    // Goal: a NaN argument fails at the call.
+    #[test]
+    #[should_panic(expected = "log argument must be finite")]
+    fn log_rejects_nan() {
+        let logarithm = log(f64::NAN);
+        unreachable!("log must panic, not return {logarithm}");
     }
 }
