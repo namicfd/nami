@@ -9,13 +9,13 @@
 //! `pedantic.rs` plants one lint of the group. The test builds a crate of those files under the
 //! root's lint table and `clippy.toml`, runs clippy on it and expects every planted diagnostic
 //! in its own file. `mod_module_files.rs` is planted as `src/mod_module_files/mod.rs`, since its
-//! lint reports the file's name. clippy itself only warns about a path that does not resolve or a
-//! lint that it does not know, and `-D warnings` does not make that an error.
+//! lint reports the file's name. clippy itself at most warns about a path that does not
+//! resolve or a lint that it does not know, and `-D warnings` does not make that an error.
 //!
 //! It misses: a group, such as `pedantic`, is proven by one planted member; each lint is proven on
 //! one planted form; a lint's level is not checked, since clippy runs with `--cap-lints=warn`; the
-//! tools' own lint tables are not read; and of `clippy.toml`, only the ban lists are, so a
-//! loosened threshold shows only as far as its fixture lies past it.
+//! tools' own lint tables and `[workspace.lints.rustdoc]` are not read; and of `clippy.toml`, only
+//! the ban lists are, so a loosened threshold shows only as far as its fixture lies past it.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
