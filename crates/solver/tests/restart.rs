@@ -26,8 +26,8 @@ use solver::cli::{
 use solver::config::{Config, Key, Kind};
 use solver::output::{self, Output};
 use solver::problem::{
-    AdvectionDonorCellLlf, AdvectionPlmMinmodHlleSspRk3, Combination, Named, Problem, SystemOf,
-    Variables,
+    AdvectionDonorCellLlf, AdvectionPlmMinmodHlleSspRk3, Boundary, Combination, Named, Problem,
+    SystemOf, Variables,
 };
 use solver::time_loop::{
     InitError, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT,
@@ -183,6 +183,7 @@ impl Combination for ScaledDonorCellLlf {
     type Riemann = LocalLaxFriedrichs;
     type System = Scaled;
 
+    const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
     /// M0's: donor cell, LLF and forward Euler, on a system whose flux is advection's.
     const COURANT_MAX: f64 = 1.0;
     const INTEGRATOR: Table = FORWARD_EULER;

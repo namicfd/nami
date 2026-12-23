@@ -15,13 +15,12 @@ use super::placement::Commentable;
 use super::scope::EarlierReview;
 use super::{
     App, Diff, Selection, decide, definition, describe_follow_ups, describe_mentions,
-    describe_owner_comments, describe_threads, execute, select, unsettled, with_queue_scope,
+    describe_owner_comments, describe_threads, execute, select, unsettled,
 };
 use crate::determinism::HASHES_FILE;
 use crate::issue::github::{Comment, Editor, Edits, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
 use crate::json;
-use crate::queue::shape;
 use crate::task::plan::Task;
 use crate::task::{claims, plan};
 use crate::tidy::scratch::Scratch;
@@ -418,9 +417,9 @@ fn only_trusted_follow_up_issues_reach_the_model() {
 
 // Goal: every issue that the title or the description mentions is described as a follow-up
 // is, in any form and whatever comes before or after it: a closing word, punctuation, a fence
-// or nothing, so no closing form is missed. A queue failure, an issue that waits for a decision
-// and a stranger's issue are not described, so the lead cannot take them for workable issues;
-// a pull request that mentions none says so.
+// or nothing, so no closing form is missed. An issue that waits for a decision, the CI app's
+// and a stranger's are not described, so the lead cannot take them for workable issues; a pull
+// request that mentions none says so.
 #[test]
 fn issues_that_the_title_or_description_mentions_are_described() {
     let fake = follow_up_fake();
@@ -430,7 +429,7 @@ fn issues_that_the_title_or_description_mentions_are_described() {
                        https://github.com/o/n/issues/14 and o/n#13.\n\n````\n```\nFixes #21**\n\
                        ```\n````\n"
         .to_owned();
-    let text = describe_mentions(&fake, &owners(), 7, &mentioning);
+    let text = describe_mentions(&fake, &owners(), &mentioning);
     assert!(text.starts_with("The issues that the title or description mentions (5)"), "{text}");
     assert!(text.contains("- #11: open and workable (trusted, one kind label"), "{text}");
     for number in [13, 14] {
@@ -442,93 +441,8 @@ fn issues_that_the_title_or_description_mentions_are_described() {
     assert!(!text.contains("stranger"), "{text}");
     mentioning.title = "Fix the gap".to_owned();
     mentioning.body = "No issue here.\n".to_owned();
-    let none = describe_mentions(&fake, &owners(), 7, &mentioning);
+    let none = describe_mentions(&fake, &owners(), &mentioning);
     assert_eq!(none, "The title and description mention no issue.\n");
-}
-
-// Goal: the merge-queue failure that `cargo xtask queue failed` filed as the CI app for the pull
-// request under review, which ADR-0021, point 6, has that pull request close, is described as
-// such; the same issue for another pull request, one in another form, one by anyone else
-// with that title and body, and one whose form cannot be checked are not; and a follow-up
-// list never describes it.
-#[test]
-fn the_pull_requests_own_queue_failure_is_described() {
-    let queue_issue = |number: u32, author: &str, (title, body): (String, String)| Issue {
-        number,
-        title,
-        author: author.to_owned(),
-        is_open: true,
-        is_pull_request: false,
-        labels: vec!["bug".to_owned()],
-        body,
-    };
-    let (own_title, own_body) = shape::tests::queue_failure(7, 900, &[]);
-    let hostile = shape::tests::hostile_bodies().remove(0);
-    let mut fake = fake(pull("nami-agent[bot]", Account::App, "task/m0b-select"), vec![]);
-    fake.issues = vec![
-        queue_issue(31, "nami-ci[bot]", (own_title.clone(), own_body.clone())),
-        queue_issue(32, "nami-ci[bot]", shape::tests::queue_failure(8, 901, &[])),
-        queue_issue(33, "nami-ci[bot]", (own_title.clone(), hostile)),
-        queue_issue(34, "nami-ci", (own_title.clone(), own_body)),
-    ];
-    let mut fixing = pull("nami-agent[bot]", Account::App, "task/m0b-select");
-    fixing.body = "Fixes #31, Fixes #32, Fixes #33, Fixes #34\n".to_owned();
-    let checked = owners().with_ci(shape::tests::vocabulary(), "namicfd/nami");
-    let text = describe_mentions(&fake, &checked, 7, &fixing);
-    let quoted = json::quote(&own_title);
-    assert!(
-        text.contains(&format!(
-            "- #31: open and workable, the merge-queue failure of this pull request, filed by \
-             `nami-ci[bot]` in the form that `cargo xtask queue failed` writes; ADR-0021, point \
-             6, has this pull request close it; title {quoted}\n"
-        )),
-        "{text}"
-    );
-    assert!(text.contains("- #32: not described: opened by `nami-ci[bot]`"), "{text}");
-    assert!(text.contains("- #33: not described: #33 was opened by `nami-ci[bot]`"), "{text}");
-    assert!(text.contains("- #34: not described: not opened by `nami-agent[bot]`"), "{text}");
-    assert!(!text.contains("failed in the merge queue (run 901)"), "{text}");
-    let unchecked = describe_mentions(&fake, &owners(), 7, &fixing);
-    assert!(unchecked.contains("- #31: not described: #31 was opened by"), "{unchecked}");
-    let follow_ups = describe_follow_ups(&fake, &checked, "## Follow-up issues\n\n- #31\n");
-    assert!(follow_ups.contains("- #31: not described: opened by `nami-ci[bot]`"), "{follow_ups}");
-}
-
-// Goal: `with_queue_scope`, which `context` gives `fixes.md` through, reads the vocabulary from
-// the workspace's own files and takes the repository that the pull request merges into, so
-// that the pull request's own queue failure is described; another base repository refuses it,
-// and a root without the queue workflows checks nothing and says why.
-#[test]
-fn the_queue_scope_comes_from_main_s_checkout_and_the_base_repository() {
-    let (title, body) = shape::tests::queue_failure(7, 900, &[]);
-    let own = Issue {
-        number: 31,
-        title: title.clone(),
-        author: "nami-ci[bot]".to_owned(),
-        is_open: true,
-        is_pull_request: false,
-        labels: vec!["bug".to_owned()],
-        body,
-    };
-    let mut fixing = pull("nami-agent[bot]", Account::App, "task/m0b-select");
-    fixing.base_repository = "namicfd/nami".to_owned();
-    fixing.body = "Fixes #31\n".to_owned();
-    let mut fake = fake(fixing.clone(), vec![]);
-    fake.issues = vec![own];
-    let scoped = with_queue_scope(&crate::workspace_root(), &owners(), &fixing);
-    assert_eq!(scoped.ci_unavailable(), None, "main's workflows and lints load");
-    let text = describe_mentions(&fake, &scoped, 7, &fixing);
-    let line = format!("this pull request close it; title {}\n", json::quote(&title));
-    assert!(text.contains("- #31: open and workable, the merge-queue failure of this pull"));
-    assert!(text.contains(&line), "{text}");
-    let elsewhere = pull("nami-agent[bot]", Account::App, "task/m0b-select");
-    let other_repository = with_queue_scope(&crate::workspace_root(), &owners(), &elsewhere);
-    let refused = describe_mentions(&fake, &other_repository, 7, &fixing);
-    assert!(refused.contains("- #31: not described: #31 was opened by"), "{refused}");
-    let scratch = Scratch::new("review-queue-scope");
-    let bare = with_queue_scope(scratch.root(), &owners(), &fixing);
-    let reason = bare.ci_unavailable().expect("a root without the workflows checks nothing");
-    assert!(reason.contains("cannot read"), "{reason}");
 }
 
 // Goal: as in `task ready` (ADR-20261203-2138), a follow-up issue whose title or body anyone

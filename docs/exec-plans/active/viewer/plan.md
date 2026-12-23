@@ -418,9 +418,9 @@ error. An agent that has no desktop asks the maintainer for this check in the PR
 `.github/workflows/`, `.github/actions/mesa-cache/action.yml`, and `apps/deny.toml` only if
 `cargo deny` asks for more. `bazel/README.md` and `bazel/debs.bzl` have no owner
 (ADR-20261222-1353). The package of the precondition is asked for when the task starts, not when
-its PR is ready. The PR lists each protected file with its reason, beside the new packages of
-`Cargo.lock` and the pinned Ubuntu packages. The task plans no policy ADR; if the code owner wants
-one for the linked system library, the same PR adds it.
+its PR is ready. The PR lists the new packages of `Cargo.lock` and the pinned Ubuntu
+packages. The task plans no policy ADR; if the code owner wants one for the linked system
+library, the same PR adds it.
 
 Out of scope: X11; several windows; remembering the window's place.
 

@@ -3,9 +3,9 @@
 //!
 //! - `adr new --policy <slug>` writes `docs/design/YYYYMMDD-HHMM-<slug>.md` from the template,
 //!   named after the current UTC minute; `--technical` writes it in `docs/decisions/`. Agents never
-//!   type an ID: two branches then clash only if they start an ADR in the same minute, and the `adr
-//!   clashes` check on each pull request fails the one that moves. The kind has no default, so that
-//!   every new ADR is classified on purpose.
+//!   type an ID: two branches then clash only if they start an ADR in the same minute, and tidy's
+//!   `adr-number` fails the second of them, in the merge queue at the latest. The kind has no
+//!   default, so that every new ADR is classified on purpose.
 //! - `adr index` prints the index of each kind. It is not committed (ADR-20261201-1517).
 //!
 //! A new ADR is only for a new decision. An ADR on `main` is edited in place, with a

@@ -259,6 +259,11 @@ const ABSENT_PATHS: &[AbsentPath] = &[
         reason: "removed (ADR-20261129-1827)",
     },
     AbsentPath {
+        path: ".github/workflows/queue.yml",
+        cited_in: CitedIn::Records,
+        reason: "removed (ADR-20261222-2013)",
+    },
+    AbsentPath {
         path: ".github/workflows/ratchet-review.yml",
         cited_in: CitedIn::Records,
         reason: "removed (ADR-20261222-1448)",
@@ -360,9 +365,19 @@ const ABSENT_PATHS: &[AbsentPath] = &[
         reason: "now `task-model/src/json.rs` (ADR-20261207-0532)",
     },
     AbsentPath {
+        path: "xtask/src/queue.rs",
+        cited_in: CitedIn::Records,
+        reason: "removed (ADR-20261222-2013)",
+    },
+    AbsentPath {
         path: "xtask/src/queue/requeue.rs",
         cited_in: CitedIn::Records,
         reason: "removed (ADR-20261205-1116)",
+    },
+    AbsentPath {
+        path: "xtask/src/queue/shape.rs",
+        cited_in: CitedIn::Records,
+        reason: "removed (ADR-20261222-2013)",
     },
     AbsentPath {
         path: "xtask/src/ratchet/carry.rs",

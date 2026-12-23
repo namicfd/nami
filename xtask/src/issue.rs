@@ -15,9 +15,7 @@
 //! come from `.github/CODEOWNERS` on `<remote>/main`; the remote is `$NAMI_TASK_REMOTE`, or
 //! `origin`. A claimed issue is a task with the ID `issue-<number>` (`cargo xtask task`).
 
-use std::{env, fmt, fs};
-
-use crate::queue::failure;
+use std::{env, fs};
 
 pub mod decision;
 pub mod github;
@@ -261,16 +259,6 @@ pub fn render(issue: &Issue, thread: &Thread<'_>, trust: &Trust) -> String {
 /// whether possible duplicates stop it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileOptions<'arguments> {
-    /// How the finding is filed.
-    pub filing: Filing<'arguments>,
-    /// The Markdown file that holds the finding.
-    pub path: &'arguments str,
-}
-
-/// How a finding is filed: with which labels, and whether possible duplicates stop it. It is
-/// what `file_number` reads, which `queue failed` calls without a Markdown file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Filing<'arguments> {
     /// One of [`KINDS`].
     pub kind: &'arguments str,
     /// `--needs-decision`: the issue also gets that label, and waits for a code owner's
@@ -278,6 +266,8 @@ pub struct Filing<'arguments> {
     pub needs_decision: bool,
     /// Files even though possible duplicates exist.
     pub new: bool,
+    /// The Markdown file that holds the finding.
+    pub path: &'arguments str,
 }
 
 impl<'arguments> FileOptions<'arguments> {
@@ -312,7 +302,7 @@ impl<'arguments> FileOptions<'arguments> {
         let [path] = paths[..] else {
             return Err(format!("give exactly one Markdown file with the finding; {USAGE}"));
         };
-        Ok(Self { filing: Filing { kind, needs_decision, new }, path })
+        Ok(Self { kind, needs_decision, new, path })
     }
 }
 
@@ -506,9 +496,8 @@ fn not_counted(number: u32, record: &Record, posted: &Comment, why: &str) -> Str
 
 /// Why `decide` may not touch `found`, if it may not: an issue that agents may not read, one
 /// whose title or body was last changed by anyone but its author or a code owner, or changed
-/// since it was read, as `edits` say ([`trust::edited`]), one that a human opened, a
-/// merge-queue failure, or one without `needs-decision`. The title tells a merge-queue failure,
-/// so it is judged only once the edits vouch for it.
+/// since it was read, as `edits` say ([`trust::edited`]), one that a human opened, or one
+/// without `needs-decision`.
 fn decidable(found: &Issue, edits: &Edits, trust: &Trust) -> Result<(), String> {
     let number = found.number;
     if let Some(reason) = trust::refused(found, trust) {
@@ -522,12 +511,6 @@ fn decidable(found: &Issue, edits: &Edits, trust: &Trust) -> Result<(), String> 
             "#{number} was opened by `{}`, not by the bot; on such an issue only a code owner \
              removes `{NEEDS_DECISION}` (ADR-0021, point 7)",
             found.author
-        ));
-    }
-    if failure::entry_of_title(&found.title).is_some() {
-        return Err(format!(
-            "#{number} is a merge-queue failure; who works on it follows ADR-0021, point 6, and \
-             `decide` never lifts its `{NEEDS_DECISION}`"
         ));
     }
     if !found.labels.iter().any(|label| label == NEEDS_DECISION) {
@@ -593,47 +576,11 @@ fn file(
     github: &dyn GitHub,
     trust: &Trust,
 ) -> Result<String, String> {
-    let open = OpenIssues { issues: &github.open_issues()?, trust, reader: github };
-    let number = file_number(draft, &options.filing, &open, github)?;
-    Ok(format!(
-        "filed #{number}: {}\nlist it as #{number} under `## Follow-up issues` in the PR \
-         description\n",
-        draft.title
-    ))
-}
-
-/// The open issues that the duplicate search reads, the authors whose issues count, and where
-/// it reads who last changed a possible duplicate's title.
-pub(crate) struct OpenIssues<'a> {
-    /// Every open issue, trusted or not.
-    pub(crate) issues: &'a [Issue],
-    /// The authors whose issues the search reads.
-    pub(crate) trust: &'a Trust,
-    /// Where the edits of the issues are read. `queue failed` passes its reading client, so that
-    /// its filer only creates (ADR-0023); `issue file` has one client, which reads and files.
-    pub(crate) reader: &'a dyn GitHub,
-}
-
-impl fmt::Debug for OpenIssues<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OpenIssues").field("issues", &self.issues).finish_non_exhaustive()
-    }
-}
-
-/// Files `draft` like [`file()`] through `filer`, and returns the new issue's number. `open` are
-/// the open issues that the duplicate search reads, so that `filer` only creates: CI reads
-/// them with the workflow's own token, and files with the CI app's (ADR-0023). CI files this
-/// way because it has no PR description to list the issue in.
-pub(crate) fn file_number(
-    draft: &Draft,
-    filing: &Filing<'_>,
-    open: &OpenIssues<'_>,
-    filer: &dyn GitHub,
-) -> Result<u32, String> {
-    let duplicates = possible_duplicates(&draft.title, open.issues, open.trust);
-    if !duplicates.is_empty() && !filing.new {
+    let open = github.open_issues()?;
+    let duplicates = possible_duplicates(&draft.title, &open, trust);
+    if !duplicates.is_empty() && !options.new {
         let list: Vec<String> =
-            duplicates.iter().map(|issue| duplicate_line(issue, open)).collect();
+            duplicates.iter().map(|issue| duplicate_line(issue, github, trust)).collect();
         return Err(format!(
             "these open issues may record the same finding:\n{}\nread them with `cargo xtask \
              issue show <number>`; if one is the same, do not file it again, and list that \
@@ -641,21 +588,26 @@ pub(crate) fn file_number(
             list.join("\n")
         ));
     }
-    let mut labels = vec![filing.kind];
-    if filing.needs_decision {
+    let mut labels = vec![options.kind];
+    if options.needs_decision {
         labels.push(NEEDS_DECISION);
     }
-    filer.create(&draft.title, &draft.body, &labels)
+    let number = github.create(&draft.title, &draft.body, &labels)?;
+    Ok(format!(
+        "filed #{number}: {}\nlist it as #{number} under `## Follow-up issues` in the PR \
+         description\n",
+        draft.title
+    ))
 }
 
 /// How the duplicate search lists `issue`: its number and title, or only its number and why
 /// its title is not shown when its title or body was last changed by anyone but its author or
 /// a code owner, or who changed them cannot be read, or it changed after the listing read it
 /// (ADR-20261203-2138). The edits vouch for `issue` as listed.
-fn duplicate_line(issue: &Issue, open: &OpenIssues<'_>) -> String {
+fn duplicate_line(issue: &Issue, github: &dyn GitHub, trust: &Trust) -> String {
     let number = issue.number;
-    let refused = match open.reader.edits(issue, &[]) {
-        Ok(edits) => trust::edited(issue, &edits, open.trust),
+    let refused = match github.edits(issue, &[]) {
+        Ok(edits) => trust::edited(issue, &edits, trust),
         Err(error) => Some(error),
     };
     let line = match refused {
@@ -704,8 +656,8 @@ mod tests {
     use super::github::{Comment, Editor, Edits, GitHub, Issue, LabelEvent, Timestamp};
     use super::trust::{BOT_LOGIN, Trust};
     use super::{
-        DecideOptions, Draft, FileOptions, Filing, decide, file, id_of, number_of_id,
-        possible_duplicates, render, show,
+        DecideOptions, Draft, FileOptions, decide, file, id_of, number_of_id, possible_duplicates,
+        render, show,
     };
 
     /// A finding that [`Draft::parse`] accepts: a title, a `Found in` line and both sections.
@@ -832,14 +784,6 @@ mod tests {
         fn repository_labels(&self) -> Result<Vec<String>, String> {
             Err("the issue commands never list the labels".to_owned())
         }
-
-        fn is_queued(&self, number: u32) -> Result<bool, String> {
-            Err(format!("the issue commands never ask whether #{number} is queued"))
-        }
-
-        fn head_is_here(&self, number: u32) -> Result<bool, String> {
-            Err(format!("the issue commands never ask where #{number}'s head is"))
-        }
     }
 
     fn trust() -> Trust {
@@ -947,14 +891,11 @@ mod tests {
         let parsed = options(&["--new", "f.md", "--kind", "docs", "--needs-decision"]);
         assert_eq!(
             parsed,
-            Ok(FileOptions {
-                filing: Filing { kind: "docs", needs_decision: true, new: true },
-                path: "f.md"
-            })
+            Ok(FileOptions { kind: "docs", needs_decision: true, new: true, path: "f.md" })
         );
         let plain = options(&["--kind", "bug", "f.md"]).expect("the plain form");
-        assert!(!plain.filing.needs_decision, "{plain:?}");
-        assert!(!plain.filing.new, "{plain:?}");
+        assert!(!plain.needs_decision, "{plain:?}");
+        assert!(!plain.new, "{plain:?}");
         for (arguments, expected) in [
             (&["f.md"][..], "--kind <kind>"),
             (&["--kind", "feature", "f.md"], "--kind <kind>"),
@@ -1247,9 +1188,7 @@ mod tests {
 
         let untrusted = Issue { author: "outsider".to_owned(), ..waiting(9) };
         let owners = Issue { number: 6, author: "owner".to_owned(), ..waiting(6) };
-        let queue =
-            Issue { title: "PR #45 failed in the merge queue (run 900)".to_owned(), ..waiting(5) };
-        let issues = vec![untrusted, issue(8, BOT_LOGIN, "Gap"), owners, queue];
+        let issues = vec![untrusted, issue(8, BOT_LOGIN, "Gap"), owners];
         let quiet = Fake { issues, events: labelled(BOT_LOGIN, 8), ..Fake::default() };
         let outsider = decide_options("outsider").record("Do it.").unwrap();
         for (number, author, expected) in [
@@ -1257,7 +1196,6 @@ mod tests {
             (9, &record, "neither the bot nor a code owner"),
             (8, &record, "#8 has no `needs-decision` label"),
             (6, &record, "#6 was opened by `owner`, not by the bot"),
-            (5, &record, "#5 is a merge-queue failure; who works on it follows ADR-0021, point 6"),
             (7, &record, "no #7"),
         ] {
             let error = decide(number, author, &quiet, &trust()).expect_err("refused");
@@ -1272,10 +1210,9 @@ mod tests {
         assert_eq!(refusing.posted.borrow().len(), 1, "the record was posted first");
     }
 
-    // Goal: `decide` judges an issue's title, which tells a merge-queue failure, only while its
-    // author or a code owner changed it last, as read: a queue failure that an outsider renamed
-    // to an ordinary title is refused, and so is a title that changed while it was read, or
-    // whose edits cannot be read; a code owner's rename is decided.
+    // Goal: `decide` acts on an issue only while its author or a code owner changed its title
+    // last, as read: an issue that an outsider renamed is refused, and so is one whose title
+    // changed while it was read, or whose edits cannot be read; a code owner's rename is decided.
     #[test]
     fn decide_refuses_an_issue_that_others_renamed() {
         let record = decide_options("owner").record("Do it.").unwrap();

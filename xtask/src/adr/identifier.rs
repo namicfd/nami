@@ -1,8 +1,7 @@
 //! ADR IDs: the UTC minute an ADR was written in, `YYYYMMDD-HHMM`, or the four-digit number of
 //! an ADR written before IDs were minutes, `0000` to `0043`.
 //!
-//! Every parser of ADR IDs reads them here: tidy's ADR rules, the index, the references check
-//! and the `adr clashes` check on each pull request.
+//! Every parser of ADR IDs reads them here: tidy's ADR rules, the index and the references check.
 
 use std::fmt;
 use std::ops::RangeInclusive;
