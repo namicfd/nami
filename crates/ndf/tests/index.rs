@@ -255,7 +255,7 @@ fn a_variable_is_found_by_its_name() {
 }
 
 // Goal: a variable's extent is its start in the record and its count of values, also where the
-// record is as short as it can be: one value.
+// record holds a single value.
 #[test]
 fn a_variable_extent_is_its_start_and_its_count() {
     let single = description_of([1, 1, 1], vec![cell_f64("u")]);
@@ -299,8 +299,8 @@ fn writing_too_many_variables_is_a_programmer_error() {
     assert!(text.is_empty(), "the variables are refused before this");
 }
 
-// Goal: a parameter of the output's kind below one of the section's own keys, whose value the
-// reader would refuse, is a programmer error of the writer.
+// Goal: a parameter of the output's kind below one of the section's own keys, which would make
+// that key a value and a table at once, is a programmer error of the writer.
 #[test]
 #[should_panic(expected = "`time.step` is a key of its section")]
 fn a_parameter_below_a_key_of_the_section_is_a_programmer_error() {
