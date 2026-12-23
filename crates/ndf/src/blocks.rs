@@ -119,6 +119,7 @@ impl Key {
                 *coordinate |= u32::try_from(set).expect("one bit fits in u32") << bit;
             }
         }
+        // #[gamma::skip(literal.int_increment, reason = "the loop sets only 19 bits")]
         let limit = 1_u32 << COORDINATE_BITS;
         assert!(corner.iter().all(|&coordinate| coordinate < limit), "{corner:?} has 19 bits");
         corner
@@ -161,6 +162,7 @@ pub fn encode(records: &[Record]) -> Box<[u8]> {
     let sorted = records.is_sorted_by(|before, after| before.key < after.key);
     assert!(sorted, "the records follow the tree's order, each key once");
     let record_bytes = usize::try_from(RECORD_BYTES).expect("a u32 fits in usize");
+    // #[gamma::skip(arith.add_to_mul, arith.mul_to_add, arith.mul_to_div, reason = "a Vec grows")]
     let mut table = Vec::with_capacity(MAGIC.len() + records.len() * record_bytes);
     table.extend_from_slice(&MAGIC);
     for record in records {
@@ -203,12 +205,14 @@ pub fn decode(table: &[u8], shape: TableShape) -> Result<Box<[Record]>, String> 
     let records_count = usize::try_from(count).expect("a u32 fits in usize");
     let mut decoded: Vec<Record> = Vec::with_capacity(records_count);
     let step = usize::try_from(record_bytes).expect("a u32 fits in usize");
+    // #[gamma::skip(range.exclusive_to_inclusive, reason = "the chunks end first")]
     for (number, record) in (0..count).zip(records.chunks_exact(step)) {
         let next = record_decode(record, number)?;
         order_check(&decoded, next.key, number)?;
         decoded.push(next);
     }
     assert_eq!(decoded.len(), records_count, "one record per block");
+    // #[gamma::skip(relational.lt_to_le, reason = "order_check refuses a repeated key")]
     let sorted = decoded.is_sorted_by(|before, after| before.key < after.key);
     assert!(sorted, "the records follow the tree's order, each key once");
     Ok(decoded.into_boxed_slice())
@@ -275,6 +279,7 @@ fn order_check(decoded: &[Record], next: Key, number: u32) -> Result<(), String>
     if after == before {
         return Err(format!("record {number} repeats the key {after:#x} of the record before it"));
     }
+    // #[gamma::skip(relational.lt_to_le, reason = "equal keys have returned above")]
     if after < before {
         return Err(format!(
             "record {number}'s key {after:#x} comes before the key {before:#x} of the record \
@@ -384,5 +389,55 @@ mod tests {
         }
         let highest = Key::new(LEVEL_MAX, [(1 << COORDINATE_BITS) - 1; 3]);
         assert!(key_check(highest.bits(), 0).is_ok(), "the highest key ADR-0038 makes is kept");
+    }
+
+    // Goal: a corner past the 19 bits of a coordinate is the caller's bug, which an assertion
+    // stops, since the key would name another block.
+    #[test]
+    #[should_panic(expected = "has 19 bits")]
+    fn a_corner_past_19_bits_is_refused() {
+        let key = Key::new(0, [1 << COORDINATE_BITS, 0, 0]);
+        panic!("the key was made: {key:?}");
+    }
+
+    // Goal: two records with one key are the writer's bug, which an assertion stops before a
+    // reader has to refuse the table.
+    #[test]
+    #[should_panic(expected = "each key once")]
+    fn encoding_a_repeated_key_is_refused() {
+        let key = Key::new(0, [0, 0, 0]);
+        let record = Record { key, file: FileNumber(0), offset: 0, length: 16 };
+        drop(encode(&[record, record]));
+    }
+
+    // Goal: a table whose size does not fit the index's shape is refused, saying what it holds:
+    // records of fewer than 32 bytes, and a last record that is cut short although the whole
+    // ones are as many as the index counts.
+    #[test]
+    fn a_table_that_does_not_fit_its_shape_is_refused() {
+        let table = |bytes: usize| [&MAGIC[..], &vec![0; bytes]].concat();
+        let short = decode(&table(24), TableShape { count: 1, record_bytes: 24 });
+        assert_eq!(short, Err("a record holds 24 bytes, fewer than 32".to_owned()));
+        let cut = decode(&table(62), TableShape { count: 1, record_bytes: RECORD_BYTES });
+        let expected = "the block table holds 62 bytes of records of 32 bytes, 1 whole records, \
+                        but the index says it holds 1";
+        assert_eq!(cut, Err(expected.to_owned()));
+    }
+
+    // Goal: a refused record is named by its own number, for its key and for its file.
+    #[test]
+    fn a_refused_record_is_named_by_its_number() {
+        let shape = TableShape { count: 2, record_bytes: RECORD_BYTES };
+        let refusal = |second: [u64; 4]| {
+            let mut table = MAGIC.to_vec();
+            for field in [[0, 0, 0, 16], second].concat() {
+                table.extend_from_slice(&field.to_le_bytes());
+            }
+            decode(&table, shape).expect_err("the second record is refused")
+        };
+        let key = refusal([20, 0, 16, 16]);
+        assert_eq!(key, "record 1's key 0x14 has the level 20, above the 19 of ADR-0038");
+        let file = refusal([1 << LEVEL_BITS, 1 << 32, 0, 16]);
+        assert_eq!(file, "record 1 names record file 4294967296, past `u32`");
     }
 }

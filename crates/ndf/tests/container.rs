@@ -789,3 +789,48 @@ fn a_problem_with_a_line_break_is_refused() {
     let error = Error::new(Reason::Damaged, place, "the first line\nand the second", FIX_DAMAGED);
     panic!("the error was made: {error}");
 }
+
+// Goal: an output time that lacks one of its files is an error that names the file and the fix,
+// not a panic of the reader.
+#[test]
+fn a_missing_file_is_refused_by_name() {
+    let directory = scratch("missing-file");
+    let path = write(&directory.0.join("restart"), 0, &refusal_description(), 2);
+    for name in ["index.toml", "blocks", "configuration.toml", "data-001"] {
+        let (file, aside) = (path.join(name), directory.0.join(name));
+        fs::rename(&file, &aside).expect("the file can be moved out");
+        let error = Output::open(&path).expect_err("the output lacks a file");
+        assert_eq!(error.reason, Reason::System, "{error}");
+        assert!(error.message.starts_with(&format!("{}: ", file.display())), "{error}");
+        assert!(error.message.ends_with("names an output that you may read"), "{error}");
+        fs::rename(&aside, &file).expect("the file can be moved back");
+    }
+    assert!(Output::open(&path).is_ok(), "with every file back, the output opens");
+}
+
+// Goal: a text file that is not UTF-8 is refused as damaged, naming it, not a panic of the reader.
+#[test]
+fn a_configuration_that_is_not_utf_8_is_refused() {
+    let error = refused("not-utf-8", |path| {
+        fs::write(path.join("configuration.toml"), [0xFF]).expect("the file can be written");
+    });
+    damaged(&error, "configuration.toml", ": the file is not UTF-8: ");
+}
+
+// Goal: a record file that is cut short after the output was opened is an error of the read,
+// which names the file, not a panic or values made up.
+#[test]
+fn a_record_file_cut_after_opening_is_refused_when_it_is_read() {
+    let directory = scratch("cut-open");
+    let path = write(&directory.0.join("restart"), 0, &refusal_description(), 2);
+    let output = Output::open(&path).expect("the output is whole");
+    let record = path.join("data-000");
+    let file = fs::OpenOptions::new().write(true).open(&record).expect("the file can be opened");
+    file.set_len(100).expect("the file can be cut");
+    let read = output.values(BlockNumber::new(0), VariableNumber::new(1));
+    let error = read.expect_err("the variable is cut short");
+    assert_eq!(error.reason, Reason::System, "{error}");
+    assert!(error.message.starts_with(&format!("{}: ", record.display())), "{error}");
+    let first = output.values(BlockNumber::new(0), VariableNumber::new(0));
+    assert!(first.is_ok(), "the variable before the cut reads: {first:?}");
+}
