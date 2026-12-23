@@ -13,6 +13,8 @@
   interface of the outputs extension point
 - Changed: 2026-12-23, #1168, ruled by the maintainer: the Summary and Consequences, only an
   output time of a checkpoint or a reduction is a directory
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement of points 3 and 5,
+  `xtask/src/determinism.rs` is not protected (ADR-20261222-1353)
 
 ## Context
 
@@ -136,7 +138,7 @@ The checks below are planned with the tasks of the `outputs` plan, which follows
   `crates/solver/determinism.txt` do not change: they cover interior cells only, and the bytes
   of the diagnostics file, which the `scalars` file keeps line for line.
   `cargo xtask determinism` reads the outputs it hashes, so its reader
-  (`xtask/src/determinism.rs`, protected) moves to the container, and to the `scalars` file, in
+  (`xtask/src/determinism.rs`) moves to the container, and to the `scalars` file, in
   the same change as the solver's writer. Old and new never run side by side
   (ADR-20261205-0442). The output that `ndf` commits for the numpy reader
   (ADR-20261217-0003) is a stored test expectation, so the task that adds it adds a line for

@@ -7,8 +7,12 @@
   dylint nightly), until `lints-nightly-port` merges
 - Summary: `cargo xtask dylint`, and with it `just dylint`, leaves out the workspace member
   `taskui`, by name, because the lints' nightly cannot build gpui. Every other member, under
-  `apps/` or not, is linted. Clippy, tidy and the tests still cover `taskui`. The skip ends
-  when `lints-nightly-port` moves the lints to a nightly that builds gpui.
+  `apps/` or not, is linted, but for `viewer` (ADR-20261217-0002, point 4). Clippy, tidy and the
+  tests still cover `taskui`. The skip ends when `lints-nightly-port` moves the lints to a nightly
+  that builds gpui.
+- Changed: 2026-12-23, #1178, ruled by the maintainer: point 1 and its Enforcement, the skip list
+  has no code owner, and a policy ADR for a longer one does (ADR-20261222-1353); the Summary too,
+  the list also names `viewer` (ADR-20261217-0002)
 
 ## Context
 
@@ -37,12 +41,13 @@ the rules as written here by approving its pull request (ADR-20261129-1613).
 
 ## Decision
 
-1. **`cargo xtask dylint` leaves out the workspace members that it names, and only those.**
-   The list holds one name, `taskui`, the gpui app of the plan `tracking-view`. Neither the
-   lints' nightly nor the dylint driver builds it or gpui. This is narrower than skipping all of
-   `apps/`: a member the list does not name, under `apps/` or not, is linted, so a later app is
-   skipped only by a change to that list, which is a change to this ADR's scope and goes to the
-   code owner like this one.
+1. **`cargo xtask dylint` leaves out the workspace members that it names, and only those.** This
+   ADR names one, `taskui`, the gpui app of the plan `tracking-view`, and ADR-20261217-0002, point
+   4, added `viewer`. Neither the lints' nightly nor the dylint driver builds them or gpui. This is
+   narrower than skipping all of `apps/`: a member the list does not name, under `apps/` or not, is
+   linted, so a later app is skipped only by a change to that list. That is a change to this ADR's
+   scope and loosens a check, so it needs a policy ADR (ADR-20261222-1353, point 2), which goes to
+   the code owner like this one.
 2. **The skip is written out, never tolerated.** It is the command's own arguments, which a
    test pins. A failure of the lints' nightly on gpui, or on any other member, still fails
    `just dylint`.
@@ -57,10 +62,10 @@ the rules as written here by approving its pull request (ADR-20261129-1613).
 
 - Point 1: `SKIPPED` in `xtask/src/dylint.rs` names the skipped members, and the command passes
   `--workspace` and one `--exclude <name>` for each. The test
-  `xtask::dylint::tests::the_lints_skip_only_taskui` pins the command word for word, and checks
-  that in a workspace with `taskui`, another member under `apps/` and one outside it, the other
-  two are linted. A change to the list is a change under `xtask/`, which the code owner
-  reviews (CODEOWNERS).
+  `xtask::dylint::tests::the_lints_skip_only_taskui_and_viewer` pins the command word for word,
+  and checks that in a workspace with both, another member under `apps/` and one outside it, the
+  other two are linted. The file has no code owner: the reviewer app reviews a change to the
+  list, and that it comes with its policy ADR (ADR-20261222-1353).
 - Point 2: the same test; no step in `just dylint` or CI ignores the lints' exit code.
 - Point 3: the task `lints-nightly-port` in `docs/exec-plans/active/tracking-view/` owns the
   change back, and #309 tracks it. No check enforces the end date.

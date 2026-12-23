@@ -12,12 +12,15 @@
   directories): the root's `.bazel/`, Bazel's convenience links, is excluded too, and the
   ratchet also excludes the root's `.claude/worktrees/`, where the worktrees' Bazel cache lives
 - Summary: Bazel builds and tests the workspace from `Cargo.toml` and `Cargo.lock`, with every
-  download pinned by sha256 (a git dependency by its locked commit); its shared files are
-  protected, a package's `BUILD.bazel` is one `cargo_package` call, cargo deny checks only bans,
+  download pinned by sha256 (a git dependency by its locked commit); `MODULE.bazel` and its lock
+  are protected, a package's `BUILD.bazel` is one `cargo_package` call, cargo deny checks only bans,
   licenses and sources, offline, and drops the advisories check for Dependabot's alerts, and CI
   moves to Bazel in three phases.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: point 5, dropping the advisories check,
   folded in from the ADR on its downloads
+- Changed: 2026-12-23, #1178, ruled by the maintainer: the Summary, points 3 and 4 and their
+  Enforcement, of the shared Bazel files only `MODULE.bazel` and its lock are protected
+  (ADR-20261222-1353)
 
 ## Context
 
@@ -61,19 +64,21 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
    `sha256` for the rest. Adding one is an edit of `MODULE.bazel`, which the code owner
    reviews; a new kind of tool, such as a second language's toolchain, needs an ADR. The runtime
    rule of ADR-0001 is unchanged: `libm` only.
-3. **The shared Bazel files are protected.** `MODULE.bazel`, `MODULE.bazel.lock`, the root
-   `BUILD.bazel`, `.bazelrc`, `.bazelversion`, `.bazeliskrc`, `.bazelignore` and `bazel/` need
-   the code owner's approval (`.github/CODEOWNERS`). They decide what runs and how. So do
-   `REPO.bazel` and the `WORKSPACE` files, which do not exist but would be read if added: they
-   could hide directories from `//...`.
+3. **Of the shared Bazel files, `MODULE.bazel` and `MODULE.bazel.lock` are protected.** They need
+   the code owner's approval (`.github/CODEOWNERS`), as every manifest, lockfile and tool
+   configuration does, those in `bazel/` included. The root `BUILD.bazel`, `.bazelrc`,
+   `.bazelversion`, `.bazeliskrc`, `.bazelignore` and the rest of `bazel/` also decide what runs
+   and how, but have no owner: a change to them merges on the checks and the reviewer app's
+   approval (ADR-20261222-1353). The same holds for `REPO.bazel` and the `WORKSPACE` files, which
+   do not exist but would be read if added: they could hide directories from `//...`.
 4. **A package's `BUILD.bazel` is one `cargo_package` call.** It is the `load` of
    `//bazel:cargo_package.bzl` and one call with `name`, and optionally `workspace_deps`,
    `data` and `test_data`, as strings. It cannot switch a test off, because `run_tests`,
    `test_env`, `test_tags` and any other target are refused, so it is not protected: a change
    to an existing package's dependencies or test data needs no owner's approval. A new crate
    still does, for `Cargo.lock`, which lists every workspace package, and for its manifest in
-   `MODULE.bazel`'s `WORKSPACE_MANIFESTS`. A package that needs more gets it in the protected
-   macro, or a protected BUILD file (today xtask's and the lints').
+   `MODULE.bazel`'s `WORKSPACE_MANIFESTS`. A package that needs more gets it in the macro, or
+   in a BUILD file that `build-file-form` exempts (today xtask's and the lints').
 5. **The advisories check is dropped; cargo deny keeps bans, licenses and sources.** This narrows
    a check. `cargo xtask deny`, `just deny`'s loop over the apps, `//:deny_workspace` and
    `//:deny_apps` run `cargo deny --offline check bans licenses sources`, which needs no advisory
@@ -130,12 +135,13 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 - Point 2: Bazel's downloader checks every sha256; `--config=ci` adds `--lockfile_mode=error`.
   A missing hash is an omission the code owner's review of `MODULE.bazel` catches; no check
   refuses it mechanically yet.
-- Point 3: `.github/CODEOWNERS`; `real_codeowners_protects_the_documented_paths` in
-  `xtask/src/pull_request.rs` pins the list.
+- Point 3: `.github/CODEOWNERS`. In `xtask/src/pull_request.rs`,
+  `real_codeowners_protects_the_documented_paths` pins `MODULE.bazel` and its lock, and
+  `real_codeowners_leaves_the_rest_without_an_owner` the files without an owner.
 - Point 4: tidy's `build-file-form` rule (`xtask/src/tidy/manifest.rs`, fixtures
   `build-file-form.*.fixture`). It reads `BUILD.bazel` and `BUILD` everywhere except
-  `CUSTOM_BUILD_FILES`, and `real_codeowners_protects_the_custom_build_files` checks that each
-  of those is protected.
+  `CUSTOM_BUILD_FILES`, which have no owner: the reviewer app reviews a change to them
+  (ADR-20261222-1353).
 - Point 5: `the_checks_are_offline_and_leave_out_advisories` in `xtask/src/deny.rs` pins the
   arguments of `cargo xtask deny`, `--offline` and without `advisories`; `deny_excludes_exactly_the_apps` in
   `xtask/tests/workflows.rs` pins the `justfile`'s recipe; `bazel/deny/deny_test.sh` runs with
