@@ -7,20 +7,20 @@
 
 use base::index::CellCount;
 
-use super::contracts::Contract;
+use super::contracts::{Contract, named, rows};
 use super::{Case, Check, Failure, Run, each_run, run};
-use crate::contract::Axis;
+use crate::contract::{Axis, Boundary, InitialAverages};
 
 /// Two runs of the same problem, on two new schemes, give the same averages, steps and
 /// wave-speed bound, bitwise.
-pub(super) fn determinism<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
+pub(super) fn determinism<C: Contract>(cases: &[Case<C::Initial>]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the determinism check runs at least one case");
     each_run::<C, _>(cases, |case, problem| {
         let first = run::<C>(&problem, case.end_time(), Check::Determinism, case.label())?;
         let second = run::<C>(&problem, case.end_time(), Check::Determinism, case.label())?;
         assert_eq!(first.averages.len(), second.averages.len(), "both runs keep the cells");
         let context = C::describe(&problem, case.label());
-        compare(&first, &second.averages, Comparison::Same).map_err(|difference| Failure {
+        compare::<C>(&first, &second.averages, Relation::Same).map_err(|difference| Failure {
             check: Check::Determinism,
             message: format!("{context}: a second run differs, {difference}"),
         })?;
@@ -43,40 +43,47 @@ pub(super) fn determinism<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
 /// mirrors it: for advection the initial data reversed and the speed negated, with the averages
 /// compared reflected; for Burgers the initial data reversed and negated, since −u(1 − x, t)
 /// solves Burgers' equation when u(x, t) does, with the averages compared reflected and
-/// negated.
-pub(super) fn mirror_symmetry<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
+/// negated; for Euler the initial data reversed and only the normal momentum negated, since
+/// (ρ, −u, v, w, p)(1 − x, t) solves the Euler equations when (ρ, u, v, w, p)(x, t) does, with
+/// the averages compared alike.
+pub(super) fn mirror_symmetry<C: Contract>(cases: &[Case<C::Initial>]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the mirror check runs at least one case");
     each_run::<C, _>(cases, |case, problem| {
         let check = Check::MirrorSymmetry;
         let forward = run::<C>(&problem, case.end_time(), check, case.label())?;
         let initial_mirrored = C::mirror_initial(C::initial(&problem));
+        assert_eq!(initial_mirrored.cells(), C::initial(&problem).cells(), "the cells are kept");
         let mirror = C::mirror(&problem, &initial_mirrored);
         let mirrored = run::<C>(&mirror, case.end_time(), check, case.label())?;
         let context = C::describe(&problem, case.label());
-        compare(&forward, &mirrored.averages, C::MIRROR).map_err(|difference| Failure {
-            check,
-            message: format!("{context}: the mirrored run differs, {difference}"),
+        compare::<C>(&forward, &mirrored.averages, Relation::Mirror).map_err(|difference| {
+            Failure { check, message: format!("{context}: the mirrored run differs, {difference}") }
         })?;
         same_steps(&forward, &mirrored, check, &context)
     })
 }
 
 /// The problem along y and along z gives the averages and steps of the problem along x, bitwise.
+/// Euler's velocity and momentum turn with the axes, by the cyclic permutation that takes x to
+/// the axis (ADR-0042, point 4), and the averages are turned back before the comparison.
 ///
 /// Each of the three runs must also lie along its problem's axis, N cells along it and one along
 /// each other axis, as the scheme reports them: else a scheme that ignored the axis and always
 /// ran along x would pass, its three runs being one run.
-pub(super) fn rotation<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
+pub(super) fn rotation<C: Contract>(cases: &[Case<C::Initial>]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the rotation check runs at least one case");
     each_run::<C, _>(cases, |case, problem| {
         let along_x = run::<C>(&problem, case.end_time(), Check::Rotation, case.label())?;
         lies_along::<C>(&along_x, &problem, &C::describe(&problem, case.label()))?;
         for axis in [Axis::AlongY, Axis::AlongZ] {
-            let rotated = C::along(&problem, axis);
+            let turned = C::turn_initial(C::initial(&problem), axis);
+            let rotated = C::along(&problem, &turned, axis);
+            assert_eq!(C::axis(&rotated), axis, "the run lies along the axis asked for");
             let along = run::<C>(&rotated, case.end_time(), Check::Rotation, case.label())?;
             let context = C::describe(&rotated, case.label());
             lies_along::<C>(&along, &rotated, &context)?;
-            compare(&along_x, &along.averages, Comparison::Same).map_err(|difference| Failure {
+            let turned_back = C::turned_back(&along.averages, axis);
+            compare::<C>(&along_x, &turned_back, Relation::Same).map_err(|difference| Failure {
                 check: Check::Rotation,
                 message: format!("{context}: differs from the run along x, {difference}"),
             })?;
@@ -87,28 +94,35 @@ pub(super) fn rotation<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
 }
 
 /// The problem from its initial data moved by N/2 cells gives the averages moved alike and the
-/// same steps, bitwise, the periodic boundary's check for both systems (`super::boundary_checks`).
+/// same steps, bitwise, the periodic boundary's check for every system
+/// (`super::boundary_checks`). It runs the periodic problems of the cases, of which there must be
+/// one, and passes over the outflow ones, whose data cannot move round the grid.
 ///
 /// A scheme that treats every cell alike on a periodic grid commutes with a cyclic shift of its
 /// data, since every cell's update is the same arithmetic on the same values, and max |ū|, which
-/// sets a Burgers step, does not depend on the order of the cells. A wrong wrap treats the face
-/// at x = 0 differently, so the run whose data crosses x = 0 differs from the one whose data lies
-/// there moved by half a period, wherever that face's flux depends on the state the wrap gets
-/// wrong. An upwind flux depends on the left state only where the waves move right, and on the
-/// right one only where they move left, so the cases must make the flux at x = 0 depend on each
-/// of its states in turn: advection runs both signs of a, and among Burgers' cases the negated
-/// smooth profile is the one that makes it depend on the right state (`crate::burgers::cases`).
-pub(super) fn translation_invariance<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
+/// sets a Burgers step, or max(|ū| + c), which sets an Euler one, does not depend on the order of
+/// the cells. A wrong wrap treats the face at x = 0 differently, so the run whose data crosses x =
+/// 0 differs from the one whose data lies there moved by half a period, wherever that face's flux
+/// depends on the state the wrap gets wrong. An upwind flux depends on the left state only where
+/// the waves move right, and on the right one only where they move left, so the cases must make the
+/// flux at x = 0 depend on each of its states in turn: advection runs both signs of a, and among
+/// Burgers' cases the negated smooth profile is the one that makes it depend on the right state
+/// (`crate::burgers::cases`).
+pub(super) fn translation_invariance<C: Contract>(
+    cases: &[Case<C::Initial>],
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "translation invariance runs at least one case");
+    let mut periodic_runs = 0_u32;
     each_run::<C, _>(cases, |case, problem| {
         let check = Check::TranslationInvariance;
-        let rotation = C::initial(&problem).cells().value().div_euclid(2);
-        let initial_moved = C::initial(&problem).rotated(rotation);
-        let start = C::initial(&problem).averages().iter();
-        let moves = initial_moved
-            .averages()
-            .iter()
-            .zip(start)
+        if C::boundary(&problem) != Boundary::Periodic {
+            return Ok(());
+        }
+        periodic_runs += 1;
+        let initial = C::initial(&problem);
+        let rotation = initial.cells().value().div_euclid(2);
+        let initial_moved = C::rotated(initial, rotation);
+        let moves = (initial_moved.values().iter().zip(initial.values()))
             .any(|(moved, average)| moved.to_bits() != average.to_bits());
         let label = case.label();
         assert!(moves, "half a period moves the data of {label}, so the second run is another");
@@ -116,10 +130,18 @@ pub(super) fn translation_invariance<C: Contract>(cases: &[Case]) -> Result<(), 
         let forward = run::<C>(&problem, case.end_time(), check, case.label())?;
         let moved = run::<C>(&translated, case.end_time(), check, case.label())?;
         let context = C::describe(&problem, case.label());
-        translation_verdict(&forward.averages, &moved.averages, rotation)
-            .map_err(|message| Failure { check, message: format!("{context}: {message}") })?;
+        for ((variable, row), (_, row_moved)) in
+            rows::<C>(&forward.averages).zip(rows::<C>(&moved.averages))
+        {
+            translation_verdict(row, row_moved, rotation).map_err(|phrase| {
+                let message = format!("{context}: {}", named::<C>(variable, &phrase));
+                Failure { check, message }
+            })?;
+        }
         same_steps(&forward, &moved, check, &context)
-    })
+    })?;
+    assert!(periodic_runs > 0, "translation invariance needs a periodic case");
+    Ok(())
 }
 
 /// The verdict of translation invariance: `moved` is the result of the run whose initial
@@ -157,8 +179,9 @@ fn lies_along<C: Contract>(
 ) -> Result<(), Failure> {
     assert!(!context.is_empty(), "a failure names its run");
     let (cells_along, axis_along) = (C::initial(problem).cells(), C::axis(problem));
-    let kept = CellCount::from_usize(run.averages.len());
-    assert_eq!(kept, cells_along, "the run keeps its cells");
+    for (_, row) in rows::<C>(&run.averages) {
+        assert_eq!(CellCount::from_usize(row.len()), cells_along, "the run keeps its cells");
+    }
     let mismatch = Axis::ALL.into_iter().zip(run.cells).find(|(axis, cells)| {
         let expected = if *axis == axis_along { cells_along } else { CellCount::new(1) };
         *cells != expected
@@ -176,32 +199,62 @@ fn lies_along<C: Contract>(
     }
 }
 
-/// How a run's averages map onto another's.
+/// What a run is to the one it is compared with.
+#[derive(Clone, Copy, Debug)]
+enum Relation {
+    /// The same run: every variable compares as [`Comparison::Same`].
+    Same,
+    /// The mirror image: every variable compares as its own `mirror` says.
+    Mirror,
+}
+
+/// How a run's averages of one variable map onto another's.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Comparison {
     /// Cell i matches cell i.
     Same,
     /// Cell i matches cell N − 1 − i: the other run is the mirror image.
     Reflected,
-    /// Cell i matches the negation of cell N − 1 − i: the other run is the mirror image of a
-    /// Burgers run, −u(1 − x, t). The sign of a zero is not compared: x − x is +0 whatever the
-    /// sign of x, so a correct scheme's zero and its mirror's are both +0, where negating one
-    /// would give −0. Every other value is compared bit for bit.
+    /// Cell i matches the negation of cell N − 1 − i: the other run is the mirror image, and
+    /// the variable Burgers' ū or Euler's normal momentum, which it negates. The sign of a zero is
+    /// not compared: x − x is +0 whatever the sign of x, so a correct scheme's zero and its
+    /// mirror's are both +0, where negating one would give −0. Every other value is compared
+    /// bit for bit.
     ReflectedNegated,
 }
 
-/// Compares `run`'s averages with `other` bitwise, cell by cell as `comparison` maps them.
+/// Compares `run`'s averages with `other` bitwise, variable by variable and cell by cell as
+/// `relation` maps them.
 ///
 /// # Errors
 ///
 /// The first cell that differs and both values, as a phrase for an `ERROR` line.
-fn compare(run: &Run, other: &[f64], comparison: Comparison) -> Result<(), String> {
+fn compare<C: Contract>(run: &Run, other: &[f64], relation: Relation) -> Result<(), String> {
     assert_eq!(run.averages.len(), other.len(), "the runs have the same cells");
+    assert!(!other.is_empty(), "there are averages to compare");
+    for ((variable, row), (_, other_row)) in rows::<C>(&run.averages).zip(rows::<C>(other)) {
+        let comparison = match relation {
+            Relation::Same => Comparison::Same,
+            Relation::Mirror => variable.mirror,
+        };
+        compare_row(row, other_row, comparison).map_err(|phrase| named::<C>(variable, &phrase))?;
+    }
+    Ok(())
+}
+
+/// Compares one variable's cells `row` with `other` bitwise, cell by cell as `comparison` maps
+/// them.
+///
+/// # Errors
+///
+/// The first cell that differs and both values, as a phrase for an `ERROR` line.
+fn compare_row(row: &[f64], other: &[f64], comparison: Comparison) -> Result<(), String> {
+    assert_eq!(row.len(), other.len(), "the runs have the same cells");
     let (own, matched): (Box<[f64]>, Box<[f64]>) = match comparison {
-        Comparison::Same => (run.averages.clone(), other.iter().copied().collect()),
-        Comparison::Reflected => (run.averages.clone(), other.iter().rev().copied().collect()),
+        Comparison::Same => (row.into(), other.into()),
+        Comparison::Reflected => (row.into(), other.iter().rev().copied().collect()),
         Comparison::ReflectedNegated => (
-            run.averages.iter().map(|average| 0.0 + average).collect(),
+            row.iter().map(|average| 0.0 + average).collect(),
             other.iter().rev().map(|average| 0.0 - average).collect(),
         ),
     };
