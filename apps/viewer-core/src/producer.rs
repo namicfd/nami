@@ -230,8 +230,8 @@ fn text<'problem>(
     }
 }
 
-/// The initial profile that `problem` defines. The smooth profile needs the pulse's keys too, as
-/// the solver's example does, but not their values.
+/// The initial profile that `problem` defines. The smooth profile needs the pulse's keys too, as in
+/// the solver's example. Unlike the example, this then leaves their values unchecked.
 fn shape(problem: &ProblemSection) -> anyhow::Result<Shape> {
     let start = float(problem, KEY_PULSE_START)?;
     let end = float(problem, KEY_PULSE_END)?;
@@ -433,16 +433,17 @@ mod tests {
     #[test]
     fn a_domain_other_than_the_unit_interval_is_refused() {
         for (lower, upper, key) in [
-            (-1.0, 1.0, "`mesh.lower.x`"),
-            (0.0, 2.0, "`mesh.upper.x`"),
-            (0.0, 1.0 - f64::EPSILON, "`mesh.upper.x`"),
-            (0.0, f64::INFINITY, "`mesh.upper.x`"),
+            (-1.0, 1.0, "`mesh.lower.x` is "),
+            (0.5, 1.0, "`mesh.lower.x` is "),
+            (0.0, 2.0, "`mesh.upper.x` is "),
+            (0.0, 1.0 - f64::EPSILON, "`mesh.upper.x` is "),
+            (0.0, f64::INFINITY, "`mesh.upper.x` is "),
         ] {
             let mut defined = pulse_run();
             defined.mesh.lower[0] = lower;
             defined.mesh.upper[0] = upper;
             let message = refusal(&defined);
-            assert!(message.contains(key), "the message names {key}: {message}");
+            assert!(message.starts_with(key), "the message starts with {key}: {message}");
             assert!(message.contains("[0, 1)"), "the message names the domain: {message}");
         }
         let mut refined = pulse_run();
@@ -461,10 +462,13 @@ mod tests {
             defined.mesh.cells = cells;
             defined
         };
-        let refused = [0, 2, 3, 48, (1 << 20) + 1, 1 << 21, u32::MAX].map(|count| [count, 1, 1]);
-        for cells in refused.into_iter().chain([[1, 1, 1], [32, 32, 1], [32, 0, 1]]) {
+        let counts = [0, 2, 3, 48, (1 << 20) + 1, 1 << 21, u32::MAX];
+        let along_x = counts.map(|count| ([count, 1, 1], "`mesh.cells.x` is "));
+        let not_one_axis = [[1, 1, 1], [32, 32, 1], [32, 0, 1]];
+        let others = not_one_axis.map(|cells| (cells, "`mesh.cells` is "));
+        for (cells, key) in along_x.into_iter().chain(others) {
             let message = refusal(&on_mesh(cells));
-            assert!(message.contains("`mesh.cells"), "the message names the key: {message}");
+            assert!(message.starts_with(key), "the message starts with {key}: {message}");
             let limits = "a power of two from 4 to 1048576";
             assert!(message.contains(limits), "the message names the limits: {message}");
         }
@@ -475,26 +479,32 @@ mod tests {
         }
     }
 
-    // Goal: pulse bounds that `reference` would assert on are refused, and the message names the
-    // key. The bounds at the limits are accepted, and their averages reach no assertion, also at
-    // shifts next to a period's ends and to a cell's edge.
+    // Goal: pulse bounds that `reference` would assert on are refused, each by the check of its
+    // own limit: the message starts with the key or, for the width, names both keys. The bounds
+    // at the limits are accepted, and their averages reach no assertion, also at shifts next to a
+    // period's ends and to a cell's edge.
     #[test]
     fn pulse_bounds_outside_the_limits_are_refused_by_name() {
         let narrowest = 8.0 * f64::EPSILON;
-        let (start_key, end_key) = ("`advection.pulse_start`", "`advection.pulse_end`");
-        for (start, end, key) in [
-            (-1.5, 0.0, start_key),
-            (1.0, 1.0, start_key),
-            (f64::NEG_INFINITY, 0.5, start_key),
-            (0.5, 0.5, end_key),
-            (0.5, 0.25, end_key),
-            (0.5, 1.5, end_key),
-            (0.5, f64::INFINITY, end_key),
-            (-0.5, 0.75, end_key),
-            (0.5, 0.5 + 0.5 * narrowest, end_key),
+        let start_refused = "`advection.pulse_start` is ";
+        let end_refused = "`advection.pulse_end` is ";
+        let width_refused = "the pulse from `advection.pulse_start`, ";
+        for (start, end, refused) in [
+            (-1.5, -0.75, start_refused),
+            (-1.5, 0.0, start_refused),
+            (1.0, 1.0, start_refused),
+            (f64::NEG_INFINITY, 0.5, start_refused),
+            (0.5, 0.5, end_refused),
+            (0.5, 0.25, end_refused),
+            (0.5, 1.5, end_refused),
+            (0.5, f64::INFINITY, end_refused),
+            (-0.5, 0.75, width_refused),
+            (0.5, 0.5 + 0.5 * narrowest, width_refused),
         ] {
             let message = refusal(&with_pulse(pulse_run(), (start, end)));
-            assert!(message.contains(key), "[{start}, {end}) names {key}: {message}");
+            assert!(message.starts_with(refused), "[{start}, {end}) is refused by: {message}");
+            let end_named = message.contains("`advection.pulse_end`");
+            assert_eq!(end_named, refused != start_refused, "the end's key: {message}");
         }
         let times = [0.0, 1.0e-300, 0.5, 0.03125 - f64::EPSILON, 1.0 - f64::EPSILON, 1.0];
         for bounds in [(-1.0, 0.0), (0.0, 1.0), (-1.0, narrowest - 1.0), (0.5, 0.5 + narrowest)] {
