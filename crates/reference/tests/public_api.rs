@@ -1,4 +1,4 @@
-//! The part of `reference` that other crates call: the exact cell averages of linear advection.
+//! The exact cell averages of linear advection, called from outside `reference`, as an app would.
 //!
 //! An integration test is a crate of its own, so this file compiles only while the function, its
 //! types and their fields are public.
