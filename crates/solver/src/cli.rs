@@ -7,33 +7,37 @@
 //! - `check <config>` reads the configuration and initialises the solver, which validates every
 //!   value and allocates the run, then reports the configuration valid on stdout. It takes no step
 //!   and writes no file.
-//! - `run <config>` does the same, creates the output directory, and runs to the end time. It
-//!   writes an output at time 0, at every multiple of `output.time_interval` before the end time,
-//!   and at the end time, each named `output-<number>.nami` with the number counted from 0 in at
-//!   least five digits ([`OUTPUT_PREFIX`]). The steps are shortened to reach each of those times
-//!   exactly. It writes one line to `diagnostics.jsonl` ([`DIAGNOSTICS_NAME`]) every
-//!   `diagnostics.step_interval` steps, and after the last step. A file of an earlier run in the
-//!   directory is replaced when this run writes the same name, and left as it is when it does not:
-//!   a shorter run leaves the earlier run's later outputs, so give each run a directory of its own.
-//! - `restart <checkpoint>` goes on from an output of an earlier run (`crate::restart`). It reads
-//!   the configuration from the output's header, with the `--set`s over it, which may change only
-//!   the keys of [`RESTART_KEYS`]: `--set time.end=<time>` runs a run that was stopped at its end
-//!   time on to a later one, and `--set output.directory=<directory>` writes somewhere else. It
-//!   refuses a checkpoint whose build differs in a field that affects bits, unless given
-//!   `--allow-different-build`, which cannot override another format version. It writes each output
-//!   of the schedule from the one that `Intervals::output_after` gives for the checkpoint's time,
-//!   under the number a run from time 0 gives it, and refuses a restart whose first output would
-//!   replace the checkpoint's file. In the diagnostics file of its output directory it keeps the
-//!   lines of the steps before the checkpoint's, and that step's own line only when the step falls
-//!   on the diagnostics interval, cuts the rest, and appends its own
-//!   (`crate::restart::diagnostics_kept`). The file is then the uninterrupted run's when the
-//!   checkpoint is a state that run passes through, and the restart writes into the directory of
-//!   the run that wrote it with that run's `diagnostics.step_interval`; `diagnostics_kept` names
-//!   the cases where it is not.
-//!
-//! An output holds each block with its ghost cells (`crate::output`). The solver fills them only
-//! within a step, from the state before its update, so each output fills the ghost cells of its
-//! own copy of a block from the interior it writes, periodically, as M0's boundaries are.
+//! - `run <config>` does the same, creates the run's directory `run.directory`, and runs to the end
+//!   time, writing the outputs of the configuration's tables `[output.<name>]` (`crate::config`).
+//!   One of kind `checkpoint` writes the full state at time 0, at every multiple of its
+//!   `time_interval` before the end time, and at the end time, each as the directory
+//!   `<run>/<name>/NNNNNN.ndf` (`crate::output`), its number counted from 0 for each output. The
+//!   steps are shortened to reach each of those times exactly. A reduction, of kind `cast`
+//!   (`crate::cast`) or of a kind that the problem adds (`Problem::own_outputs`), does the same
+//!   with what it takes from the state; at a time of both, the checkpoints are written first, so
+//!   that a reduction that refuses a value loses no checkpoint. One of kind `scalars` writes one
+//!   line to `<run>/<name>.jsonl` (`crate::diagnostics`) every `step_interval` steps, and after the
+//!   last step. Six digits hold numbers up to 999999: a `time_interval` that would need a larger
+//!   one is refused at init. An output of an earlier run in the directory is replaced when this run
+//!   writes the same name, and left as it is when it does not: a shorter run leaves the earlier
+//!   run's later outputs, so give each run a directory of its own.
+//! - `restart <checkpoint>` goes on from a checkpoint of an earlier run (`crate::restart`). It
+//!   reads the configuration from the checkpoint's `configuration.toml`, with the `--set`s over it,
+//!   which may change only the keys of [`RESTART_KEYS`], the step intervals of the `scalars`
+//!   outputs and the keys that a reduction's kind declares: `--set time.end=<time>` runs a run that
+//!   was stopped at its end time on to a later one, `--set run.directory=<directory>` writes
+//!   somewhere else, and `--set output.<name>.precision="f64"` runs on a run that a cast stopped.
+//!   It refuses a checkpoint whose build differs in a field that affects bits, unless given
+//!   `--allow-different-build`, which cannot override another major version of the format. It
+//!   writes each checkpoint output and each reduction on from the output time that
+//!   `Schedule::output_after` gives for the checkpoint's time, under the number a run from time 0
+//!   gives it, and refuses a restart whose first output would replace the checkpoint. In the file
+//!   of each `scalars` output in its run's directory it keeps the lines of the steps before the
+//!   checkpoint's, and that step's own line only when the step falls on the output's interval, cuts
+//!   the rest, and appends its own (`crate::restart::diagnostics_kept`). The file is then the
+//!   uninterrupted run's when the checkpoint is a state that run passes through, and the restart
+//!   writes into the directory of the run that wrote it with that run's `step_interval`;
+//!   `diagnostics_kept` names the cases where it is not.
 //!
 //! `--set key=value`, before or after the configuration's path, overrides one value, or
 //! supplies one the file lacks (`crate::config`). A problem's schema lists the keys of the solver
@@ -56,19 +60,20 @@
 //!
 //! An error stops the command, which writes it to stderr as one line that starts with `ERROR`
 //! (`crate::diagnostics`) and exits with a failure. [`execute`] runs a command in process, with
-//! its own streams, and [`command_line`] a whole command line, for tests. Both write their files
-//! through a [`Disk`]: the [`FileSystem`] in a problem binary, and in a test a stand-in that
-//! refuses a write, so that the test sees the command report it.
+//! its own streams, and [`command_line`] a whole command line, for tests. Both write the files of
+//! the `scalars` outputs through a [`Disk`]: the [`FileSystem`] in a problem binary, and in a test
+//! a stand-in that refuses a write, so that the test sees the command report it. The checkpoints
+//! go to the file system through `ndf::write`.
 //!
 //! **Allocation.** [`Run::init`] and [`Run::init_restart`] allocate everything the run needs: the
-//! solver, the output writer, a path buffer of [`PATH_BYTES`] for the files' paths, the
-//! diagnostics' buffers, and the scratch arrays that an output and a line of totals are gathered
-//! in. [`Run::complete`] then allocates nothing unless it fails (ADR-0003). Each file name is at
-//! most [`OUTPUT_NAME_BYTES_MAX`] bytes, so that every path fits the buffer and stays under the
-//! `crate::output::PATH_BYTES_LIMIT` bytes that `crate::output` opens without allocating.
+//! solver, the writer and the buffers of each output, and the scratch arrays that a line of totals
+//! is gathered in. [`Run::complete`] then allocates nothing unless it fails (ADR-0003). The run's
+//! directory and an output's name are short enough that every path stays under the bytes that the
+//! standard library opens without allocating (`crate::time_loop::RUN_DIRECTORY_BYTES_LIMIT`).
 
 use core::any::type_name;
-use core::fmt::{self, Write as _};
+use core::fmt;
+use core::mem::discriminant;
 use core::ops::Range;
 use std::env;
 use std::error::Error;
@@ -81,45 +86,55 @@ use std::process::ExitCode;
 use base::index::{CellCount, CellIndex};
 use base::rows::{AxisExtent, RowPosition, VariableIndex};
 use kernels::advection::Advection;
-use mesh::block::{Block, BlockMut};
-use mesh::ghost::PeriodicFill;
+use kernels::burgers::Burgers;
+use mesh::block::Block;
+use ndf::blocks::{BlockNumber, Key as BlockKey};
+use ndf::error::Error as NdfError;
+use ndf::index::{Mesh, Moment, ProblemSection, Variable, VariableNumber};
+use ndf::names::{DirectoryName, EXTENSION, NUMBER_MAX, SCALARS_EXTENSION};
 
 use crate::build_fields::BuildFields;
-use crate::config::{Config, ConfigError, Input, Key, Kind, Reason, echo};
+use crate::config::{
+    Config, ConfigError, Declaration, Input, KIND_SCALARS, Key, Kind, OUTPUT_PATTERN, OutputKind,
+    OutputTable, Reason, Reduction, STEP_INTERVAL, TIME_INTERVAL, alternatives, echo,
+};
 use crate::diagnostics::{ErrorWriter, StepRecord, StepWriter, conservation_total};
 use crate::output::{
-    self, BlockNumber, Moment, Output, OutputError, Provenance, RESULTS_VERSION, Sink, Writer,
+    self, Contents, FieldOutput, FieldWriter, Initialised, Output, Provenance, RESULTS_VERSION,
+    Request, StateLayout, WriteError,
 };
-use crate::problem::{Problem, Scheme, Selectable, SystemOf, Variables};
+use crate::problem::{Named, OwnOutputs, Problem, Scheme, Selectable, SystemOf, Variables};
+use crate::reduction::{AnyReduction, NoOwn};
 use crate::restart::{self, Checkpoint, DifferentBuild, RestartError, Running};
 use crate::time_loop::{
-    InitError, KEY_BUDGET, KEY_END, KEY_OUTPUT_DIRECTORY, OUTPUT_DIRECTORY_BYTES_LIMIT,
-    OUTPUT_NAME_BYTES_MAX, SOLVER_KEYS, STEPS_MAX, Solver, StepCount, StepError, all_rows,
-    schema_holds_solver_keys,
+    InitError, KEY_BUDGET, KEY_END, KEY_RUN_DIRECTORY, SOLVER_KEYS, STEPS_MAX, Solver, StepCount,
+    StepError, schema_holds_solver_keys,
 };
 
-/// The simulation time between outputs: positive.
-pub const KEY_OUTPUT_INTERVAL: Key = Key {
-    name: "output.time_interval",
-    kind: Kind::Float,
-    meaning: "the simulation time between outputs",
-};
+/// The run's outputs: every table `[output.<name>]`, each with its kind and its interval.
+///
+/// A `time_interval` is positive, and large enough that its outputs' numbers have six digits; the
+/// `step_interval` of `scalars` is from 1 to `u32::MAX`.
+pub const KEY_OUTPUTS: Key = key_outputs(&[]);
 
-/// The steps between lines of diagnostics: from 1 to `u32::MAX`.
-pub const KEY_DIAGNOSTICS_INTERVAL: Key = Key {
-    name: "diagnostics.step_interval",
-    kind: Kind::Integer,
-    meaning: "the steps between lines of diagnostics",
-};
+/// The key [`KEY_OUTPUTS`] of a problem that adds the output kinds `own` to nami's: what its
+/// schema lists in place of that key (`Problem::own_outputs`).
+#[must_use]
+pub const fn key_outputs(own: &'static [Declaration]) -> Key {
+    let (kind, meaning) = (Kind::Output(own), "the run's outputs");
+    Key { name: OUTPUT_PATTERN, kind, meaning, defines_problem: false }
+}
 
-/// The keys that the command line reads. A problem's schema lists each of them.
-pub const CLI_KEYS: [Key; 2] = [KEY_OUTPUT_INTERVAL, KEY_DIAGNOSTICS_INTERVAL];
+/// The keys that the command line reads. A problem's schema lists each of them, the outputs' with
+/// the problem's own kinds ([`key_outputs`]).
+pub const CLI_KEYS: [Key; 1] = [KEY_OUTPUTS];
 
 /// The reconstruction of the combination that the configuration chooses.
 pub const KEY_RECONSTRUCTION: Key = Key {
     name: "scheme.reconstruction",
     kind: Kind::Text,
     meaning: "the reconstruction, such as \"PLM MC\"",
+    defines_problem: false,
 };
 
 /// The Riemann solver of the combination that the configuration chooses.
@@ -127,6 +142,7 @@ pub const KEY_RIEMANN_SOLVER: Key = Key {
     name: "scheme.riemann_solver",
     kind: Kind::Text,
     meaning: "the Riemann solver, such as \"HLLE\"",
+    defines_problem: false,
 };
 
 /// The time integrator of the combination that the configuration chooses.
@@ -134,6 +150,7 @@ pub const KEY_INTEGRATOR: Key = Key {
     name: "scheme.integrator",
     kind: Kind::Text,
     meaning: "the time integrator, such as \"SSP-RK3\"",
+    defines_problem: false,
 };
 
 /// The keys with which the configuration of a binary that compiles several combinations
@@ -188,42 +205,24 @@ impl Part {
     }
 }
 
-/// The keys that a `--set` on restart may change: those that cannot change the bits the run
-/// computes, so that a restart gives the bits of the run it goes on from (ADR-0041, point 8).
+/// The keys that a `--set` on restart may change, besides an output's `step_interval` and the
+/// keys that a reduction's kind declares.
 ///
-/// `output.time_interval` is not one of them: a run shortens a step to reach each output time,
-/// so the outputs' times decide the steps.
-pub const RESTART_KEYS: [Key; 4] =
-    [KEY_END, KEY_BUDGET, KEY_OUTPUT_DIRECTORY, KEY_DIAGNOSTICS_INTERVAL];
+/// They cannot change the bits the run computes, so that a restart gives the bits of the run it
+/// goes on from (ADR-0041, point 8).
+pub const RESTART_KEYS: [Key; 3] = [KEY_END, KEY_BUDGET, KEY_RUN_DIRECTORY];
 
-/// The file in the output directory that the diagnostics are written to.
-pub const DIAGNOSTICS_NAME: &str = "diagnostics.jsonl";
-
-/// The start of every output's file name, before its number.
-pub const OUTPUT_PREFIX: &str = "output-";
-
-/// The end of every output's file name, after its number.
-pub const OUTPUT_SUFFIX: &str = ".nami";
-
-/// The longest file name of an output: the one with the largest number.
-pub const OUTPUT_NAME_LONGEST: &str = "output-4294967295.nami";
-
-/// The bytes of the buffer that holds a file's path, 383.
+/// The keys of the outputs that a `--set` on restart may change: the interval of a `scalars`
+/// output, and every key that a reduction's kind declares, such as a cast's `precision`, which
+/// changes what is written and not what is computed.
 ///
-/// That is the longest directory that init accepts, one byte under
-/// [`OUTPUT_DIRECTORY_BYTES_LIMIT`], a separator and a name of at most
-/// [`OUTPUT_NAME_BYTES_MAX`] bytes.
-pub const PATH_BYTES: u32 = OUTPUT_DIRECTORY_BYTES_LIMIT + OUTPUT_NAME_BYTES_MAX;
-const _: () = assert!(
-    PATH_BYTES < output::PATH_BYTES_LIMIT,
-    "the longest path stays under the bytes that an output opens without allocating"
-);
+/// A `time_interval` is not one: a run shortens a step to reach each output time, so those times
+/// decide the steps.
+const RESTART_OUTPUT_KEYS: &str = "output.<name>.step_interval, or a key of a reduction besides \
+                                   its kind and time_interval, such as output.<name>.precision";
 
-/// The bound on the numbers of a run's outputs, counted from 0: the loop over the outputs ends
-/// below it. A run refuses an output interval that fits more than `OUTPUTS_MAX - 2` times in
-/// the end time, which leaves a number for the end time's output and one for rounding in the
-/// output times.
-const OUTPUTS_MAX: u32 = u32::MAX;
+/// The blocks of a run: M0's one, which covers the domain.
+const BLOCKS: u32 = 1;
 
 /// What the usage error says, after what was wrong.
 const USAGE: &str = "usage: run <config> [--set key=value]... or check <config> [--set \
@@ -233,13 +232,18 @@ const USAGE: &str = "usage: run <config> [--set key=value]... or check <config> 
 /// The option of `restart` that accepts a checkpoint of a different build.
 const ALLOW_DIFFERENT_BUILD: &str = "--allow-different-build";
 
-/// The names that diagnostics give an equation system's variables, in variable order.
-pub trait VariableNames: Variables {
+/// The names that the outputs give an equation system ([`Named`]) and its variables, in variable
+/// order.
+pub trait VariableNames: Variables + Named {
     /// One name per variable: lowercase ASCII letters, digits and underscores.
     const NAMES: &'static [&'static str];
 }
 
 impl VariableNames for Advection {
+    const NAMES: &'static [&'static str] = &["u"];
+}
+
+impl VariableNames for Burgers {
     const NAMES: &'static [&'static str] = &["u"];
 }
 
@@ -296,8 +300,20 @@ struct Chosen<C>(C);
 enum Task {
     /// `run` or `check`: the configuration, with the `--set`s.
     Configured(Config),
-    /// `restart`: the checkpoint's output, whose build is not compared yet.
-    Restarted(Output),
+    /// `restart`: the checkpoint, whose build is not compared yet.
+    Restarted(Box<Output>),
+}
+
+/// The [`OwnOutputs`] that runs the command with a problem and its own output kinds.
+struct Started<'parsed, 'text, P, Store> {
+    /// The problem.
+    problem: P,
+    /// The command line.
+    parsed: &'parsed Arguments<'text>,
+    /// What the command starts from.
+    task: Task,
+    /// The disk that it writes to.
+    disk: Store,
 }
 
 /// The [`Offer`] that counts the compiled combinations.
@@ -331,8 +347,8 @@ struct Runner<'parsed, 'text, Store> {
 /// compiled scheme has together with the values of the keys before it.
 #[derive(Debug)]
 struct Uncompiled<'config> {
-    /// The key.
-    key: Key,
+    /// The key's name.
+    key: &'static str,
     /// Its value in the configuration.
     value: &'config str,
     /// The keys before it with their values, as `scheme.reconstruction = "donor cell"`, joined
@@ -359,13 +375,33 @@ where
         assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
         assert!(schema_lacks_scheme_keys(P::SCHEMA), "{ALONE_WITH_SCHEME_KEYS}");
         assert!(!parsed.file.is_empty(), "the arguments name a file");
-        match parsed.command {
-            Command::Run | Command::Check => {
-                let config = config_read(parsed, P::SCHEMA)?;
-                configured(problem, parsed, &config, disk)
-            }
-            Command::Restart => restarted(problem, parsed, checkpoint_read(parsed)?, disk),
+        let task = match parsed.command {
+            Command::Run | Command::Check => Task::Configured(config_read(parsed, P::SCHEMA)?),
+            Command::Restart => Task::Restarted(Box::new(checkpoint_read(parsed)?)),
+        };
+        P::own_outputs(Started { problem, parsed, task, disk })
+    }
+}
+
+impl<P, Store> OwnOutputs for Started<'_, '_, P, Store>
+where
+    P: Problem,
+    SystemOf<P::Combination>: VariableNames,
+    Store: Disk,
+{
+    type Taken = Result<String, CommandError>;
+
+    fn take<Own: FieldOutput>(self) -> Self::Taken {
+        let Self { problem, parsed, task, disk } = self;
+        assert!(!parsed.file.is_empty(), "the arguments name a file");
+        let report = match task {
+            Task::Configured(config) => configured::<P, Store, Own>(problem, parsed, &config, disk),
+            Task::Restarted(output) => restarted::<P, Store, Own>(problem, parsed, *output, disk),
+        };
+        if let Ok(line) = &report {
+            assert!(!line.is_empty(), "the command reports");
         }
+        report
     }
 }
 
@@ -390,12 +426,12 @@ impl<C: Compiled> Runs for Chosen<C> {
             }
             Command::Restart => {
                 let output = checkpoint_read(parsed)?;
-                let input = Input { file, text: &output.header.configuration, overrides: &[] };
+                let input = Input { file, text: &output.configuration, overrides: &[] };
                 let recorded = Config::parse(input, C::SCHEMA)
                     .map_err(|error| recorded_refused(input, C::SCHEMA, &schemes, error))?;
                 let scheme = scheme_chosen(&recorded, &schemes)
                     .map_err(|uncompiled| refused_in(file, &uncompiled.to_restart()))?;
-                (Task::Restarted(output), scheme)
+                (Task::Restarted(Box::new(output)), scheme)
             }
         };
         let mut runner = Runner { scheme, parsed, pending: Some((task, disk)), report: None };
@@ -496,10 +532,7 @@ impl<Store: Disk> Offer for Runner<'_, '_, Store> {
         }
         assert!(self.report.is_none(), "one problem has the chosen scheme");
         let (task, disk) = self.pending.take().expect("the scheme's problem is offered once");
-        let report = match task {
-            Task::Configured(config) => configured(problem, self.parsed, &config, disk),
-            Task::Restarted(output) => restarted(problem, self.parsed, output, disk),
-        };
+        let report = P::own_outputs(Started { problem, parsed: self.parsed, task, disk });
         if let Ok(line) = &report {
             assert!(!line.is_empty(), "the chosen problem's command reports");
             assert!(!line.contains('\n'), "the chosen problem's report is one line");
@@ -512,10 +545,11 @@ impl Uncompiled<'_> {
     /// The key and its value, and the keys before it with theirs.
     fn what(&self) -> String {
         assert!(!self.allowed.is_empty(), "a compiled scheme gives the key a value");
-        assert!(SCHEME_KEYS.contains(&self.key), "a key of the scheme is not compiled");
+        let listed = SCHEME_KEYS.iter().any(|key| key.name == self.key);
+        assert!(listed, "a key of the scheme is not compiled");
         let with =
             if self.with.is_empty() { String::new() } else { format!(" with {}", self.with) };
-        format!("{} = {:?} is not compiled{with}", self.key.name, self.value)
+        format!("{} = {:?} is not compiled{with}", self.key, self.value)
     }
 
     /// What `run` and `check` say: what is not compiled, and the values to set the key to.
@@ -565,7 +599,8 @@ fn scheme_chosen<'config>(
         }
         if !allowed.contains(&value) {
             let with = chosen.join(" and ");
-            return Err(Uncompiled { key, value, with, allowed: alternatives(&allowed) });
+            let choices = alternatives(&allowed);
+            return Err(Uncompiled { key: key.name, value, with, allowed: choices });
         }
         fitting.retain(|scheme| part.component_of(*scheme) == value);
         chosen.push(format!("{} = {value:?}", key.name));
@@ -576,17 +611,6 @@ fn scheme_chosen<'config>(
     let named = |part: Part| part.component_of(scheme) == config.text(part.key().name);
     assert!(Part::ALL.into_iter().all(named), "{scheme} has the configuration's components");
     Ok(scheme)
-}
-
-/// `values`, each quoted, as alternatives: `"a"`, `"a" or "b"`, `"a", "b" or "c"`.
-fn alternatives(values: &[&str]) -> String {
-    assert!(!values.is_empty(), "there is at least one alternative");
-    let quoted: Vec<String> = values.iter().map(|value| format!("{value:?}")).collect();
-    let (last, rest) = quoted.split_last().expect("there is at least one alternative");
-    let text =
-        if rest.is_empty() { last.clone() } else { format!("{} or {last}", rest.join(", ")) };
-    assert!(!text.contains('\n'), "the alternatives are shown on one line");
-    text
 }
 
 /// How a command ended: the process's exit status.
@@ -618,7 +642,7 @@ pub enum CommandReason {
     Configuration,
     /// A step went wrong.
     Step,
-    /// An output, the diagnostics file or the output directory could not be written.
+    /// An output or the run's directory could not be written.
     Write,
     /// A restart's checkpoint was written by a build that differs in a field that affects bits,
     /// and `--allow-different-build` was not given (`crate::restart`).
@@ -649,42 +673,44 @@ struct Arguments<'text> {
     allow_different_build: bool,
 }
 
-/// The time a run has reached and the time it ends at.
+/// The time that a restart goes on from and the time it ends at.
 #[derive(Clone, Copy, Debug)]
 struct Times {
-    /// The simulation time reached: finite and not negative.
+    /// The checkpoint's time: finite and not negative.
     reached: f64,
-    /// The end time: positive and finite.
+    /// The end time of the restarted run: positive and finite.
     end: f64,
+    /// Whether the run that wrote the checkpoint ended there, at a time that is no multiple of
+    /// an output's interval ([`ended_between`]).
+    ended: bool,
 }
 
-/// How a run starts: what its first output is, whether its diagnostics replace a file, and
-/// the build that its outputs record as different.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Start<'build> {
-    /// From the initial conditions: the first output is at time 0, and the diagnostics file is
-    /// replaced.
-    Fresh,
-    /// From a checkpoint: the first output is the one numbered `first`, the first of the
-    /// schedule after the checkpoint's time (`Intervals::output_after`), and the diagnostics
-    /// file keeps the lines of the steps before its step, and that step's own line only when
-    /// the step falls on the diagnostics interval (`crate::restart::diagnostics_kept`).
-    Restart {
-        /// The number of the restart's first output.
-        first: u32,
-        /// The fields in which the checkpoint's build differs from this one, which the outputs
-        /// record (`crate::output::Header::different_build`).
-        different_build: &'build str,
-    },
+/// How a run's outputs start.
+#[derive(Debug)]
+struct Start<'start, Own> {
+    /// The outputs that the configuration asks for.
+    outputs: &'start Outputs,
+    /// The checkpoint outputs and the reductions, initialised by their kinds.
+    fields: FieldOutputs<Own>,
+    /// The number of the first output time of each output of [`Outputs::timed`], in its order: 0
+    /// from the initial conditions, and after a restart the first after the checkpoint's time
+    /// (`restart_firsts`).
+    firsts: &'start [u32],
+    /// The fields in which a restart's checkpoint, or one before it, differs from this build,
+    /// which the outputs record (`Provenance::different_build`).
+    different_build: &'start str,
 }
 
-/// The checkpoint that a restart goes on from, and its number among its run's outputs.
+/// The checkpoint that a restart goes on from, and its place in its run.
 #[derive(Clone, Copy, Debug)]
 pub struct Resume<'checkpoint> {
     /// The checkpoint, opened.
     pub checkpoint: &'checkpoint Checkpoint,
-    /// The checkpoint's own number among its run's outputs (`checkpoint_number`).
+    /// The checkpoint's own number among its output's output times (`checkpoint_number`).
     pub number: u32,
+    /// Whether the run that wrote the checkpoint ended there, at a time that is no multiple of
+    /// an output's time interval, bit for bit (`ended_between`).
+    pub ended: bool,
 }
 
 /// What a command writes to: its report, its error and its files.
@@ -694,20 +720,95 @@ pub struct Outlets<Report, Errors, Store> {
     pub report: Report,
     /// Where an error goes, as one `ERROR` line: stderr in a problem binary.
     pub errors: Errors,
-    /// Where the outputs and the diagnostics file go.
+    /// Where the files of the `scalars` outputs go.
     pub disk: Store,
 }
 
-/// The intervals of a run's outputs and diagnostics, checked.
+/// The output times of a checkpoint output or a reduction, checked.
 #[derive(Clone, Copy, Debug)]
-struct Intervals {
+struct Schedule {
     /// The simulation time between outputs: positive and finite.
-    output_time_interval: f64,
-    /// The steps between lines of diagnostics: positive.
-    diagnostics_step_interval: u32,
+    time_interval: f64,
 }
 
-/// Where a run's files go: the [`FileSystem`], or in a test a stand-in that refuses a write.
+/// A checkpoint output of the configuration, checked.
+#[derive(Clone, Debug)]
+struct CheckpointTable {
+    /// The output's name.
+    name: Box<str>,
+    /// Its output times.
+    schedule: Schedule,
+}
+
+/// A reduction of the configuration, its output times checked.
+#[derive(Clone, Debug)]
+struct ReductionTable {
+    /// The output's name.
+    name: Box<str>,
+    /// Its output times.
+    schedule: Schedule,
+}
+
+/// The outputs of a run that write fields of the state, initialised by their kinds, each kind in
+/// the order of [`Outputs`].
+#[derive(Debug)]
+struct FieldOutputs<Own> {
+    /// The checkpoint outputs.
+    checkpoints: Box<[Initialised<output::Checkpoint>]>,
+    /// The reductions.
+    reductions: Box<[Initialised<AnyReduction<Own>>]>,
+}
+
+/// A `scalars` output of the configuration, checked.
+#[derive(Clone, Debug)]
+struct ScalarsTable {
+    /// The output's name.
+    name: Box<str>,
+    /// The steps between lines: positive.
+    step_interval: u32,
+}
+
+/// The outputs of a run, checked, each kind sorted by name.
+#[derive(Clone, Debug)]
+struct Outputs {
+    /// The checkpoint outputs.
+    checkpoints: Box<[CheckpointTable]>,
+    /// The reductions.
+    reductions: Box<[ReductionTable]>,
+    /// The `scalars` outputs.
+    scalars: Box<[ScalarsTable]>,
+}
+
+/// What the file of a `scalars` output is cut and flushed through: a [`File`], or a stand-in that
+/// a test makes refuse.
+pub trait Sink {
+    /// Makes the sink `length` bytes long.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's, when it refuses the length.
+    fn set_len(&self, length: u64) -> io::Result<()>;
+
+    /// Flushes everything written to the disk.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's, when it cannot flush.
+    fn sync_all(&self) -> io::Result<()>;
+}
+
+impl Sink for File {
+    fn set_len(&self, length: u64) -> io::Result<()> {
+        Self::set_len(self, length)
+    }
+
+    fn sync_all(&self) -> io::Result<()> {
+        Self::sync_all(self)
+    }
+}
+
+/// Where the files of a run's `scalars` outputs go: the [`FileSystem`], or in a test a stand-in
+/// that refuses a write.
 pub trait Disk {
     /// A file of the run, open to write.
     type File: Sink + Write + Seek;
@@ -744,51 +845,73 @@ impl Disk for FileSystem {
     }
 }
 
-/// A run, initialised: the solver and everything that writes its outputs and diagnostics to
-/// its disk.
-pub struct Run<P: Problem, Store: Disk = FileSystem>
+/// Where a run is among the output times of one output.
+#[derive(Clone, Copy, Debug)]
+struct Timer {
+    /// The output times.
+    schedule: Schedule,
+    /// The number of the next output time to write.
+    next: u32,
+}
+
+/// A checkpoint output of a run, with everything that writing it needs.
+#[derive(Debug)]
+struct CheckpointOutput {
+    /// Its output times.
+    timer: Timer,
+    /// The writer of every output time.
+    writer: FieldWriter<output::Checkpoint>,
+}
+
+/// A reduction of a run, with everything that writing it needs.
+#[derive(Debug)]
+struct ReductionOutput<Own> {
+    /// Its output times.
+    timer: Timer,
+    /// The writer of every output time.
+    writer: FieldWriter<AnyReduction<Own>>,
+}
+
+/// A `scalars` output of a run, with everything that writing it needs.
+struct ScalarsOutput<Out: Write> {
+    /// The steps between lines.
+    step_interval: u32,
+    /// The file's path, which an error names.
+    path: Box<str>,
+    /// The writer of the file.
+    writer: StepWriter<BufWriter<Out>>,
+}
+
+/// A run, initialised: the solver and everything that writes its outputs, those of the problem's
+/// own kinds, `Own`, included.
+pub struct Run<P: Problem, Store: Disk = FileSystem, Own = NoOwn>
 where
     SystemOf<P::Combination>: VariableNames,
 {
     /// The solver.
     solver: Solver<P>,
-    /// Where the outputs and the diagnostics file are written.
-    disk: Store,
-    /// The intervals of the outputs and diagnostics.
-    intervals: Intervals,
-    /// The writer of every output.
-    writer: Writer,
-    /// The path of the file being opened, with room for [`PATH_BYTES`] bytes.
-    path: String,
-    /// The writer of the diagnostics file.
-    diagnostics: StepWriter<BufWriter<Store::File>>,
-    /// One block's values, ghost cells included, gathered for an output.
-    values: Box<[f64]>,
-    /// Fills the ghost cells of a gathered block periodically from its interior, so that an
-    /// output holds the ghost cells of the state it records, before the first step too.
-    fill: PeriodicFill,
+    /// The checkpoint outputs.
+    checkpoints: Box<[CheckpointOutput]>,
+    /// The reductions.
+    reductions: Box<[ReductionOutput<Own>]>,
+    /// The `scalars` outputs.
+    scalars: Box<[ScalarsOutput<Store::File>]>,
     /// One variable's interior cells of one block, gathered for its conservation total.
     cells: Box<[f64]>,
-    /// The conservation total of each variable, for a line of diagnostics.
+    /// The conservation total of each variable, for a line of the `scalars` outputs.
     totals: Box<[f64]>,
-    /// The number of the first output to write: 0, or after a restart the first output after
-    /// the checkpoint's time.
-    output_first: u32,
 }
 
-impl<P: Problem, Store: Disk> fmt::Debug for Run<P, Store>
+impl<P: Problem, Store: Disk, Own> fmt::Debug for Run<P, Store, Own>
 where
     SystemOf<P::Combination>: VariableNames,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The buffer holds exactly PATH_BYTES (`Run::assemble`), so one byte less passes too.
-        // #[gamma::skip(expr.decrement, reason = "the buffer is PATH_BYTES long")]
-        let capacity = usize::try_from(PATH_BYTES).expect("a u32 fits in usize");
-        assert!(self.path.capacity() >= capacity, "the path buffer holds the longest path");
+        assert!(!self.cells.is_empty(), "a block has interior cells");
+        assert!(!self.totals.is_empty(), "an equation system has a variable");
         f.debug_struct("Run")
             .field("solver", &self.solver)
-            .field("intervals", &self.intervals)
-            .field("path", &self.path)
+            .field("checkpoints", &self.checkpoints)
             .finish_non_exhaustive()
     }
 }
@@ -836,11 +959,26 @@ impl From<StepError> for CommandError {
     }
 }
 
-impl From<OutputError> for CommandError {
+impl From<NdfError> for CommandError {
     /// The output's error, whose message names its path already.
-    fn from(error: OutputError) -> Self {
+    fn from(error: NdfError) -> Self {
         assert!(!error.message.is_empty(), "an output error has a message");
         Self::new(CommandReason::Write, error.message.into_string())
+    }
+}
+
+impl From<WriteError> for CommandError {
+    /// The output's error: the container's, or its kind's refusal of a value, which names the
+    /// output.
+    fn from(error: WriteError) -> Self {
+        match error {
+            WriteError::Container(container) => container.into(),
+            WriteError::Refused(refusal) => {
+                assert!(!refusal.is_empty(), "a refusal says what is wrong");
+                assert!(!refusal.contains('\n'), "a refusal is one line: {refusal}");
+                Self::new(CommandReason::Write, refusal.into_string())
+            }
+        }
     }
 }
 
@@ -995,7 +1133,8 @@ where
     }
 }
 
-/// Whether `schema` lists every key of [`CLI_KEYS`], each with its kind.
+/// Whether `schema` lists every key of [`CLI_KEYS`], each with its kind: the outputs' with any
+/// kinds of the problem's own.
 #[must_use]
 pub fn schema_holds_cli_keys(schema: &[Key]) -> bool {
     assert!(!schema.is_empty(), "a schema has keys");
@@ -1004,7 +1143,10 @@ pub fn schema_holds_cli_keys(schema: &[Key]) -> bool {
     let distinct =
         CLI_KEYS.iter().all(|key| SOLVER_KEYS.iter().all(|solver| solver.name != key.name));
     assert!(distinct, "the command line reads keys of its own, not the solver's");
-    CLI_KEYS.iter().all(|key| schema.contains(key))
+    CLI_KEYS.iter().all(|key| {
+        let alike = |listed: &Key| discriminant(&listed.kind) == discriminant(&key.kind);
+        schema.iter().any(|listed| listed.name == key.name && alike(listed))
+    })
 }
 
 /// Whether `schema` lists every key of [`SCHEME_KEYS`], each with its kind.
@@ -1090,7 +1232,7 @@ fn config_read(parsed: &Arguments<'_>, schema: &'static [Key]) -> Result<Config,
 
 /// Runs `run`, on `disk`, or `check` with `config`, the configuration that `parsed` names, and
 /// returns the report.
-fn configured<P, Store>(
+fn configured<P, Store, Own>(
     problem: P,
     parsed: &Arguments<'_>,
     config: &Config,
@@ -1100,6 +1242,7 @@ where
     P: Problem,
     SystemOf<P::Combination>: VariableNames,
     Store: Disk,
+    Own: FieldOutput,
 {
     assert_ne!(parsed.command, Command::Restart, "a restart reads a checkpoint");
     assert!(!parsed.allow_different_build, "only a restart allows a different build");
@@ -1107,12 +1250,17 @@ where
         let solver = Solver::init(config, problem)
             .map_err(|error| refused_in(parsed.file, &error.message))?;
         assert_eq!(solver.steps().value(), 0, "a check takes no step");
-        let Intervals { .. } = intervals_read(config, solver.end_time())
+        let outputs = outputs_read(config, solver.end_time())
             .map_err(|message| refused_in(parsed.file, &message))?;
+        let fields: FieldOutputs<Own> = fields_initialise(config, &outputs, &solver)
+            .map_err(|message| refused_in(parsed.file, &message))?;
+        let count = fields.checkpoints.len() + fields.reductions.len() + outputs.scalars.len();
+        assert_eq!(count, config.outputs().len(), "a check reads every output");
         return Ok(format!("{}: valid", echo(parsed.file)));
     }
-    let run = Run::init(config, problem, disk).map_err(|error| named_in(parsed.file, error))?;
-    let directory = Box::<str>::from(run.solver.output_directory());
+    let run = Run::<P, Store, Own>::init_with(config, problem, disk)
+        .map_err(|error| named_in(parsed.file, error))?;
+    let directory = Box::<str>::from(run.solver.run_directory());
     let (time, steps) = run.complete()?;
     Ok(format!(
         "{}: reached time {time:e} in {steps} steps; outputs in {}",
@@ -1124,7 +1272,7 @@ where
 /// Compares the build of `output`, the checkpoint that `parsed` names, with the running one,
 /// reads its configuration with the `--set`s, and runs on from it to the end time
 /// (`crate::restart`), on `disk`, and returns the report.
-fn restarted<P, Store>(
+fn restarted<P, Store, Own>(
     problem: P,
     parsed: &Arguments<'_>,
     output: Output,
@@ -1134,31 +1282,34 @@ where
     P: Problem,
     SystemOf<P::Combination>: VariableNames,
     Store: Disk,
+    Own: FieldOutput,
 {
     assert_eq!(parsed.command, Command::Restart, "a restart reads a checkpoint");
     let file = parsed.file;
     let checkpoint = checkpoint_checked::<P>(parsed, output)?;
-    let header = &checkpoint.output.header;
-    let recorded_input = Input { file, text: &header.configuration, overrides: &[] };
+    let recorded_input = Input { file, text: &checkpoint.output.configuration, overrides: &[] };
     let recorded = Config::parse(recorded_input, P::SCHEMA)?;
-    let number = checkpoint_number(&recorded, header.time, file)?;
+    let index = &checkpoint.output.index;
+    let time_start = index.moment.time;
+    let number = checkpoint_number(&recorded, &index.description.output.name, time_start, file)?;
+    let ended = ended_between(&recorded, time_start);
     let input = Input { overrides: &parsed.overrides, ..recorded_input };
     let config = Config::parse(input, P::SCHEMA)?;
     if let Some(key) = key_changed(P::SCHEMA, &recorded, &config) {
         let allowed: Vec<&str> = RESTART_KEYS.iter().map(|allowed_key| allowed_key.name).collect();
         let message = format!(
             "--set of {key} would change what the restart computes, which gives the bits of \
-             the run it goes on from (ADR-0041, point 8); on restart, set only {}, or start a \
-             new run",
+             the run it goes on from (ADR-0041, point 8); on restart, set only {} or \
+             {RESTART_OUTPUT_KEYS}, or start a new run",
             allowed.join(", ")
         );
         return Err(refused_in(file, &message));
     }
-    let start = (header.time, checkpoint.steps.value());
-    let resume = Resume { checkpoint: &checkpoint, number };
-    let run =
-        Run::init_restart(&config, problem, resume, disk).map_err(|error| named_in(file, error))?;
-    let directory = Box::<str>::from(run.solver.output_directory());
+    let steps_start = checkpoint.steps.value();
+    let resume = Resume { checkpoint: &checkpoint, number, ended };
+    let run = Run::<P, Store, Own>::init_restart(&config, problem, resume, disk)
+        .map_err(|error| named_in(file, error))?;
+    let directory = Box::<str>::from(run.solver.run_directory());
     let (time, steps) = run.complete()?;
     let allowed = if checkpoint.different_build.is_empty() {
         String::new()
@@ -1169,8 +1320,8 @@ where
         "{}: restarted at time {:e} after {} steps, reached time {time:e} in {steps} steps; \
          outputs in {}{allowed}",
         echo(parsed.file),
-        start.0,
-        start.1,
+        time_start,
+        steps_start,
         echo(&directory)
     ))
 }
@@ -1216,20 +1367,27 @@ fn restart_refused(error: RestartError) -> CommandError {
     CommandError::new(reason, error.message.into_string())
 }
 
-/// The number of the checkpoint `file` at `time` among the outputs of the run that wrote it,
-/// whose configuration was `recorded`: the output whose time is `time`, bit for bit. That run
-/// computed its outputs' times from the same configuration, so the same computation finds it.
+/// The number of the checkpoint `file` at `time` among the output times of the output `name` of the
+/// run that wrote it, whose configuration was `recorded`: the one whose time is `time`, bit for
+/// bit. That run computed its outputs' times from the same configuration, so the same computation
+/// finds it.
 ///
 /// # Errors
 ///
-/// [`CommandReason::Read`] when the recorded end time is not positive or its intervals are
-/// refused, or when the time is past the recorded end time or is not the time of one of the
-/// run's outputs: no run writes such a file.
-fn checkpoint_number(recorded: &Config, time: f64, file: &str) -> Result<u32, CommandError> {
+/// [`CommandReason::Read`] when the recorded end time is not positive or its outputs are refused,
+/// when `name` is not one of its checkpoint outputs, or when the time is past the recorded end
+/// time or is not the time of one of the output's: no run writes such a checkpoint.
+fn checkpoint_number(
+    recorded: &Config,
+    name: &str,
+    time: f64,
+    file: &str,
+) -> Result<u32, CommandError> {
     assert!(time >= 0.0, "the reader refuses a negative time: {time}");
     assert!(!file.is_empty(), "the arguments name the checkpoint");
     let damaged = |problem: &str| {
-        let message = format!("{}: {problem}; the file is damaged, write it again", echo(file));
+        let shown = echo(file);
+        let message = format!("{shown}: {problem}; the checkpoint is damaged, write it again");
         CommandError::new(CommandReason::Read, message)
     };
     let end = recorded.float(KEY_END.name);
@@ -1241,9 +1399,13 @@ fn checkpoint_number(recorded: &Config, time: f64, file: &str) -> Result<u32, Co
             "the checkpoint's time {time:e} is past its time.end = {end:e}"
         )));
     }
-    let intervals = intervals_read(recorded, end).map_err(|problem| damaged(&problem))?;
-    let number = intervals.output_first_where(end, |output| output >= time);
-    let found = intervals.output_time(number, end);
+    let outputs = outputs_read(recorded, end).map_err(|problem| damaged(&problem))?;
+    let Some(table) = outputs.checkpoints.iter().find(|table| &*table.name == name) else {
+        let shown = echo(name);
+        return Err(damaged(&format!("its configuration has no checkpoint output `{shown}`")));
+    };
+    let number = table.schedule.output_first_where(end, |output| output >= time);
+    let found = table.schedule.output_time(number, end);
     if found.to_bits() != time.to_bits() {
         return Err(damaged(&format!(
             "the checkpoint's time {time:e} is not the time of an output of its run, whose \
@@ -1253,13 +1415,33 @@ fn checkpoint_number(recorded: &Config, time: f64, file: &str) -> Result<u32, Co
     Ok(number)
 }
 
+/// Whether the run of `recorded` that wrote a checkpoint at `time` ended there, between the times
+/// of its checkpoint outputs and reductions: `time` is its end time, and no output number times an
+/// output's interval is `time`, bit for bit. A run that goes on stops at each such product, so an
+/// end at one is a time that it passes through, like a time before the end.
+fn ended_between(recorded: &Config, time: f64) -> bool {
+    assert!(time >= 0.0, "the reader refuses a negative time: {time}");
+    if time.to_bits() != recorded.float(KEY_END.name).to_bits() {
+        return false;
+    }
+    assert!(time > 0.0, "the checkpoint's end time is positive, as checked: {time}");
+    !recorded.outputs().iter().any(|table| match table.kind {
+        OutputKind::Checkpoint { time_interval }
+        | OutputKind::Reduction(Reduction { time_interval, .. }) => {
+            Schedule { time_interval }.reaches(time)
+        }
+        OutputKind::Scalars { .. } => false,
+    })
+}
+
 /// The first key of `schema` outside [`RESTART_KEYS`] whose value differs between `recorded`,
-/// the checkpoint's configuration, and `config`, the restart's.
-fn key_changed(schema: &'static [Key], recorded: &Config, config: &Config) -> Option<&'static str> {
+/// the checkpoint's configuration, and `config`, the restart's, or the first setting of an output
+/// that does, but for [`RESTART_OUTPUT_KEYS`].
+fn key_changed(schema: &'static [Key], recorded: &Config, config: &Config) -> Option<String> {
     assert!(schema_holds_solver_keys(schema), "a problem's schema lists SOLVER_KEYS");
-    let changed = schema.iter().filter(|key| !RESTART_KEYS.contains(key)).find(|key| {
+    let changed = schema.iter().filter(|key| !RESTART_KEYS.contains(key)).find_map(|key| {
         let name = key.name;
-        match key.kind {
+        let differs = match key.kind {
             Kind::Text => recorded.text(name) != config.text(name),
             Kind::Integer => recorded.integer(name) != config.integer(name),
             Kind::Float | Kind::Courant | Kind::Speed => {
@@ -1267,10 +1449,41 @@ fn key_changed(schema: &'static [Key], recorded: &Config, config: &Config) -> Op
             }
             Kind::Boolean => recorded.boolean(name) != config.boolean(name),
             Kind::Cells => recorded.cells(name) != config.cells(name),
-        }
+            Kind::Output(_) => return output_changed(recorded.outputs(), config.outputs()),
+        };
+        differs.then(|| name.to_owned())
     });
     assert!(changed.is_none() || recorded != config, "a changed key changes the configuration");
-    changed.map(|key| key.name)
+    changed
+}
+
+/// The first setting in which the outputs `config` of a restart differ from the checkpoint's,
+/// `recorded`, but for the interval of a `scalars` output and the keys that a reduction's kind
+/// declares: a new output, or another kind or `time_interval`.
+fn output_changed(recorded: &[OutputTable], config: &[OutputTable]) -> Option<String> {
+    let changed = config.iter().find_map(|OutputTable { name, kind }| {
+        let Some(before) = recorded.iter().find(|table| table.name == *name) else {
+            return Some(format!("output.{name}"));
+        };
+        if before.kind.name() != kind.name() {
+            return Some(format!("output.{name}.kind"));
+        }
+        match (&before.kind, kind) {
+            (
+                OutputKind::Checkpoint { time_interval: earlier },
+                OutputKind::Checkpoint { time_interval: later },
+            )
+            | (
+                OutputKind::Reduction(Reduction { time_interval: earlier, .. }),
+                OutputKind::Reduction(Reduction { time_interval: later, .. }),
+            ) => (earlier.to_bits() != later.to_bits())
+                .then(|| format!("output.{name}.{TIME_INTERVAL}")),
+            _ => None,
+        }
+    });
+    assert!(config.len() >= recorded.len(), "a `--set` removes no output");
+    assert!(changed.is_some() || config.len() == recorded.len(), "a new output is a change");
+    changed
 }
 
 /// Reads the command, the configuration's path and the `--set`s.
@@ -1341,87 +1554,180 @@ fn arguments_parse<'text>(arguments: &[&'text str]) -> Result<Arguments<'text>, 
     Ok(Arguments { command, file, overrides: overrides.into_boxed_slice(), allow_different_build })
 }
 
-/// Reads and checks the intervals of the outputs and the diagnostics, for a run that ends at
-/// `end`. A refusal is a message that names the key, the allowed range and the fix.
-fn intervals_read(config: &Config, end: f64) -> Result<Intervals, String> {
+/// Reads and checks the outputs of `config`, for a run that ends at `end`. A refusal is a message
+/// that names the key, the allowed range and the fix.
+fn outputs_read(config: &Config, end: f64) -> Result<Outputs, String> {
     assert!(end > 0.0, "the solver checked that the end time is positive: {end}");
     assert!(end.is_finite(), "the solver checked that the end time is finite: {end}");
-    let output = config.float(KEY_OUTPUT_INTERVAL.name);
-    let name = KEY_OUTPUT_INTERVAL.name;
-    if output <= 0.0 {
+    let mut checkpoints = Vec::new();
+    let mut reductions = Vec::new();
+    let mut scalars = Vec::new();
+    for OutputTable { name, kind } in config.outputs() {
+        let schedule_of = |time_interval: f64| {
+            let key = format!("output.{name}.{TIME_INTERVAL}");
+            schedule_checked(&key, Schedule { time_interval }, end)
+        };
+        match *kind {
+            OutputKind::Checkpoint { time_interval } => {
+                let schedule = schedule_of(time_interval)?;
+                checkpoints.push(CheckpointTable { name: name.clone(), schedule });
+            }
+            OutputKind::Reduction(Reduction { time_interval, .. }) => {
+                let schedule = schedule_of(time_interval)?;
+                reductions.push(ReductionTable { name: name.clone(), schedule });
+            }
+            OutputKind::Scalars { step_interval } => {
+                let key = format!("output.{name}.{STEP_INTERVAL}");
+                let interval = step_interval_read(&key, step_interval)?;
+                scalars.push(ScalarsTable { name: name.clone(), step_interval: interval });
+            }
+        }
+    }
+    let read = checkpoints.len() + reductions.len() + scalars.len();
+    assert_eq!(read, config.outputs().len(), "every output is read");
+    Ok(Outputs {
+        checkpoints: checkpoints.into(),
+        reductions: reductions.into(),
+        scalars: scalars.into(),
+    })
+}
+
+impl Outputs {
+    /// The name and the output times of each output that has some: the checkpoint outputs, then
+    /// the reductions.
+    fn timed(&self) -> impl Iterator<Item = (&str, Schedule)> {
+        let checkpoints = self.checkpoints.iter().map(|table| (&*table.name, table.schedule));
+        let reductions = self.reductions.iter().map(|table| (&*table.name, table.schedule));
+        checkpoints.chain(reductions)
+    }
+}
+
+/// The checkpoint outputs and the reductions of `outputs`, which were read from `config`, each
+/// initialised by its kind for the state of `solver`. A refusal is a message that names the key,
+/// what is wrong and the fix.
+fn fields_initialise<P: Problem, Own: FieldOutput>(
+    config: &Config,
+    outputs: &Outputs,
+    solver: &Solver<P>,
+) -> Result<FieldOutputs<Own>, String>
+where
+    SystemOf<P::Combination>: VariableNames,
+{
+    let state = state_layout(solver);
+    let request = |name: &'_ str| {
+        let mut tables = config.outputs().iter();
+        let table = tables.find(|table| &*table.name == name);
+        let OutputTable { name: output, kind } = table.expect("the output was read from config");
+        assert_ne!(kind.name(), KIND_SCALARS, "a `scalars` output writes no field");
+        Request { output, kind, config, state: &state }
+    };
+    let checkpoints: Result<Box<[_]>, String> =
+        outputs.checkpoints.iter().map(|table| output::initialise(request(&table.name))).collect();
+    let reductions: Result<Box<[_]>, String> =
+        outputs.reductions.iter().map(|table| output::initialise(request(&table.name))).collect();
+    let fields = FieldOutputs { checkpoints: checkpoints?, reductions: reductions? };
+    let count = fields.checkpoints.len() + fields.reductions.len();
+    assert_eq!(count, outputs.timed().count(), "every output that writes fields is initialised");
+    Ok(fields)
+}
+
+/// The state of `solver` as the outputs see it.
+fn state_layout<P: Problem>(solver: &Solver<P>) -> StateLayout
+where
+    SystemOf<P::Combination>: VariableNames,
+{
+    let names = <SystemOf<P::Combination> as VariableNames>::NAMES;
+    let count = CellCount::from_usize(names.len()).value();
+    let variables = <SystemOf<P::Combination> as Variables>::COUNT;
+    assert_eq!(count, variables.value(), "one name per variable");
+    let mesh = output::unit_mesh(cells_of(solver));
+    assert_eq!(mesh.cells, mesh.block_cells, "M0's one block covers the domain");
+    StateLayout { mesh, variables: output::variables(names) }
+}
+
+impl Timer {
+    /// The number of the output time that is due at `moment`, in a run that ends at `end`, if one
+    /// is: the next one, which the timer then leaves behind.
+    fn due(&mut self, moment: Moment, end: f64) -> Option<u32> {
+        let time = moment.time;
+        let number = self.next;
+        let next = self.schedule.output_time(number, end);
+        assert!(next >= time, "the run stops at each output's time: {next}");
+        if next > time {
+            return None;
+        }
+        self.next += 1;
+        assert!(number <= NUMBER_MAX, "init leaves the end time a number: {number}");
+        Some(number)
+    }
+}
+
+/// Checks `schedule`, whose interval is the value of `key`, for a run that ends at `end`: the
+/// interval is positive, and the end time's output has a number of six digits.
+fn schedule_checked(key: &str, schedule: Schedule, end: f64) -> Result<Schedule, String> {
+    let Schedule { time_interval } = schedule;
+    assert!(time_interval.is_finite(), "a float of the configuration is finite");
+    if time_interval <= 0.0 {
         return Err(format!(
-            "{name} = {output} is not positive; set the simulation time between outputs, above 0"
+            "{key} = {time_interval} is not positive; set the simulation time between outputs, \
+             above 0"
         ));
     }
-    let intervals = end / output;
-    let intervals_max = OUTPUTS_MAX - 2;
-    if intervals > f64::from(intervals_max) {
+    if schedule.output_time(NUMBER_MAX, end) < end {
         return Err(format!(
-            "{name} = {output} fits about {intervals:e} times in time.end = {end}, more than the \
-             {intervals_max} output intervals a run may have; raise {name}"
+            "{key} = {time_interval} fits about {:e} times in time.end = {end}, so the outputs \
+             would be numbered past {NUMBER_MAX}, the largest number of six digits; raise {key}",
+            end / time_interval,
         ));
     }
-    let steps = config.integer(KEY_DIAGNOSTICS_INTERVAL.name);
-    let Some(diagnostics) = u32::try_from(steps).ok().filter(|&interval| interval > 0) else {
+    assert!(end > 0.0, "the solver checked that the end time is positive: {end}");
+    Ok(schedule)
+}
+
+/// Checks `steps`, the value of `key`, the step interval of a `scalars` output.
+fn step_interval_read(key: &str, steps: i64) -> Result<u32, String> {
+    assert!(key.ends_with(STEP_INTERVAL), "the key is a step interval's: {key}");
+    let Some(interval) = u32::try_from(steps).ok().filter(|&interval| interval > 0) else {
         return Err(format!(
-            "{} = {steps} is outside 1 to {}; set the steps between lines of diagnostics",
-            KEY_DIAGNOSTICS_INTERVAL.name,
+            "{key} = {steps} is outside 1 to {}; set the steps between lines of the output",
             u32::MAX,
         ));
     };
-    assert!(output.is_finite(), "a float of the configuration is finite");
-    Ok(Intervals { output_time_interval: output, diagnostics_step_interval: diagnostics })
+    assert!(interval > 0, "the interval is positive");
+    Ok(interval)
 }
 
-/// Writes `directory`, a separator and the file name that `name` formats into `path`, which
-/// does not grow: the name is at most [`OUTPUT_NAME_BYTES_MAX`] bytes.
-fn path_set(path: &mut String, directory: &str, name: fmt::Arguments<'_>) {
-    let capacity = path.capacity();
-    let limit = usize::try_from(OUTPUT_DIRECTORY_BYTES_LIMIT).expect("a u32 fits in usize");
-    assert!(directory.len() < limit, "the solver checked the directory's length: {directory}");
-    path.clear();
-    path.push_str(directory);
-    path.push('/');
-    let start = path.len();
-    path.write_fmt(name).expect("writing to a String cannot fail");
-    let length = u32::try_from(path.len() - start).expect("a name's length fits in u32");
-    assert!(
-        length <= OUTPUT_NAME_BYTES_MAX,
-        "a file name is at most OUTPUT_NAME_BYTES_MAX: {path}"
-    );
-    assert_eq!(path.capacity(), capacity, "the path buffer does not grow after init");
-}
-
-/// Writes the path of the output numbered `number` in `directory` into `path`: its name is
-/// [`OUTPUT_PREFIX`], the number in at least five digits, and [`OUTPUT_SUFFIX`].
-fn output_path_set(path: &mut String, directory: &str, number: u32) {
-    // #[gamma::skip(call_result.default, reason = "path_set returns nothing")]
-    path_set(path, directory, format_args!("{OUTPUT_PREFIX}{number:05}{OUTPUT_SUFFIX}"));
-    assert!(path.ends_with(OUTPUT_SUFFIX), "an output's name ends with its suffix: {path}");
-    assert!(path.len() > directory.len() + OUTPUT_PREFIX.len(), "the name follows the directory");
-}
-
-impl Intervals {
+impl Schedule {
     /// The time of the output numbered `number`, in a run that ends at `end`: `number` output
     /// intervals, or the end time when that is not earlier than the float just below the end
     /// time. The output before the end time is then always more than one float earlier, and
     /// never joined to it by a step of an ulp.
     fn output_time(self, number: u32, end: f64) -> f64 {
-        assert!(
-            self.output_time_interval > 0.0,
-            "the output interval is positive: {}",
-            self.output_time_interval
-        );
+        let interval = self.time_interval;
+        assert!(interval > 0.0, "the output interval is positive: {interval}");
         assert!(end > 0.0, "the end time is positive: {end}");
-        let time = f64::from(number) * self.output_time_interval;
+        let time = f64::from(number) * interval;
         if time.next_up() >= end { end } else { time }
     }
 
-    /// The number of the first output that a run from the time reached stops at, in a run that
-    /// ends later: the first output of this schedule more than one float later than that time,
-    /// or the end time's.
+    /// Whether an output number times the interval is `end`, the end time of a run that this
+    /// schedule was checked for, bit for bit.
+    fn reaches(self, end: f64) -> bool {
+        let last = self.output_first_where(end, |output| output >= end);
+        let found = self.output_time(last, end);
+        assert_eq!(found.to_bits(), end.to_bits(), "output {last} is at the end time");
+        (f64::from(last) * self.time_interval).to_bits() == end.to_bits()
+    }
+
+    /// The number of the first output that a restart from the time reached writes, in a run that
+    /// ends later.
     ///
-    /// An output one float later is the one the time reached stands for, as
+    /// From a time that the run that went on stops at, it is the first output of this schedule
+    /// later than that time, as that run writes next. That is a time in the middle of a run, or
+    /// the end of a run at a multiple of an output's time interval. From another end
+    /// ([`ended_between`]), it is the first output more than one float later, or the end time's.
+    ///
+    /// An output one float after such an end is the one that the end stands for, as
     /// `output_time` folds an output one float below the end time into the end time's: a run
     /// stopped by `time.end = 0.3` with an interval of 0.1 stops one float before
     /// `3 × 0.1 = 0.30000000000000004`, and its restart goes on to 0.4, never joined to its
@@ -1433,11 +1739,14 @@ impl Intervals {
     /// and `7 × 0.1`. A subnormal interval has a larger relative error, and no such bound. A run
     /// stopped between output times, at 0.25, goes on to output 3 at `3 × 0.1`, as the run that
     /// never stopped does.
+    ///
+    /// From a time that the run that went on stops at, no output is folded: the outputs of another
+    /// schedule may lie one float after it, and that run stops at each of them.
     fn output_after(self, times: Times) -> u32 {
-        let Times { reached: time, end } = times;
+        let Times { reached: time, end, ended } = times;
         assert!(time < end, "a time before the end time has an output after it: {time}");
         assert!(time >= 0.0, "the time is not negative: {time}");
-        let beyond = time.next_up();
+        let beyond = if ended { time.next_up() } else { time };
         let number = self.output_first_where(end, |output| output > beyond || output >= end);
         assert!(self.output_time(number, end) > time, "the output found is later than the time");
         number
@@ -1449,14 +1758,10 @@ impl Intervals {
     /// The output times grow with the number, and the largest number's time is the end time, so
     /// a binary search over the numbers finds it in 32 halvings.
     fn output_first_where<Holds: Fn(f64) -> bool>(self, end: f64, holds: Holds) -> u32 {
-        // `u32::MAX` is past the end time's number too, and 32 halvings still narrow its range:
-        // #[gamma::skip(arith.sub_to_div, literal.int_decrement, reason = "u32::MAX works too")]
-        let (mut low, mut high) = (0_u32, OUTPUTS_MAX - 1);
+        let (mut low, mut high) = (0_u32, NUMBER_MAX);
         let time_of = |number: u32| self.output_time(number, end);
-        // A later number's time is the end time too:
-        // #[gamma::skip(expr.increment, reason = "a later number's time is the end time too")]
         let last = time_of(high);
-        assert_eq!(last.to_bits(), end.to_bits(), "init leaves the end time's output below");
+        assert_eq!(last.to_bits(), end.to_bits(), "init refuses a schedule past the last number");
         assert!(holds(last), "the condition holds of the end time");
         // A pass once `low` meets `high` keeps them, as `holds` holds of `high`'s time:
         // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "it keeps them")]
@@ -1483,7 +1788,6 @@ impl Intervals {
         low
     }
 }
-
 /// The positions of an axis's interior cells.
 fn interior_span(extent: AxisExtent) -> Range<u32> {
     assert!(extent.interior.value() > 0, "an axis has an interior cell");
@@ -1522,196 +1826,219 @@ fn interior_gather(block: &Block<'_>, variable: VariableIndex, cells: &mut [f64]
     assert!(chunks.into_remainder().is_empty(), "the cells hold whole rows");
 }
 
-/// Copies every value of `block`, ghost cells included, into `values`, in the block's storage
-/// order `[var][k][j][i]` (`base::rows`), the order in which `Solver::restore` reads them back.
-fn block_gather(block: &Block<'_>, values: &mut [f64]) {
-    let layout = block.layout();
-    assert_eq!(CellCount::from_usize(values.len()), layout.values(), "the values fit the block");
-    let mut rows = values.chunks_exact_mut(layout.shape().row_length().to_usize());
-    for (variable, position) in all_rows(layout) {
-        let row = block.state().row(variable, position);
-        rows.next().expect("the values hold every row").copy_from_slice(row);
-    }
-    assert!(rows.next().is_none(), "every row is gathered");
+/// Copies the interior cells of `variable` of `block` of `solver` into `cells`, in the order in
+/// which an output stores them and `Solver::restore` reads them back.
+fn state_gather<P: Problem>(
+    solver: &Solver<P>,
+    block: BlockNumber,
+    variable: VariableNumber,
+    cells: &mut [f64],
+) {
+    let position = usize::try_from(block.value()).expect("a u32 fits in usize");
+    let (_, contents) = solver.blocks().nth(position).expect("the block is one of the solver's");
+    assert!(variable.value() < contents.layout().variables().value(), "one of its variables");
+    interior_gather(&contents, VariableIndex::new(variable.value()), cells);
+    assert!(!cells.is_empty(), "a block has interior cells");
 }
 
 impl<P: Problem, Store: Disk> Run<P, Store>
 where
     SystemOf<P::Combination>: VariableNames,
 {
-    /// Initialises the solver, checks the intervals, creates the output directory and, on
-    /// `disk`, the diagnostics file, and allocates everything that writing the outputs and
-    /// diagnostics needs. The outputs are written to `disk` too.
+    /// Does what [`Run::init_with`] does, for a problem that adds no output kind.
     ///
     /// # Errors
     ///
-    /// [`CommandReason::Configuration`] for a value that the solver or the command line refuses,
-    /// [`CommandReason::Write`] when the output directory or the diagnostics file cannot be
-    /// created.
+    /// As [`Run::init_with`].
     pub fn init(config: &Config, problem: P, disk: Store) -> Result<Self, CommandError> {
+        Self::init_with(config, problem, disk)
+    }
+}
+
+impl<P: Problem, Store: Disk, Own: FieldOutput> Run<P, Store, Own>
+where
+    SystemOf<P::Combination>: VariableNames,
+{
+    /// Initialises the solver, checks the outputs, creates the run's directory and, on `disk`,
+    /// the files of the `scalars` outputs, and allocates everything that writing the outputs
+    /// needs.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandReason::Configuration`] for a value that the solver, the command line or an
+    /// output's kind refuses, [`CommandReason::Write`] when the run's directory or a file cannot be
+    /// created.
+    pub fn init_with(config: &Config, problem: P, mut disk: Store) -> Result<Self, CommandError> {
         let solver = Solver::init(config, problem).map_err(configuration_refused)?;
         assert_eq!(solver.steps().value(), 0, "a new solver has taken no step");
-        Self::assemble(config, solver, Start::Fresh, disk)
+        let outputs = outputs_read(config, solver.end_time()).map_err(configuration_error)?;
+        let fields = fields_initialise(config, &outputs, &solver).map_err(configuration_error)?;
+        let firsts = vec![0; outputs.timed().count()];
+        let start = Start { outputs: &outputs, fields, firsts: &firsts, different_build: "" };
+        let create = |paths: &[Box<str>]| {
+            assert_eq!(paths.len(), outputs.scalars.len(), "a path per `scalars` output");
+            paths.iter().map(|path| scalars_create(&mut disk, path)).collect()
+        };
+        Self::assemble(config, solver, start, create)
     }
 
     /// Initialises the solver as [`Run::init`] does, then sets its state, time and steps from
     /// the checkpoint of `resume` (`crate::restart`), so that the run goes on where the
-    /// checkpoint's run was. The outputs record the checkpoint's `different_build` and are those of
-    /// the schedule after the checkpoint (`restart_first`), and the diagnostics file keeps the
-    /// lines of the steps before the checkpoint's, and that step's own line only when the step
-    /// falls on the diagnostics interval (`crate::restart::diagnostics_kept`).
+    /// checkpoint's run was. The outputs record the checkpoint's `different_build`, the
+    /// checkpoint outputs and the reductions go on after the checkpoint (`restart_firsts`), and the
+    /// files of the
+    /// `scalars` outputs keep the lines of the steps before the checkpoint's, and that step's own
+    /// line only when the step falls on the output's interval (`crate::restart::diagnostics_kept`).
     ///
     /// # Errors
     ///
     /// As [`Run::init`], and [`CommandReason::Configuration`] when the checkpoint's blocks are not
     /// those of the configuration, when its time is not before the end time, or when its state
-    /// is not finite, or when its first output would replace the checkpoint's file.
-    /// [`CommandReason::Read`] when the diagnostics file holds a line that is not one of
+    /// is not finite, or when a first output would replace the checkpoint.
+    /// [`CommandReason::Read`] when a `scalars` file holds a line that is not one of
     /// diagnostics, or when the checkpoint's path cannot be resolved; [`CommandReason::Write`]
-    /// when the first output's path cannot be resolved for another reason than its absence.
+    /// when a first output's path cannot be resolved for another reason than its absence.
     ///
     /// # Panics
     ///
-    /// When the number of `resume` cannot be the checkpoint's own: when it is not below
-    /// `u32::MAX`, or the restart's first output is neither that number nor the one after it
-    /// (`restart_first`).
+    /// When the number of `resume` cannot be the checkpoint's own: when the restart's first output
+    /// time of its output is neither that number nor the one after it (`restart_firsts`).
     pub fn init_restart(
         config: &Config,
         problem: P,
         resume: Resume<'_>,
-        disk: Store,
-    ) -> Result<Self, CommandError> {
-        let Resume { checkpoint, number } = resume;
-        assert!(number < OUTPUTS_MAX, "a run numbers its outputs below {OUTPUTS_MAX}: {number}");
-        let mut solver = Solver::init(config, problem).map_err(configuration_refused)?;
-        let header = &checkpoint.output.header;
-        let layouts = layouts_of(&solver);
-        if *header.blocks != *layouts {
-            let message = format!(
-                "the checkpoint holds the blocks {}, and its configuration makes {}; restart from \
-                 an output of this problem",
-                blocks_text(&header.blocks),
-                blocks_text(&layouts)
-            );
-            return Err(CommandError::new(CommandReason::Configuration, message));
-        }
-        let blocks = &checkpoint.output.blocks;
-        solver.restore(header.time, checkpoint.steps, blocks).map_err(configuration_refused)?;
-        let first = restart_first(config, &solver, checkpoint, number)?;
-        let start = Start::Restart { first, different_build: &checkpoint.different_build };
-        Self::assemble(config, solver, start, disk)
-    }
-
-    /// Checks the intervals, creates the output directory and opens the diagnostics file on
-    /// `disk` for `solver`, and allocates everything that writing the outputs and diagnostics
-    /// needs. The outputs of a restart record its different build.
-    fn assemble(
-        config: &Config,
-        solver: Solver<P>,
-        start: Start<'_>,
         mut disk: Store,
     ) -> Result<Self, CommandError> {
-        let configuration =
-            |message: String| CommandError::new(CommandReason::Configuration, message);
-        let intervals = intervals_read(config, solver.end_time()).map_err(configuration)?;
-        let (output_first, different_build) = match start {
-            Start::Fresh => (0, ""),
-            Start::Restart { first, different_build } => (first, different_build),
+        let Resume { checkpoint, number, .. } = resume;
+        assert!(number <= NUMBER_MAX, "an output time's number has six digits: {number}");
+        let mut solver = Solver::init(config, problem).map_err(configuration_refused)?;
+        let held = &checkpoint.output.index;
+        let StateLayout { mesh, variables } = state_layout(&solver);
+        let shape = (&held.description.mesh, &held.description.variables, held.table.count);
+        if shape != (&mesh, &variables, BLOCKS) {
+            let message = format!(
+                "the checkpoint holds {}, and its configuration makes {}; restart from an output \
+                 of this problem",
+                blocks_text(shape.0, shape.1, shape.2),
+                blocks_text(&mesh, &variables, BLOCKS)
+            );
+            return Err(configuration_error(message));
+        }
+        let blocks = &checkpoint.output.blocks;
+        let time = held.moment.time;
+        solver.restore(time, checkpoint.steps, blocks).map_err(configuration_refused)?;
+        let outputs = outputs_read(config, solver.end_time()).map_err(configuration_error)?;
+        let fields = fields_initialise(config, &outputs, &solver).map_err(configuration_error)?;
+        let firsts = restart_firsts(&outputs, &solver, resume)?;
+        let start = Start {
+            outputs: &outputs,
+            fields,
+            firsts: &firsts,
+            different_build: &checkpoint.different_build,
         };
-        let directory = solver.output_directory();
+        let steps = solver.steps();
+        let reopen = |paths: &[Box<str>]| scalars_reopen(&mut disk, &outputs.scalars, paths, steps);
+        Self::assemble(config, solver, start, reopen)
+    }
+
+    /// Creates the run's directory, opens the files of the `scalars` outputs of `start` with
+    /// `open`, which is given their paths, in the outputs' order, and allocates everything that
+    /// writing the outputs of `solver` needs.
+    fn assemble<Open>(
+        config: &Config,
+        solver: Solver<P>,
+        start: Start<'_, Own>,
+        open: Open,
+    ) -> Result<Self, CommandError>
+    where
+        Open: FnOnce(&[Box<str>]) -> Result<Vec<Store::File>, CommandError>,
+    {
+        let directory = solver.run_directory();
         fs::create_dir_all(directory).map_err(|error| {
             let message =
                 format!("{}: {error}: check that the directory can be created", echo(directory));
             CommandError::new(CommandReason::Write, message)
         })?;
-        let layouts = layouts_of(&solver);
-        let (_, block) = solver.blocks().next().expect("a solver holds a block");
-        let layout = block.layout();
-        let combination = type_name::<P::Combination>();
-        let toml = config.to_toml();
-        let build = BuildFields::current();
-        let provenance = Provenance { build: &build, combination, different_build };
-        let writer = Writer::new(provenance, &toml, &layouts);
-        // A path is at most 342 bytes (`restart_first`), and `Run`'s `Debug` checks for at
-        // least PATH_BYTES, so one byte more room changes nothing.
-        // #[gamma::skip(expr.increment, reason = "a path stays under 343 bytes")]
-        let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
-        // #[gamma::skip(call_result.default, reason = "path_set returns nothing")]
-        path_set(&mut path, directory, format_args!("{DIAGNOSTICS_NAME}"));
-        let file = match start {
-            Start::Fresh => diagnostics_create(&mut disk, &path)?,
-            Start::Restart { .. } => {
-                let interval = intervals.diagnostics_step_interval;
-                diagnostics_reopen(&mut disk, &path, solver.steps(), interval)?
-            }
-        };
         let names = <SystemOf<P::Combination> as VariableNames>::NAMES;
-        let variables = <SystemOf<P::Combination> as Variables>::COUNT;
-        assert_eq!(
-            CellCount::from_usize(names.len()).value(),
-            variables.value(),
-            "one name per variable"
-        );
-        let extents = layout.shape().extents();
-        let interior = extents.row.interior.value()
-            * extents.along_y.interior.value()
-            * extents.along_z.interior.value();
-        let run = Self {
-            values: vec![f64::NAN; layout.values().to_usize()].into_boxed_slice(),
-            cells: vec![f64::NAN; CellCount::new(interior).to_usize()].into_boxed_slice(),
-            totals: vec![f64::NAN; names.len()].into_boxed_slice(),
-            diagnostics: StepWriter::new(BufWriter::new(file), names, &[]),
-            fill: PeriodicFill::new(layout),
-            solver,
-            disk,
-            intervals,
-            writer,
-            path,
-            output_first,
+        let tables = &start.outputs.scalars;
+        assert!(!names.is_empty(), "an equation system has a variable");
+        let (checkpoints, reductions) = writers_make(config, &solver, start);
+        let path_of = |table: &ScalarsTable| {
+            format!("{directory}/{}{SCALARS_EXTENSION}", table.name).into_boxed_str()
         };
-        assert!(run.values.len() >= run.cells.len(), "a block holds its interior");
-        Ok(run)
+        let paths: Vec<Box<str>> = tables.iter().map(path_of).collect();
+        let files = open(&paths)?;
+        assert_eq!(files.len(), tables.len(), "a file per `scalars` output");
+        let opened = tables.iter().zip(paths).zip(files);
+        let outputs = opened.map(|((table, path), file)| {
+            let writer = StepWriter::new(BufWriter::new(file), names, &[]);
+            ScalarsOutput { step_interval: table.step_interval, path, writer }
+        });
+        let scalars: Box<[ScalarsOutput<Store::File>]> = outputs.collect();
+        let interior = CellCount::new(cells_of(&solver).iter().product::<u32>());
+        Ok(Self {
+            solver,
+            checkpoints,
+            reductions,
+            scalars,
+            cells: vec![f64::NAN; interior.to_usize()].into_boxed_slice(),
+            totals: vec![f64::NAN; names.len()].into_boxed_slice(),
+        })
     }
 
-    /// Runs to the end time, writing the outputs and the diagnostics, and returns the time and
-    /// the steps reached. It allocates nothing unless it fails.
+    /// Runs to the end time, writing the outputs, and returns the time and the steps reached. It
+    /// allocates nothing unless it fails.
     ///
     /// # Errors
     ///
     /// [`CommandReason::Step`] for a step that went wrong or a run past [`STEPS_MAX`] steps,
-    /// [`CommandReason::Write`] when an output or the diagnostics cannot be written.
+    /// [`CommandReason::Write`] when an output cannot be written.
     pub fn complete(mut self) -> Result<(f64, u32), CommandError> {
         let end = self.solver.end_time();
-        // `first` is only asserted on, and the next output's time passes both checks too.
-        // #[gamma::skip(expr.increment, reason = "a later first output passes the checks")]
-        let first = self.intervals.output_time(self.output_first, end);
-        assert!(first >= self.solver.time(), "the first output is not before the time reached");
-        assert!(
-            self.output_first == 0 || first > self.solver.time(),
-            "a restart's first output is after the checkpoint's"
-        );
-        for number in self.output_first..OUTPUTS_MAX {
-            // A restart starts before the end time, and the run returns at its output.
-            assert!(self.solver.time() < end, "no output follows the end time's: {number}");
-            let target = self.intervals.output_time(number, end);
+        assert!(self.solver.time() < end, "a run starts before its end time");
+        // Each pass but the last writes a checkpoint or a reduction before the end time, whose
+        // number is below NUMBER_MAX, as init checked.
+        let outputs = u64::try_from(self.timers().count()).expect("a count fits in u64");
+        for _ in 0..=outputs * u64::from(NUMBER_MAX) {
+            let target = self.target();
             self.advance_to(target)?;
-            self.output_write(number)?;
+            self.fields_write()?;
             if target >= end {
                 assert_eq!(self.solver.time().to_bits(), end.to_bits(), "the run ends at time.end");
                 let reached = (self.solver.time(), self.solver.steps().value());
                 assert!(reached.1 > 0, "a run to a positive end time takes a step");
-                self.diagnostics_finish()?;
+                self.scalars_finish()?;
                 return Ok(reached);
             }
         }
-        panic!("init leaves an output number below {OUTPUTS_MAX} for time.end");
+        panic!("init leaves each output a number for time.end");
     }
 
-    /// Steps to exactly `target`, writing the diagnostics every interval and after the step that
-    /// reaches the end time.
+    /// The timer of each checkpoint output and reduction.
+    fn timers(&self) -> impl Iterator<Item = Timer> {
+        let checkpoints = self.checkpoints.iter().map(|output| output.timer);
+        checkpoints.chain(self.reductions.iter().map(|output| output.timer))
+    }
+
+    /// The time that the run stops at next: the first time of the checkpoint outputs' and the
+    /// reductions' next ones, or the end time without either. The times of two outputs are not
+    /// folded into one: with intervals of 0.1 and 0.3 the run stops at 0.3 and, a step of one
+    /// float later, at `3 × 0.1 = 0.30000000000000004`.
+    fn target(&self) -> f64 {
+        let end = self.solver.end_time();
+        let mut target = end;
+        for Timer { schedule, next } in self.timers() {
+            let time = schedule.output_time(next, end);
+            assert!(time >= self.solver.time(), "no output lies behind the time reached");
+            target = if time < target { time } else { target };
+        }
+        assert!(target <= end, "a run stops at its end time at the latest");
+        target
+    }
+
+    /// Steps to exactly `target`, writing the lines of the `scalars` outputs that are due.
     fn advance_to(&mut self, target: f64) -> Result<(), CommandError> {
         assert!(target >= self.solver.time(), "a run never goes back in time: {target}");
-        let end = self.solver.end_time();
         for _ in self.solver.steps().value()..STEPS_MAX {
             if self.solver.time() >= target {
                 return Ok(());
@@ -1723,12 +2050,7 @@ where
                 "each step moves the time forward from {time_before}"
             );
             assert!(self.solver.time() <= target, "a step never passes the time it goes toward");
-            let steps = self.solver.steps().value();
-            if steps.is_multiple_of(self.intervals.diagnostics_step_interval)
-                || self.solver.time() >= end
-            {
-                self.diagnostics_write(time_step)?;
-            }
+            self.scalars_write(time_step)?;
         }
         if self.solver.time() >= target {
             return Ok(());
@@ -1740,35 +2062,41 @@ where
         Err(CommandError::new(CommandReason::Step, message))
     }
 
-    /// Writes the output numbered `number`, of the state reached.
-    fn output_write(&mut self, number: u32) -> Result<(), CommandError> {
-        // #[gamma::skip(call_result.default, reason = "output_path_set returns nothing")]
-        output_path_set(&mut self.path, self.solver.output_directory(), number);
-        let moment =
-            Moment { time: self.solver.time(), steps: u64::from(self.solver.steps().value()) };
-        let disk = &mut self.disk;
-        let open = |path: &Path| disk.create(path);
-        let file = self.writer.create_with(Path::new(&self.path), moment, open)?;
-        let mut written = 0_u32;
-        // #[gamma::skip(expr.decrement, reason = "M0 runs one block, far below u32::MAX - 1")]
-        let block_numbers = 0..u32::MAX;
-        for (block_number, (_, block)) in block_numbers.zip(self.solver.blocks()) {
-            // #[gamma::skip(call_result.default, reason = "block_gather returns nothing")]
-            block_gather(&block, &mut self.values);
-            // M0's boundaries are periodic, the only kind `Solver::init` sets up.
-            let mut gathered = BlockMut::new(block.layout(), block.geometry(), &mut self.values);
-            self.fill.fill(&mut gathered);
-            file.write_block(BlockNumber::new(block_number), &self.values)?;
-            written += 1;
+    /// Writes the state reached to each checkpoint output, and then each reduction, whose next
+    /// time it is.
+    fn fields_write(&mut self) -> Result<(), CommandError> {
+        let Self { solver, checkpoints, reductions, .. } = self;
+        let (time, end) = (solver.time(), solver.end_time());
+        let moment = Moment { time, steps: u64::from(solver.steps().value()) };
+        assert!(time <= end, "a run stops at its end time at the latest: {time}");
+        assert_eq!(moment.steps == 0, time <= 0.0, "a step takes time: {moment:?}");
+        let gather = |block: BlockNumber, variable: VariableNumber, cells: &mut [f64]| {
+            state_gather(solver, block, variable, cells);
+        };
+        for CheckpointOutput { timer, writer } in checkpoints {
+            if let Some(number) = timer.due(moment, end) {
+                writer.write(number, moment, gather)?;
+            }
         }
-        assert_eq!(written, 1, "M0 runs one block, as init checked");
-        file.finish()?;
+        for ReductionOutput { timer, writer } in reductions {
+            if let Some(number) = timer.due(moment, end) {
+                writer.write(number, moment, gather)?;
+            }
+        }
         Ok(())
     }
 
-    /// Writes the diagnostics line of the step just taken, of length `time_step`.
-    fn diagnostics_write(&mut self, time_step: f64) -> Result<(), CommandError> {
-        let mut blocks = self.solver.blocks();
+    /// Writes the line of the step just taken, of length `time_step`, to each `scalars` output
+    /// that is due: every `step_interval` steps, and after the step that reaches the end time.
+    fn scalars_write(&mut self, time_step: f64) -> Result<(), CommandError> {
+        let Self { solver, scalars, cells, totals, .. } = self;
+        let steps = solver.steps().value();
+        let ended = solver.time() >= solver.end_time();
+        let due = |interval: u32| ended || steps.is_multiple_of(interval);
+        if !scalars.iter().any(|output| due(output.step_interval)) {
+            return Ok(());
+        }
+        let mut blocks = solver.blocks();
         let (_, block) = blocks.next().expect("a solver holds a block");
         // Several blocks need ADR-0039's exact accumulator to add their totals.
         assert!(blocks.next().is_none(), "M0 runs one block");
@@ -1777,154 +2105,254 @@ where
         assert!(volume > 0.0, "the cell volume is positive, not underflowed: {volume}");
         // #[gamma::skip(expr.decrement, reason = "far fewer variables than u32::MAX")]
         let variable_numbers = 0..u32::MAX;
-        for (variable, total) in variable_numbers.map(VariableIndex::new).zip(&mut self.totals) {
+        for (variable, total) in variable_numbers.map(VariableIndex::new).zip(&mut *totals) {
             // #[gamma::skip(call_result.default, reason = "interior_gather returns nothing")]
-            interior_gather(&block, variable, &mut self.cells);
-            *total = conservation_total(&self.cells, volume);
+            interior_gather(&block, variable, cells);
+            *total = conservation_total(cells, volume);
         }
         let record = StepRecord {
-            step: u64::from(self.solver.steps().value()),
-            time: self.solver.time(),
+            step: u64::from(steps),
+            time: solver.time(),
             time_step,
-            totals: &self.totals,
+            totals,
             activations: &[],
         };
         assert!(record.step > 0, "diagnostics follow a step");
-        let directory = self.solver.output_directory();
-        self.diagnostics.write_step(&record).map_err(|error| diagnostics_error(directory, &error))
+        for output in scalars.iter_mut().filter(|output| due(output.step_interval)) {
+            let written = output.writer.write_step(&record);
+            written.map_err(|error| scalars_error(&output.path, &error))?;
+        }
+        Ok(())
     }
 
-    /// Flushes the diagnostics file to the disk.
-    fn diagnostics_finish(self) -> Result<(), CommandError> {
-        let Self { solver, diagnostics, .. } = self;
-        let refused = |error: io::Error| diagnostics_error(solver.output_directory(), &error);
+    /// Flushes the files of the `scalars` outputs to the disk.
+    fn scalars_finish(self) -> Result<(), CommandError> {
+        let Self { solver, scalars, .. } = self;
         let end = (solver.time().to_bits(), solver.end_time().to_bits());
-        assert_eq!(end.0, end.1, "the diagnostics are finished at the end time");
-        let mut sink = diagnostics.into_sink();
-        sink.flush().map_err(refused)?;
-        sink.get_ref().sync_all().map_err(refused)
+        assert_eq!(end.0, end.1, "the outputs are finished at the end time");
+        for ScalarsOutput { path, writer, .. } in scalars {
+            let refused = |error: io::Error| scalars_error(&path, &error);
+            let mut sink = writer.into_sink();
+            sink.flush().map_err(refused)?;
+            sink.get_ref().sync_all().map_err(refused)?;
+        }
+        Ok(())
     }
 }
 
-/// The error for the diagnostics file in `directory`, which `error` refused.
-fn diagnostics_error(directory: &str, error: &io::Error) -> CommandError {
-    assert!(!directory.is_empty(), "the solver checked that the directory is named");
+/// The checkpoint outputs and the reductions of `start`, each with its writer for the blocks of
+/// `solver`, and each starting at its first number.
+fn writers_make<P: Problem, Own: FieldOutput>(
+    config: &Config,
+    solver: &Solver<P>,
+    start: Start<'_, Own>,
+) -> (Box<[CheckpointOutput]>, Box<[ReductionOutput<Own>]>)
+where
+    SystemOf<P::Combination>: VariableNames,
+{
+    let Start { outputs, fields, firsts, different_build } = start;
+    let FieldOutputs { checkpoints, reductions } = fields;
+    assert_eq!(firsts.len(), outputs.timed().count(), "a first number per output with times");
+    assert_eq!(checkpoints.len(), outputs.checkpoints.len(), "each checkpoint output is ready");
+    assert_eq!(reductions.len(), outputs.reductions.len(), "each reduction is ready");
+    let build = BuildFields::current();
+    let provenance =
+        Provenance { build: &build, combination: type_name::<P::Combination>(), different_build };
+    let configuration = config.to_toml();
+    let run = RunText { configuration: &configuration, provenance };
+    let mut timed = outputs.timed().zip(firsts);
+    let checkpoint_of = |(initialised, ((name, schedule), &next))| CheckpointOutput {
+        timer: Timer { schedule, next },
+        writer: writer_make(config, solver, run, (name, initialised)),
+    };
+    let checkpoints_made = checkpoints.into_iter().zip(timed.by_ref()).map(checkpoint_of).collect();
+    let reduction_of = |(initialised, ((name, schedule), &next))| ReductionOutput {
+        timer: Timer { schedule, next },
+        writer: writer_make(config, solver, run, (name, initialised)),
+    };
+    (checkpoints_made, reductions.into_iter().zip(timed).map(reduction_of).collect())
+}
+
+/// What every output of fields records of the run.
+#[derive(Clone, Copy, Debug)]
+struct RunText<'text> {
+    /// The resolved configuration, as `Config::to_toml` writes it.
+    configuration: &'text str,
+    /// How the run was made.
+    provenance: Provenance<'text>,
+}
+
+/// The writer of the output `output`, which its kind initialised, for the blocks of `solver`.
+fn writer_make<P: Problem, Field: FieldOutput>(
+    config: &Config,
+    solver: &Solver<P>,
+    run: RunText<'_>,
+    (output, initialised): (&str, Initialised<Field>),
+) -> FieldWriter<Field>
+where
+    SystemOf<P::Combination>: VariableNames,
+{
+    // M0's one block covers the domain.
+    let keys = [BlockKey::new(0, [0; 3])];
+    assert_eq!(u32::try_from(keys.len()), Ok(BLOCKS), "one key per block");
+    assert!(!output.is_empty(), "an output has a name, which is its directory's");
+    let contents = Contents {
+        output,
+        initialised,
+        problem: ProblemSection {
+            name: P::NAME.into(),
+            system: <SystemOf<P::Combination> as Named>::NAME.into(),
+            parameters: config.problem_parameters(),
+        },
+        mesh: output::unit_mesh(cells_of(solver)),
+        provenance: run.provenance,
+    };
+    let directory = Path::new(solver.run_directory()).join(output);
+    FieldWriter::new(&directory, contents, &keys, run.configuration)
+}
+
+/// The error for the file of a `scalars` output at `path`, which `error` refused.
+fn scalars_error(path: &str, error: &io::Error) -> CommandError {
+    assert!(path.ends_with(SCALARS_EXTENSION), "the path names a scalars file: {path}");
     let message = format!(
-        "{}/{DIAGNOSTICS_NAME}: {error}: check that the directory exists, is writable \
-         and has space",
-        echo(directory)
+        "{}: {error}: check that the directory exists, is writable and has space",
+        echo(path)
     );
     CommandError::new(CommandReason::Write, message)
 }
 
-/// Creates the diagnostics file at `path` on `disk` for a run from the initial conditions,
-/// replacing any file there.
-fn diagnostics_create<Store: Disk>(
-    disk: &mut Store,
-    path: &str,
-) -> Result<Store::File, CommandError> {
-    assert!(path.ends_with(DIAGNOSTICS_NAME), "the path names the diagnostics file: {path}");
-    // A path is at most 342 bytes (`restart_first`), far from either side of the limit.
-    // #[gamma::skip(expr.decrement, expr.increment, reason = "a path stays under 343 bytes")]
-    let limit = usize::try_from(PATH_BYTES).expect("a u32 fits in usize");
-    assert!(path.len() <= limit, "the path fits the run's path buffer: {path}");
+/// Creates the file of a `scalars` output at `path` on `disk` for a run from the initial
+/// conditions, replacing any file there.
+fn scalars_create<Store: Disk>(disk: &mut Store, path: &str) -> Result<Store::File, CommandError> {
+    assert!(path.ends_with(SCALARS_EXTENSION), "the path names a scalars file: {path}");
     disk.create(Path::new(path)).map_err(|error| {
         let message = format!("{}: {error}: check that the directory is writable", echo(path));
         CommandError::new(CommandReason::Write, message)
     })
 }
 
-/// Opens the diagnostics file at `path` on `disk` for a restart from a checkpoint after `steps`
-/// steps, with a line every `interval` steps: it keeps the lines of the steps before the
-/// checkpoint's, and that step's own line only when the step falls on `interval`
-/// (`crate::restart::diagnostics_kept`), cuts the rest, and writes after them.
-fn diagnostics_reopen<Store: Disk>(
+/// Opens the files of the `scalars` outputs `tables` at `paths` on `disk` for a restart from a
+/// checkpoint after `steps` steps: each keeps the lines that [`scalars_kept`] counts, the rest is
+/// cut, and the restart writes after them. Every file is checked and opened before one is cut, so
+/// that a restart refused for a file that it cannot read or open, or whose lines are not
+/// diagnostics, cuts none. A file that is missing is created, also when a later one is refused
+/// at its opening.
+fn scalars_reopen<Store: Disk>(
     disk: &mut Store,
-    path: &str,
+    tables: &[ScalarsTable],
+    paths: &[Box<str>],
     steps: StepCount,
-    interval: u32,
-) -> Result<Store::File, CommandError> {
-    assert!(interval > 0, "the diagnostics interval is positive");
-    let refused = |error: io::Error| {
-        let message =
-            format!("{}: {error}: check that the directory is readable and writable", echo(path));
-        CommandError::new(CommandReason::Write, message)
-    };
+) -> Result<Vec<Store::File>, CommandError> {
+    assert_eq!(tables.len(), paths.len(), "a path per `scalars` output");
+    let mut lengths = Vec::with_capacity(paths.len());
+    for (table, path) in tables.iter().zip(paths) {
+        lengths.push(scalars_kept(path, steps, table.step_interval)?);
+    }
+    let mut files = Vec::with_capacity(paths.len());
+    for path in paths {
+        let opened = disk.open(Path::new(&**path));
+        files.push(opened.map_err(|error| reopening_refused(path, &error))?);
+    }
+    for ((file, length), path) in files.iter_mut().zip(lengths).zip(paths) {
+        let refused = |error: io::Error| reopening_refused(path, &error);
+        file.set_len(length).map_err(refused)?;
+        let end = file.seek(SeekFrom::End(0)).map_err(refused)?;
+        assert_eq!(end, length, "the restart writes after the lines it keeps");
+    }
+    Ok(files)
+}
+
+/// The bytes that a restart from a checkpoint after `steps` steps keeps of the file of a `scalars`
+/// output at `path`, with a line every `interval` steps: the lines of the steps before the
+/// checkpoint's, and that step's own line only when the step falls on `interval`
+/// (`crate::restart::diagnostics_kept`). A file that is not there has none.
+fn scalars_kept(path: &str, steps: StepCount, interval: u32) -> Result<u64, CommandError> {
+    assert!(interval > 0, "a step interval is positive");
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(refused(error)),
+        Err(error) => return Err(reopening_refused(path, &error)),
     };
     let kept = restart::diagnostics_kept(&text, steps, interval).map_err(|problem| {
         let message = format!(
-            "{}: {}; move the file away, or restart with --set output.directory=<another \
-             directory>",
+            "{}: {}; move the file away, or restart with --set run.directory=<another directory>",
             echo(path),
             echo(&problem)
         );
         CommandError::new(CommandReason::Read, message)
     })?;
-    let length = u64::try_from(kept.len()).expect("a file's length fits in u64");
-    let mut file = disk.open(Path::new(path)).map_err(refused)?;
-    file.set_len(length).map_err(refused)?;
-    let end = file.seek(SeekFrom::End(0)).map_err(refused)?;
-    assert_eq!(end, length, "the restart writes after the lines it keeps");
-    Ok(file)
+    assert!(text.starts_with(kept), "the lines kept are the start of the file");
+    Ok(u64::try_from(kept.len()).expect("a file's length fits in u64"))
 }
 
-/// The number of a restart's first output, for `solver` restored to `checkpoint`, which is
-/// numbered `number` among its run's outputs: `Intervals::output_after` of the checkpoint's time
-/// and the end time of `config`, whose doc states the rule in floats. It is `number` or the one
-/// after it, as asserted. It refuses the restart as one that would replace its checkpoint
-/// exactly when that output's path resolves to the checkpoint's file: a run stopped at 0.25 with an
-/// interval of 0.1 writes its checkpoint as output 3, and its restart with `--set time.end=1.0`
-/// into the same directory would write output 3 at `3 × 0.1`.
+/// The error for the file of a `scalars` output at `path` that a restart could not read, open or
+/// cut, as `error` says.
+fn reopening_refused(path: &str, error: &io::Error) -> CommandError {
+    assert!(path.ends_with(SCALARS_EXTENSION), "the path names a scalars file: {path}");
+    let message =
+        format!("{}: {error}: check that the directory is readable and writable", echo(path));
+    CommandError::new(CommandReason::Write, message)
+}
+
+/// The number of the first output time that a restart writes of each checkpoint output and
+/// reduction of `outputs`, in the order of [`Outputs::timed`], for `solver` restored to the
+/// checkpoint of `resume`: `Schedule::output_after` of the checkpoint's time and the run's end
+/// time, whose doc states the rule in floats. For the checkpoint's own output it is the
+/// checkpoint's number or the one after it, as asserted.
+///
+/// It refuses the restart as one that would replace its checkpoint exactly when the path of one of
+/// those output times resolves to the checkpoint's: a run stopped at 0.25 with an interval of 0.1
+/// writes its checkpoint as number 3, and its restart with `--set time.end=1.0` into the same
+/// directory would write number 3 at `3 × 0.1`. So would a restart from that output's number 3 of
+/// a run stopped at 0.3 beside another checkpoint output every 0.3; one from the other output's
+/// number 1 goes on in that directory.
 ///
 /// # Errors
 ///
-/// [`CommandReason::Configuration`] for intervals that the command line refuses, and when the
-/// first output would replace the checkpoint's file, as a restart from a run stopped between
-/// output times into that run's own directory would. [`CommandReason::Read`] when the
-/// checkpoint's path cannot be resolved, and [`CommandReason::Write`] when the first output's
-/// path cannot be resolved for another reason than its absence.
-fn restart_first<P: Problem>(
-    config: &Config,
+/// [`CommandReason::Configuration`] when a first output would replace the checkpoint, as a
+/// restart from a run stopped between that output's times into that run's own directory would.
+/// [`CommandReason::Read`] when the checkpoint's path cannot be resolved, and
+/// [`CommandReason::Write`] when a first output's path cannot be resolved for another reason than
+/// its absence.
+fn restart_firsts<P: Problem>(
+    outputs: &Outputs,
     solver: &Solver<P>,
-    checkpoint: &Checkpoint,
-    number: u32,
-) -> Result<u32, CommandError> {
+    resume: Resume<'_>,
+) -> Result<Box<[u32]>, CommandError> {
+    let Resume { checkpoint, number, ended } = resume;
     let (time, end) = (solver.time(), solver.end_time());
-    let restored = checkpoint.output.header.time.to_bits();
+    let index = &checkpoint.output.index;
+    let restored = index.moment.time.to_bits();
     assert_eq!(time.to_bits(), restored, "the solver is restored to the checkpoint's time");
-    let configuration = |message: String| CommandError::new(CommandReason::Configuration, message);
-    let intervals = intervals_read(config, end).map_err(configuration)?;
-    let first = intervals.output_after(Times { reached: time, end });
-    assert!(first >= number, "the restart's first output is not before the checkpoint's");
-    assert!(first - number <= 1, "the restart's first output is at most the checkpoint's next");
-    // A path is at most 342 bytes: a directory under 320, a separator and a name of at most 22
-    // bytes, `output-4294967295.nami`. One byte more or less room changes nothing.
-    // #[gamma::skip(expr.decrement, expr.increment, reason = "a path stays under 343 bytes")]
-    let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
-    // #[gamma::skip(call_result.default, reason = "output_path_set returns nothing")]
-    output_path_set(&mut path, solver.output_directory(), first);
-    if same_file(&checkpoint.path, &path)? {
-        let next = intervals.output_time(first, end);
-        return Err(configuration(format!(
-            "the restart's first output {}, at the next output time {next:e} after the \
-             checkpoint's {time:e}, would replace the checkpoint; restart from a copy of it, \
-             which keeps the checkpoint's bits while the restart replaces that file, or with \
-             --set output.directory=<another directory>",
-            echo(&path)
-        )));
+    let mut firsts = Vec::with_capacity(outputs.timed().count());
+    for (name, schedule) in outputs.timed() {
+        let first = schedule.output_after(Times { reached: time, end, ended });
+        if name == &*index.description.output.name {
+            assert!(first >= number, "the restart's first output is not before the checkpoint's");
+            assert!(first - number <= 1, "it is at most the checkpoint's next");
+        }
+        let directory = DirectoryName { number: first, suffix: "" };
+        let path = format!("{}/{name}/{directory}", solver.run_directory());
+        if same_output(&checkpoint.path, &path)? {
+            let next = schedule.output_time(first, end);
+            return Err(configuration_error(format!(
+                "the restart's first output {}, at the next output time {next:e} after the \
+                 checkpoint's {time:e}, would replace the checkpoint; restart from a copy of it, \
+                 which keeps the checkpoint's bits while the restart replaces that output, or \
+                 with --set run.directory=<another directory>",
+                echo(&path)
+            )));
+        }
+        firsts.push(first);
     }
-    Ok(first)
+    Ok(firsts.into_boxed_slice())
 }
 
-/// Whether `output`, a file that a restart writes, is the file `checkpoint`: an output that is
-/// not written yet is none.
-fn same_file(checkpoint: &Path, output: &str) -> Result<bool, CommandError> {
+/// Whether `output`, an output time that a restart writes, is the directory `checkpoint`: an
+/// output that is not written yet is none.
+fn same_output(checkpoint: &Path, output: &str) -> Result<bool, CommandError> {
     assert!(!checkpoint.as_os_str().is_empty(), "the arguments name the checkpoint");
-    assert!(output.ends_with(OUTPUT_SUFFIX), "an output's name has its suffix: {output}");
+    assert!(output.ends_with(EXTENSION), "an output time's name has its extension: {output}");
     let read = fs::canonicalize(checkpoint).map_err(|error| {
         let shown = echo(&checkpoint.to_string_lossy());
         let message = format!("{shown}: {error}: check that it can be read");
@@ -1935,7 +2363,7 @@ fn same_file(checkpoint: &Path, output: &str) -> Result<bool, CommandError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => {
             let message = format!(
-                "{}: {error}: check that the output directory is a directory that you may search",
+                "{}: {error}: check that the run's directory is a directory that you may search",
                 echo(output)
             );
             Err(CommandError::new(CommandReason::Write, message))
@@ -1947,46 +2375,43 @@ fn same_file(checkpoint: &Path, output: &str) -> Result<bool, CommandError> {
 /// not name the file yet.
 fn configuration_refused(error: InitError) -> CommandError {
     assert!(!error.message.is_empty(), "an init error has a message");
-    CommandError::new(CommandReason::Configuration, error.message.into_string())
+    configuration_error(error.message.into_string())
 }
 
-/// The layout of each block of `solver`, as its outputs record it.
-fn layouts_of<P: Problem>(solver: &Solver<P>) -> Box<[output::BlockLayout]> {
-    let layouts: Box<[output::BlockLayout]> = solver
-        .blocks()
-        .map(|(_, block)| output::BlockLayout {
-            // M0's one block covers the domain, so its first interior cell is the domain's.
-            first: [CellIndex::new(0); 3],
-            extents: block.layout().shape().extents(),
-            variables: block.layout().variables(),
-        })
-        .collect();
-    // Several blocks need ADR-0039's exact accumulator to add their conservation totals, and
-    // each its own place in the domain.
-    assert_eq!(layouts.len(), 1, "M0 runs one block");
-    assert!(layouts.iter().all(|layout| layout.values().value() > 0), "a block holds values");
-    layouts
+/// The error for a configuration that the command line refuses with `message`, which does not
+/// name the file yet.
+fn configuration_error(message: String) -> CommandError {
+    CommandError::new(CommandReason::Configuration, message)
 }
 
-/// `blocks` as a refusal names them: each block's interior cells along x, y and z, its
-/// variables, and its first cell in the domain.
-fn blocks_text(blocks: &[output::BlockLayout]) -> String {
-    assert!(!blocks.is_empty(), "a run has a block");
-    let texts: Vec<String> = blocks
-        .iter()
-        .map(|block| {
-            let extents = block.extents;
-            let [x_cells, y_cells, z_cells] =
-                [extents.row, extents.along_y, extents.along_z].map(|axis| axis.interior.value());
-            let [x_first, y_first, z_first] = block.first.map(CellIndex::value);
-            let variables = block.variables.value();
-            format!(
-                "{x_cells}×{y_cells}×{z_cells} cells of {variables} variables from \
-                 ({x_first}, {y_first}, {z_first})"
-            )
-        })
-        .collect();
-    let text = texts.join(", ");
+/// The interior cells of the block of `solver` along x, y and z.
+fn cells_of<P: Problem>(solver: &Solver<P>) -> [u32; 3] {
+    let mut blocks = solver.blocks();
+    let (_, block) = blocks.next().expect("a solver holds a block");
+    // Several blocks need a key each, and ADR-0039's exact accumulator for their totals.
+    assert!(blocks.next().is_none(), "M0 runs one block");
+    let extents = block.layout().shape().extents();
+    let cells = [extents.row, extents.along_y, extents.along_z].map(|axis| axis.interior.value());
+    assert!(cells.iter().all(|&count| count > 0), "a block has cells along each axis");
+    cells
+}
+
+/// The `count` blocks of `mesh` with `variables` as a refusal names them.
+fn blocks_text(mesh: &Mesh, variables: &[Variable], count: u32) -> String {
+    assert!(count > 0, "an output holds a block");
+    let cells_text = |cells: [u32; 3]| {
+        let [along_x, along_y, along_z] = cells;
+        format!("{along_x}×{along_y}×{along_z}")
+    };
+    let names: Vec<String> =
+        variables.iter().map(|variable| format!("`{}`", variable.name)).collect();
+    let text = format!(
+        "{count} block{} of {} cells in a mesh of {} with the variables {}",
+        if count == 1 { "" } else { "s" },
+        cells_text(mesh.block_cells),
+        cells_text(mesh.cells),
+        names.join(", ")
+    );
     assert!(!text.contains('\n'), "the blocks' text is one line");
     text
 }
@@ -1996,51 +2421,23 @@ mod tests {
     use std::ffi::OsString;
     use std::path::Path;
 
-    use base::index::{CellCount, CellIndex};
-    use base::rows::{AxisExtent, Extents, VariableCount};
+    use base::index::CellCount;
+    use base::rows::AxisExtent;
+    use ndf::names::NUMBER_MAX;
 
     use super::{
-        Command, CommandReason, DIAGNOSTICS_NAME, Intervals, KEY_DIAGNOSTICS_INTERVAL,
-        KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, OUTPUTS_MAX, PATH_BYTES, Part, SCHEME_KEYS,
-        Times, alternatives, arguments_after_program, arguments_parse, blocks_text,
-        checkpoint_number, interior_span, intervals_read, key_changed, output_path_set, path_set,
-        same_file, schema_holds_cli_keys, schema_holds_scheme_keys, schema_lacks_scheme_keys,
-        scheme_chosen,
+        CheckpointTable, Command, CommandReason, KEY_OUTPUTS, Part, SCHEME_KEYS, Schedule, Times,
+        arguments_after_program, arguments_parse, blocks_text, checkpoint_number, ended_between,
+        interior_span, key_changed, outputs_read, same_output, schema_holds_cli_keys,
+        schema_holds_scheme_keys, schema_lacks_scheme_keys, scheme_chosen,
     };
     use crate::config::{Config, Input, Key, Kind};
-    use crate::output::BlockLayout;
+    use crate::output;
     use crate::problem::Scheme;
     use crate::time_loop::{
-        KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
-        KEY_OUTPUT_DIRECTORY, OUTPUT_DIRECTORY_BYTES_LIMIT, OUTPUT_NAME_BYTES_MAX,
+        KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
+        KEY_RUN_DIRECTORY,
     };
-
-    // Goal: the longest file name a run writes, the output numbered `u32::MAX`, is at most
-    // `OUTPUT_NAME_BYTES_MAX` bytes, and with the longest directory that init accepts its path
-    // fits the path buffer without growing it, below the 384 bytes `crate::output` opens.
-    #[test]
-    fn the_longest_file_name_fits_beside_the_longest_directory() {
-        let bytes = |count: u32| usize::try_from(count).expect("a u32 fits in usize");
-        let directory = "d".repeat(bytes(OUTPUT_DIRECTORY_BYTES_LIMIT - 1));
-        let mut path = String::with_capacity(bytes(PATH_BYTES));
-
-        output_path_set(&mut path, &directory, u32::MAX);
-        let name = path.strip_prefix(&format!("{directory}/")).expect("the directory comes first");
-        assert_eq!(name, OUTPUT_NAME_LONGEST, "the largest number gives the longest name");
-        assert!(name.len() <= bytes(OUTPUT_NAME_BYTES_MAX), "{name} is too long");
-        assert!(DIAGNOSTICS_NAME.len() <= name.len(), "the diagnostics' name is shorter");
-        assert!(path.len() < 384, "the path is shorter than output's limit: {}", path.len());
-        assert_eq!(path.capacity(), bytes(PATH_BYTES), "the buffer did not grow");
-    }
-
-    // Goal: an output's number has at least five digits, so that a directory's listing sorts
-    // the outputs of a short run in order.
-    #[test]
-    fn output_names_have_five_digits_at_least() {
-        let mut path = String::with_capacity(64);
-        output_path_set(&mut path, "out", 7);
-        assert_eq!(path, "out/output-00007.nami", "the number is padded to five digits");
-    }
 
     // Goal: the outputs are at whole multiples of the interval and at the end time, and a
     // multiple that rounds to the float just below the end time is the end time's output, so
@@ -2051,11 +2448,11 @@ mod tests {
         let (end, interval) = (0.11_f64, 0.011_f64);
         let tenth = 10.0 * interval;
         assert_eq!(tenth.next_up().to_bits(), end.to_bits(), "the example rounds to just below");
-        let intervals = Intervals { output_time_interval: interval, diagnostics_step_interval: 1 };
-        let times = [0, 1, 9, 10].map(|number| intervals.output_time(number, end).to_bits());
+        let schedule = Schedule { time_interval: interval };
+        let times = [0, 1, 9, 10].map(|number| schedule.output_time(number, end).to_bits());
         let expected = [0.0, interval, 9.0 * interval, end].map(f64::to_bits);
         assert_eq!(times, expected, "the tenth output is the end time's");
-        let quarters = Intervals { output_time_interval: 0.25, diagnostics_step_interval: 1 };
+        let quarters = Schedule { time_interval: 0.25 };
         let at_end = quarters.output_time(4, 1.0);
         assert_eq!(at_end.to_bits(), 1.0_f64.to_bits(), "a multiple at the end is the end");
         assert_eq!(quarters.output_time(5, 1.0).to_bits(), 1.0_f64.to_bits(), "none past the end");
@@ -2081,13 +2478,13 @@ mod tests {
     #[test]
     fn a_restart_is_a_checkpoint_overrides_and_the_option() {
         let arguments =
-            ["restart", "--allow-different-build", "out/output-00002.nami", "--set", "time.end=1"];
+            ["restart", "--allow-different-build", "out/restart/000002.ndf", "--set", "time.end=1"];
         let parsed = arguments_parse(&arguments).expect("the arguments are well formed");
         assert_eq!(parsed.command, Command::Restart, "the command");
-        assert_eq!(parsed.file, "out/output-00002.nami", "the checkpoint");
+        assert_eq!(parsed.file, "out/restart/000002.ndf", "the checkpoint");
         assert_eq!(&*parsed.overrides, ["time.end=1"], "the overrides");
         assert!(parsed.allow_different_build, "the option is read");
-        let plain = arguments_parse(&["restart", "c.nami"]).expect("a restart is well formed");
+        let plain = arguments_parse(&["restart", "c.ndf"]).expect("a restart is well formed");
         assert!(!plain.allow_different_build, "without the option, a different build is refused");
     }
 
@@ -2105,13 +2502,13 @@ mod tests {
             (&["check", "a.toml", "--set"], "`--set` needs a `key=value` after it"),
             (&["check", "--verbose", "a.toml"], "unknown option `--verbose`"),
             (&["restart"], "no checkpoint"),
-            (&["restart", "a.nami", "b.nami"], "a second checkpoint `b.nami`"),
+            (&["restart", "a.ndf", "b.ndf"], "a second checkpoint `b.ndf`"),
             (
                 &["run", "a.toml", "--allow-different-build"],
                 "unknown option `--allow-different-build` for run",
             ),
             (
-                &["restart", "a.nami", "--allow-different-build", "--allow-different-build"],
+                &["restart", "a.ndf", "--allow-different-build", "--allow-different-build"],
                 "`--allow-different-build` is given twice",
             ),
         ];
@@ -2123,8 +2520,8 @@ mod tests {
         }
     }
 
-    // Goal: `output_after` gives the first output more than one float later than the time
-    // reached, or the end time's, with the output times as `output_time` folds them. With an
+    // Goal: `output_after` gives the first output more than one float later than the end that a
+    // run reached, or the end time's, with the output times as `output_time` folds them. With an
     // interval of 0.1 and an end time of 0.55: output 1 after time 0, output 3 after 0.2 and
     // 0.25, output 4 after 0.3, one float before `3 × 0.1`, and after one float past it, and
     // output 6, the end time's, after 0.5 and just below the end time. With the end time one
@@ -2132,24 +2529,37 @@ mod tests {
     // after one float past `3 × 0.1`.
     #[test]
     fn a_restart_writes_first_the_output_after_the_checkpoint() {
-        let intervals = Intervals { output_time_interval: 0.1, diagnostics_step_interval: 1 };
+        let schedule = Schedule { time_interval: 0.1 };
         let end = 0.55;
-        let after = |reached: f64| intervals.output_after(Times { reached, end });
+        let after = |reached: f64| schedule.output_after(Times { reached, end, ended: true });
         assert_eq!(after(0.0), 1, "after the initial output");
         assert_eq!(after(0.2), 3, "after the output at 0.2");
         assert_eq!(after(0.25), 3, "between outputs, the next");
-        let third = intervals.output_time(3, end);
+        let third = schedule.output_time(3, end);
         assert_eq!(third.to_bits(), 0.3_f64.next_up().to_bits(), "output 3 is one float later");
         assert_eq!(after(0.3), 4, "one float before output 3, the output after it");
         assert_eq!(after(0.5), 6, "after the last multiple, the end");
-        assert_eq!(intervals.output_time(6, end).to_bits(), end.to_bits(), "output 6 is the end");
+        assert_eq!(schedule.output_time(6, end).to_bits(), end.to_bits(), "output 6 is the end");
         assert_eq!(after(end.next_down()), 6, "just below the end time, the end time's output");
         assert_eq!(after(third.next_up()), 4, "one float after output 3, the output after it");
-        let tight = Times { reached: 0.3, end: third };
-        assert_eq!(intervals.output_after(tight), 3, "an end one float later: its output");
+        let tight = Times { reached: 0.3, end: third, ended: true };
+        assert_eq!(schedule.output_after(tight), 3, "an end one float later: its output");
         let past = third.next_up();
-        let tight_past = Times { reached: past, end: past.next_up() };
-        assert_eq!(intervals.output_after(tight_past), 4, "output 3 is before the time reached");
+        let tight_past = Times { reached: past, end: past.next_up(), ended: true };
+        assert_eq!(schedule.output_after(tight_past), 4, "output 3 is before the time reached");
+    }
+
+    // Goal: from the middle of a run, a restart stops at an output one float after the
+    // checkpoint, as the run that went on did: it is another schedule's. Method: a checkpoint at
+    // 0.3, of an output every 0.3, beside an output every 0.1, whose output 3 is at 0.3's next
+    // float.
+    #[test]
+    fn a_restart_in_the_middle_of_a_run_skips_no_output() {
+        let schedule = Schedule { time_interval: 0.1 };
+        let times = Times { reached: 0.3, end: 1.0, ended: false };
+        assert_eq!(schedule.output_after(times), 3, "the run stopped at `3 × 0.1` next");
+        let own = Schedule { time_interval: 0.3 };
+        assert_eq!(own.output_after(times), 2, "the checkpoint's own output goes on after it");
     }
 
     /// The keys of the solver and of the command line.
@@ -2157,126 +2567,129 @@ mod tests {
         KEY_CELLS_X,
         KEY_CELLS_Y,
         KEY_CELLS_Z,
+        KEY_BOUNDARY,
         KEY_COURANT,
         KEY_END,
         KEY_BUDGET,
-        KEY_OUTPUT_DIRECTORY,
-        KEY_OUTPUT_INTERVAL,
-        KEY_DIAGNOSTICS_INTERVAL,
+        KEY_RUN_DIRECTORY,
+        KEY_OUTPUTS,
     ];
 
-    // Goal: a checkpoint's number is that of the output of its run at its time, the end time's
-    // output included, and a time past the recorded end time or between its run's output times
-    // is a damaged file, a `Read` error that names the file and says why.
+    // Goal: a checkpoint's number is that of the output time of its own output at its time, the
+    // end time's included, and a time past the recorded end time or between its output's times,
+    // or an output that the configuration does not list, is a damaged checkpoint, a `Read` error
+    // that names it and says why.
     #[test]
     fn a_checkpoint_is_numbered_by_its_time_among_its_runs_outputs() {
-        let text = "[mesh]\ncells_x = 32\ncells_y = 1\ncells_z = 1\n\n\
-                    [time]\ncourant = 0.45\nend = 0.25\n\n\
-                    [memory]\nbudget_bytes = 1048576\n\n\
-                    [output]\ndirectory = \"out\"\ntime_interval = 0.1\n\n\
-                    [diagnostics]\nstep_interval = 3\n";
-        let input = Input { file: "c.nami", text, overrides: &[] };
+        let text = config_text("0.25", "0.1", "3")
+            + "\n[output.coarse]\nkind = \"checkpoint\"\ntime_interval = 0.2\n";
+        let input = Input { file: "c.ndf", text: &text, overrides: &[] };
         let recorded = Config::parse(input, &SCHEMA).expect("the configuration is valid");
-        let number = |time: f64| checkpoint_number(&recorded, time, "c.nami");
-        assert_eq!(number(0.0), Ok(0), "the initial output");
-        assert_eq!(number(0.2), Ok(2), "an output in the middle");
-        assert_eq!(number(0.25), Ok(3), "the end time's output takes the next number");
+        let number = |name: &str, time: f64| checkpoint_number(&recorded, name, time, "c.ndf");
+        assert_eq!(number("restart", 0.0), Ok(0), "the initial output");
+        assert_eq!(number("restart", 0.2), Ok(2), "an output in the middle");
+        assert_eq!(number("restart", 0.25), Ok(3), "the end time's takes the next number");
+        assert_eq!(number("coarse", 0.2), Ok(1), "another output has a counter of its own");
         let cases = [
-            (0.5, "the checkpoint's time 5e-1 is past its time.end = 2.5e-1"),
+            ("restart", 0.5, "the checkpoint's time 5e-1 is past its time.end = 2.5e-1"),
             (
+                "restart",
                 0.15,
                 "the checkpoint's time 1.5e-1 is not the time of an output of its run, whose \
-                    next output is at 2e-1",
+                 next output is at 2e-1",
             ),
+            ("log", 0.2, "its configuration has no checkpoint output `log`"),
         ];
-        for (time, problem) in cases {
-            let error = number(time).expect_err("the time is not one of an output");
-            assert_eq!(error.reason, CommandReason::Read, "{time}: a damaged file");
-            let expected = format!("c.nami: {problem}; the file is damaged, write it again");
+        for (name, time, problem) in cases {
+            let error = number(name, time).expect_err("the time is not one of the output");
+            assert_eq!(error.reason, CommandReason::Read, "{time}: a damaged checkpoint");
+            let expected = format!("c.ndf: {problem}; the checkpoint is damaged, write it again");
             assert_eq!(&*error.message, expected, "{time}: the message");
         }
     }
 
-    /// The text of a configuration of [`SCHEMA`] whose end time, output interval and
-    /// diagnostics interval are the TOML values `end`, `output` and `diagnostics`.
-    fn config_text(end: &str, output: &str, diagnostics: &str) -> String {
+    /// The text of a configuration of [`SCHEMA`] whose end time, checkpoint interval and
+    /// `scalars` interval are the TOML values `end`, `time` and `steps`.
+    fn config_text(end: &str, time: &str, steps: &str) -> String {
         assert!(!end.is_empty(), "the end time is written");
-        assert!(!output.is_empty(), "the output interval is written");
-        let text = format!(
-            "[mesh]\ncells_x = 32\ncells_y = 1\ncells_z = 1\n\n[time]\ncourant = 0.45\n\
-             end = {end}\n\n[memory]\nbudget_bytes = 1048576\n\n[output]\ndirectory = \"out\"\n\
-             time_interval = {output}\n\n[diagnostics]\nstep_interval = {diagnostics}\n"
-        );
-        text
+        assert!(!time.is_empty(), "the checkpoint interval is written");
+        format!(
+            "[mesh]\ncells_x = 32\ncells_y = 1\ncells_z = 1\nboundary = \"periodic\"\n\n\
+             [time]\ncourant = 0.45\nend = {end}\n\n[memory]\nbudget_bytes = 1048576\n\n\
+             [run]\ndirectory = \"out\"\n\n[output.restart]\nkind = \"checkpoint\"\n\
+             time_interval = {time}\n\n[output.log]\nkind = \"scalars\"\nstep_interval = {steps}\n"
+        )
     }
 
     /// The configuration of [`config_text`], parsed.
-    fn config_with(end: &str, output: &str, diagnostics: &str) -> Config {
-        let text = config_text(end, output, diagnostics);
-        let input = Input { file: "c.nami", text: &text, overrides: &[] };
+    fn config_with(end: &str, time: &str, steps: &str) -> Config {
+        let text = config_text(end, time, steps);
+        let input = Input { file: "c.ndf", text: &text, overrides: &[] };
         Config::parse(input, &SCHEMA).expect("the configuration parses")
     }
 
-    // Goal: a schema holds the command line's keys only when it lists both, each with its kind.
+    // Goal: a schema holds the command line's key only when it lists it with its kind.
     #[test]
-    fn a_schema_holds_the_cli_keys_only_with_both_and_their_kinds() {
-        assert!(schema_holds_cli_keys(&SCHEMA), "the test schema lists both");
-        for missing in [KEY_OUTPUT_INTERVAL, KEY_DIAGNOSTICS_INTERVAL] {
-            let without: Vec<Key> = SCHEMA.into_iter().filter(|key| *key != missing).collect();
-            assert!(!schema_holds_cli_keys(&without), "{} is missing", missing.name);
-        }
-        let retyped = SCHEMA.map(|key| {
-            if key == KEY_OUTPUT_INTERVAL { Key { kind: Kind::Integer, ..key } } else { key }
-        });
-        assert!(!schema_holds_cli_keys(&retyped), "the output interval is an integer");
+    fn a_schema_holds_the_cli_keys_only_with_their_kinds() {
+        assert!(schema_holds_cli_keys(&SCHEMA), "the test schema lists the outputs");
+        let without: Vec<Key> = SCHEMA.into_iter().filter(|key| *key != KEY_OUTPUTS).collect();
+        assert!(!schema_holds_cli_keys(&without), "the outputs are missing");
+        let retyped = SCHEMA
+            .map(|key| if key == KEY_OUTPUTS { Key { kind: Kind::Integer, ..key } } else { key });
+        assert!(!schema_holds_cli_keys(&retyped), "the outputs are an integer");
     }
 
     // Goal: a recorded end time that is not positive, or a recorded output interval that is
-    // refused, is a damaged checkpoint, a `Read` error that names the file and says why.
+    // refused, is a damaged checkpoint, a `Read` error that names it and says why.
     #[test]
     fn a_checkpoint_with_a_refused_schedule_is_damaged() {
         let cases = [
             (config_with("0.0", "0.1", "1"), "its time.end = 0e0 is not positive"),
             (
                 config_with("0.25", "0.0", "1"),
-                "output.time_interval = 0 is not positive; set the simulation time between \
-                 outputs, above 0",
+                "output.restart.time_interval = 0 is not positive; set the simulation time \
+                 between outputs, above 0",
             ),
         ];
         for (recorded, problem) in cases {
-            let error = checkpoint_number(&recorded, 0.0, "c.nami").expect_err("it is damaged");
-            assert_eq!(error.reason, CommandReason::Read, "{problem}: a damaged file");
-            let expected = format!("c.nami: {problem}; the file is damaged, write it again");
+            let refused = checkpoint_number(&recorded, "restart", 0.0, "c.ndf");
+            let error = refused.expect_err("it is damaged");
+            assert_eq!(error.reason, CommandReason::Read, "{problem}: a damaged checkpoint");
+            let expected = format!("c.ndf: {problem}; the checkpoint is damaged, write it again");
             assert_eq!(&*error.message, expected, "the message");
         }
     }
 
-    // Goal: the output interval may fit at most `OUTPUTS_MAX - 2` times in the end time, and
-    // the diagnostics interval is from 1 to `u32::MAX`; a refusal names the key and the fix.
+    // Goal: a checkpoint interval may fit as often in the end time as gives the end time's output
+    // the number 999999, and a step interval is from 1 to `u32::MAX`; a refusal names the key and
+    // the fix.
     #[test]
     fn intervals_are_read_up_to_their_bounds() {
-        let most = f64::from(OUTPUTS_MAX - 2);
-        let read = |output: &str, diagnostics: &str, end: f64| {
-            intervals_read(&config_with("1.0", output, diagnostics), end)
+        let most = f64::from(NUMBER_MAX);
+        let read = |time: &str, steps: &str, end: f64| {
+            outputs_read(&config_with("1.0", time, steps), end).map(|outputs| {
+                let CheckpointTable { name, schedule } =
+                    outputs.checkpoints.first().expect("one checkpoint output");
+                assert_eq!(&**name, "restart", "the output's name");
+                let scalars = outputs.scalars.first().expect("one scalars output");
+                assert_eq!(&*scalars.name, "log", "the output's name");
+                (schedule.time_interval.to_bits(), scalars.step_interval)
+            })
         };
-        let fitting = read("2.0", "1", 2.0 * most).expect("the most intervals fit");
-        assert_eq!(fitting.output_time_interval.to_bits(), 2.0_f64.to_bits(), "the output's");
-        assert_eq!(fitting.diagnostics_step_interval, 1, "the least diagnostics interval");
-        let widest = read("2.0", "4294967295", 1.0).expect("the widest diagnostics interval");
-        assert_eq!(widest.diagnostics_step_interval, u32::MAX, "the diagnostics interval");
+        let two = 2.0_f64.to_bits();
+        assert_eq!(read("2.0", "1", 2.0 * most), Ok((two, 1)), "the last number is 999999");
+        assert_eq!(read("2.0", "4294967295", 1.0), Ok((two, u32::MAX)), "the widest interval");
         let over = 2.0 * (most + 1.0);
-        let too_many = format!(
-            "output.time_interval = 2 fits about {:e} times in time.end = {over}, more than the \
-             4294967293 output intervals a run may have; raise output.time_interval",
-            most + 1.0
-        );
-        assert_eq!(read("2.0", "1", over).map(|_| ()), Err(too_many), "one interval too many");
+        let too_many = "output.restart.time_interval = 2 fits about 1e6 times in time.end = \
+                        2000000, so the outputs would be numbered past 999999, the largest number \
+                        of six digits; raise output.restart.time_interval";
+        assert_eq!(read("2.0", "1", over), Err(too_many.to_owned()), "one interval too many");
         for steps in ["0", "-1", "4294967296"] {
             let refusal = format!(
-                "diagnostics.step_interval = {steps} is outside 1 to 4294967295; set the steps \
-                 between lines of diagnostics"
+                "output.log.step_interval = {steps} is outside 1 to 4294967295; set the steps \
+                 between lines of the output"
             );
-            assert_eq!(read("2.0", steps, 1.0).map(|_| ()), Err(refusal), "{steps}");
+            assert_eq!(read("2.0", steps, 1.0), Err(refusal), "{steps}");
         }
     }
 
@@ -2286,75 +2699,93 @@ mod tests {
         KEY_CELLS_X,
         KEY_CELLS_Y,
         KEY_CELLS_Z,
+        KEY_BOUNDARY,
         KEY_COURANT,
         KEY_END,
         KEY_BUDGET,
-        KEY_OUTPUT_DIRECTORY,
-        KEY_OUTPUT_INTERVAL,
-        KEY_DIAGNOSTICS_INTERVAL,
-        Key { name: "extra.name", kind: Kind::Text, meaning: "a name" },
-        Key { name: "extra.count", kind: Kind::Integer, meaning: "a count" },
-        Key { name: "extra.on", kind: Kind::Boolean, meaning: "a switch" },
+        KEY_RUN_DIRECTORY,
+        KEY_OUTPUTS,
+        Key { name: "extra.name", kind: Kind::Text, meaning: "a name", defines_problem: true },
+        Key { name: "extra.count", kind: Kind::Integer, meaning: "a count", defines_problem: true },
+        Key { name: "extra.on", kind: Kind::Boolean, meaning: "a switch", defines_problem: true },
     ];
 
-    // Goal: a restart's `--set` of a key outside `RESTART_KEYS`, of any kind, is the key that
-    // changed, and a configuration that changes none, or only those keys, has none.
+    // Goal: a restart's `--set` of a key outside `RESTART_KEYS`, of any kind, of a checkpoint
+    // output's interval or of a new output is the key that changed, and a configuration that
+    // changes none, or only those keys and a `scalars` output's interval, has none.
     #[test]
     fn a_changed_key_of_each_kind_is_found() {
         let text =
             config_text("0.25", "0.1", "3") + "\n[extra]\nname = \"a\"\ncount = 2\non = true\n";
-        let parse = |overrides: &[&str]| {
-            let input = Input { file: "c.nami", text: &text, overrides };
-            Config::parse(input, &EXTENDED).expect("the configuration parses")
+        let changed = |overrides: &[&str]| {
+            let parse = |sets: &[&str]| {
+                let input = Input { file: "c.ndf", text: &text, overrides: sets };
+                Config::parse(input, &EXTENDED).expect("the configuration parses")
+            };
+            key_changed(&EXTENDED, &parse(&[]), &parse(overrides))
         };
-        let recorded = parse(&[]);
-        assert_eq!(key_changed(&EXTENDED, &recorded, &parse(&[])), None, "nothing changed");
-        let restart_keys = ["time.end=0.5", "diagnostics.step_interval=4"];
-        assert_eq!(key_changed(&EXTENDED, &recorded, &parse(&restart_keys)), None, "allowed");
+        assert_eq!(changed(&[]), None, "nothing changed");
+        let restart_keys =
+            ["time.end=0.5", "run.directory=\"other\"", "output.log.step_interval=4"];
+        assert_eq!(changed(&restart_keys), None, "allowed");
         let cases = [
             ("extra.name=\"b\"", "extra.name"),
             ("extra.count=3", "extra.count"),
             ("extra.on=false", "extra.on"),
             ("time.courant=0.5", "time.courant"),
             ("mesh.cells_x=16", "mesh.cells_x"),
+            ("output.restart.time_interval=0.2", "output.restart.time_interval"),
         ];
         for (set, key) in cases {
-            assert_eq!(key_changed(&EXTENDED, &recorded, &parse(&[set])), Some(key), "{set}");
+            assert_eq!(changed(&[set]).as_deref(), Some(key), "{set}");
         }
+        let added = ["output.more.kind=\"scalars\"", "output.more.step_interval=1"];
+        assert_eq!(changed(&added).as_deref(), Some("output.more"), "a new output");
     }
 
-    // Goal: a file name of `OUTPUT_NAME_BYTES_MAX` bytes fits after the directory.
+    // Goal: a restart may change the keys that a reduction's kind declares, and not its kind or
+    // its interval, which decides the steps; and a reduction's output times count, as a
+    // checkpoint's do, when an end time is one that a longer run stops at. Method: a cast every
+    // 0.05 beside the checkpoint every 0.1, with an end at 0.25, which only the cast's times reach.
     #[test]
-    fn a_name_of_the_most_bytes_fits() {
-        let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
-        let name = "n".repeat(usize::try_from(OUTPUT_NAME_BYTES_MAX).expect("a u32 fits"));
-        path_set(&mut path, "out", format_args!("{name}"));
-        assert_eq!(path, format!("out/{name}"), "the directory, a separator and the name");
+    fn a_reduction_has_output_times_and_keys_of_its_own() {
+        let cast = "\n[output.small]\nkind = \"cast\"\ntime_interval = 0.05\nvariables = \"u\"\n\
+                    precision = \"f32\"\n";
+        let without = config_text("0.25", "0.1", "3");
+        let parse = |text: &str, overrides: &[&str]| {
+            let input = Input { file: "c.ndf", text, overrides };
+            Config::parse(input, &SCHEMA).expect("the configuration parses")
+        };
+        let text = without.clone() + cast;
+        let changed = |set: &str| key_changed(&SCHEMA, &parse(&text, &[]), &parse(&text, &[set]));
+        assert_eq!(changed("output.small.precision=\"f64\""), None, "the kind's own key");
+        let interval = changed("output.small.time_interval=0.1");
+        assert_eq!(interval.as_deref(), Some("output.small.time_interval"), "the interval");
+        let other = text.replacen("kind = \"cast\"\n", "kind = \"checkpoint\"\n", 1);
+        let bare = other.replacen("variables = \"u\"\nprecision = \"f32\"\n", "", 1);
+        let retyped = key_changed(&SCHEMA, &parse(&text, &[]), &parse(&bare, &[]));
+        assert_eq!(retyped.as_deref(), Some("output.small.kind"), "another kind");
+
+        assert!(ended_between(&parse(&without, &[]), 0.25), "0.25 is no multiple of 0.1");
+        assert!(!ended_between(&parse(&text, &[]), 0.25), "0.25 is the cast's output 5");
+        let numbered = checkpoint_number(&parse(&text, &[]), "small", 0.25, "c.ndf");
+        let error = numbered.expect_err("a cast is no checkpoint");
+        assert!(error.message.contains("no checkpoint output `small`"), "{}", error.message);
     }
 
-    // Goal: a file name longer than `OUTPUT_NAME_BYTES_MAX` bytes is a bug of the caller.
-    #[test]
-    #[should_panic(expected = "a file name is at most OUTPUT_NAME_BYTES_MAX")]
-    fn a_longer_name_is_a_bug() {
-        let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
-        let name = "n".repeat(usize::try_from(OUTPUT_NAME_BYTES_MAX + 1).expect("a u32 fits"));
-        path_set(&mut path, "out", format_args!("{name}"));
-        assert!(path.is_empty(), "not reached: the assertion in path_set fires first");
-    }
-
-    // Goal: the search finds the first output in the largest schedule that it accepts, whose
-    // end time's number is `OUTPUTS_MAX - 1` and which takes every halving, and an output whose
-    // multiple rounds to just below the end time counts as the end time's.
+    // Goal: the search finds the first output in the largest schedule that init accepts, whose
+    // end time's number is 999999, and an output whose multiple rounds to just below the end
+    // time counts as the end time's.
     #[test]
     fn the_first_output_is_found_in_the_largest_schedule() {
-        let units = Intervals { output_time_interval: 1.0, diagnostics_step_interval: 1 };
-        let last = f64::from(OUTPUTS_MAX - 1);
+        let units = Schedule { time_interval: 1.0 };
+        let last = f64::from(NUMBER_MAX);
         let at_least = |time: f64| units.output_first_where(last, |output| output >= time);
-        assert_eq!(at_least(3_000_000_000.0), 3_000_000_000, "a time in the middle");
-        assert_eq!(at_least(last), OUTPUTS_MAX - 1, "the end time, at the largest number");
+        assert_eq!(at_least(700_000.0), 700_000, "a time in the middle");
+        assert_eq!(at_least(last), NUMBER_MAX, "the end time, at the largest number");
         assert_eq!(at_least(0.0), 0, "the initial output");
         let (end, interval) = (0.11_f64, 0.011_f64);
-        let elevenths = Intervals { output_time_interval: interval, diagnostics_step_interval: 1 };
+        let elevenths = Schedule { time_interval: interval };
         let at_end = elevenths.output_first_where(end, |output| output >= end);
         assert_eq!(at_end, 10, "10 × 0.011 rounds to the float below 0.11, the end time's");
     }
@@ -2383,34 +2814,27 @@ mod tests {
         assert_eq!(span, 1..2, "not reached: the assertion in interior_span fires first");
     }
 
-    // Goal: a refusal names each block by its interior cells along x, y and z, its variables
-    // and its first cell, the blocks separated by commas.
+    // Goal: a refusal names the blocks by their count and their cells, the mesh's cells and the
+    // variables.
     #[test]
-    fn blocks_are_named_by_their_cells_and_place() {
-        let block = |x_cells: u32, first: [u32; 3]| BlockLayout {
-            first: first.map(CellIndex::new),
-            extents: Extents {
-                row: axis(x_cells, CellCount::new(2)),
-                along_y: axis(3, CellCount::new(2)),
-                along_z: axis(1, CellCount::new(0)),
-            },
-            variables: VariableCount::new(2),
-        };
-        let text = blocks_text(&[block(8, [0, 0, 0]), block(4, [8, 1, 2])]);
-        let expected = "8×3×1 cells of 2 variables from (0, 0, 0), \
-                        4×3×1 cells of 2 variables from (8, 1, 2)";
-        assert_eq!(text, expected);
+    fn blocks_are_named_by_their_cells_and_variables() {
+        let mut mesh = output::unit_mesh([8, 3, 1]);
+        let one = blocks_text(&mesh, &output::variables(&["u"]), 1);
+        assert_eq!(one, "1 block of 8×3×1 cells in a mesh of 8×3×1 with the variables `u`");
+        mesh.cells = [16, 3, 1];
+        let two = blocks_text(&mesh, &output::variables(&["u", "v"]), 2);
+        assert_eq!(two, "2 blocks of 8×3×1 cells in a mesh of 16×3×1 with the variables `u`, `v`");
     }
 
     // Goal: a checkpoint whose path cannot be resolved is refused as a read error that shows
     // the path, its line break escaped, and says how to fix it.
     #[test]
     fn a_checkpoint_that_cannot_be_resolved_is_refused() {
-        let missing = Path::new("/nami-missing\ndirectory/output-00001.nami");
-        let refused = same_file(missing, "/nami-missing/output-00002.nami");
+        let missing = Path::new("/nami-missing\ndirectory/000001.ndf");
+        let refused = same_output(missing, "/nami-missing/000002.ndf");
         let error = refused.expect_err("a missing checkpoint is refused");
         assert_eq!(error.reason, CommandReason::Read, "{}", error.message);
-        let shown = "/nami-missing\\ndirectory/output-00001.nami: ";
+        let shown = "/nami-missing\\ndirectory/000001.ndf: ";
         assert!(error.message.starts_with(shown), "{}", error.message);
         assert!(error.message.ends_with(": check that it can be read"), "{}", error.message);
     }
@@ -2500,7 +2924,6 @@ mod tests {
              this binary compiles \"donor cell\" or \"PLM MC\"; restart with the build that \
              wrote the checkpoint",
         );
-        assert_eq!(alternatives(&["a", "b", "c"]), "\"a\", \"b\" or \"c\"", "three alternatives");
     }
 
     // Goal: a schema holds the scheme's keys only when it lists all three, each with its kind,
@@ -2523,11 +2946,10 @@ mod tests {
     // them: each one, beside other keys or of another kind, is one too many.
     #[test]
     fn a_schema_lacks_the_scheme_keys_only_without_each_name() {
-        let alone = [KEY_OUTPUT_INTERVAL, KEY_DIAGNOSTICS_INTERVAL];
-        assert!(schema_lacks_scheme_keys(&alone), "the command line's keys alone");
+        assert!(schema_lacks_scheme_keys(&[KEY_OUTPUTS]), "the command line's key alone");
         assert!(!schema_lacks_scheme_keys(&SCHEME_KEYS), "the keys themselves");
         for listed in SCHEME_KEYS {
-            let beside = [KEY_OUTPUT_INTERVAL, listed, KEY_DIAGNOSTICS_INTERVAL];
+            let beside = [KEY_END, listed, KEY_OUTPUTS];
             assert!(!schema_lacks_scheme_keys(&beside), "{} is listed", listed.name);
             let retyped = Key { kind: Kind::Integer, ..listed };
             assert!(!schema_lacks_scheme_keys(&[retyped]), "{} retyped", listed.name);

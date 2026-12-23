@@ -78,7 +78,13 @@ since advection has none; several workers.
   `profile-view`, so it, all of M2 and every other task behind it now also wait for
   `viewer-window`, its approval and its precondition. `profile-view` no longer waits for
   `scalars-view`, which follows it. Their computations in `viewer-core` are separate files, so
-  the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
+  the core parts of `run-model` and `producer-advection` run beside it.
+- **`heatmap` has a place in that line, between `scalars-view` and `compare-view`** (#1097). It is
+  no view, but its new scene item needs an arm in `paint.rs` and one in `snapshot.rs`, so it
+  cannot run beside a task that owns all of `apps/viewer/src`. `compare-view` waits for
+  `reference-exact-public` and then `producer-advection` anyway, which can run beside
+  `scalars-view` and `heatmap`. `heatmap` is the second of its pair because only
+  `space-time-view` uses its raster.
 - **`viewer-scaffold` comes before `lints-nightly-port`** (tracking-view), because both edit
   `xtask/src/dylint.rs`. The port also owns `apps/viewer/src` and `apps/viewer/tests`, to fix
   the lints' firings there, so it waits for `space-time-view`, the last task of this plan that
@@ -92,12 +98,12 @@ test-binaries → profile-view
 viewer-scaffold, ndf-container → run-model → profile-view
 ndf-crate, test-binaries, ndf-container, viewer-headless, profile-view → rustdoc-gate
 m1-example (M1), outputs-cast (outputs plan) → rustdoc-gate
-plot-scene, rustdoc-gate → heatmap ──────────────────────────────→ space-time-view
 profile-view, rustdoc-gate → scalars-view
+plot-scene, rustdoc-gate, scalars-view → heatmap
 m1-reference-contract, rustdoc-gate → reference-exact-public → producer-advection
 viewer-scaffold, ndf-container → producer-advection
-profile-view, scalars-view, producer-advection → compare-view → convergence-view
-convergence-view → space-time-view
+profile-view, scalars-view, heatmap, producer-advection → compare-view → convergence-view
+convergence-view, heatmap → space-time-view
 ```
 
 **Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `deny.toml`,
@@ -264,6 +270,12 @@ supplies, so the SVG and the window lay out alike.
 - `svg` embeds a raster as a PNG (`image`) at the data's resolution, not the window's.
 - `scene` gains the raster item, a variant of its `Item`, which `plot-scene` leaves out, so
   the task owns `scene.rs` too.
+- **The app handles the new variant.** `apps/viewer/src/paint.rs` and
+  `apps/viewer/src/snapshot.rs` match every variant of `Item` with no fallback arm, so `viewer`
+  does not compile until both handle it. `paint` paints the raster with gpui, from its pixels, at
+  its place in the scene; `snapshot` describes it as one line of the text snapshot, with its size
+  in values and its place. Each has its test. The task owns no other file of the app, and comes
+  after `scalars-view` and before `compare-view` (Order).
 
 ### viewer-headless
 
@@ -296,8 +308,8 @@ change is a ratchet `edit`.
 
 The app around scenes, the agent driver and SVG export.
 
-- `paint`: paints a scene with gpui (paths, quads, text, images from raw pixels), measuring text
-  with gpui's text system.
+- `paint`: paints a scene with gpui (paths, quads, text), measuring text with gpui's text system.
+  Raster images come with `heatmap`, which adds their item.
 - `script` and `snapshot`: the agent interface of ADR-20261201-2115, point 5, as taskui has it:
   a script of actions, the state as JSON, a text snapshot, and a headless PNG of any state.
 - `export`: an action that writes the current scene as SVG through `viewer_core::svg`.

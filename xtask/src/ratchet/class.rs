@@ -1,9 +1,9 @@
 //! Whether a rule-path diff only adds rule code or edits existing rule code (ADR-0022).
 //!
 //! Every honest loosening that review found while the ratchet was built (ADR-0022, Context) edited
-//! existing rule code together with its tests. Mutation testing cannot see that, because the edited
-//! tests pin the edited behaviour; the independent review caught each one. So the ratchet sorts
-//! each diff into one of two classes, and the class decides what stands behind a pass:
+//! existing rule code, mostly together with its tests. Edited tests pin the edited behaviour, so
+//! they pass; the independent review caught each one. So the ratchet sorts each diff into one of
+//! two classes, and the class decides what stands behind a pass:
 //!
 //! - **Additive**: the diff adds rules and leaves every existing item as it is. It merges on the
 //!   ratchet's proof alone: the corpus, end to end, and the data checks. The review gate needs no
@@ -22,16 +22,16 @@
 //!   `mod name;`. Its attributes, and those of everything in it, are only those of [`ATTRIBUTES`];
 //!   it, a test or test module among it, names none of [`SENSITIVE`] and uses none of
 //!   [`INPUT_MACROS`]; it holds no `unsafe` code, `extern` block, associated constant (a constant
-//!   is an edit at any depth, since no mutant tests its value), or `impl`, trait, module or
-//!   `macro_rules!` nested inside; and in an existing file its name is no identifier of the base's
-//!   file, so that it shadows nothing the existing code names (a prelude item such as `drop`, an
-//!   import, a glob). A new `impl` is additive only for a type new in the same file, named by one
-//!   plain segment, with no type or const parameters and no `where` clause, and with lifetime
-//!   parameters only where they appear in the trait path and the method signatures alone
-//!   (`impl<'tcx> LateLintPass<'tcx> for NewPass`). Its trait may be any trait: an `impl` for a
-//!   plain new type cannot change which method a call on an existing type resolves to. Any other
-//!   `impl` (of an existing type, in another file, generic or blanket) can override a trait method
-//!   or change which method an existing call resolves to, so it is an edit;
+//!   is an edit at any depth), or `impl`, trait, module or `macro_rules!` nested inside; and in an
+//!   existing file its name is no identifier of the base's file, so that it shadows nothing the
+//!   existing code names (a prelude item such as `drop`, an import, a glob). A new `impl` is
+//!   additive only for a type new in the same file, named by one plain segment, with no type or
+//!   const parameters and no `where` clause, and with lifetime parameters only where they appear in
+//!   the trait path and the method signatures alone (`impl<'tcx> LateLintPass<'tcx> for NewPass`).
+//!   Its trait may be any trait: an `impl` for a plain new type cannot change which method a call
+//!   on an existing type resolves to. Any other `impl` (of an existing type, in another file,
+//!   generic or blanket) can override a trait method or change which method an existing call
+//!   resolves to, so it is an edit;
 //! - (b) a dispatch call ([`dispatch`]): a statement inserted at the top level of an existing
 //!   function's body that calls a new function with shared references and literals only, hands the
 //!   result of a new function returning `Vec<Violation>` to `extend` on a report list of that
@@ -218,8 +218,8 @@ fn is_build_file(path: &str) -> bool {
     BUILD_FILES.contains(&name) || path.split('/').any(|part| part == ".cargo")
 }
 
-/// True for a new item that holds no code a mutant could change: a lint or lint pass declared
-/// by macro, a file module's declaration, a struct, an enum or a union.
+/// True for a new item that only declares, as [`Class::declarations`] records it: a lint or lint
+/// pass declared by macro, a file module's declaration, a struct, an enum or a union.
 fn is_declaration(item: &syn::Item) -> bool {
     match item {
         syn::Item::Macro(declared) => lint_macro_name(&declared.mac).is_some(),
@@ -322,8 +322,8 @@ impl Code {
                 let lines = (line_of(item.span().start().line), line_of(item.span().end().line));
                 class.declarations.entry(self.path.clone()).or_default().push(lines);
             } else {
-                // A new item with code a mutant could change, such as a function or an `impl`, is
-                // no declaration, so its lines are not recorded as one.
+                // Any other new item, such as a function or an `impl`, is no declaration, so its
+                // lines are not recorded as one.
             }
         }
         let Some(base) = &self.base else {
@@ -500,8 +500,8 @@ impl NewItem<'_> {
 /// What makes new code, a test or a test module among it, read from outside: one of
 /// [`INPUT_MACROS`] in `tokens`, or one of [`SENSITIVE`] among `named`. A test that pins the
 /// file it tests, as it compiles (`include_str!(file!())`) or as it runs
-/// (`std::fs::read_to_string`), kills every mutant of the file without testing a rule; other
-/// code can behave differently in CI than where the ratchet observes it.
+/// (`std::fs::read_to_string`), tests the text of the file and no rule; other code can
+/// behave differently in CI than where the ratchet observes it.
 fn reads_outside(tokens: TokenStream, named: &BTreeSet<String>) -> Option<String> {
     if let Some(input) = input_macro(tokens) {
         return Some(format!(
@@ -550,7 +550,7 @@ fn compiler_state(path: &str, named: &BTreeSet<String>) -> Option<String> {
 /// The macros that read the source tree or the environment as code compiles.
 ///
 /// A new item, a test among them, may not use them: a test that pins `include_str!(file!())`
-/// kills every mutant of the file without testing a rule.
+/// tests the text of the file and no rule.
 pub const INPUT_MACROS: [&str; 6] =
     ["include", "include_str", "include_bytes", "file", "env", "option_env"];
 
@@ -600,7 +600,7 @@ fn test_item_problem(item: &syn::Item, module: &syn::ItemMod) -> Option<String> 
         | syn::Item::Use(_) => None,
         syn::Item::Impl(block) => test_impl_problem(block, module),
         syn::Item::Const(_) | syn::Item::Static(_) => Some(
-            "is a constant or static: mutation testing makes no mutant for its value".to_owned(),
+            "is a constant or static, which is an edit at any depth (ADR-0022, point 2)".to_owned(),
         ),
         syn::Item::ExternCrate(_)
         | syn::Item::ForeignMod(_)
@@ -694,8 +694,8 @@ impl<'ast> Visit<'ast> for Nested {
             && let Some(kind) = nested_kind(node)
         {
             self.flag(format!(
-                "holds {kind} inside it, which can reach existing items, or hold a value no \
-                 mutant tests, from where the class does not look"
+                "holds {kind} inside it, which is an edit: it can reach existing items, or hold \
+                 a value, from where the class does not look (ADR-0022, point 2)"
             ));
         }
         if let syn::Item::ForeignMod(_) = node {
@@ -744,8 +744,8 @@ impl<'ast> Visit<'ast> for Nested {
 
     fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
         self.flag(
-            "holds an associated constant: like a top-level one, mutation testing makes no \
-             mutant for its value"
+            "holds an associated constant: like a top-level one, it is an edit (ADR-0022, \
+             point 2)"
                 .to_owned(),
         );
         visit::visit_impl_item_const(self, node);
@@ -753,8 +753,8 @@ impl<'ast> Visit<'ast> for Nested {
 
     fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
         self.flag(
-            "holds an associated constant: like a top-level one, mutation testing makes no \
-             mutant for its value"
+            "holds an associated constant: like a top-level one, it is an edit (ADR-0022, \
+             point 2)"
                 .to_owned(),
         );
         visit::visit_trait_item_const(self, node);
@@ -898,7 +898,7 @@ fn kind_problem(item: &syn::Item, path: &str, file: FileAge, new: &NewNames) -> 
         syn::Item::Use(import) if !existing_file && !is_glob(&import.tree) => None,
         syn::Item::Mod(module) if existing_file && module.content.is_none() => None,
         syn::Item::Const(_) | syn::Item::Static(_) => Some(
-            "is a constant or static: mutation testing makes no mutant for its value".to_owned(),
+            "is a constant or static, which is an edit at any depth (ADR-0022, point 2)".to_owned(),
         ),
         syn::Item::Use(_) => Some("is an import into an existing module, or a glob".to_owned()),
         syn::Item::ExternCrate(_)

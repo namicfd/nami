@@ -20,6 +20,7 @@ use std::{fs, io};
 
 use syn::{Expr, ExprArray, Lit};
 
+use super::cuts::Cut;
 use super::{Check, Finding, Reason, Step, Tools, Verdict, dialect};
 use crate::tidy::lints::DylintLint;
 use crate::tidy::nesting;
@@ -264,23 +265,46 @@ fn ban_row(row: &Expr, table: &str) -> Result<Ban, String> {
     Ok(Ban { identifier: rule_id, banned, allowed, scope, table: table.to_owned() })
 }
 
+/// How a loosening that a finding names merges if it is meant, for the end of its message.
+const ON_PURPOSE: &str = "a loosening on purpose needs its cut listed in a policy ADR and a code \
+                          owner's approval of the head (ADR-20261222-1448, point 2)";
+
 /// One finding for each base row that the head loosens: a rule that is gone or changed kind, a
 /// ban that is gone, bans less, applies in a narrower scope, or is allowed in more places.
+///
+/// A ban that is looser in several ways gives a finding and a cut for each, so that no line
+/// stands for a loosening it does not name. An id that is in no table of the head is the cut that
+/// removes its rule.
 #[must_use]
 pub fn loosened_rows(base: &Registry, head: &Registry) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let mut report =
-        |message: String| findings.push(Finding::new(REGISTRY, Check::RuleSet, message));
+    let head_ids = head.ids();
+    let gone = |rule_id: &str, table: &str| {
+        if head_ids.contains(rule_id) {
+            Cut::of_rule(rule_id, format!("no row in {table}"))
+        } else {
+            Cut::removed_rule(rule_id)
+        }
+    };
+    let mut report = |cut: Cut, message: String| {
+        findings.push(Finding::new(REGISTRY, Check::RuleSet, message).with_cuts([cut]));
+    };
     for (rule_id, kind) in &base.rules {
         match head.rules.iter().find(|(head_id, _)| head_id == rule_id) {
-            None => report(format!(
-                "tidy rule `{rule_id}` is registered in the base and not in the head; a rule may \
-                 be tightened or replaced under a new id, never removed (ADR-0022)"
-            )),
-            Some((_, head_kind)) if head_kind != kind => report(format!(
-                "tidy rule `{rule_id}` changes kind from {kind} to {head_kind}; that needs the \
-                 code owner (ADR-0022)"
-            )),
+            None => report(
+                gone(rule_id, "RULES"),
+                format!(
+                    "tidy rule `{rule_id}` is registered in the base and not in the head; \
+                     {ON_PURPOSE}"
+                ),
+            ),
+            Some((_, head_kind)) if head_kind != kind => report(
+                Cut::of_rule(rule_id, format!("kind changed from {kind} to {head_kind}")),
+                format!(
+                    "tidy rule `{rule_id}` changes kind from {kind} to {head_kind}; \
+                     {ON_PURPOSE}"
+                ),
+            ),
             Some(_) => {}
         }
     }
@@ -288,28 +312,31 @@ pub fn loosened_rows(base: &Registry, head: &Registry) -> Vec<Finding> {
         let Some(head_ban) =
             head.bans.iter().find(|candidate| candidate.identifier == ban.identifier)
         else {
-            report(format!(
-                "ban `{}` is in the base and not in the head; a ban is never removed without the \
-                 code owner (ADR-0022)",
-                ban.identifier
-            ));
+            report(
+                gone(&ban.identifier, &ban.table),
+                format!(
+                    "ban `{}` is in the base and not in the head; {ON_PURPOSE}",
+                    ban.identifier
+                ),
+            );
             continue;
         };
-        if let Some(problem) = ban_problem(ban, head_ban) {
-            report(format!(
-                "ban `{}` {problem}; a ban may only ban more, in a wider scope, with fewer \
-                 exceptions (ADR-0022)",
-                ban.identifier
-            ));
+        for problem in ban_problems(ban, head_ban) {
+            report(
+                Cut::of_rule(&ban.identifier, &problem),
+                format!("ban `{}` {problem}; {ON_PURPOSE}", ban.identifier),
+            );
         }
     }
     findings
 }
 
-/// What makes `head` looser than `base`, if anything.
-fn ban_problem(base: &Ban, head: &Ban) -> Option<String> {
+/// Everything that makes `head` looser than `base`: its table, its names, its scope and its
+/// exceptions, each on its own.
+fn ban_problems(base: &Ban, head: &Ban) -> Vec<String> {
+    let mut problems = Vec::new();
     if head.table != base.table {
-        return Some(format!(
+        problems.push(format!(
             "moved from {} to {}, which bans something else",
             base.table, head.table
         ));
@@ -317,18 +344,19 @@ fn ban_problem(base: &Ban, head: &Ban) -> Option<String> {
     let dropped: Vec<&String> =
         base.banned.iter().filter(|name| !head.banned.contains(name)).collect();
     if !dropped.is_empty() {
-        return Some(format!("no longer bans {dropped:?}"));
+        problems.push(format!("no longer bans {dropped:?}"));
     }
     if head.scope != base.scope && head.scope != SCOPE_EVERYWHERE {
-        return Some(format!("narrows its scope from {} to {}", base.scope, head.scope));
+        problems.push(format!("narrows its scope from {} to {}", base.scope, head.scope));
     }
     let covered =
         |entry: &String| base.allowed.iter().any(|allowed| Path::new(entry).starts_with(allowed));
     let widened: Vec<&String> = head.allowed.iter().filter(|entry| !covered(entry)).collect();
     if !widened.is_empty() {
-        return Some(format!("is allowed in {widened:?} as well"));
+        problems.push(format!("is allowed in {widened:?} as well"));
     }
-    None
+    assert!(problems.len() <= 4, "at most one problem a field");
+    problems
 }
 
 /// The `check_*` call sites of one module, keyed as in [`dialect::rules`].
@@ -415,11 +443,9 @@ fn call_findings(base: &Path, head: &Path, module: &str) -> Reading {
     let findings: Vec<Finding> = before
         .difference(&after)
         .map(|(function, call)| {
-            let message = format!(
-                "`{function}` no longer calls `{call}(..)`; a rule's check is never removed \
-                 without the code owner (ADR-0022)"
-            );
-            Finding::new(module, Check::RuleSet, message)
+            let message = format!("`{function}` no longer calls `{call}(..)`; {ON_PURPOSE}");
+            let cut = Cut::of_module(module, format!("{function} no longer calls {call}"));
+            Finding::new(module, Check::RuleSet, message).with_cuts([cut])
         })
         .collect();
     assert!(findings.len() <= before.len(), "at most one finding per base call");
@@ -436,35 +462,42 @@ fn lint_findings(base: &Path, head: &Path) -> Reading {
     for lint in before.registered.difference(&after.registered) {
         let message = format!(
             "dylint lint `{lint}` is registered in the base and not in the head; a lint that is \
-             not registered never runs (ADR-0022)"
+             not registered never runs; {ON_PURPOSE}"
         );
-        findings.push(Finding::new(LINT_LIBRARY, Check::RuleSet, message));
+        let cut = Cut::of_lint(lint, "not registered");
+        findings.push(Finding::new(LINT_LIBRARY, Check::RuleSet, message).with_cuts([cut]));
     }
     Ok(findings)
 }
 
 /// One finding for each lint that the base enforces and the head does not declare exactly
-/// once, or declares at a level that does not fail `just dylint`.
+/// once, or declares at a level that does not fail `just dylint`. A second declaration is a
+/// mistake to fix, not a cut.
 #[must_use]
 pub fn weakened_lints(base: &[DylintLint], head: &[DylintLint]) -> Vec<Finding> {
     let mut findings = Vec::new();
     for lint in base.iter().filter(|lint| lint.is_enforced()) {
         let declarations: Vec<&DylintLint> =
             head.iter().filter(|candidate| candidate.name == lint.name).collect();
-        let problem = match declarations.as_slice() {
-            [] => "is not declared in the head".to_owned(),
-            [found] if !found.is_enforced() => {
-                "is no longer `Deny` or `Forbid` in the head".to_owned()
-            }
+        let (problem, cut) = match declarations.as_slice() {
+            [] => (
+                format!("is not declared in the head; {ON_PURPOSE}"),
+                Some(Cut::removed_lint(&lint.name)),
+            ),
+            [found] if !found.is_enforced() => (
+                format!(
+                    "is no longer `Deny` or `Forbid` in the head, and `just dylint` lets a \
+                     warning pass; {ON_PURPOSE}"
+                ),
+                Some(Cut::of_lint(&lint.name, "no longer Deny or Forbid")),
+            ),
             [_] => continue,
-            many => format!("is declared {} times in the head; declare it once", many.len()),
+            many => {
+                (format!("is declared {} times in the head; declare it once", many.len()), None)
+            }
         };
-        let message = format!(
-            "dylint lint `{}` is enforced in the base and {problem}; a lint may be tightened, \
-             never removed or lowered to a warning, which `just dylint` lets pass (ADR-0022)",
-            lint.name
-        );
-        findings.push(Finding::new(LINT_LIBRARY, Check::RuleSet, message));
+        let message = format!("dylint lint `{}` is enforced in the base and {problem}", lint.name);
+        findings.push(Finding::new(LINT_LIBRARY, Check::RuleSet, message).with_cuts(cut));
     }
     findings
 }
@@ -570,8 +603,8 @@ mod tests {
     use std::os::unix;
 
     use super::{
-        Ban, check_calls, loosened_rows, parse_registry, read_optional, rules_without_cases,
-        weakened_lints,
+        Ban, Registry, check_calls, loosened_rows, parse_registry, read_optional,
+        rules_without_cases, weakened_lints,
     };
     use crate::ratchet;
     use crate::ratchet::canonical::TEXT_RULE;
@@ -744,6 +777,37 @@ mod tests {
         assert_eq!(messages(&base, &tighter), Vec::<String>::new(), "an exception narrowed");
         let gone = base.replace("allowed: &[\"crates/kernels/src/math.rs\"]", "allowed: &[]");
         assert_eq!(messages(&gone, &base).len(), 1, "an exception added back is a loosening");
+    }
+
+    // Goal: a ban that is looser in every field at once gives a finding and a cut for each
+    // field: its table, a dropped name, its scope and a wider allowed list.
+    #[test]
+    fn every_loosened_field_of_a_ban_is_a_cut() {
+        let ban = |table: &str, banned: &str, scope: &str, allowed: &str| Ban {
+            identifier: "some-ban".to_owned(),
+            banned: vec![banned.to_owned()],
+            allowed: vec![allowed.to_owned()],
+            scope: scope.to_owned(),
+            table: table.to_owned(),
+        };
+        let registry = |row: Ban| Registry { rules: Vec::new(), bans: vec![row] };
+        let base = registry(ban("PATH_BANS", "a", "Everywhere", "crates/base"));
+        let head = registry(ban("NAME_BANS", "b", "NamiCrates", "crates/solver"));
+        let findings = loosened_rows(&base, &head);
+        let cuts: Vec<Vec<String>> = findings
+            .iter()
+            .map(|finding| finding.cuts.iter().map(ToString::to_string).collect())
+            .collect();
+        let expected = [
+            ["tidy rule some-ban: moved from PATH_BANS to NAME_BANS, which bans something else"],
+            ["tidy rule some-ban: no longer bans [\"a\"]"],
+            ["tidy rule some-ban: narrows its scope from Everywhere to NamiCrates"],
+            ["tidy rule some-ban: is allowed in [\"crates/solver\"] as well"],
+        ];
+        assert_eq!(cuts, expected, "a finding and a cut for each field");
+        let way = "listed in a policy ADR";
+        assert!(findings.iter().all(|finding| finding.message.contains(way)), "{findings:?}");
+        assert_eq!(loosened_rows(&base, &base), [], "an unchanged ban");
     }
 
     // Goal: a row of `NAME_BANS` is read with its names, and each of its compared fields loosens

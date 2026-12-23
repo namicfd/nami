@@ -2,9 +2,9 @@
 
 - Date: 2026-12-16
 - Deciders: maintainer
-- Amends: ADR-20261203-0211 (point 1 (b) and (c): each base UI case that reports an error no
-  longer gets a run of the head's `cargo xtask dylint` of its own, but one with the other cases
-  planted in its directory)
+- Amends: ADR-0022 (point 3, the End to end row, (b) and (c): each base UI case that reports an
+  error no longer gets a run of the head's `cargo xtask dylint` of its own, but one with the other
+  cases planted in its directory)
 - Summary: The end-to-end check plants the base UI cases that report an error together, each at
   its drawn placement and never two at one path, one run of the head's `cargo xtask dylint` for
   each directory of a crate that they are planted in, such as `crates/solver/examples`, and
@@ -13,16 +13,18 @@
   dylint` passes `--keep-going`, so that a case that fails does not stop cargo before the
   others. Every placement and every comparison stays. Point 3 says what a run's exit still
   shows, and what it shows no longer.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: Amends, the Context and point 1 cite
+  ADR-0022's End to end row
 
 ## Context
 
-The end-to-end check (ADR-0022, point 3, as ADR-20261203-0211, point 1, reads it) plants each
-base UI case with a random name in a crate of the head tree, and the probe in a crate's
-`tests/`. Until now it planted them one at a time in one scratch copy, and after each planting
-ran the head's `cargo xtask dylint`, which checks the whole workspace. On 54fed7a the base has
-53 cases, so a ratchet run makes 54 whole-workspace dylint runs, and the canonical lint diff's
-test, which makes two ratchet runs, makes 108. Every new case adds two more. The same step runs
-in the required `ratchet` of every pull request that changes something below `lints/` (#669).
+The end-to-end check (ADR-0022, point 3) plants each base UI case with a random name in a crate of
+the head tree, and the probe in a crate's `tests/`. Until now it planted them one at a time in one
+scratch copy, and after each planting ran the head's `cargo xtask dylint`, which checks the whole
+workspace. On 54fed7a the base has 53 cases, so a ratchet run makes 54 whole-workspace dylint
+runs, and the canonical lint diff's test, which makes two ratchet runs, makes 108. Every new case
+adds two more. The same step runs in the required `ratchet` of every pull request that changes
+something below `lints/` (#669).
 
 ADR-20261204-1253, point 5 (#410, merged as #895), solved the same problem for the tidy
 corpus: many plantings in one copy, one `tidy --root` per copy, and each planting judged on its
@@ -31,15 +33,15 @@ gathers its evidence is a policy change, so this ADR decides it.
 
 ## Decision
 
-1. **The plantings of one directory that report an error share a run.** `observe` puts each
-   base UI case that reports an error (point 3), and the probe, at the placement `plan` draws
-   for it, in the first shared run whose plantings are all in its directory, such as
-   `crates/solver/examples`, and none at its path, and opens a new one when none fits. It plants
-   a run's plantings in the scratch copy of the head tree, runs the head's `cargo xtask dylint`
+1. **The plantings of one directory that report an error share a run.** `observe` puts each base
+   UI case that reports an error (point 3), and the probe, at the placement `plan` draws for it,
+   in the first shared run whose plantings are all in its directory, such as
+   `crates/solver/examples`, and none at its path, and opens a new one when none fits. It plants a
+   run's plantings in the scratch copy of the head tree, runs the head's `cargo xtask dylint`
    once, and takes them out again, the last first. Each run records the plantings it held
-   (`Run::covers`). The placements are drawn as before, so every placement of ADR-20261203-0211
-   stays. A planted name is `r` and 8 random hex digits, so two plantings share a path almost
-   never, and there is one shared run for each directory that a case is planted in.
+   (`Run::covers`). The placements are drawn as before, so every placement stays. A planted name
+   is `r` and 8 random hex digits, so two plantings share a path almost never, and there is one
+   shared run for each directory that a case is planted in.
 2. **Each planting is judged on its run, with today's comparisons.** The head's run must report
    at the planting's own path each diagnostic that the base's library reports on the case's own
    compilation in the case's own file, at the same line, column and level; on the probe, each
@@ -115,20 +117,20 @@ gathers its evidence is a policy change, so this ADR decides it.
 
 ## Enforcement
 
-- Points 1 to 3: `drawn_plantings`, `shared_runs`, `reports_an_error`, `observe`,
-  `Dylint::run`, `cases_step`, `judge_plantings`, `run_problem` and `judge_dylint` in
+- Points 1 to 3: `drawn_plantings`, `shared_runs`, `reports_an_error`, `observe`, `Dylint::run`,
+  `cases_step`, `judge_plantings`, `run_problem` and `judge_dylint` in
   `xtask/src/ratchet/lint.rs`; `plan` is unchanged. Tests:
   `plantings_of_one_directory_share_a_run_unless_they_clash`,
   `a_case_without_an_error_runs_alone`, `a_case_reports_an_error_only_in_its_own_file` and
   `a_shared_run_judges_each_planting_at_its_own_path` in `lint.rs`; in `xtask/tests/ratchet.rs`,
-  `the_judge_checks_the_plantings_each_dylint_run_covers`, which asserts one run for two
-  examples of a crate and one for the probe, and that the judge refuses each kind of tampered
-  record that point 2 names, except a case that reports no error beside another planting;
+  `the_judge_checks_the_plantings_each_dylint_run_covers`, which asserts one run for two examples
+  of a crate and one for the probe, and that the judge refuses each kind of tampered record that
+  point 2 names, except a case that reports no error beside another planting;
   `a_case_without_an_error_gets_a_dylint_run_of_its_own`, which asserts a run of its own for a
-  case that reports no error, and that the judge refuses observations that plant it beside a
-  case of its directory; and `a_dylint_that_drops_the_exit_of_integration_tests_is_no_verdict`,
-  which gives no verdict on a head whose `xtask dylint` exits 0 beside the probe's errors while
-  its examples' run exits with an error. The end-to-end tests that ADR-20261203-0211 names run
+  case that reports no error, and that the judge refuses observations that plant it beside a case
+  of its directory; and `a_dylint_that_drops_the_exit_of_integration_tests_is_no_verdict`, which
+  gives no verdict on a head whose `xtask dylint` exits 0 beside the probe's errors while its
+  examples' run exits with an error. The end-to-end tests that ADR-0022's Enforcement names run
   unchanged, but for `the_probe_is_judged_in_tests`, which builds its runs with `covers` and
   passes the planting to `judge_dylint`.
 - Point 4: no mechanism; a shared run that changes a case's report is a finding, as the tidy

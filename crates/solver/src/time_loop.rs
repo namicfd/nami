@@ -67,64 +67,108 @@ use kernels::update::{FaceFluxes, Sweep, update_row};
 use mesh::block::{AxisGeometry, Block, BlockLayout, Geometry, InteriorCells};
 use mesh::ghost::PeriodicFill;
 use mesh::pool::{BlockIndex, MemoryBudget, Pool};
+use ndf::write::PATH_BYTES_LIMIT;
 
 use crate::config::{Config, Key, Kind};
-use crate::output::PATH_BYTES_LIMIT;
 use crate::problem::{
     BlockCoordinates as _, Combination, ParametersOf, Problem, SystemOf, Variables as _,
 };
 
 /// The cells along x. 1 makes x inactive.
-pub const KEY_CELLS_X: Key =
-    Key { name: "mesh.cells_x", kind: Kind::Cells, meaning: "the cells along x (1: inactive)" };
+pub const KEY_CELLS_X: Key = Key {
+    name: "mesh.cells_x",
+    kind: Kind::Cells,
+    meaning: "the cells along x (1: inactive)",
+    defines_problem: false,
+};
 
 /// The cells along y. 1 makes y inactive.
-pub const KEY_CELLS_Y: Key =
-    Key { name: "mesh.cells_y", kind: Kind::Cells, meaning: "the cells along y (1: inactive)" };
+pub const KEY_CELLS_Y: Key = Key {
+    name: "mesh.cells_y",
+    kind: Kind::Cells,
+    meaning: "the cells along y (1: inactive)",
+    defines_problem: false,
+};
 
 /// The cells along z. 1 makes z inactive.
-pub const KEY_CELLS_Z: Key =
-    Key { name: "mesh.cells_z", kind: Kind::Cells, meaning: "the cells along z (1: inactive)" };
+pub const KEY_CELLS_Z: Key = Key {
+    name: "mesh.cells_z",
+    kind: Kind::Cells,
+    meaning: "the cells along z (1: inactive)",
+    defines_problem: false,
+};
+
+/// The boundary condition on every face of the domain: [`BOUNDARY_PERIODIC`], the only one.
+pub const KEY_BOUNDARY: Key = Key {
+    name: "mesh.boundary",
+    kind: Kind::Text,
+    meaning: "the boundary condition of the domain",
+    defines_problem: true,
+};
+
+/// The value of [`KEY_BOUNDARY`] for a domain that is periodic along every axis.
+pub const BOUNDARY_PERIODIC: &str = "periodic";
 
 /// The Courant number ν of the time step ν Δx / s.
-pub const KEY_COURANT: Key =
-    Key { name: "time.courant", kind: Kind::Courant, meaning: "the Courant number" };
+pub const KEY_COURANT: Key = Key {
+    name: "time.courant",
+    kind: Kind::Courant,
+    meaning: "the Courant number",
+    defines_problem: false,
+};
 
 /// The simulation time at which the run ends: positive.
-pub const KEY_END: Key =
-    Key { name: "time.end", kind: Kind::Float, meaning: "the time at which the run ends" };
+pub const KEY_END: Key = Key {
+    name: "time.end",
+    kind: Kind::Float,
+    meaning: "the time at which the run ends",
+    defines_problem: false,
+};
 
 /// The bytes that the blocks' registers, fluxes and scratch space may take: positive.
 pub const KEY_BUDGET: Key = Key {
     name: "memory.budget_bytes",
     kind: Kind::Integer,
     meaning: "the memory budget of the blocks, in bytes",
+    defines_problem: false,
 };
 
-/// The directory that outputs are written to: not empty, and shorter than
-/// [`OUTPUT_DIRECTORY_BYTES_LIMIT`].
-pub const KEY_OUTPUT_DIRECTORY: Key = Key {
-    name: "output.directory",
+/// The run's directory, which its outputs are written to: not empty, and shorter than
+/// [`RUN_DIRECTORY_BYTES_LIMIT`].
+pub const KEY_RUN_DIRECTORY: Key = Key {
+    name: "run.directory",
     kind: Kind::Text,
-    meaning: "the directory that outputs are written to",
+    meaning: "the run's directory, which its outputs are written to",
+    defines_problem: false,
 };
 
 /// The keys that [`Solver::init`] reads. A problem's schema lists each of them.
-pub const SOLVER_KEYS: [Key; 7] =
-    [KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END, KEY_BUDGET, KEY_OUTPUT_DIRECTORY];
+pub const SOLVER_KEYS: [Key; 8] = [
+    KEY_CELLS_X,
+    KEY_CELLS_Y,
+    KEY_CELLS_Z,
+    KEY_BOUNDARY,
+    KEY_COURANT,
+    KEY_END,
+    KEY_BUDGET,
+    KEY_RUN_DIRECTORY,
+];
 
 /// The most steps a run takes: a step count is a `u32` (ADR-0002).
 pub const STEPS_MAX: u32 = u32::MAX;
 
-/// The longest file name that an output in [`KEY_OUTPUT_DIRECTORY`] may have, in bytes.
+/// The most bytes of an output's path below the run's directory ([`KEY_RUN_DIRECTORY`]).
+///
+/// The longest is `<name>/NNNNNN.ndf.partial/configuration.toml`, of which `crate::config` leaves
+/// the output's name `OUTPUT_TABLE_NAME_BYTES_MAX` bytes.
 pub const OUTPUT_NAME_BYTES_MAX: u32 = 63;
 
-/// The bytes that the output directory stays under.
+/// The bytes that the run's directory stays under.
 ///
-/// With a separator and a file name of at most [`OUTPUT_NAME_BYTES_MAX`] bytes, every output's
-/// path then stays under [`PATH_BYTES_LIMIT`], the bytes that `crate::output` opens without
-/// allocating: a directory of at most 319 bytes, a separator and 63 bytes make at most 383.
-pub const OUTPUT_DIRECTORY_BYTES_LIMIT: u32 = PATH_BYTES_LIMIT - 1 - OUTPUT_NAME_BYTES_MAX;
+/// With a separator and at most [`OUTPUT_NAME_BYTES_MAX`] bytes after it, every output's path
+/// then stays under [`PATH_BYTES_LIMIT`], the bytes that `ndf::write` opens without allocating: a
+/// directory of at most 319 bytes, a separator and 63 bytes make at most 383.
+pub const RUN_DIRECTORY_BYTES_LIMIT: u32 = PATH_BYTES_LIMIT - 1 - OUTPUT_NAME_BYTES_MAX;
 
 /// The bytes of one value of a block.
 const VALUE_BYTES: u64 = 8;
@@ -244,8 +288,8 @@ struct Settings {
     end: f64,
     /// The memory budget in bytes, positive.
     budget: u64,
-    /// The output directory, not empty and shorter than [`OUTPUT_DIRECTORY_BYTES_LIMIT`].
-    output_directory: Box<str>,
+    /// The run's directory, not empty and shorter than [`RUN_DIRECTORY_BYTES_LIMIT`].
+    run_directory: Box<str>,
 }
 
 /// The block-sized scratch arrays that every block's flux phase reuses.
@@ -349,10 +393,11 @@ impl<P: Problem> Solver<P> {
     /// active axis or more than one, an active axis with fewer cells than the ghost width, a
     /// block too large to count in `u32`, a Courant number above the combination's
     /// [`Combination::COURANT_MAX`], an end time that is not positive or that needs more
-    /// than [`STEPS_MAX`] steps, a budget below one block, an output directory that is empty or
-    /// too long, or a time step that is not a positive finite number. The problem's own refusal
-    /// of a parameter or setting, from [`Problem::parameters`], as it returned it. And one that
-    /// names the block, for initial conditions that are not finite.
+    /// than [`STEPS_MAX`] steps, a budget below one block, a boundary other than
+    /// [`BOUNDARY_PERIODIC`], a run's directory that is empty or too long, or a time step that is
+    /// not a positive finite number. The problem's own refusal of a parameter or setting, from
+    /// [`Problem::parameters`], as it returned it. And one that names the block, for initial
+    /// conditions that are not finite.
     pub fn init(config: &Config, problem: P) -> Result<Self, InitError> {
         assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
         let settings = settings_read::<P::Combination>(config)?;
@@ -433,9 +478,10 @@ impl<P: Problem> Solver<P> {
 
     /// Sets the state, the time and the steps of a checkpoint in place of the initial conditions,
     /// so that the next step is the one that the run which wrote the checkpoint took next
-    /// (`crate::restart`). The solver must have taken no step. `blocks` holds the values of
-    /// each of its blocks, in order, as an output stores them: in the block's layout, ghost
-    /// cells included (`crate::output`). The caller has checked that the layouts match.
+    /// (`crate::restart`). The solver must have taken no step. `blocks` holds the values of each
+    /// of its blocks, in order, as `crate::output` reads them back: the interior cells of each
+    /// variable in turn, x fastest. The ghost cells are not set: each stage fills them before it
+    /// reads them. The caller has checked that the blocks have the solver's cells and variables.
     ///
     /// # Errors
     ///
@@ -459,18 +505,18 @@ impl<P: Problem> Solver<P> {
             )));
         }
         let layout = self.state.layout();
-        let row_length = layout.shape().row_length().to_usize();
+        let extent = layout.shape().extents().row;
         let mut sources = blocks.iter();
         for (_, mut block) in self.state.blocks_mut() {
             let values = sources.next().expect("one block of values per block of the solver");
-            let length = CellCount::from_usize(values.len());
-            assert_eq!(length, layout.values(), "a block's values fill the solver's layout");
-            let mut rows = values.chunks_exact(row_length);
-            for (variable, position) in all_rows(layout) {
-                let source = rows.next().expect("the values hold every row of the block");
-                block.state_mut().row_mut(variable, position).copy_from_slice(source);
+            let mut rows = values.chunks_exact(extent.interior.to_usize());
+            for (variable, position) in interior_rows(layout) {
+                let source = rows.next().expect("the values hold every interior row of the block");
+                let row = block.state_mut().row_mut(variable, position);
+                interior_of_mut(row, extent).copy_from_slice(source);
             }
             assert!(rows.next().is_none(), "every row of the values is restored");
+            assert!(rows.remainder().is_empty(), "the values are whole rows");
         }
         assert!(sources.next().is_none(), "every block of values is restored");
         if let Err(found) = backstop(&self.state) {
@@ -683,10 +729,10 @@ impl<P: Problem> Solver<P> {
         self.signal_speed
     }
 
-    /// Returns the output directory of the configuration.
+    /// Returns the run's directory of the configuration, which its outputs are written to.
     #[must_use]
-    pub fn output_directory(&self) -> &str {
-        &self.settings.output_directory
+    pub fn run_directory(&self) -> &str {
+        &self.settings.run_directory
     }
 
     /// Iterates over the blocks, for reading: their layout, geometry and state.
@@ -705,6 +751,7 @@ pub fn schema_holds_solver_keys(schema: &[Key]) -> bool {
 /// Reads and checks the solver's keys.
 fn settings_read<C: Combination>(config: &Config) -> Result<Settings, InitError> {
     let (interior, direction, cells) = mesh_read::<C>(config)?;
+    boundary_check(config)?;
     let courant = config.float(KEY_COURANT.name);
     let limit = const {
         assert!(
@@ -734,12 +781,12 @@ fn settings_read<C: Combination>(config: &Config) -> Result<Settings, InitError>
              take"
         )));
     };
-    let output_directory = output_directory_read(config)?;
+    let run_directory = run_directory_read(config)?;
     let spacing = 1.0 / f64::from(cells.value());
     assert!(courant > 0.0, "Config::parse checks that the Courant number is positive");
     assert!(courant <= 1.0, "Config::parse checks that the Courant number is at most 1");
     assert!(spacing > 0.0, "a cell of the unit cube has a positive length");
-    Ok(Settings { interior, direction, spacing, courant, end, budget, output_directory })
+    Ok(Settings { interior, direction, spacing, courant, end, budget, run_directory })
 }
 
 /// Reads the cells along each axis, and checks that exactly one axis is active, that it holds
@@ -795,20 +842,35 @@ fn mesh_read<C: Combination>(
     Ok((interior, direction, count))
 }
 
-/// Reads the output directory and checks that it is not empty and that every output's path in
-/// it stays under the bytes that `crate::output` opens without allocating.
-fn output_directory_read(config: &Config) -> Result<Box<str>, InitError> {
-    let directory = config.text(KEY_OUTPUT_DIRECTORY.name);
+/// Refuses a boundary condition other than [`BOUNDARY_PERIODIC`], the only one that the ghost
+/// fill of a stage applies.
+fn boundary_check(config: &Config) -> Result<(), InitError> {
+    let name = KEY_BOUNDARY.name;
+    let boundary = config.text(name);
+    if boundary != BOUNDARY_PERIODIC {
+        return Err(configuration_error(format!(
+            "{name} = {boundary:?} is not a boundary condition of nami; set it to \
+             {BOUNDARY_PERIODIC:?}, the only one"
+        )));
+    }
+    assert!(!boundary.is_empty(), "a boundary condition has a name");
+    Ok(())
+}
+
+/// Reads the run's directory and checks that it is not empty and that every output's path in it
+/// stays under the bytes that `ndf::write` opens without allocating.
+fn run_directory_read(config: &Config) -> Result<Box<str>, InitError> {
+    let directory = config.text(KEY_RUN_DIRECTORY.name);
     if directory.is_empty() {
         return Err(configuration_error(
-            "output.directory is empty; name a directory, such as \".\"".to_owned(),
+            "run.directory is empty; name a directory, such as \".\"".to_owned(),
         ));
     }
     let length = u32::try_from(directory.len()).ok();
-    let Some(bytes) = length.filter(|bytes| *bytes < OUTPUT_DIRECTORY_BYTES_LIMIT) else {
+    let Some(bytes) = length.filter(|bytes| *bytes < RUN_DIRECTORY_BYTES_LIMIT) else {
         return Err(configuration_error(format!(
-            "output.directory is {} bytes long; it must be shorter than \
-             {OUTPUT_DIRECTORY_BYTES_LIMIT} bytes, so that each output's path stays under \
+            "run.directory is {} bytes long; it must be shorter than \
+             {RUN_DIRECTORY_BYTES_LIMIT} bytes, so that each output's path stays under \
              {PATH_BYTES_LIMIT} bytes; choose a shorter directory",
             directory.len(),
         )));
@@ -867,29 +929,6 @@ fn interior_span(extent: AxisExtent) -> Range<u32> {
     let start = extent.ghosts.value();
     assert!(extent.interior.value() > 0, "an axis has an interior cell");
     start..start + extent.interior.value()
-}
-
-/// The positions of every cell of an axis, ghost cells included.
-fn cells_span(extent: AxisExtent) -> Range<u32> {
-    let end = extent.interior.value() + 2 * extent.ghosts.value();
-    assert!(extent.interior.value() > 0, "an axis has an interior cell");
-    assert!(
-        end >= 3 * extent.ghosts.value(),
-        "an axis's interior holds at least its ghost cells on a side"
-    );
-    0..end
-}
-
-/// Every variable and every row of a block of `layout`, ghost rows included, in the block's
-/// storage order `[var][k][j]` (`base::rows`): the order in which outputs store the rows.
-pub(crate) fn all_rows(layout: BlockLayout) -> impl Iterator<Item = (VariableIndex, RowPosition)> {
-    let extents = layout.shape().extents();
-    assert!(layout.values().value() > 0, "a block holds values");
-    variables(layout).flat_map(move |variable| {
-        let spans =
-            RowSpans { along_y: cells_span(extents.along_y), along_z: cells_span(extents.along_z) };
-        rows_of(spans).map(move |row| (variable, row))
-    })
 }
 
 /// The positions of an axis's faces, from the face below its first interior cell to the face
@@ -1393,7 +1432,7 @@ mod tests {
     use core::marker::PhantomData;
 
     use base::index::{CellCount, CellIndex};
-    use base::rows::{AxisExtent, RowPosition, VariableIndex};
+    use base::rows::{RowPosition, VariableIndex};
     use kernels::advection::{Advection, AdvectionParameters, Scalar};
     use kernels::coordinates::{Cartesian, CellPosition};
     use kernels::integrator::{FORWARD_EULER, Stage, Table};
@@ -1404,9 +1443,10 @@ mod tests {
     use mesh::block::BlockMut;
 
     use super::{
-        InitError, InitReason, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT,
-        KEY_END, KEY_OUTPUT_DIRECTORY, OUTPUT_DIRECTORY_BYTES_LIMIT, STEPS_MAX, Solver, StepCount,
-        StepReason, interior_of, interior_of_mut, interior_rows, scatter, schema_holds_solver_keys,
+        InitError, InitReason, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z,
+        KEY_COURANT, KEY_END, KEY_RUN_DIRECTORY, RUN_DIRECTORY_BYTES_LIMIT, STEPS_MAX, Solver,
+        StepCount, StepReason, interior_of, interior_of_mut, interior_rows, scatter,
+        schema_holds_solver_keys,
     };
     use crate::config::{Config, Input, Key, Kind};
     use crate::problem::{
@@ -1418,26 +1458,39 @@ mod tests {
     };
 
     /// The velocity along x.
-    const KEY_VELOCITY_X: Key =
-        Key { name: "advection.velocity_x", kind: Kind::Float, meaning: "the velocity along x" };
+    const KEY_VELOCITY_X: Key = Key {
+        name: "advection.velocity_x",
+        kind: Kind::Float,
+        meaning: "the velocity along x",
+        defines_problem: true,
+    };
 
     /// The velocity along y.
-    const KEY_VELOCITY_Y: Key =
-        Key { name: "advection.velocity_y", kind: Kind::Float, meaning: "the velocity along y" };
+    const KEY_VELOCITY_Y: Key = Key {
+        name: "advection.velocity_y",
+        kind: Kind::Float,
+        meaning: "the velocity along y",
+        defines_problem: true,
+    };
 
     /// The velocity along z.
-    const KEY_VELOCITY_Z: Key =
-        Key { name: "advection.velocity_z", kind: Kind::Float, meaning: "the velocity along z" };
+    const KEY_VELOCITY_Z: Key = Key {
+        name: "advection.velocity_z",
+        kind: Kind::Float,
+        meaning: "the velocity along z",
+        defines_problem: true,
+    };
 
     /// The solver's keys and the velocity.
-    const SCHEMA: [Key; 10] = [
+    const SCHEMA: [Key; 11] = [
         KEY_CELLS_X,
         KEY_CELLS_Y,
         KEY_CELLS_Z,
+        KEY_BOUNDARY,
         KEY_COURANT,
         KEY_END,
         KEY_BUDGET,
-        KEY_OUTPUT_DIRECTORY,
+        KEY_RUN_DIRECTORY,
         KEY_VELOCITY_X,
         KEY_VELOCITY_Y,
         KEY_VELOCITY_Z,
@@ -1456,6 +1509,7 @@ mod tests {
         type Combination = C;
         type Settings = ();
 
+        const NAME: &'static str = "profile";
         const SCHEMA: &'static [Key] = &SCHEMA;
 
         fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
@@ -1567,7 +1621,7 @@ mod tests {
     }
 
     impl Run {
-        /// The configuration of the run, with a budget of 1 MiB and the output directory `.`.
+        /// The configuration of the run, with a budget of 1 MiB and the directory `.`.
         fn text(&self) -> String {
             assert!(self.cells > 0, "a run has cells");
             let active = Direction::ALL.map(|axis| axis == self.direction);
@@ -1576,9 +1630,10 @@ mod tests {
             let [speed_x, speed_y, speed_z] =
                 active.map(|is_active| if is_active { self.speed } else { 0.0 });
             format!(
-                "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\n\
-                 [time]\ncourant = {:?}\nend = {:?}\n\n[memory]\nbudget_bytes = 1048576\n\n\
-                 [output]\ndirectory = \".\"\n\n[advection]\nvelocity_x = {speed_x:?}\n\
+                "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\
+                 boundary = \"periodic\"\n\n[time]\ncourant = {:?}\nend = {:?}\n\n\
+                 [memory]\nbudget_bytes = 1048576\n\n\
+                 [run]\ndirectory = \".\"\n\n[advection]\nvelocity_x = {speed_x:?}\n\
                  velocity_y = {speed_y:?}\nvelocity_z = {speed_z:?}\n",
                 self.courant, self.end,
             )
@@ -2163,7 +2218,7 @@ mod tests {
 
     // Goal: values that the configuration's kinds allow but the run cannot use are refused,
     // each naming its key: an end time that is not positive, a budget that is not positive or
-    // below one block, an output directory that is empty or too long, a speed of zero along
+    // below one block, a run's directory that is empty or too long, a speed of zero along
     // the active axis, and a time step that rounds to zero or overflows. A directory one byte
     // shorter than the limit is accepted.
     #[test]
@@ -2175,7 +2230,7 @@ mod tests {
             ("time.end=0.0", "time.end = 0 is not after the start"),
             ("memory.budget_bytes=-1", "memory.budget_bytes = -1 is not positive"),
             ("memory.budget_bytes=100", "memory.budget_bytes = 100 does not hold one block"),
-            ("output.directory=\"\"", "output.directory is empty"),
+            ("run.directory=\"\"", "run.directory is empty"),
             ("advection.velocity_x=0.0", "the largest signal speed is zero"),
             (
                 "time.courant=5e-324",
@@ -2190,18 +2245,15 @@ mod tests {
             let message = refusal(run, &averages, &[set]);
             assert!(message.starts_with(start), "{set}: {message}");
         }
-        let limit = OUTPUT_DIRECTORY_BYTES_LIMIT;
-        let long = format!("output.directory=\"{}\"", "d".repeat(CellCount::new(limit).to_usize()));
+        let limit = RUN_DIRECTORY_BYTES_LIMIT;
+        let long = format!("run.directory=\"{}\"", "d".repeat(CellCount::new(limit).to_usize()));
         let message = refusal(run, &averages, &[&long]);
-        assert!(
-            message.starts_with(&format!("output.directory is {limit} bytes long")),
-            "{message}"
-        );
+        assert!(message.starts_with(&format!("run.directory is {limit} bytes long")), "{message}");
         let short = CellCount::new(limit - 1).to_usize();
-        let accepted = format!("output.directory=\"{}\"", "d".repeat(short));
+        let accepted = format!("run.directory=\"{}\"", "d".repeat(short));
         let initialised = init_with::<AdvectionDonorCellLlf>(run, &averages, &[&accepted]);
         let solver = initialised.expect("a directory below the limit is accepted");
-        assert_eq!(solver.output_directory().len(), short, "the directory is kept");
+        assert_eq!(solver.run_directory().len(), short, "the directory is kept");
     }
 
     // Goal: an infinite largest signal speed is refused as infinite, not with advice to raise
@@ -2259,6 +2311,7 @@ mod tests {
         type Combination = AdvectionDonorCellLlf;
         type Settings = ();
 
+        const NAME: &'static str = "profile";
         const SCHEMA: &'static [Key] = &SCHEMA;
 
         fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
@@ -2346,9 +2399,8 @@ mod tests {
         let run =
             Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
         let mut solver = init(run, &varied(4));
-        let values = solver.state.layout().values().to_usize();
         let blocks: Vec<Box<[f64]>> =
-            solver.blocks().map(|_| vec![f64::NAN; values].into_boxed_slice()).collect();
+            solver.blocks().map(|_| vec![f64::NAN; 4].into_boxed_slice()).collect();
         let refused = solver.restore(0.5, StepCount::new(7), &blocks).expect_err("refused");
         assert_eq!(refused.reason, InitReason::NonFinite, "{}", refused.message);
         assert!(refused.message.starts_with("the checkpoint's state is not finite: "), "{refused}");
@@ -2556,15 +2608,20 @@ mod tests {
         assert_eq!(spacings, [1.0_f64, 0.25, 1.0].map(f64::to_bits), "the cells' lengths");
     }
 
-    // Goal: an axis's cells are its interior and its ghost width on each side. Method: 5
-    // interior cells with 2 ghost cells on each side are the positions 0 to 8; an axis of one
-    // cell and no ghost cells is position 0.
+    // Goal: the only boundary condition is the periodic one: any other name, one in capitals
+    // included, is refused with the allowed value.
     #[test]
-    fn an_axis_spans_its_interior_and_its_ghost_cells() {
-        let extent = AxisExtent { interior: CellCount::new(5), ghosts: CellCount::new(2) };
-        assert_eq!(super::cells_span(extent), 0..9, "the interior and two ghosts on each side");
-        let inactive = AxisExtent { interior: CellCount::new(1), ghosts: CellCount::new(0) };
-        assert_eq!(super::cells_span(inactive), 0..1, "an axis of one cell");
+    fn a_boundary_other_than_periodic_is_refused() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.45, end: 0.3 };
+        for boundary in ["outflow", "Periodic", ""] {
+            let message = refusal(run, &varied(4), &[&format!("mesh.boundary={boundary:?}")]);
+            let expected = format!(
+                "mesh.boundary = {boundary:?} is not a boundary condition of nami; set it to \
+                 \"periodic\", the only one"
+            );
+            assert_eq!(&*message, expected.as_str(), "it names the allowed value");
+        }
     }
 
     // Goal: the backstop counts a cell along y from the first interior cell, past the ghost

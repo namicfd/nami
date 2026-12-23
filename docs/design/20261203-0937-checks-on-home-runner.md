@@ -12,6 +12,8 @@
   A fork's pull request, the aggregator `gate`, `ratchet (pull request head)` and every job
   that holds a key stay on GitHub's runners. Deleting the variable is the fallback, so the
   checks keep fitting GitHub's runners.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: point 8 and Consequences, the queue's 60
+  minutes; no workflow enqueues a pull request
 
 ## Context
 
@@ -73,19 +75,17 @@ approved it (point 4). The maintainer decided to run the checks at home on these
    fork's checks from failing on a refusal. A pull request whose head repository was deleted
    has no `head.repo`, so it asks for the runner and is refused: it fails closed.
 
-   **The exception is the merge queue.** A `merge_group` event names no pull request, so the
-   fork guard does not apply, and the gatekeeper admits every merge group on
-   `refs/heads/gh-readonly-queue/main/*`. A fork's pull request reaches the queue only with
-   an approval of its last push by someone other than its pusher (the ruleset on `main`,
-   `docs/operations/github-setup.md`, step 3). The reviewer app reviews only the pull requests
-   of `nami-agent[bot]` and the code owners, so for a fork's pull request that approval is in
-   practice the code owner's. `queue.yml` enqueues a pull request only to put it back once, at
-   the head its failed merge group tested, after a transient failure (ADR-20261202-0658): a
-   pull request that was in the queue at that head already. That GitHub's enqueue also refuses
-   a head without the approval is GitHub's rule, to be confirmed on GitHub. Its merge group's
-   code then runs at home, as it would after the merge anyway,
-   through `ci.yml`'s `push` run on `main` and the nightly shards (ADR-20261202-2031). So fork
-   code runs at home only once the code owner has approved it for `main`.
+   **The exception is the merge queue.** A `merge_group` event names no pull request, so the fork
+   guard does not apply, and the gatekeeper admits every merge group on
+   `refs/heads/gh-readonly-queue/main/*`. A fork's pull request reaches the queue only with an
+   approval of its last push by someone other than its pusher (the ruleset on `main`,
+   `docs/operations/github-setup.md`, step 3). The reviewer app reviews only the pull requests of
+   `nami-agent[bot]` and the code owners, so for a fork's pull request that approval is in
+   practice the code owner's. No workflow enqueues a pull request (ADR-20261205-1116, point 4).
+   That GitHub's enqueue also refuses a head without the approval is GitHub's rule, to be
+   confirmed on GitHub. Its merge group's code then runs at home, as it would after the merge
+   anyway, through `ci.yml`'s `push` run on `main` and the nightly shards (ADR-20261202-2031). So
+   fork code runs at home only once the code owner has approved it for `main`.
 5. **No job that holds a key runs there**, as ADR-20261202-2031's point 3 says. The jobs that
    run there hold only the workflow's own `GITHUB_TOKEN`, with the read-only permissions their
    `permissions:` blocks grant, as on GitHub's runners.
@@ -100,9 +100,9 @@ approved it (point 4). The maintainer decided to run the checks at home on these
    action's two cache steps run only when `runner.environment == 'github-hosted'`, and the
    judge `ratchet` uses no cache. So a job at home cannot write a cache that a job on GitHub's
    runners restores.
-8. **The checks still fit GitHub's runners.** This extends ADR-20261202-2031's point 7.
-   Deleting `NAMI_CHECKS_RUNNER` is the fallback, so every job's `timeout-minutes`, and the
-   ratchet's budget in the merge queue's 30 minutes (ADR-0022, point 5), keep fitting a
+8. **The checks still fit GitHub's runners.** This extends ADR-20261202-2031's point 7. Deleting
+   `NAMI_CHECKS_RUNNER` is the fallback, so every job's `timeout-minutes`, and the ratchet's
+   budget in the merge queue's 60 minutes (ADR-20261206-1739, point 2), keep fitting a
    GitHub-hosted runner. A change that relies on the home runner's speed, CPUs or time changes
    this ADR first.
 9. **The infrastructure is the maintainer's**, as ADR-20261202-2031's point 8 says. Its last
@@ -140,13 +140,13 @@ approved it (point 4). The maintainer decided to run the checks at home on these
 
 ## Consequences
 
-- **Merging depends on the maintainer's machine** while the variable is set. When the pool is
-  down or full, a check's jobs wait for a runner: a pull request's checks wait, and a merge
-  queue entry whose checks have not finished in 30 minutes times out and leaves the queue. The
-  remedy is to delete `NAMI_CHECKS_RUNNER`: the next runs go to GitHub's runners. A job already
-  waiting for the home runner keeps waiting until a new push to its pull request replaces its
-  run (both workflows cancel a pull request's older run), its merge queue entry times out, or
-  the maintainer cancels it.
+- **Merging depends on the maintainer's machine** while the variable is set. When the pool is down
+  or full, a check's jobs wait for a runner: a pull request's checks wait, and a merge queue entry
+  whose checks have not finished in 60 minutes times out and leaves the queue. The remedy is to
+  delete `NAMI_CHECKS_RUNNER`: the next runs go to GitHub's runners. A job already waiting for the
+  home runner keeps waiting until a new push to its pull request replaces its run (both workflows
+  cancel a pull request's older run), its merge queue entry times out, or the maintainer cancels
+  it.
 - **Memory.** A slot has 12 GB, against 16 GB on GitHub's runners. A job killed for lack of
   memory (a step that ends with exit code 137, or a runner that loses contact mid-job) means
   the host's slot memory must be raised, or the variable deleted meanwhile; it is not a flaky

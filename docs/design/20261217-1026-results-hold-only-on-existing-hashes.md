@@ -27,7 +27,7 @@ hashes and `RESULTS_VERSION` show that no result anyone already relied on moved.
 asked, on 2026-12-17 (relayed by the Chief of Staff, red-tape review, item A), that the label
 fire only when a line that exists on `main` changes or is removed, a rename counting as a
 change, or when `RESULTS_VERSION` changes, and that a new line alone need no label. This ADR
-records that request (ADR-0000, point 4). It is a deliberate loosening; everything else stays
+records that request (ADR-0000, point 1). It is a deliberate loosening; everything else stays
 as strict as it was.
 
 **It reverses a recorded ruling.** On #930 the code owner ruled that the label job stays as it

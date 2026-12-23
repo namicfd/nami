@@ -2,12 +2,16 @@
 
 - Date: 2026-11-26
 - Deciders: maintainer
-- Amends, once accepted: ADR-0007 (thresholds as Rust constants; Athena++ as a second source of
+- Amends: ADR-0007 (thresholds as Rust constants; Athena++ as a second source of
   reference data) and ADR-0001 (the pinned Athena++ of ADR-0034 point 8 becomes a
   reference-generation tool beside SymPy and PyClaw)
 - Summary: Check suites chosen by declared properties, owned by `reference`. An outside anchor per
   system, Athena++ as a second source of reference data, bitwise architecture tests, a split gate,
-  thresholds as Rust constants. Amends 0007 and 0001 once accepted.
+  thresholds as Rust constants. Amends 0007 and 0001.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: what the two bitwise tests need for
+  constrained transport
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Amends and the Summary are not conditional,
+  since the ADR is in force (ADR-20261129-1613, point 4)
 
 ## Context
 
@@ -52,12 +56,16 @@ ADR-0001 rules out a crate. The closed PR #4 proposed Rust constants instead (it
      schemes only if the face frame orders the transverse components cyclically (for a y face:
      z, then x) and cell-level norms such as |v|² and |B|² add their squared components in an
      order that no permutation changes, such as smallest first;
-   - constrained-transport combinations are left out of these two tests until M5's plan shows
-     how they hold. Writing the corner formula as the 1D field plus terms that are exactly zero
-     needs data uniform in y and z, and a Riemann solver whose electric field for equal left and
-     right states is bitwise the cell-centred one, which HLL's is not. Rotation also needs the
-     corner sums written in cyclic axis order. ADR-0007 asks for the rotation test to be bitwise,
-     so M5's plan either makes it hold for constrained transport or proposes an amendment;
+   - constrained-transport combinations are left out of these two tests until M5's plan shows how
+     they hold. Writing the corner formula as the 1D field plus terms that are exactly zero needs
+     data uniform in y and z, and a Riemann solver whose electric field for equal left and right
+     states is bitwise the cell-centred one, which HLL's and HLLD's are not (a Roe- or LLF-type
+     flux is): HLLD's contact speed for equal states is not bitwise the velocity. For rotation,
+     constrained transport adds to the conditions of the cell-centred schemes only that the corner
+     sums are written in cyclic axis order (Ez: x then y, Ex: y then z, Ey: z then x). That does
+     not depend on the Riemann solver, so an HLL or HLLD scheme can meet it. ADR-0007 asks for the
+     rotation test to be bitwise, so M5's plan either makes it hold for constrained transport or
+     proposes an amendment;
    - full refinement against a uniform mesh;
    - decomposition (ADR-0039) and restart (ADR-0041);
    - conservation across levels with the exact accumulator.

@@ -3,16 +3,14 @@
 # rest of the workspace; these jobs check the macOS build, the tests and the headless render.
 #
 # On macOS, gpui's headless renderer (Metal) works only on the main thread, and every test runs
-# on a worker thread (ADR-20261201-2115, point 5 and its Evidence). So the tests that render are
-# compiled only off macOS, and the taskui job renders through the app's binary instead, which
-# renders on its main thread and exits non-zero on a failure or a render of one colour. That is
-# all the taskui job checks of the render: that every label is drawn and that the image has the
-# window's size are checked only by the render tests, on Linux. It uploads the PNG for a person
-# to look at.
-#
-# The viewer has no headless render yet (task `viewer-headless` of the plan `viewer` adds it,
-# with the binary that this workflow will run), so the viewer job runs only the tests of viewer
-# and viewer-core.
+# on a worker thread (ADR-20261201-2115, point 5 and its Evidence). So the tests that render in
+# their own process are compiled only off macOS, and each job renders through its app's binary
+# instead, which renders on its main thread and exits non-zero on a failure, a render of one
+# colour, or a capture that is not the window's size in device pixels, which the app's `capture`
+# asserts. That is all a job checks of the render: that the labels are drawn is checked only by
+# the render tests, on Linux. Each job uploads its PNG for a person to look at. taskui's binary
+# renders its fixed board; the viewer's, `viewer render <png>`, the state the app starts in: the
+# view switcher's bar above a scene.
 #
 # It runs when something the apps build from changes, through cargo or Bazel, and is not a
 # required check.
@@ -144,11 +142,30 @@ jobs:
       - name: The tests of viewer and viewer-core
         if: vars.NAMI_BAZEL_RUNNER == ''
         run: cargo test --locked -p viewer -p viewer-core
+      - name: Build the app
+        if: vars.NAMI_BAZEL_RUNNER == ''
+        run: |
+          cargo build --locked -p viewer
+          echo "VIEWER_BINARY=target/debug/viewer" >> "$GITHUB_ENV"
       - if: vars.NAMI_BAZEL_RUNNER != ''
         uses: ./.github/actions/bazel-macos
         with:
           restore: ${{ github.event.pull_request.head.repo.fork != true }}
-      # The packages' tests and doctests, in the gate's configuration.
-      - name: The tests of viewer and viewer-core, through Bazel
+      # The packages' tests and doctests, and the binary, in the gate's configuration.
+      - name: The tests of viewer and viewer-core, and the app, through Bazel
         if: vars.NAMI_BAZEL_RUNNER != ''
-        run: bazel/bazel.sh test --config=ci //apps/viewer/... //apps/viewer-core/...
+        run: |
+          bazel/bazel.sh test --config=ci //apps/viewer/... //apps/viewer-core/...
+          bazel/bazel.sh build --config=ci //apps/viewer:viewer
+          echo "VIEWER_BINARY=.bazel/bin/apps/viewer/viewer" >> "$GITHUB_ENV"
+      - name: The binary renders the state it starts in to a PNG that is not one colour
+        run: |
+          png="${RUNNER_TEMP}/viewer-state.png"
+          "${VIEWER_BINARY}" render "$png"
+          test -s "$png"
+      # For a person to look at: the render the job checked.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: viewer-state-macos
+          path: ${{ runner.temp }}/viewer-state.png
+          retention-days: 7

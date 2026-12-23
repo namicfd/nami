@@ -16,6 +16,7 @@
   with Bazel the tree it merges; a push to `main` runs neither path, and `gate` is skipped on
   it, and a fork's pull request stays on the cargo path. The merge queue then depends on the
   home pool, and deleting the variable is the one fallback for every event.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the merge queue's 60 minutes
 
 ## Context
 
@@ -78,18 +79,18 @@ pull request, not on ADR-20261204-1959, whose point 8 does not justify a skipped
    workflow gains later, until an ADR names it. `lints (UI tests)` runs on both paths. On a
    pull request and a merge group, `gate` keeps its rule of ADR-20261204-1907's point 1: it
    passes only when every job of one path passed and every job of the other was skipped.
-2. **The merge queue depends on the home pool while the variable is set.** A merge group's
-   Bazel job waits for a home slot, behind the pull requests, and must finish within the merge
-   queue's 30 minutes; a merge group that runs out of them, or fails on a broken host, leaves
-   the queue, as any failed merge group does. This undoes, while the variable is set,
-   ADR-20261204-0829's consequence that the merge queue no longer depends on the home pool, by
-   the maintainer's choice. The seven jobs behind `NAMI_CHECKS_RUNNER` keep ADR-20261204-0829's
-   point 1: in a merge group they still ask for `ubuntu-latest`.
+2. **The merge queue depends on the home pool while the variable is set.** A merge group's Bazel
+   job waits for a home slot, behind the pull requests, and must finish within the merge queue's
+   60 minutes; a merge group that runs out of them, or fails on a broken host, leaves the queue,
+   as any failed merge group does. This undoes, while the variable is set, ADR-20261204-0829's
+   consequence that the merge queue no longer depends on the home pool, by the maintainer's
+   choice. The seven jobs behind `NAMI_CHECKS_RUNNER` keep ADR-20261204-0829's point 1: in a merge
+   group they still ask for `ubuntu-latest`.
 3. **The fallback is deleting the variable,** as ADR-20261204-1907's point 4 says, now for pull
    requests and merge groups alike. Every run that starts after it, the merge queue's included,
-   takes the cargo path; a merge group's job that already waits at home is not moved, and
-   leaves the queue if the queue's 30 minutes run out first. There is no separate switch for
-   merge groups.
+   takes the cargo path; a merge group's job that already waits at home is not moved, and leaves
+   the queue if the queue's 60 minutes run out first. There is no separate switch for merge
+   groups.
 4. **Reading the read-only cache is safe for a merge group.** A merge group's job reads the
    host's Bazel cache as a pull request's job does: only the host's cache builder writes it,
    and only from commits of `main` (ADR-20261204-1907, point 5); each job's virtual machine

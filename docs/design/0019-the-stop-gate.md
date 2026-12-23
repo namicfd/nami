@@ -3,7 +3,9 @@
 - Date: 2026-11-25
 - Deciders: maintainer
 - Amends: ADR-0006, ADR-0015
-- Summary: The stop hook runs `just check dylint` unless the tree equals `main` or the last green run, and blocks three times. A session-start hook fixes `PATH` and checks tool versions.
+- Summary: The stop hook runs `just check dylint` unless the tree equals `main` or the last green run, and blocks three times. A session-start hook fixes `PATH`, exports the session's ID and checks tool versions.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the gate's deadline and toolchain, the
+  session's ID, and the edit hook in a worktree say what the hooks do
 
 ## Context
 
@@ -33,8 +35,13 @@ Otherwise it runs. Committing no longer hides work, and an unchanged green tree 
 
 `just check dylint`: the fast gate plus the compiler-level lints. `just check` itself stays the under-60-second command for iterating (ADR-0009).
 
+The gate runs with a deadline of 480 seconds, the reap after a kill included, under the stop hook's timeout of 600 seconds. When the deadline passes, the gate's process group is killed.
+
+The gate, and a worktree's own formatting and check after an edit (point 5), run with the toolchain that checkout pins: `RUSTUP_TOOLCHAIN` and `RUSTUP_TOOLCHAIN_SOURCE` are removed from their environment.
+
 ### 3. Three attempts, then a loud failure
 
+- A gate that fails, cannot start (for example because `just` is missing) or runs out of time is a failed gate, and never passes.
 - A failing gate blocks the stop and returns the tail of the output to the agent, up to **three times in a row** per session.
 - On the next failure the hook stops blocking. It tells the human, in a non-blocking hook error, that the gate still fails, that the work is not done and that CI will reject it.
 - A passing run resets the count, and so does a stop that needs no gate. The count is kept per session, so it means failed stops in a row.
@@ -46,7 +53,10 @@ The limit exists because an agent can face a failure it cannot fix, for example 
 A `SessionStart` hook:
 
 - adds `$HOME/.cargo/bin` to the session's `PATH` when it is missing, by appending one `export` line to the file that `CLAUDE_ENV_FILE` names;
+- appends `export NAMI_SESSION_ID=<session_id>` to the same file, so that a claim records the session. It exports nothing, and says why, when `CLAUDE_ENV_FILE` is not set or the payload's `session_id` is missing or not a safe ID;
 - runs `cargo xtask doctor` and prints what it finds into the agent's context.
+
+What a claim does with the ID is ADR-20261129-1827, point 3.
 
 `cargo xtask doctor` compares each installed tool with the version pinned in `.github/actions/setup/action.yml`, and checks that the nightly pinned in `lints/rust-toolchain.toml` is installed. The CI action stays the only place where versions are written down.
 
@@ -54,12 +64,14 @@ A `SessionStart` hook:
 
 After an edit, the hook runs every tidy rule that can be decided from the one file. Besides `.rs` files that now includes crate manifests, ADRs, learnings and `TIGER_STYLE.md`. An agent learns about a banned dependency or a malformed ADR when it writes it, not when it stops.
 
+A Rust file is also formatted, always by the rustfmt of the nightly that the edited file's checkout pins. In another worktree of this repository, one whose git toplevel is the checkout, whose git common directory is this repository's and whose `HEAD` is a local branch, that formatting runs as a bounded command, and the file is checked by the worktree's own `cargo xtask tidy --file`, so that a branch's new rules apply to its own files. Both share one budget of 80 seconds, under the edit hook's timeout of 120 seconds. If either cannot run, the project's xtask formats the file itself or checks it with the project's rules, and says so. In a detached `HEAD`, and in any other checkout, the file is checked with the project's rules.
+
 Edits made through the shell are not seen by this hook. The stop gate catches them.
 
 ## Enforcement
 
 - `.claude/settings.json`: the `SessionStart`, `PostToolUse`, `Stop` and `SubagentStop` hooks, all calling `cargo xtask hook <event>`.
-- `xtask/src/hook.rs`, with unit tests for the decisions (run or skip, block or give up) and an integration test for the fingerprint on a temporary repository.
+- `xtask/src/hook.rs` (`GATE_SECONDS_MAX`, `EDIT_BUDGET_SECONDS_MAX`, `TOOLCHAIN_VARIABLES`), with unit tests for the decisions (run or skip, block or give up) and for the session's ID (`session_start_exports_the_session_id`), and an integration test for the fingerprint on a temporary repository.
 - `xtask/src/doctor.rs`, with a test that parses the real CI action, so that a change in its format fails a test.
 - Hooks remain defence in depth. The server-side gate is authoritative (ADR-0009).
 

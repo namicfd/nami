@@ -11,6 +11,10 @@
 //! Names are looked up in the root workspace and in `lints/`, which is its own workspace on a
 //! pinned nightly. A name that matches no test, or only ignored tests, fails: zero tests run is
 //! never a pass.
+//!
+//! Known limit: a `default-filter` in `.config/nextest.toml`, which sets none today, would combine
+//! with the filter of [`filterset`]. A listed test that it leaves out would be named but not run,
+//! and the task would pass if another of its tests in the same workspace ran.
 
 use std::io;
 use std::path::{Path, PathBuf};

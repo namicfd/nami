@@ -2611,7 +2611,7 @@ impl<'ast> Visit<'ast> for AssertionFinder {
 /// depend on the platform (ADR-0005), so only `crates/kernels/src/math.rs` may handle a platform
 /// difference. `crates/solver/src/build_fields.rs` may write `target_feature` in a `cfg!(..)`
 /// that is an entry of the array that initialises its `const FEATURES` ([`table_entries`]),
-/// because that table records the build's target features for the output header; any other
+/// because that table records the build's target features for a checkpoint's index; any other
 /// platform name there is reported, and so is a `cfg!` anywhere else, such as in another
 /// array, an `if` or a call's argument. The code of each doctest ([`doctests`]) is read too and
 /// reported at its line of the doc comment. Text that does not tokenise yields nothing: the

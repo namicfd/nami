@@ -122,7 +122,7 @@ Nothing personal goes into this directory.
   the merges of PRs that share files (ADR-20261203-1940, Consequences).
 - **Requested work and checkouts.** [`delegation.md`](delegation.md) holds the two rules that
   other texts cite there: brief no other agent on an issue that a request includes until the
-  request's PR is open (ADR-20261202-0629, ADR-20261202-1217 point 6), and never share a
+  request's PR is open (ADR-20261202-0629, Consequences), and never share a
   checkout between sessions.
 
 ## Review rounds (ADR-20261204-0724, ADR-20261222-1459)

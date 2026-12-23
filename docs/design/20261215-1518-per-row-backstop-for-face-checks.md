@@ -7,6 +7,8 @@
 - Summary: A per-face check in the face loop is `debug_assert!` and is also folded, without a
   branch, into a flag that the loop asserts once per row in every build; LLF does this for its
   checks on the wave-speed bounds.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the Context drops the freeze of ADRs, which
+  ADR-20261222-1352 ended
 
 ## Context
 
@@ -17,8 +19,7 @@ checks that the bounds are ordered and that its speed bounds each state's signal
 run, and the run goes on with too little dissipation. (There a bound that is not finite already
 stops the run in `math::max`, which asserts its arguments in every build.) The code owner ruled on
 issue #832, 2026-12-15, for the first option it proposed: keep these checks on in `release`,
-deferred per row, as configuration E of `docs/research/layout-prototype.md` measured. Since
-ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
+deferred per row, as configuration E of `docs/research/layout-prototype.md` measured.
 
 ## Decision
 

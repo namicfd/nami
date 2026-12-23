@@ -2,7 +2,8 @@
 # it leaves out). Every other path has no owner: a pull request that changes only those merges on
 # the gates and the reviewer app's approval of its head. The rule paths at the end are the only
 # lines without an owner: the required `ratchet` check proves a change to them, and an edit to
-# existing rule code also needs the reviewer app's or a code owner's approval (ADR-0022).
+# existing rule code also needs the reviewer app's or a code owner's approval (ADR-0022). A cut
+# that its policy ADR lists needs a code owner's (ADR-20261222-1448).
 
 # Manifests, lockfiles and tool configuration, wherever they are: `lints/` and `bazel/dylint/`
 # have their own.
@@ -29,6 +30,9 @@
 # `bazel/`, the `justfile` and the other root Bazel files have none (ADR-20261222-1353).
 # The number of suppressions each file may hold.
 /xtask/expect-budget.txt   @cxkoda
+# The scripts that may be executable: a longer list loosens tidy's `executable`, which only its
+# owner sees (ADR-20261222-1448, point 3).
+/xtask/src/tidy/executables.rs @cxkoda
 # Whose issues and comments agents may act on (ADR-0021).
 /xtask/src/issue/trust.rs  @cxkoda
 # What mints the apps' tokens (ADR-0023). Its tests, in `tests/`, have no owner.

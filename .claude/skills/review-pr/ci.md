@@ -156,9 +156,10 @@ Each reviewer ends with a `FINDINGS … END` block.
      ADR-0021 does not trust, or a fork's pull request (ADR-20261129-0635, ADR-0023).
    - **A `gamma` row raised by the new reasoned skips is no loosening** (ADR-20261217-1032): in a
      fix for nightly survivors, a file's `gamma` row of `xtask/expect-budget.txt` and the total may
-     rise by exactly the reasoned cargo-gamma directives, such as `gamma::skip`, it adds there,
-     which `base gate` accepts. Block a skip that is not listed under Rule changes with its reason,
-     a reason that does not hold, or a reshape of live code (ADR-20261215-1734, points 2 and 3).
+     rise by exactly the reasoned cargo-gamma directives, such as `gamma::skip`, it adds there.
+     Tidy holds the row equal to the file's directives (`expect-listed`) and asks each for a reason
+     (`gamma-reason`). Block a skip that is not listed under Rule changes with its reason, a
+     reason that does not hold, or a reshape of live code (ADR-20261215-1734, points 2 and 3).
    - **Ask for no extra machinery** (ADR-20261204-1959; AGENTS.md, "Be pragmatic"). Do not ask
      for a quiet skip, a shadow or side-by-side run, a trial period or an extra toggle to
      soften a failure, or for a new expensive check on every pull request: drop a suggestion
@@ -172,15 +173,26 @@ Each reviewer ends with a `FINDINGS … END` block.
      are unchanged (ADR-20261204-1959's point 8): failing hard means a check fires, never
      that one is silenced, so a skip or toggle that silences a check, weakens it or skips a
      test still blocks, and a finding that is a blocking case still blocks whatever its fix.
-4. **The kind of each ADR** (ADR-20261129-0742). Read every ADR in `docs/decisions/` that the
-   pull request adds, moves there or changes, yourself (in a delta review, that the delta adds,
-   moves or changes). If it decides policy (review, merging,
-   CI, protected paths, the rules and checks, the agents' workflow, or anything else that could
-   loosen a safeguard), or a change adds policy to it, it belongs in `docs/design/`: a
-   blocking finding. A change to an ADR that is on `main`, in `docs/design/` or
-   `docs/decisions/`, beyond a `Superseded by` line, links and a mechanical change that is
-   applied to every ADR and recorded in the ADR that makes it, is blocking too: a new ADR
-   amends or supersedes it instead (ADR-0000, point 4; ADR-20261129-1613, points 3 and 5).
+4. **Each ADR.** Read every ADR that the pull request adds, moves, changes or deletes, yourself
+   (in a delta review, that the delta does).
+   - **Its kind** (ADR-20261129-0742). If one in `docs/decisions/` decides policy (review,
+     merging, CI, protected paths, the rules and checks, the agents' workflow, or anything
+     else that could loosen a safeguard), or a change adds policy to it, it belongs in
+     `docs/design/`: a blocking finding.
+   - **An edit in place** (ADR-20261222-1352). An ADR on `main`, in either directory, is
+     edited in place, and a new ADR is only for a new decision. Deleting an ADR blocks: one
+     whose decision is replaced or withdrawn is superseded instead. An edit blocks when:
+     - its header gains no line `- Changed: YYYY-MM-DD, #<pull request>, ruled by <who>: <what
+       changed>` in the whole pull request, also in a delta review. Three edits need none: a
+       `Superseded by` line; a repaired link or citation that leaves the meaning as it was
+       (one that changes what binds, such as a new ADR in an `- Amends:` line, needs the
+       line); and a mechanical change that is applied to every ADR and recorded in the ADR
+       that makes it;
+     - that line is not true: the number is this pull request's, and who ruled is `the
+       maintainer` for every policy ADR (their approval of the merge is the ruling, so do not
+       ask for it here), and for a technical ADR only if the pull request says where they
+       ruled, otherwise `the review`;
+     - the ADR then contradicts itself, or a technical ADR then contradicts a policy ADR.
 
 ## 3. The earlier threads
 

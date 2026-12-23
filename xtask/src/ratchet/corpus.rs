@@ -32,6 +32,7 @@ use std::sync::atomic::AtomicUsize;
 use std::thread::Builder;
 use std::{fs, io, panic, thread};
 
+use super::cuts::Cut;
 use super::escapes::without_escapes;
 use super::observations::{Covered, Observations, Run};
 use super::plant::{self, Case, Ground, Rng};
@@ -778,8 +779,8 @@ fn pairs_at(reports: &[Report], path: &Path) -> BTreeSet<(String, u32)> {
 }
 
 /// The findings for one run of a fixture planted at `placement`: the `expected` pairs it did not
-/// report, or, for a passing fixture outside the tree mode, the pairs it reported that the base
-/// does not.
+/// report, each a cut of the pair's rule, or, for a passing fixture outside the tree mode, the
+/// pairs it reported that the base does not, which are no cut.
 fn compare(
     fixture: &Fixture,
     (run, placement): (&Run, &str),
@@ -808,10 +809,14 @@ fn compare(
              base accepts, so the PR makes `{rule}` fire on correct code (ADR-0022)"
         ),
     };
+    let is_lost = run.mode == "tree" || fixture.fires;
+    let runner = if run.mode == "tree" { " by `tidy --root`" } else { "" };
     missing
         .into_iter()
         .map(|(rule, line)| {
-            Finding::new(&format!("{}:{line}", fixture.file), check, message(rule, *line))
+            let place = format!("{}:{line}", fixture.file);
+            let cut = Cut::of_rule(rule, format!("not reported{runner} on {place}"));
+            Finding::new(&place, check, message(rule, *line)).with_cuts(is_lost.then_some(cut))
         })
         .collect()
 }

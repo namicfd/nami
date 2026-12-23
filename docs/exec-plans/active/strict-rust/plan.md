@@ -197,8 +197,8 @@ determinism-hash (guardrails) ── determinism-matrix ── rustdoc-gate, m1-
   from `lints-paths-docs` on, went from 13 steps to 11, so M0 starts at step 12 instead of 14:
   the merges save one step, and the turned edge saves the other, since `miri` no longer stands
   between the bans and the citations. The other tasks stay apart:
-  - the ratchet tasks (`*`), so that none of them waits for the owner (ADR-20261201-1512,
-    point 4);
+  - the ratchet tasks (`*`), so that none of them waits for the owner (ADR-20261129-1827, point
+    5);
   - `lints-signatures-division` and `naming-rules`, because a scan on 2026-12-02 found about 330
     and 285 firings, each already the size of `lints-shadowing-visibility` (206 firings, a diff of
     about 1,500 lines);
@@ -259,7 +259,7 @@ determinism-hash (guardrails) ── determinism-matrix ── rustdoc-gate, m1-
   - The open tasks up to `m0-scaffold`, counted from `naming-rules`, went from 9 steps to 7, and
     after `assertion-comment-shape` three lines run at once instead of two.
   - No tasks were merged. Every chain left before M0 holds either tasks that merge on the
-    ratchet's proof, which stay on their own (ADR-20261201-1512, point 4), or the large owner
+    ratchet's proof, which stay on their own (ADR-20261129-1827, point 5), or the large owner
     tasks `test-integrity`, `miri`, `bans-and-file-rules` and `rustdoc-gate`, which the merge of
     2026-12-02 above kept apart.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
@@ -417,9 +417,9 @@ exploit was.
 
 History that names no number is not the rule's to find. Fix the sentences the survey found:
 `RULES_DOC` in `xtask/src/tidy/rules_doc.rs` ("was committed until"), `check_adr` in
-`xtask/src/tidy/docs.rs` ("is no longer checked"), `refuse_rules_write` in
-`xtask/src/tidy/cli.rs` ("wrote the document until") and the module doc of
-`xtask/src/task/passes.rs` ("as it was under ADR-0017").
+`xtask/src/tidy/docs.rs` ("is no longer checked"), `refuse_rules_write` in `xtask/src/tidy/cli.rs`
+("wrote the document until") and the module doc of `xtask/src/task/passes.rs` ("as it was under",
+with the number of a superseded ADR).
 
 #### Wrong comments
 
@@ -644,8 +644,8 @@ A test is identified by its crate, module path and name, so a renamed test count
 `xtask/src/issue/trust.rs`. CI runs it on every PR as a required check, and the failure message
 lists each finding and says how to ask for the label.
 
-CI runs the base branch's `xtask` on the PR's tree, as the base gate does (ADR-0020), so that a
-PR cannot weaken the check and a test in the same change.
+CI runs the base branch's `xtask` on the PR's tree, so that a PR cannot weaken the check and a
+test in the same change.
 
 This task adds to `xtask/tests/workflows.rs`, or creates it if tracking-view's `taskui-scaffold`
 has left the line: tests that read `.github/workflows/` and check that a job runs a command, so

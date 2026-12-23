@@ -3,9 +3,14 @@
 - Date: 2026-11-25
 - Deciders: maintainer
 - Amends: ADR-0011, ADR-0020
-- Summary: A finding outside the task is filed as an issue and fixed by another session, which claims it on the `claims` branch. Agents act only on issues by the bot or a code owner, and on the CI app's queue-failure issues in the shape that ADR-0023 checks (point 2, amended by ADR-0023). A merge-queue failure is fixed on the failing PR's own branch (point 6, whose vocabulary ADR-0023 extends to `guardrails.yml`). The bot lifts its own `needs-decision` after it records a code owner's decision (point 7).
-
-Point 6 is frozen as accepted text: as for any accepted ADR (ADR-0000, point 4), only its status and links may change, and a change to its decision needs a new ADR. The rest of this ADR is still Proposed.
+- Summary: A finding outside the task is filed as an issue and fixed by another session, which claims it on the `claims` branch. Agents act only on issues by the bot or a code owner that their author or a code owner changed last, and on the CI app's queue-failure issues in the shape that ADR-0023 checks (point 2, amended by ADR-0023). A merge-queue failure is fixed on the failing PR's own branch (point 6, whose vocabulary ADR-0023 extends to `guardrails.yml`). The bot lifts its own `needs-decision` after it records a code owner's decision (point 7).
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the note on the freeze of point 6 is gone,
+  and `task ready` leaves out an issue that an open pull request fixes
+- Changed: 2026-12-23, #1122, ruled by the maintainer: point 7's heading, no ADR has the status
+  `Proposed` (ADR-20261129-1613)
+- Changed: 2026-12-23, #1123, ruled by the maintainer: the Summary, points 2, 3 and 7 and
+  Enforcement, an issue or comment that others edited last is not believed (ADR-20261203-2138,
+  ADR-20261203-2250)
 
 ## Context
 
@@ -40,16 +45,16 @@ The repository is public, and anyone may open an issue or comment on one. Issue 
 
 - **Trusted authors** are the GitHub App `nami-agent[bot]` and the users that `.github/CODEOWNERS` names on `main`. A GitHub user name cannot contain `[`, so no user can take the bot's name. A team in `CODEOWNERS` is not expanded and trusts nobody. ADR-0023 adds the CI app `nami-ci[bot]`, for the queue-failure issues of point 6 only.
 - **Trust comes from the author, never from a label.** Every agent holds the bot's key, and the bot may apply labels, so a label proves nothing about who decided. An outsider can also edit their own issue after someone labelled it.
-- **Trust by author does not cover later edits.** GitHub lets any holder of `issues: write` edit the title and body of any issue, and any issue comment, without changing its author: the agents' key, the CI app's token (ADR-0023), or a workflow token given that permission. An issue or comment edited that way is still trusted on its author alone. Nothing checks edits yet; issue #76 proposes refusing what anyone but the author or a code owner last edited.
+- **Trust by author does not cover later edits.** GitHub lets any holder of `issues: write` edit the title and body of any issue, and any issue comment, without changing its author: the agents' key, the CI app's token (ADR-0023), or a workflow token given that permission. So an issue whose title or body anyone but its author or a code owner changed last is not believed, and neither is a comment last edited that way (ADR-20261203-2138, ADR-20261203-2250).
 - **An outsider's report reaches agents only when a trusted human files it again,** as a new issue in their own words. The new issue may link the old one. Agents do not follow links to issues.
-- **Agents read issues only through `cargo xtask issue show <number>`.** It refuses an issue by an untrusted author. For a trusted issue it prints the title, the labels, the body and the comments by trusted authors, and says how many other comments it left out, never their text.
+- **Agents read issues only through `cargo xtask issue show <number>`.** It refuses an issue by an untrusted author, and one that others changed last. For a trusted issue it prints the title, the labels, the body and the trusted comments, and says how many other comments it left out, never their text.
 - **`.claude/settings.json` denies `gh issue view`, `gh issue list` and `gh api` on issue paths,** so that a Claude Code session uses the filtered command. This is a speed bump. The gate is that `ready` and `claim` (point 3) consider trusted issues only, and `issue show` is how a worker reads one.
 
 ### 3. Issues are claimed like tasks
 
 | | Plan task (ADR-0011) | Issue |
 |---|---|---|
-| Listed by `cargo xtask task ready` when | its dependencies pass and nobody holds it | it is open, by a trusted author, has a kind label and no `needs-decision`, and nobody holds it |
+| Listed by `cargo xtask task ready` when | its dependencies pass and nobody holds it | it is open, trusted (point 2), has a kind label and no `needs-decision`, nobody holds it, and no open pull request by the bot or a code owner closes it |
 | ID | from `tasks.json` | `issue-<number>`; a plan task ID never starts with `issue-` |
 | Claimed by `cargo xtask task claim <id>` | the file `claims/<id>` on the `claims` branch | the same |
 | Branch | `task/<id>` | `task/issue-<number>` |
@@ -89,7 +94,7 @@ The workflow `queue` files an issue `PR #<n> failed in the merge queue (run <id>
 - **If anyone else opened #n,** agents do not push to it. The issue says that a human rebases it, and it carries `needs-decision`, so `cargo xtask task ready` does not list it.
 - **The issue quotes only checked text.** The queue ran the PRs' own code and workflow files, so the run's logs and its job and step names are untrusted (point 2). The issue names jobs and steps only by names that `main`'s `.github/workflows/ci.yml` defines, reports codes only as tidy's rule IDs and the dylint lints' names, and builds its links from the repository name and IDs. The fixer reads the log through the link.
 
-### 7. Amendment (Proposed, 2026-11-26): the bot removes its own `needs-decision` after it records a code owner's decision
+### 7. Amendment (2026-11-26): the bot removes its own `needs-decision` after it records a code owner's decision
 
 The maintainer makes most decisions in a conversation with a session, not on GitHub, so a decided issue waited for a click (issue #65). Points 1 and 3 change for one case: an issue that the bot opened, whose `needs-decision` only the bot has ever added or removed. There, the bot may also remove the label, after it posts a decision record. In every other case only a code owner lifts the label, as before: on an issue that anyone else opened, and on any issue where anyone but the bot ever added or removed the label.
 
@@ -105,7 +110,7 @@ The maintainer makes most decisions in a conversation with a session, not on Git
 - **When the bot's removal counts.** One predicate decides it, and `ready`, `claim`, `issue decide` and `issue show` all use it. All of these hold:
   - the bot opened the issue;
   - every `needs-decision` event in the issue's whole history, each addition and each removal, was made by the bot;
-  - the bot's latest comment posted no later than the removal is a record in this form;
+  - the bot's latest comment posted no later than the removal is a record in this form; a comment that others edited last is no record, and keeps its place (ADR-20261203-2138);
   - that comment was posted strictly after the latest addition, and it was not edited after the removal;
   - its decider is a code owner in `.github/CODEOWNERS` on `main`. A login ending in `[bot]` never is, even if `CODEOWNERS` names it;
   - its date is a calendar day, no earlier than the UTC day of the latest addition and no later than the UTC day the comment was posted.
@@ -126,8 +131,8 @@ The maintainer makes most decisions in a conversation with a session, not on Git
 ## Enforcement
 
 - `cargo xtask issue file`: the body's sections, one kind label, and the duplicate search.
-- `cargo xtask issue show`: the trust filter on the issue and its comments.
-- `cargo xtask task ready` and `claim`: trusted, open, labelled, unclaimed, and no `needs-decision` unless a code owner removed it or, where the bot opened the issue and only the bot ever added or removed the label, the bot removed it with a decision record that a code owner made, posted after the label's latest addition and no later than the removal, and dated within those UTC days (point 7); and no issue at all while the repository has no `needs-decision` label, or for an issue whose label vanished without a removal; then the claims branch.
+- `cargo xtask issue show`: the trust filter on the issue and its comments, by author and by last editor (ADR-20261203-2138).
+- `cargo xtask task ready` and `claim`: trusted, by author and by last editor (ADR-20261203-2138), open, labelled, unclaimed, and no `needs-decision` unless a code owner removed it or, where the bot opened the issue and only the bot ever added or removed the label, the bot removed it with a decision record that a code owner made, posted after the label's latest addition and no later than the removal, and dated within those UTC days (point 7); and no issue at all while the repository has no `needs-decision` label, or for an issue whose label vanished without a removal; and no issue that an open pull request by the bot or a code owner closes (`fixing_pull_hold` in `xtask/src/task.rs`), which `claim` refuses with the same reason. A description closes an issue as `crate::pull_request::closes` reads it; a pull request by anyone else is never read.
 - `cargo xtask issue decide` (point 7): before it posts, the same conditions on the issue and its label history, and the lower date bound; after it posts, the same predicate on the posted comment and on label events read again, before it removes the label. The record's form is parsed strictly. Tests cover each near miss: realistic label histories in which an owner or anyone else touched the label in any order, a stale record from before a re-addition, both same-second ties, both date bounds, and another comment posted in the same second.
 - The plan rules in tidy: a plan task ID never starts with `issue-`.
 - `cargo xtask pr-body`: the `Follow-up issues` section, and `Fixes #<number>` on an issue's branch.

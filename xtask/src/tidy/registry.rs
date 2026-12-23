@@ -136,6 +136,20 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
+        identifier: "adr-changed",
+        kind: RuleKind::Source,
+        summary: "A line that records an edit in place of an ADR is `- Changed: YYYY-MM-DD, \
+                  #<pull request>, ruled by <who>: <what changed>`, in its header.",
+        detail: "Reads every list item whose key is `Changed`, in any case, at any indentation, \
+                 with any bullet, and with or without emphasis, and one with a date after \
+                 `Changed` where the colon is missing. Before a colon and a date, it also reads \
+                 the key without a bullet, and the keys `Change` and `Changes`. The date must \
+                 exist. Not checked: that an edited ADR has its line, which needs the text on \
+                 `main` and is left to review, and that the number and the name in the line are \
+                 true.",
+        reference: "ADR-20261222-1352",
+    },
+    Rule {
         identifier: "adr-id",
         kind: RuleKind::Workspace,
         summary: "Every file in `docs/design/` and `docs/decisions/` but their indexes is named \
@@ -765,7 +779,7 @@ pub const RULES: &[Rule] = &[
         identifier: "executable",
         kind: RuleKind::Workspace,
         summary: "Only the scripts that are run directly, which `EXECUTABLES` in \
-                  `xtask/src/tidy.rs` lists, have an executable bit.",
+                  `xtask/src/tidy/executables.rs` lists, have an executable bit.",
         detail: "Reads the mode of every file of the tree walk: every file below the root, \
                  `docs/`, `.claude/` and tidy's fixtures included, but the root's `.git/` \
                  or `.git` file and, unless git tracks the file, nested checkouts and the paths \
@@ -1321,7 +1335,8 @@ pub const RULES: &[Rule] = &[
                  table, a `(\"name\", cfg!(..))` element of the array `[..]` that initialises the \
                  `const FEATURES` at the top level of the file, because that table records the \
                  build's target features: the only use of the recorded values selects the names \
-                 that the header's `cpu_flags` lists, which writes metadata and changes no result. \
+                 that `cpu_flags` in a checkpoint's index lists, which writes metadata and changes \
+                 no result. \
                  Any other platform name there is reported, and so is a `cfg!` anywhere else, such \
                  as in another array or a `vec!`, in `if cfg!(target_feature = \"fma\")` or in a \
                  call's argument. A const generic parameter named `FEATURES`, with attributes or \
@@ -1626,7 +1641,7 @@ pub const RULES: &[Rule] = &[
                  still reported. A contrived nesting of quotes and expansions that hides a \
                  `trap` or `export` from the token step's reader is an accepted limit; a miss \
                  in a form that a workflow author would plausibly write is not \
-                 (ADR-20261217-0752, point 5). A \
+                 (ADR-20261217-0752, point 3). A \
                  `''` \
                  inside a single-quoted YAML scalar is read as two quotes, so \
                  `'${{ x == ''github'' }}'` is reported, though `github` there is text.",
@@ -1915,7 +1930,8 @@ pub const BUILT: &[Built] = &[
         identifier: "determinism-hash",
         mechanism: "ci",
         description: "`cargo xtask determinism` (`xtask/src/determinism.rs`) runs the canonical \
-                      problem set, configurations of the example `advection`, twice, hashes the \
+                      problem set, configurations of the examples `advection` and `burgers`, \
+                      twice, hashes the \
                       interior cells of every output in global order and the diagnostics file \
                       with FNV-1a 64, and fails when the rerun's hashes differ or when they \
                       differ from `crates/solver/determinism.txt`. `ci`'s gate runs it on Linux \
@@ -1933,7 +1949,8 @@ pub const BUILT: &[Built] = &[
                  ghost values, and every byte of the diagnostics: each step's time and time step \
                  and the conservation totals. It misses: code that the set does not run, such as \
                  another problem, scheme or equation system, until a problem that runs it joins \
-                 the set; the outputs' headers, their time and step count included; a change of \
+                 the set; what a checkpoint's index holds beyond the layout of its data, such as \
+                 its time, its step and the build; its `configuration.toml`; a change of \
                  more than one byte with a chance of 2^-64; a difference that only another \
                  profile, target CPU or platform than the gate's shows fails the post-merge \
                  workflow, not the pull request, and only for the builds which that workflow \
@@ -1985,8 +2002,8 @@ pub const BUILT: &[Built] = &[
 /// A tree from another revision, whose registry differs, fails them by construction, so they
 /// are skipped when tidy judges such a tree (`cargo xtask tidy --root <dir> --policy <dir>`).
 /// A new rule that reads this registry, such as one that checks names against [`RULES`] or
-/// [`PLANNED`], must be listed here, or the foreign gate fails every pull request that changes
-/// the registry. `doc-tag` is not listed: it reads the registry only for `[tidy:<name>]` and
+/// [`PLANNED`], must be listed here, or the foreign gate fails every tree that changes the
+/// registry. `doc-tag` is not listed: it reads the registry only for `[tidy:<name>]` and
 /// `[planned:<name>]` tags, and a foreign gate skips those tags but checks the others.
 pub const REGISTRY_BOUND_RULES: [&str; 1] = ["planned-task"];
 

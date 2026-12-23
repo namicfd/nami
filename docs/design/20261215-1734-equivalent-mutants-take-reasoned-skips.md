@@ -5,10 +5,12 @@
 - Amends: ADR-20261204-1926 (point 10: deleting dead or redundant code is a second answer to an
   equivalent mutant, beside a reasoned directive)
 - Summary: An equivalent mutant is answered by a reasoned `gamma::skip` listed in the PR, or by
-  deleting the code that holds it if that code is dead or redundant, never by reshaping live
-  code only so the mutant disappears; an unreachable `?` keeps its `?` and takes a skip, not an
-  `expect`. PRs #812, #817, #818 and #819 may raise `xtask/expect-budget.txt` by exactly the
-  reasoned skips they add.
+  deleting the code that holds it if that code is dead or redundant, never by reshaping live code
+  only so the mutant disappears; an unreachable `?` keeps its `?` and takes a skip, not an
+  `expect`. A pull request that answers survivors may raise `xtask/expect-budget.txt` by exactly
+  the reasoned skips it adds.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: point 4, which pull requests the budget raise
+  covers
 
 ## Context
 
@@ -19,11 +21,11 @@ that gives a reason, counts in the suppression budget and is listed in the PR, a
 Alternatives reject leaving a rewrite as the only answer.
 
 Pull request #812 (#509, the merge-queue tooling) first answered its equivalent mutants by
-rewriting the code: `steps_of_list` looped over `list.bytes()` in place of `0..list.len()`,
-and two `?` whose error cannot happen became `expect`s. The behaviour stayed, but the mutation
-site was gone, and the CI review blocked each rewrite as a possible guardrail evasion
-(ADR-20261202-1638). #817, #818 and #819 held mutants of the same kind. Answering them with
-skips raises the budget, which only a human may do (ADR-0006).
+rewriting the code: `steps_of_list` looped over `list.bytes()` in place of `0..list.len()`, and
+two `?` whose error cannot happen became `expect`s. The behaviour stayed, but the mutation site
+was gone, and the CI review blocked each rewrite as a possible guardrail evasion
+(ADR-20261202-1638). The issues #817, #818 and #819 held mutants of the same kind. Answering them
+with skips raises the budget, which only a human may do (ADR-0006).
 
 ## Decision
 
@@ -37,17 +39,20 @@ skips raises the budget, which only a human may do (ADR-0006).
 3. **An unreachable `?` stays a `?`.** An error that earlier code has already ruled out keeps
    its `?`, with a `try.propagate_to_unwrap` skip whose reason names what rules it out. It
    does not become an `expect`: that is the reshape of point 2.
-4. **A scoped budget raise.** Pull requests #812, #817, #818 and #819 may each raise
-   `xtask/expect-budget.txt`, its total and its rows, by exactly the reasoned skips that they
-   add under points 2 and 3, in the same PR, each skip listed under Rule changes with its
-   reason. #812's raise is 4, from 98 to 102. Any other raise goes to the maintainer.
+4. **A scoped budget raise.** Pull request #812, and the pull requests that fix the issues #817,
+   #818 and #819, may each raise `xtask/expect-budget.txt`, its total and its rows, by exactly the
+   reasoned skips that they add under points 2 and 3, in the same PR, each skip listed under Rule
+   changes with its reason. #812's raise is 4, from 98 to 102. ADR-20261217-1032 gives every pull
+   request that fixes nightly survivors the same. Any other raise goes to the maintainer.
 5. **Merged pull requests stay as they are,** also those that reshaped code for a mutant.
 
 The maintainer decided points 1, 2, 3 and 5 in a code-owner comment on pull request #812 on
-2026-12-15 (<https://github.com/namicfd/nami/pull/812#issuecomment-7739312645>, option (c)),
-and point 4 in another on the same day
-(<https://github.com/namicfd/nami/pull/812#issuecomment-7743915972>). ADR-20261204-1501 is
-the precedent: a budget raise that the maintainer approved for named suppressions only.
+2026-12-15 (<https://github.com/namicfd/nami/pull/812#issuecomment-7739312645>, option (c)), and
+point 4 in another on the same day
+(<https://github.com/namicfd/nami/pull/812#issuecomment-7743915972>). Point 4 first named #812,
+#817, #818 and #819 as pull requests, but the last three are issues; the pull request that recorded
+the reading of point 4, #885, asked a code owner to confirm it. ADR-20261204-1501 is the precedent:
+a budget raise that the maintainer approved for named suppressions only.
 
 ## Enforcement
 
@@ -65,7 +70,7 @@ the precedent: a budget raise that the maintainer approved for named suppression
   with such skips, and each one is reviewed with its reason.
 - The code keeps the form its authors chose; a reader sees the skip and its reason where the
   mutant would be.
-- A raise beyond the four pull requests of point 4 still waits for the maintainer.
+- A raise beyond the pull requests of point 4 still waits for the maintainer.
 
 ## Alternatives considered
 
@@ -73,7 +78,7 @@ the precedent: a budget raise that the maintainer approved for named suppression
   the gate without a reason anyone reviews, and it is the route the CI review blocked.
 - **Turn an unreachable `?` into an `expect`.** Rejected: it is such a rewrite, and a later
   change that makes the error reachable would panic instead of returning it.
-- **Ask the maintainer for each raise.** Not chosen for these four pull requests: their skips
+- **Ask the maintainer for each raise.** Not chosen for the pull requests of point 4: their skips
   are of one kind under one ruling, and each is listed with its reason for review.
 
 ## Evidence

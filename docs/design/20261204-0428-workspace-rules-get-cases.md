@@ -10,6 +10,8 @@
   on a firing case, and not at all on a passing one. With
   cases for their rules, `xtask/src/tidy/workspace.rs` and `xtask/src/tidy/rules_doc.rs`
   become rule paths, and so do the cases.
+- Changed: 2026-12-23, #1123, ruled by the maintainer: the known limit of the `planned-task` case,
+  the ratchet runs no mutation testing (ADR-20261204-2002)
 
 ## Context
 
@@ -95,7 +97,7 @@ rule.
     `cases_are_parsed_into_files`, `malformed_cases_are_refused`,
     `the_case_directory_is_read_strictly` and `cases_are_found_by_rule`.
 - `RULE_PATHS` in `xtask/src/ratchet/scope.rs` and the owner-less lines of `.github/CODEOWNERS`,
-  which the tests of `xtask/src/pr.rs` hold equal.
+  which the tests of `xtask/src/pull_request.rs` hold equal.
 - `RULE_MODULES`, `rules_without_cases` and `new_rules_without_cases` in
   `xtask/src/ratchet/source.rs`.
 - `corpus_fingerprint` in `xtask/src/ratchet/observations.rs`.
@@ -119,12 +121,12 @@ rule.
     editing the head's copy does not help, and a finding fails even with an approval. Such a
     change takes two PRs: first one that takes the form out of the case (an edit, with the
     reviewer app's approval), then the change itself; or the admin bypass of ADR-0022.
-  - The `planned-task` case shows only that the rule fires when no task names a planned
-    mechanism. It cannot pin which files count as tasks, since the planned ids change with the
-    registry. Every report of `planned-task` is at `docs/exec-plans/active`, line 0, so the
-    case is one pair: a head that checks only some planned ids still passes it. Such a
-    change rests on mutation testing against `planned_mechanisms_need_tasks`, a test in the
-    PR's own file, and on the reviewer app's approval of the edit.
+  - The `planned-task` case shows only that the rule fires when no task names a planned mechanism.
+    It cannot pin which files count as tasks, since the planned ids change with the registry. Every
+    report of `planned-task` is at `docs/exec-plans/active`, line 0, so the case is one pair: a head
+    that checks only some planned ids still passes it. Such a change rests on
+    `planned_mechanisms_need_tasks`, a test in the PR's own file, and on the reviewer app's approval
+    of the edit.
   - A case cannot hold a symbolic link, so no case shows that `rules-doc` reports a
     dangling link at `docs/RULES.md`. That rests on the unit test and the review too.
   - The cases are not disguised the way the tidy corpus disguises its fixtures' headers, so a

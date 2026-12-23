@@ -83,6 +83,7 @@ jobs:
       # taskui's tests render headlessly through gpui's wgpu renderer, which needs a Vulkan
       # driver, and draw text with a system font. A GitHub runner has no GPU: Mesa's software
       # driver, lavapipe, renders instead (ADR-20261201-2115, point 5).
+      # The two apps link libxkbcommon, through gpui's Wayland backend.
       # Ubuntu's mirror sometimes takes over ten minutes for `apt-get`, so on GitHub's runners
       # the downloaded packages are cached, keyed on the runner's image and the names the step
       # may install (`.github/actions/mesa-cache`), and on `main` the job's last step saves them
@@ -94,8 +95,8 @@ jobs:
         id: mesa-cache
         uses: ./.github/actions/mesa-cache
         with:
-          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
-      - name: Mesa's software Vulkan and a font, if the runner lacks them
+          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core-libxkbcommon-dev
+      - name: Mesa's software Vulkan, a font and libxkbcommon, if the runner lacks them
         id: mesa
         timeout-minutes: 10
         run: |
@@ -104,6 +105,7 @@ jobs:
             || missing+=(mesa-vulkan-drivers)
           /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          [[ -e /usr/lib/x86_64-linux-gnu/libxkbcommon.so ]] || missing+=(libxkbcommon-dev)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
             # From the cache when it was restored. Else, or when that install fails, from the
@@ -234,8 +236,8 @@ jobs:
         id: mesa-cache
         uses: ./.github/actions/mesa-cache
         with:
-          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
-      - name: Mesa's software Vulkan and a font, if the runner lacks them
+          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core-libxkbcommon-dev
+      - name: Mesa's software Vulkan, a font and libxkbcommon, if the runner lacks them
         id: mesa
         timeout-minutes: 10
         run: |
@@ -244,6 +246,7 @@ jobs:
             || missing+=(mesa-vulkan-drivers)
           /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          [[ -e /usr/lib/x86_64-linux-gnu/libxkbcommon.so ]] || missing+=(libxkbcommon-dev)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
             # From the cache when it was restored. Else, or when that install fails, from the
@@ -343,10 +346,9 @@ jobs:
   # `test integrity` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046): tests change
   # only with a human's consent. What the label could lift in the repository's own tools,
   # `xtask/`, `task-model/` and `lints/`, is a note in the log, which fails nothing
-  # (ADR-20261222-1326). It runs the base's `xtask` on the pull request's tree, as
-  # `guardrails`' base gate runs the base's tidy (ADR-0020), so that a pull request cannot
-  # weaken the check and a test in one change. In a merge group the base is the group's parent
-  # and the pull request's number comes from the group's branch,
+  # (ADR-20261222-1326). It runs the base's `xtask` on the pull request's tree, so that a pull
+  # request cannot weaken the check and a test in one change. In a merge group the base is the
+  # group's parent and the pull request's number comes from the group's branch,
   # `gh-readonly-queue/<base>/pr-<number>-<commit>`. The check reads the pull request's labels
   # with the run's own token.
   # When a code owner adds the label `changes-tests`, re-run this job: it reads the labels when
@@ -478,9 +480,9 @@ jobs:
       # Exactly the environment that the host's cache builder runs Bazel with, so that every
       # action key matches the cached one: Bazel and its repository rules see PATH and HOME,
       # and the deny repository rule's `cargo metadata` sees CARGO_TARGET_DIR
-      # (ADR-20261204-1907, point 6, as ADR-20261208-1041 and ADR-20261212-1616 amend it). The
-      # builder also sets CHECK_FULL_STATUS_FILE, which check-full.sh unsets before Bazel
-      # starts. The image's values pass through; PATH is the builder's.
+      # (ADR-20261204-1907, point 6). The builder also sets CHECK_FULL_STATUS_FILE, which
+      # check-full.sh unsets before Bazel starts. The image's values pass through; PATH is the
+      # builder's.
       - name: bazel/check-full.sh --config=ci
         run: |
           env -i \

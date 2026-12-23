@@ -1,5 +1,6 @@
 # ADR-20261129-2041: The ratchet's review run triggers on reviews only
 
+- Status: Superseded by ADR-20261222-1448
 - Date: 2026-11-29
 - Deciders: maintainer
 - Amends: ADR-0022 ("After a review": the events that run the judge again, and those that
@@ -9,6 +10,8 @@
   before it submits its review, so that review judges the resolution; any other thread change
   is judged at the next counted review, such as a code owner's review, a push or a
   `guardrails` re-run, and in the merge queue.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: point 3, the threads that a code owner
+  resolved stay resolved
 
 ## Context
 
@@ -27,13 +30,14 @@ on an open thread stayed red until someone re-ran its `guardrails` run or pushed
 2. The events that count, and run under the name `ratchet`, are the reviewer app's reviews,
    reviews whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR` (the code owners
    among them), and dismissals. Everything else in ADR-0022's "After a review" stands.
-3. A thread's resolution is judged through a review: the reviewer app resolves the threads that
-   a head fixes, and opens again those that someone else resolved, before it submits its review
-   (`cargo xtask review post`). A code owner who resolves a thread submits a review after it,
-   of type Comment if nothing else, which counts under point 2 (#142); a comment in the
-   conversation is no review and runs nothing. A thread that anyone else resolves
-   or unresolves is judged at the next counted review or push, or when someone re-runs the
-   head's `guardrails` run.
+3. A thread's resolution is judged through a review: the reviewer app resolves the threads that a
+   head fixes, and opens again those that someone else resolved, before it submits its review
+   (`cargo xtask review post`). It leaves standing those that a code owner resolved, as
+   ADR-20261129-2029 point 5 says (not on a pull request that the owner opened, ADR-20261129-2029
+   point 2). A code owner who resolves a thread submits a review after it, of type Comment if
+   nothing else, which counts under point 2 (#142); a comment in the conversation is no review and
+   runs nothing. A thread that anyone else resolves or unresolves is judged at the next counted
+   review or push, or when someone re-runs the head's `guardrails` run.
 
 ## Enforcement
 

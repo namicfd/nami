@@ -720,6 +720,7 @@ mod tests {
             "xtask/src/issue/trust.rs",
             "xtask/src/ratchet.rs",
             "xtask/src/ratchet/scope.rs",
+            "xtask/src/tidy/executables.rs",
             "xtask/tests/ratchet.rs",
         ]);
         assert_eq!(protected_paths(&real_codeowners(), &changed), changed);

@@ -2,33 +2,34 @@
 
 - Date: 2026-12-03
 - Deciders: maintainer
-- Amends: ADR-0021 (point 2, the bullet "Trust by author does not cover later edits"; and the
-  Enforcement lines for `cargo xtask issue show`, `task ready` and `claim`)
 - Summary: `issue show`, `task ready` and `task claim` refuse an issue whose title or body was
   last changed by anyone but its author or a code owner, and leave out a comment edited that
   way; when the edits cannot be read, they refuse the issue.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the Context drops the freeze of ADRs, which
+  ADR-20261222-1352 ended
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Amends is gone and point 1 stands on its own,
+  since ADR-0021 now says it; Enforcement, the other reads check edits too (ADR-20261203-2250)
 
 ## Context
 
-ADR-0021, point 2, trusts an issue or comment by its author. Its bullet "Trust by author does
-not cover later edits" says why that is not enough: any holder of `issues: write` (the agents'
-key, the CI app's token, a workflow token with that permission) can edit the title and body of
-any issue and any issue comment, and the author stays the same. It ends: "Nothing checks edits
-yet; issue #76 proposes refusing what anyone but the author or a code owner last edited."
+ADR-0021, point 2, trusts an issue or comment by its author. Its bullet "Trust by author does not
+cover later edits" says why that is not enough: any holder of `issues: write` (the agents' key, the
+CI app's token, a workflow token with that permission) can edit the title and body of any issue and
+any issue comment, and the author stays the same. Until this ADR nothing checked edits; issue #76
+proposed refusing what anyone but the author or a code owner last edited.
 
-PR #353 builds that check. Since ADR-20261129-1613, an ADR on `main` changes only through a new
-ADR, so this one says what binds now.
+PR #353 builds that check, and this ADR says what binds now.
 
 ## Decision
 
-1. **Read the bullet's last two sentences as follows.** An issue whose title or body was last
-   changed by anyone but its author or a code owner is not believed: `cargo xtask issue show`
-   and `task claim` refuse it and say why, and `task ready` leaves it out and names it on
-   stderr. A comment that anyone but its author or a code owner last edited is left out of
-   `issue show` like an untrusted author's, and counted. For point 7's decision record, such a
-   comment keeps its place but not its text, so it is no record, and an older record of the
-   bot never answers in its place. An editor whom GitHub does not name (a deleted account), or
-   whose two records of the last edit disagree, is nobody's and trusts nothing.
+1. **An issue or comment that others edited last is not believed.** An issue whose title or body was
+   last changed by anyone but its author or a code owner is not believed: `cargo xtask issue show`
+   and `task claim` refuse it and say why, and `task ready` leaves it out and names it on stderr. A
+   comment that anyone but its author or a code owner last edited is left out of `issue show` like
+   an untrusted author's, and counted. For point 7's decision record, such a comment keeps its place
+   but not its text, so it is no record, and an older record of the bot never answers in its place.
+   An editor whom GitHub does not name (a deleted account), or whose two records of the last edit
+   disagree, is nobody's and trusts nothing.
 2. **Fail closed.** When the edits cannot be read, the issue is not read: `issue show` and
    `task claim` fail, and `task ready` leaves the issue out and exits non-zero, as for its
    other lookups. A comment whose edits were not read is left out.
@@ -53,12 +54,10 @@ ADR, so this one says what binds now.
   by a code owner, by `nami-ci[bot]`, by an outsider and by the bot on a code owner's issue, an
   unnamed editor, a renamed title, edited comments, an edited record, a failed lookup, and a
   title, body or comment that changed after it was read.
-- **No mechanism:**
-  - the CI review's descriptions of follow-up issues and the duplicate list of `issue file`,
-    which print a title (#352), and the CI review's decision history and the queue-failure
-    titles that `queue failed` and the sibling holds read (#361);
-  - that GitHub's one answer holds each text with its own last edit: nothing here can check
-    that, and the decision rests on it.
+- ADR-20261203-2250 makes the same check in four other reads of an issue's text, and in `issue
+  decide`.
+- **No mechanism:** that GitHub's one answer holds each text with its own last edit. Nothing here
+  can check that, and the decision rests on it.
 
 ## Consequences
 

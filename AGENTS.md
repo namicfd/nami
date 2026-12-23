@@ -45,7 +45,9 @@ includes the lints' UI tests: `cargo test --locked` in `lints/`.
   paths, the rules and checks, the agents' workflow, or anything that could loosen a safeguard.
   **Technical** goes in `docs/decisions/` and merges like any change: numerics, data layout,
   architecture and interfaces, within the rules. When in doubt, it is policy. A technical ADR
-  never amends or supersedes a policy ADR.
+  never amends or supersedes a policy ADR. A new ADR is only for a new decision: to correct
+  or change one on `main`, edit it in place and add a `- Changed:` line to its header
+  (ADR-20261222-1352, point 3).
 - `cargo xtask runs latest --head <sha> [--pr <n>]` (or `--pr <n>` alone): the newest run of
   each check on a pull request's head, and an `overall:` line for the required checks, which
   exits 0 for green, 1 for red, 2 for pending and 3 for an error. To judge a given head, pass
@@ -195,7 +197,8 @@ If the check, the test or the reference is wrong, do not work around it: stop, a
   the output, and never clamp a value to make a test pass.
 - **If your task needs a wrong rule changed, change it openly:**
   - Change the check or configuration in the same PR.
-  - Add a policy ADR (`cargo xtask adr new --policy <slug>`) that explains why. The PR is the
+  - Edit the policy ADR that holds the decision, or add one if none does
+    (`cargo xtask adr new --policy <slug>`), and explain why there. The PR is the
     proposal: the maintainer decides by approving it, or rejects it by closing the PR. An ADR
     on `main` is in force (ADR-20261129-1613).
   - Say so under `Rule changes` in the PR description.
@@ -240,9 +243,9 @@ The protected paths are:
   `rust-toolchain.toml` and `.cargo/`, and the root's `.config/`.
 - **The Bazel build's modules:** `MODULE.bazel` and `MODULE.bazel.lock`.
 - **CI and the agents' configuration:** `.github/` and `.claude/`.
-- **In `xtask/`:** `expect-budget.txt`, `src/issue/trust.rs`, `agent-token/` except its tests, and
-  the ratchet's own code (`src/ratchet.rs`, `src/ratchet/`, `tests/ratchet.rs`,
-  `fixtures/ratchet/`).
+- **In `xtask/`:** `expect-budget.txt`, `src/tidy/executables.rs`, `src/issue/trust.rs`,
+  `agent-token/` except its tests, and the ratchet's own code (`src/ratchet.rs`, `src/ratchet/`,
+  `tests/ratchet.rs`, `fixtures/ratchet/`).
 - **Agent instructions:** `AGENTS.md` and `CLAUDE.md`.
 - **Policy:** `docs/design/` (the policy ADRs), `docs/TIGER_STYLE.md` and `docs/operations/`.
   The technical ADRs in `docs/decisions/` are not protected.
@@ -268,19 +271,28 @@ is no longer committed (`rules-doc` keeps it out, ADR-20261201-1517). A change t
   check proves that every case `main` writes down still holds and the
   rule tables only tighten (no mutation testing: the nightly mutates only `crates/` and
   `apps/`, ADR-20261204-2002, ADR-20261222-1311); an open request for changes
-  or thread by the reviewer app (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it;
+  or thread by the reviewer app (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it
+  in the merge queue;
 - an **edit** to existing rule code (a changed function, constant, test, fixture or UI case, a
   new constant or static, a new `PLANNED` row, a `use` added to an existing file (write full
   paths instead), a new top-level `macro_rules!` or inline module, a new lint below `Deny`, a
   manifest, or an `impl` that is not a plain `impl` of a type new in its file): it waits for
   the reviewer app's approval of its head commit (#59), or for a code owner's approval of it;
   until the app exists, and for a manifest always, only the latter. Findings fail it even with
-  an approval: fix them.
+  an approval: fix them, or, if the loosening is the purpose of the PR, list it (below).
   GitHub does not ask the owner, because the rule paths have no owner: when the `ratchet`
   summary says `(edit)` and the reviewer app gives no verdict on the head, or the edit is a
-  manifest, request the code owner's review yourself, with
+  manifest, or the summary names a form that the ratchet refuses (such as a symbolic link),
+  which only a code owner's approval settles, request the code owner's review yourself, with
   `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`
   (the login in `.github/CODEOWNERS`), and say in the description why the edit is needed.
+
+On a pull request, `ratchet` is green with `review pending` when only a review or an approval is
+missing; the merge queue enforces it. A red `ratchet` always needs a fix or a re-run.
+**A deliberate loosening** lists every cut in the PR's policy ADR, one a line, in a fenced block
+that opens with three backticks and `ratchet-cuts` at the first column. Copy the lines from the
+`ratchet` summary: the list must match the findings exactly, and it needs a code owner's
+approval of the head commit (ADR-20261222-1448).
 
 A manifest or build file under a rule path (a file named `Cargo.toml`, `Cargo.lock`, `build.rs`,
 `rust-toolchain.toml`, `rust-toolchain` or `config.toml`, or anything below `.cargo/`) has no code

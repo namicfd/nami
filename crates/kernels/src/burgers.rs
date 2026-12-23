@@ -26,7 +26,8 @@ use crate::system::{Direction, EquationSystem, FaceFrame, SignalSpeeds, WaveSpee
 #[derive(Clone, Copy, Debug)]
 pub struct Burgers;
 
-/// The parameters of Burgers' equation: there are none, so a configuration has no Burgers key.
+/// The parameters of Burgers' equation: there are none, so a configuration has no key for a
+/// parameter of the equation.
 #[derive(Clone, Copy, Debug)]
 pub struct BurgersParameters;
 

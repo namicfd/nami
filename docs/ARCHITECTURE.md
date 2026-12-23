@@ -347,9 +347,11 @@ combination of extension points in Rust types. The runtime configuration sets on
 
 **How this list maps onto § 2's.** Wave-speed bounds and the eigenvector trait are parts of the
 equation-system point, split into small traits, not new extension points. The equation of state
-belongs to the equation system, and its interface is designed with M2. Refinement criteria (M9)
-and user-defined outputs (with the first plan that needs one) stay extension points whose
-interfaces come later; § 6 fixes the output format (ADR-0037).
+belongs to the equation system, and its interface is designed with M2. Refinement criteria stay an
+extension point whose interface comes later, with M9 (ADR-0037). The interface of user-defined
+outputs is the trait `solver::output::FieldOutput`, which a problem composes with
+`Problem::own_outputs` ([ADR-20261222-2149](decisions/20261222-2149-outputs-interface.md)); § 6
+fixes the output format.
 
 ### 4(c) Mesh, blocks, and init versus the time loop (agreed)
 
@@ -583,7 +585,7 @@ then records that the restart guarantee does not hold.
 ### 6.6 Guarantees users can rely on
 
 With the same source, `Cargo.lock`, toolchain and configuration, a run is bitwise reproducible
-(a determinism hash covers the data, not the header, whose commit changes every time):
+(a determinism hash covers the data, not the index, whose commit changes every time):
 
 1. across platforms: Linux x86_64 and macOS arm64 (ADR-0005);
 2. across decompositions: threads, ranks and the placement of blocks (ADR-0039);

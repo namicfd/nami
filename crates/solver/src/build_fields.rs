@@ -1,8 +1,8 @@
 //! What the build records about itself for the output's metadata (ADR-0041, point 6).
 //!
-//! Every output and checkpoint header holds these fields. A restart refuses a checkpoint whose
-//! `rustc` version or `Cargo.lock` hash differs from the running build's, and records the
-//! commit, the dirty flag and the target without comparing them (ADR-0041, point 7).
+//! The index of every checkpoint holds these fields (`crate::output`). A restart refuses a
+//! checkpoint whose `rustc` version or `Cargo.lock` hash differs from the running build's, and
+//! records the commit, the dirty flag and the target without comparing them (ADR-0041, point 7).
 //!
 //! `crates/solver/build.rs` measures the `rustc` version, the lockfile's hash, the target triple
 //! and, under cargo, the commit and the dirty flag. Under Bazel, `bazel/cargo_package.bzl` gives
@@ -13,7 +13,7 @@
 /// The build that wrote an output: what a restart compares, and what a reader reports.
 ///
 /// Each text is one line without a double quote, a backslash or a control character, so that
-/// the header can quote it as it is.
+/// a message or an index can quote it as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildFields {
     /// The nami commit, as the 40 hexadecimal digits of its hash, or `unstamped`.
@@ -110,7 +110,7 @@ impl BuildFields {
         fields
     }
 
-    /// The text fields, in header order, each with the name the header gives it.
+    /// The text fields, in the index's order, each with the name the index gives it.
     #[must_use]
     pub fn texts(&self) -> [(&'static str, &str); 5] {
         let texts = [
@@ -132,7 +132,7 @@ impl BuildFields {
 }
 
 impl TreeState {
-    /// The header's text for the state: `clean`, `dirty` or `unstamped`.
+    /// The index's text for the state: `clean`, `dirty` or `unstamped`.
     #[must_use]
     pub const fn text(self) -> &'static str {
         match self {
@@ -142,7 +142,7 @@ impl TreeState {
         }
     }
 
-    /// The state that `text` names: the header's `clean`, `dirty` or `unstamped`, or the build's
+    /// The state that `text` names: the index's `clean`, `dirty` or `unstamped`, or the build's
     /// `false` and `true`.
     #[must_use]
     pub fn from_text(text: &str) -> Option<Self> {
@@ -155,8 +155,8 @@ impl TreeState {
     }
 }
 
-/// Whether `text` can be quoted in a header as it is: no double quote, backslash or control
-/// character.
+/// Whether `text` can be quoted as it is, in an index or a message: no double quote, backslash or
+/// control character.
 #[must_use]
 pub fn quotable(text: &str) -> bool {
     text.chars().all(|character| character != '"' && character != '\\' && !character.is_control())
@@ -169,7 +169,7 @@ mod tests {
     // Goal: the running build records a real commit, unless it is a Bazel build without
     // `--stamp`, which says so; a cargo build always records one. The other fields are
     // measured, not empty but for `cpu_flags` on a target without any of `FEATURES`, and
-    // each can be quoted in a header.
+    // each can be quoted as it is.
     #[test]
     fn the_build_records_a_commit_or_says_it_is_unstamped() {
         let fields = BuildFields::current();
@@ -183,7 +183,11 @@ mod tests {
         assert!((3..=4).contains(&parts.len()), "a target triple: {fields:?}");
         assert!(parts.iter().all(|part| !part.is_empty()), "no empty part: {fields:?}");
         let names = fields.texts().map(|(name, _)| name);
-        assert_eq!(names, ["commit", "rustc", "cargo_lock", "target", "cpu_flags"], "header order");
+        assert_eq!(
+            names,
+            ["commit", "rustc", "cargo_lock", "target", "cpu_flags"],
+            "the index's order"
+        );
     }
 
     // Goal: an empty build field is a programmer error: every field but the CPU features is
@@ -195,7 +199,7 @@ mod tests {
         assert!(fields.texts().is_empty(), "texts refuses the empty rustc before it returns");
     }
 
-    // Goal: a tree state's header text reads back as the same state, and the build's `true` and
+    // Goal: a tree state's text reads back as the same state, and the build's `true` and
     // `false` read as dirty and clean.
     #[test]
     fn tree_states_round_trip_through_their_text() {

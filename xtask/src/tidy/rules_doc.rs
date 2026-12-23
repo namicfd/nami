@@ -305,8 +305,9 @@ fn foreign_gate_section() -> Vec<String> {
         String::new(),
         format!(
             "`cargo xtask tidy --root <dir>` checks another tree with this binary. With `--policy \
-             <dir>` it acts as a foreign gate: CI runs the base branch's tidy on a pull request's \
-             tree, so that a pull request cannot pass by weakening its own gate. In that mode the \
+             <dir>` it acts as a foreign gate: `main`'s tidy, run by hand on a pull request's \
+             tree, shows whether that tree passes only because it weakened its own gate. In that \
+             mode the \
              `#[expect]` budget is read from the policy directory, a `gamma` row may rise only by \
              exactly the reasoned directives its file gains against the policy directory's tree \
              (ADR-20261217-1032), and the rules that compare the tree's documents with the \

@@ -2,19 +2,21 @@
 
 - Date: 2026-12-17
 - Deciders: maintainer
-- Amends: ADR-20261205-1214 (point 2, the Bazel form of each cargo check), ADR-20261211-1421
-  (Enforcement, CI's bare-metal build)
+- Amends: ADR-20261205-1214 (point 2, the Bazel form of each cargo check), ADR-0003 (Enforcement,
+  CI's bare-metal build)
 - Summary: While `NAMI_BAZEL_RUNNER` is set, CI's `bare metal` build of `base` and `kernels`
   for `x86_64-unknown-none` takes the gate's cargo path, and `gate (bazel)` builds
   `//bazel:bare_metal` in its place, so a push to `main` runs neither. Pull requests and the
   merge queue still build the two crates for the target.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: point 3 and the Context cite ADR-0003 for the
+  bare-metal build
 
 ## Context
 
-ADR-0003 keeps `std` out of `base` and `kernels`. ADR-20261211-1421, Enforcement, names
-tidy's `extern-crate-std` rule and CI's `bare metal` job, which builds both crates for
-`x86_64-unknown-none`, a target with no `std`. Until #967, that job ran on every pull
-request, merge group and push to `main`, on cargo only (#944).
+ADR-0003 keeps `std` out of `base` and `kernels`. Its Enforcement names tidy's `extern-crate-std`
+rule and CI's `bare metal` job, which builds both crates for `x86_64-unknown-none`, a target with
+no `std`. Until #967, that job ran on every pull request, merge group and push to `main`, on cargo
+only (#944).
 
 ADR-20261205-1214, point 1, puts every check on Bazel while `NAMI_BAZEL_RUNNER` is set: no
 check runs on cargo, and nothing runs on both. ADR-20261205-0356, point 6, runs no gate path
@@ -43,12 +45,12 @@ this ADR to record it.
    accepted. Pull requests and the merge queue build the two crates for the target on the
    exact tree that lands. This adds `bare metal` to the losses on a push that
    ADR-20261205-1214, point 2, names, beside the lints' UI tests.
-3. **ADR-20261211-1421's enforcement holds on pull requests and merge groups.** CI's
-   bare-metal build, on cargo or on Bazel, keeps `std` out there. On a push to `main` while
-   the variable is set, `bazel/check-full.sh`, with tidy's `extern-crate-std` rule and the
-   build of `//bazel:bare_metal`, runs only in the host's cache builder, which is no CI
-   check, and in `post-merge.yml`'s `gate (macOS arm64)`, which runs after the push, blocks
-   nothing, and checks only the newest `main` (ADR-20261204-1032).
+3. **ADR-0003's enforcement holds on pull requests and merge groups.** CI's bare-metal build, on
+   cargo or on Bazel, keeps `std` out there. On a push to `main` while the variable is set,
+   `bazel/check-full.sh`, with tidy's `extern-crate-std` rule and the build of
+   `//bazel:bare_metal`, runs only in the host's cache builder, which is no CI check, and in
+   `post-merge.yml`'s `gate (macOS arm64)`, which runs after the push, blocks nothing, and checks
+   only the newest `main` (ADR-20261204-1032).
 
 ## Enforcement
 

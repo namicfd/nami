@@ -5,6 +5,8 @@
 - Summary: A run is a combination compiled in a problem crate; runtime configuration sets
   parameters. Riemann solvers work in the face frame. Integrators are 3S* tables. Every supported
   combination is tested.
+- Changed: 2026-12-23, #1134, ruled by the maintainer: point 2, ADR-20261222-2149 defines the
+  interface for user-defined outputs
 
 ## Context
 
@@ -47,7 +49,8 @@ them. Data layout and kernel shape are decided separately, in ADR-0043.
      designed with M2's plan, Euler being the first system that has one;
    - refinement criteria stay an extension point, and their interface is designed with M9's plan;
    - outputs stay an extension point; ADR-0041 fixes the format, and the interface for
-     user-defined outputs comes with the first plan that needs one.
+     user-defined outputs comes with the first plan that needs one, the `outputs` plan:
+     ADR-20261222-2149 defines it.
 3. **The face frame.** Riemann solvers see states rotated into the face frame, normal component
    first and the transverse components in cyclic order (for a y face: z, then x). That is an
    exact permutation on structured grids, and a general rotation on unstructured grids later.

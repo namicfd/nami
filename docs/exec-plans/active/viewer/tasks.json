@@ -63,23 +63,28 @@
     },
     {
       "id": "heatmap",
-      "title": "Constant colormap tables, raster images of a 2D array, and rasters embedded in SVG as PNG",
+      "title": "Constant colormap tables, raster images of a 2D array, and rasters embedded in SVG as PNG, painted by the app and described in its text snapshot",
       "depends_on": [
         "plot-scene",
-        "rustdoc-gate"
+        "rustdoc-gate",
+        "scalars-view"
       ],
       "owner_paths": [
         "apps/viewer-core/src/colormap.rs",
         "apps/viewer-core/src/raster.rs",
         "apps/viewer-core/src/scene.rs",
-        "apps/viewer-core/src/svg.rs"
+        "apps/viewer-core/src/svg.rs",
+        "apps/viewer/src/paint.rs",
+        "apps/viewer/src/snapshot.rs"
       ],
       "acceptance": [
         "viewer_core::colormap::tests::the_sequential_map_is_monotone_in_lightness",
         "viewer_core::colormap::tests::the_diverging_map_is_symmetric_in_lightness_about_its_centre",
         "viewer_core::raster::tests::a_raster_has_one_pixel_per_value",
         "viewer_core::raster::tests::a_value_outside_the_range_is_refused",
-        "viewer_core::svg::tests::a_raster_is_embedded_as_png_at_one_pixel_per_value"
+        "viewer_core::svg::tests::a_raster_is_embedded_as_png_at_one_pixel_per_value",
+        "viewer::paint::tests::a_painted_raster_draws_each_value_at_its_place",
+        "viewer::snapshot::tests::a_raster_is_described_by_its_size_and_place"
       ],
       "passes": false
     },
@@ -93,14 +98,14 @@
         "apps/viewer/src/headless.rs",
         "apps/viewer/src/main.rs",
         "xtask/src/tidy/rust_source.rs",
-        "docs/design/YYYYMMDD-HHMM-viewer-text-system-indirection.md",
+        "docs/design/20261222-0904-viewer-text-system-indirection.md",
         ".github/workflows/taskui.yml"
       ],
       "acceptance": [
         "viewer::headless::tests::a_fixed_label_renders_at_the_window_size",
         "viewer::headless::tests::a_render_of_one_colour_is_refused"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "viewer-shell",
@@ -121,7 +126,7 @@
         "viewer::snapshot::tests::the_state_round_trips_through_json",
         "viewer::export::tests::the_export_action_writes_the_scenes_svg"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "viewer-window",
@@ -152,7 +157,7 @@
         "viewer::window::tests::a_script_sets_the_state_the_window_opens_with",
         "viewer::open_window::open_without_a_wayland_display_exits_with_the_error"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "scalars-view",
@@ -269,6 +274,7 @@
       "depends_on": [
         "profile-view",
         "scalars-view",
+        "heatmap",
         "producer-advection"
       ],
       "owner_paths": [

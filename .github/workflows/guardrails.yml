@@ -1,9 +1,8 @@
-# Checks on what a pull request does to the guardrails themselves (ADR-0020, ADR-0022).
-# `base gate` is not a required check: it tells the code owner where to look first, as `pr body`
-# in pr-body.yml does. `ratchet`, a required check, proves that a PR which changes only rule paths only
-# tightens them (ADR-0022). The rule paths have no code owner: an additive change merges on that
-# proof, and an edit to existing rule code also needs the reviewer app's or a code owner's
-# approval of its head commit.
+# The check on what a pull request does to the guardrails themselves (ADR-0022). `ratchet`, a
+# required check, proves that a PR's change to the rule paths only tightens them, or loosens
+# exactly what its policy ADR lists. The rule paths have no code owner: an additive change merges
+# on that proof, an edit to existing rule code also needs the reviewer app's or a code owner's
+# approval of its head commit, and a listed cut a code owner's (ADR-20261222-1448).
 name: guardrails
 
 on:
@@ -11,8 +10,9 @@ on:
     # Not `edited`: no job here reads the description, and an edit's run would cancel a push's,
     # whose cancelled `ratchet` then reports a spurious failure (#100).
     types: [opened, synchronize, reopened]
-  # A review runs only the judge again, in ratchet-review.yml, so that no review can cancel the
-  # observing job.
+  # No review runs the judge again: on a pull request, what a review or an approval has still to
+  # settle is `review pending`, which passes, and the merge group reads the reviews and enforces
+  # all of it (ADR-20261222-1448, point 1).
   # The merge queue waits for every required check on the rebased result (ADR-0009).
   merge_group:
 
@@ -30,57 +30,16 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # `base gate`, `ratchet (head)` and the judge `ratchet` run on the maintainer's self-hosted
+  # `ratchet (head)` and the judge `ratchet` run on the maintainer's self-hosted
   # `nami-home` runner for a pull request from this repository while the repository variable
   # `NAMI_CHECKS_RUNNER` holds its labels, `["self-hosted","nami-home"]`, and on
   # `ubuntu-latest` when it is unset; a pull request from a fork always asks for
   # `ubuntu-latest`. In a merge group `ratchet (head)` and `ratchet` ask for the runner that
   # `NAMI_BAZEL_RUNNER` names, as `gate (bazel)` does, and for `ubuntu-latest` while it is unset
-  # (ADR-20261207-0230); `base gate` does not run there. `ratchet (pull request head)` stays on
-  # GitHub's runners (ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829,
+  # (ADR-20261207-0230). `ratchet (pull request head)` stays on GitHub's runners
+  # (ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829,
   # docs/operations/self-hosted-runners.md).
   #
-  # CI runs a PR's own checks, so a PR that weakens tidy passes its own gate. This job runs the
-  # base branch's tidy on the PR's tree. Red means: this PR passes only because it changed a
-  # rule. It then runs the PR's tidy on the base tree and reports what the PR tightened.
-  base-gate:
-    name: base gate
-    if: github.event_name != 'merge_group'
-    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/setup
-      - name: Check out the base branch next to the PR
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: git worktree add "${RUNNER_TEMP}/base" "origin/${BASE_REF}"
-      - name: Base tidy on the PR tree (red means the PR loosened a rule it needed)
-        working-directory: ${{ runner.temp }}/base
-        run: |
-          if ! grep --quiet -- '--policy' xtask/src/main.rs; then
-            echo "The base branch's tidy cannot check another tree yet; skipped." \
-              >> "${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
-          cargo xtask tidy --root "${GITHUB_WORKSPACE}" --policy .
-      - name: PR tidy on the base tree (reports what the PR tightened)
-        if: always()
-        run: |
-          if cargo xtask tidy --root "${RUNNER_TEMP}/base" --policy "${RUNNER_TEMP}/base" \
-            > tightened.txt 2>&1; then
-            echo "This PR's tidy finds nothing new in the base tree." >> "${GITHUB_STEP_SUMMARY}"
-          else
-            {
-              echo "### This PR tightens tidy: the base tree breaks these rules"
-              echo '```'
-              cat tightened.txt
-              echo '```'
-            } >> "${GITHUB_STEP_SUMMARY}"
-          fi
-
   # The ratchet (ADR-0022) in three jobs, so that the two that read GitHub never run the PR's
   # code.
   #
@@ -183,7 +142,7 @@ jobs:
   # It has 30 minutes in a merge group while `NAMI_BAZEL_RUNNER` is unset, on GitHub's 4-vCPU
   # runner, which takes 3 to 15 (ADR-20261206-1739), and 15 otherwise: at home it takes 4 to 5
   # (ADR-20261207-0230). In a merge group the timeouts of the ratchet's three jobs add to at most
-  # 42 minutes, within the queue's 60 (ADR-20261222-1617). This job waits for the pull request
+  # 42 minutes, within the queue's 60 (ADR-20261206-1739). This job waits for the pull request
   # head, in a merge group too: the placements' seed is drawn from it (`Tools::seed`), and the
   # judge, given the same head, checks the observed seed and `pr_head` against it, so an
   # observation without it gives no verdict.
@@ -226,8 +185,8 @@ jobs:
             echo "The base branch has no ratchet yet; skipped." >> "${GITHUB_STEP_SUMMARY}"
             exit 0
           fi
-          # The observations record the commit observed and the PR head, so that a judge run
-          # after a review judges exactly this commit (ratchet-review.yml).
+          # The observations record the commit observed and the PR head, which the judge checks
+          # against the ones it judges.
           pr_head="${PR_HEAD}"
           cargo xtask ratchet observe --base . --head "${GITHUB_WORKSPACE}" \
             --out "${RUNNER_TEMP}/observations/observations.json" --work "${RUNNER_TEMP}/work" \
@@ -246,10 +205,6 @@ jobs:
           name: ratchet-observations
           path: ${{ runner.temp }}/observations/
           if-no-files-found: ignore
-          # The longest that GitHub keeps an artifact of a public repository (90 days; a lower
-          # limit set for the repository caps it), so that a review run can judge a PR that
-          # stayed open that long. After that, a review run gives no verdict.
-          retention-days: 90
       - name: Pause before the one retry of the upload
         if: always() && steps.upload.outcome == 'failure'
         run: sleep 30
@@ -260,7 +215,6 @@ jobs:
           name: ratchet-observations
           path: ${{ runner.temp }}/observations/
           if-no-files-found: ignore
-          retention-days: 90
           overwrite: true
 
   # `ratchet` judges: the base's binary, built here from the base's own checkout, reads the
@@ -271,7 +225,9 @@ jobs:
   # names the commits judged: in a merge group, the group's parent commit, which is the entry
   # ahead in the queue or the target branch, and the group's head. The pull request and its head
   # come from `ratchet (pull request head)`; without them it gives no verdict. Mutation testing
-  # is no part of the verdict (ADR-20261204-2002).
+  # is no part of the verdict (ADR-20261204-2002). On a pull request it reports what only a
+  # review or an approval can settle as `review pending` and passes; findings and missing
+  # evidence fail it there too. In a merge group it enforces all of it (ADR-20261222-1448).
   ratchet:
     name: ratchet
     needs: [pull-head, ratchet-head]
@@ -340,6 +296,7 @@ jobs:
           # commit, never the PR head (see that job).
           NUMBER: ${{ needs.pull-head.outputs.number }}
           PR_HEAD: ${{ needs.pull-head.outputs.head }}
+          EVENT: ${{ github.event_name }}
           # The reviewer app's login, once the maintainer has set it up; it reviews in CI (#59).
           REVIEWER: ${{ vars.NAMI_REVIEWER_LOGIN }}
           CARGO_TARGET_DIR: ${{ runner.temp }}/base-target
@@ -358,11 +315,17 @@ jobs:
           number="${NUMBER}"
           pr_head="${PR_HEAD}"
           commits="$(git rev-parse HEAD)..$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)"
+          # A base from before ADR-20261222-1448 does not know the option and enforces the reviews.
+          pending=()
+          if [ "${EVENT}" = pull_request ] \
+            && grep --quiet '"--review-pending"' xtask/src/ratchet/cli.rs; then
+            pending=(--review-pending)
+          fi
           set +e
           cargo xtask ratchet judge --base . --head "${GITHUB_WORKSPACE}" \
             --observations "${RUNNER_TEMP}/observations/observations.json" \
             --pr "${number}" --pr-head "${pr_head}" --commits "${commits}" \
-            --reviewer "${REVIEWER}" --work "${RUNNER_TEMP}/work" \
+            --reviewer "${REVIEWER}" "${pending[@]}" --work "${RUNNER_TEMP}/work" \
             > "${RUNNER_TEMP}/ratchet.md"
           status=$?
           cat "${RUNNER_TEMP}/ratchet.md" >> "${GITHUB_STEP_SUMMARY}"

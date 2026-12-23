@@ -48,7 +48,102 @@ pub(crate) fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
         let message = format!("ADR is missing the `{section}` section (ADR-0000)");
         violations.push(Violation::new(relative, 0, "adr-section", message));
     }
+    violations.extend(check_changed(relative, text));
     violations
+}
+
+/// Checks the lines that record the edits in place of one ADR, the rule `adr-changed`: each
+/// stands in the header and has the one form
+/// `- Changed: YYYY-MM-DD, #<pull request>, ruled by <who>: <what changed>`.
+///
+/// Whether an edited ADR has its line is not checked, since that needs the text on `main`:
+/// review checks it.
+fn check_changed(relative: &Path, text: &str) -> Vec<Violation> {
+    let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
+    assert!(is_adr_file_name(&name), "check_changed is called on ADR files only");
+    let mut violations = Vec::new();
+    let mut is_header = true;
+    for (line, number) in text.lines().zip(1_u32..) {
+        is_header = is_header && !line.starts_with("## ");
+        if !is_changed_line(line) {
+            continue;
+        }
+        let misplaced =
+            "it stands below the header; move it into the header, after the other items";
+        let found = if is_header { changed_problem(line) } else { Some(misplaced) };
+        let Some(problem) = found else {
+            continue;
+        };
+        let message = format!(
+            "malformed `Changed` line: {problem}. An edit in place is recorded as `- Changed: \
+             YYYY-MM-DD, #<pull request>, ruled by <who>: <what changed>` (ADR-20261222-1352)"
+        );
+        violations.push(Violation::new(relative, number, "adr-changed", message));
+    }
+    violations
+}
+
+/// Whether `line` records an edit in place, in the one form or in a near miss of it, in any case,
+/// at any indentation, and with or without emphasis:
+///
+/// - a list item, with any bullet, whose key is `Changed`, before a colon, or before a date where
+///   the colon was forgotten;
+/// - a line with the key `Changed`, `Change` or `Changes`, a colon and a date, a list item or not.
+fn is_changed_line(line: &str) -> bool {
+    let is_mark = |character: char| character.is_whitespace() || matches!(character, '*' | '_');
+    let is_year = |start: &str| start.len() == 4 && start.bytes().all(|byte| byte.is_ascii_digit());
+    let content = line.trim_start();
+    let item =
+        content.strip_prefix(['-', '*', '+']).filter(|rest| rest.starts_with(char::is_whitespace));
+    let text = item.unwrap_or(content).trim_start_matches(is_mark);
+    let key_length = text.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let (key, after_key) = text.split_at(key_length);
+    let rest = after_key.trim_start_matches(is_mark);
+    let has_colon = rest.starts_with(':');
+    let value = rest.trim_start_matches(':').trim_start_matches(is_mark);
+    let is_dated = value.split_once('-').is_some_and(|(start, _)| is_year(start));
+    let is_key = key.eq_ignore_ascii_case("changed");
+    let is_near_key = ["change", "changes"].iter().any(|near| key.eq_ignore_ascii_case(near));
+    (item.is_some() && is_key && (has_colon || is_dated))
+        || ((is_key || is_near_key) && has_colon && is_dated)
+}
+
+/// What is wrong with the `Changed` line `line`, if anything. The one form is
+/// `- Changed: YYYY-MM-DD, #<pull request>, ruled by <who>: <what changed>`, with a date that
+/// exists. What changed may go on in the next lines.
+fn changed_problem(line: &str) -> Option<&'static str> {
+    let other_form = "it has another form; open the draft pull request first to get its number";
+    let fields = line.strip_prefix("- Changed: ").and_then(|value| {
+        let (date, rest) = value.split_once(", #")?;
+        let (pull, ruling) = rest.split_once(", ruled by ")?;
+        let is_number =
+            pull.parse::<u32>().is_ok_and(|number| number > 0 && number.to_string() == pull);
+        is_number.then_some((date, ruling))
+    });
+    let Some((date, ruling)) = fields else {
+        return Some(other_form);
+    };
+    // A line that was wrapped too early ends in the name of who ruled, or right after its colon.
+    let (who, what) = ruling.split_once(':').unwrap_or((ruling, ""));
+    if who.trim().is_empty() {
+        Some(other_form)
+    } else if !is_calendar_date(date) {
+        Some("its date is no day from 2026 on, written `YYYY-MM-DD`; write the edit's UTC date")
+    } else if what.trim().is_empty() {
+        Some("nothing follows `ruled by <who>: ` on it; start `<what changed>` on this line")
+    } else if what.starts_with(' ') {
+        None
+    } else {
+        Some(other_form)
+    }
+}
+
+/// Whether `text` is a date that exists, written `YYYY-MM-DD`, from 2026 on: no ADR is older.
+fn is_calendar_date(text: &str) -> bool {
+    let is_shaped = text.split('-').map(str::len).eq([4, 2, 2])
+        && text.bytes().all(|byte| byte == b'-' || byte.is_ascii_digit());
+    // An ADR's file name starts with its date and time, so its parser knows the calendar.
+    is_shaped && AdrId::of_file_name(&format!("{}-0000-x.md", text.replace('-', ""))).is_some()
 }
 
 /// The paths of the ADR files of both kinds in the tree, relative to the root and sorted: the
@@ -227,6 +322,89 @@ mod tests {
         for form in forms.into_iter().chain(others) {
             let malformed = good.replace("- Date:", &format!("{form}\n- Date:"));
             assert_eq!(rules(&check_adr(path, &malformed)), ["adr-status"], "{form}");
+        }
+    }
+
+    // Goal: well-formed `Changed` lines in the header pass, one per edit; one in another form,
+    // without its bullet, with a key such as `Changes`, with a field missing or malformed, or below
+    // the header is reported at its line, with the hint that fits; an item or prose that only
+    // mentions a change is no such line.
+    #[test]
+    fn changed_lines_have_one_form() {
+        let path = Path::new("docs/design/0001-x.md");
+        let sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
+                        ## Alternatives considered\n## Evidence\n";
+        let with = |lines: &str| format!("# ADR-0001: x\n\n{lines}\n\n{sections}");
+        let fired = |text: &str| -> Vec<(&'static str, u32)> {
+            check_adr(path, text).iter().map(|found| (found.rule, found.line)).collect()
+        };
+        let good = "- Changed: 2026-12-22, #1061, ruled by the maintainer: point 4 says so.";
+        let second = "- Changed: 2028-02-29, #7, ruled by the review: point 1, and\n  point 2.";
+        let others = "- Summary: Changed: no key.\n- Changed files: two.\n- Changed 3 files.\n\
+                      Changed: prose.\n- Change: prose.\n- Changes 2026-12-22, by hand.";
+        assert_eq!(fired(&with(&format!("{good}\n{second}\n{others}"))), []);
+        let fields = [
+            "today, #1061, ruled by the maintainer: x",
+            "2027-02-29, #1061, ruled by the maintainer: x",
+            "2026-1-022, #1061, ruled by the maintainer: x",
+            "2026-12-+2, #1061, ruled by the maintainer: x",
+            "2026-12-22, 1061, ruled by the maintainer: x",
+            "2026-12-22, #<pr>, ruled by the maintainer: x",
+            "2026-12-22, #0, ruled by the maintainer: x",
+            "2026-12-22, #+61, ruled by the maintainer: x",
+            "2026-12-22, #1061: x",
+            "2026-12-22, #1061, ruled by : x",
+            "2026-12-22, #1061, ruled by the maintainer",
+            "2026-12-22, #1061, ruled by the maintainer: ",
+        ];
+        for value in fields {
+            assert_eq!(
+                fired(&with(&format!("- Changed: {value}"))),
+                [("adr-changed", 3)],
+                "{value}"
+            );
+        }
+        let value = "2026-12-22, #1061, ruled by the maintainer: x";
+        for key in [
+            "Changed:",
+            "**Changed:**",
+            "- Change:",
+            "- Changes:",
+            "Change:",
+            "- changed:",
+            "* Changed:",
+            "+ Changed:",
+            "  - Changed:",
+            "- **Changed:**",
+            "- Changed",
+        ] {
+            assert_eq!(fired(&with(&format!("{key} {value}"))), [("adr-changed", 3)], "{key}");
+        }
+        let below = format!("{}{good}\n", with("- Summary: S."));
+        let violations = check_adr(path, &below);
+        assert_eq!(rules(&violations), ["adr-changed"]);
+        assert!(violations[0].message.contains("below the header"), "{}", violations[0]);
+        let dated = check_adr(path, &with(&good.replace("2026-12-22", "2027-02-29")));
+        assert!(dated[0].message.contains("its date is no day"), "{}", dated[0]);
+        let numberless = check_adr(path, &with(&good.replace("#1061, ", "")));
+        assert!(numberless[0].message.contains("another form"), "{}", numberless[0]);
+    }
+
+    // Goal: a `Changed` line that was wrapped before or right after the colon that follows who
+    // ruled is reported, with the hint to start what changed on that line.
+    #[test]
+    fn changed_lines_wrapped_too_early_say_so() {
+        let path = Path::new("docs/design/0001-x.md");
+        let line = "- Changed: 2026-12-22, #1061, ruled by the maintainer";
+        for rest in [":\n  point 4", "\n  : point 4"] {
+            let text = format!(
+                "# ADR-0001: x\n\n{line}{rest}\n\n## Context\n## Decision\n## Enforcement\n\
+                 ## Consequences\n\n## Alternatives considered\n## Evidence\n"
+            );
+            let violations = check_adr(path, &text);
+            assert_eq!(rules(&violations), ["adr-changed"], "{rest:?}");
+            let message = &violations[0].message;
+            assert!(message.contains("start `<what changed>` on this line"), "{message}");
         }
     }
 

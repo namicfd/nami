@@ -4,6 +4,8 @@
 - Deciders: maintainer
 - Amends: ADR-0007, ADR-0008, ADR-0010
 - Summary: Crates are named after their directory, with no `nami-` prefix. "Oracle" becomes "reference". Agents may edit protected paths; code-owner review gates the merge.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: point 4, the ADR that a rule change needs has
+  no status (ADR-20261129-1613)
 
 ## Context
 
@@ -35,7 +37,7 @@
    - An agent may edit any protected path when its task needs it. Nothing local blocks or prompts.
    - A PR that touches a protected path needs code-owner approval before it can merge (ADR-0008, unchanged).
    - The agent keeps such changes to what the task needs and puts them in their own commit. The PR description lists every protected file changed and says why.
-   - When a rule is wrong for a task, the agent changes the rule openly, adds an ADR with status `Proposed`, and leaves the PR for a human. It never works around the rule.
+   - When a rule is wrong for a task, the agent changes the rule openly, edits the policy ADR that holds the decision or adds one if none does (ADR-20261129-1613, point 7), and leaves the PR for a human. It never works around the rule.
 
 ## Enforcement
 

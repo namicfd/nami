@@ -14,14 +14,16 @@
   ADR-20261129-0742 (point 5 and Enforcement, the same job), ADR-20261129-1827 (point 6, a
   queue-failure issue's branch; point 8, what `nami-ci` keeps doing), ADR-20261201-2013
   (Consequences, the issue for an entry that GitHub cannot answer for), ADR-20261201-2148
-  (point 6, the rewrite after a queue failure), ADR-20261202-1217 (point 5, last sentence),
+  (point 6, the rewrite after a queue failure),
   ADR-20261202-1239 (point 1, "a queue-failure hold"), ADR-20261202-2031 (point 3, `queue.yml`),
-  ADR-20261203-0937 (points 2 to 4, `queue.yml`), ADR-20261203-1940 (point 7, "Not bundled", and
-  its Enforcement), ADR-20261203-2250 (points 1 and 2, `queue failed` and the sibling holds),
+  ADR-20261203-0937 (points 2 and 3, `queue.yml`), ADR-20261203-1940 (point 7, "Not bundled", and
+  its Enforcement), ADR-20261203-2250 (points 1 and 2, `queue failed` and the sibling holds;
+  Enforcement, `issue decide` on a queue failure),
   ADR-20261204-1631 (point 1, its last sentence), ADR-20261205-1116 (point 4), ADR-20261205-1214
   (the jobs of `queue.yml`), ADR-20261217-0159 (the same jobs, and the command `queue`;
   point 3, the hook's check before each Bash command),
-  ADR-20261222-1353 (Consequences, `cargo xtask queue failed`)
+  ADR-20261222-1353 (Consequences, `cargo xtask queue failed`), ADR-20261222-1448
+  (Consequences, the issue for a pull request that is queued too early)
 - Summary: Supersedes ADR-20261217-1413. CI files no issue when a PR fails in the merge queue, and
   no job warns of ADR IDs that clash before the queue: the PR is fixed on its own branch and queued
   again. No hook refuses heredocs; the rule to write files with the Write tool stays, as prose. The

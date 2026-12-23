@@ -1,4 +1,188 @@
-//! Scripts of actions that the app runs, headlessly or in its window, for agents and tests
-//! (ADR-20261217-0004, point 7).
+//! Scripts of actions that the app runs, headlessly for agents and tests
+//! (ADR-20261217-0004, point 7), or before it opens a window.
 //!
-//! It holds only this doc until the task of the plan `viewer` that builds it.
+//! A script is text with one action a line, its words separated by spaces. Empty lines, and
+//! lines that start with `#`, are skipped. The actions are:
+//!
+//! - `view <name>`: shows the view of that name;
+//! - `resize <width> <height>`: gives the window that size, in logical pixels;
+//! - `export <file>`: writes the current scene as SVG. The path holds no spaces, and a relative one
+//!   is taken from the output directory of `viewer run`, or from the directory that `viewer open`
+//!   was started in.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result, bail, ensure};
+use viewer_core::scene::MeasureText;
+
+use crate::app::{Action, State, ViewKind};
+use crate::headless::WindowSize;
+use crate::{export, snapshot};
+
+/// The actions' forms, for the message that refuses another.
+const FORMS: &str = "view <name>, resize <width> <height>, export <file>";
+
+/// One action of a script, done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    /// The action.
+    pub action: Action,
+    /// The state after it.
+    pub state: State,
+    /// The text snapshot of what that state shows.
+    pub text: String,
+}
+
+/// The actions of the script in the file `path`, in order.
+///
+/// # Errors
+///
+/// A file that cannot be read, or text that [`parse`] refuses.
+pub fn read(path: &Path) -> Result<Vec<Action>> {
+    let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+    parse(&text)
+}
+
+/// The actions of `script`, in order.
+///
+/// # Errors
+///
+/// A line that is no action, named by its number with what is wrong in it, or a script that
+/// holds no action.
+pub fn parse(script: &str) -> Result<Vec<Action>> {
+    let mut actions = Vec::new();
+    for (line, number) in script.lines().zip(1_u32..) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.first().is_none_or(|word| word.starts_with('#')) {
+            continue;
+        }
+        actions.push(action(&words).with_context(|| format!("line {number} of the script"))?);
+    }
+    ensure!(!actions.is_empty(), "the script holds no action; the actions are: {FORMS}");
+    assert!(actions.len() <= script.lines().count(), "at most one action a line");
+    Ok(actions)
+}
+
+/// The action that `words`, a line's, spell.
+///
+/// # Errors
+///
+/// They spell none; the message says why, or lists the actions' forms.
+fn action(words: &[&str]) -> Result<Action> {
+    assert!(!words.is_empty(), "a line without words is skipped");
+    match words {
+        ["view", name] => Ok(Action::View(ViewKind::from_name(name)?)),
+        ["resize", width, height] => {
+            let window = WindowSize { width: pixels(width)?, height: pixels(height)? };
+            Ok(Action::Resize(window))
+        }
+        ["export", file] => Ok(Action::Export(PathBuf::from(file))),
+        _ => bail!("unknown action {:?}; the actions are: {FORMS}", words.join(" ")),
+    }
+}
+
+/// The length that `word` writes, a whole number of pixels, at least one.
+fn pixels(word: &str) -> Result<u16> {
+    let length: u16 =
+        word.parse().with_context(|| format!("{word:?} is not a length from 1 to 65535"))?;
+    ensure!(length > 0, "a window's side is at least one pixel, not {length}");
+    Ok(length)
+}
+
+/// Runs `actions` in order from the state `start`, and returns each with the state after it and
+/// that state's text snapshot. An export's relative path is taken from `directory`, and text is
+/// measured by `measure`.
+///
+/// # Errors
+///
+/// An export that cannot be written, or a window too small for its scene. The actions before it
+/// have run.
+pub fn run<M: MeasureText>(
+    start: State,
+    actions: &[Action],
+    directory: &Path,
+    measure: &M,
+) -> Result<Vec<Step>> {
+    let mut state = start;
+    let mut steps = Vec::new();
+    for action in actions {
+        state = state.after(action);
+        if let Action::Export(file) = action {
+            export::write(state, &directory.join(file), measure)?;
+        }
+        let scene = state.scene(measure).with_context(|| format!("after {action:?}"))?;
+        steps.push(Step { action: action.clone(), state, text: snapshot::text(state, &scene) });
+    }
+    assert_eq!(steps.len(), actions.len(), "a step for each action");
+    Ok(steps)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{parse, run};
+    use crate::app::testing::Monospace;
+    use crate::app::{Action, State, ViewKind};
+    use crate::headless::WindowSize;
+
+    // Goal: a script's lines become its actions in their order, comments and empty lines
+    // skipped, and running them applies each to the state that the one before left, so that
+    // each step holds the state and the text after its own action. Method: resize twice with a
+    // view between, so that running in another order gives other states; an export's place in
+    // the order is `export`'s test.
+    #[test]
+    fn a_script_runs_its_actions_in_order() {
+        let small = WindowSize { width: 300, height: 200 };
+        let large = WindowSize { width: 800, height: 600 };
+        let text = "# Two sizes.\nresize 300 200\n\n  view test\nresize 800 600\n";
+        let actions = parse(text).expect("three actions");
+        let view = Action::View(ViewKind::Test);
+        assert_eq!(actions, [Action::Resize(small), view, Action::Resize(large)], "in order");
+        let steps = run(State::initial(), &actions, Path::new("unused"), &Monospace)
+            .expect("the script runs");
+        let done: Vec<Action> = steps.iter().map(|step| step.action.clone()).collect();
+        assert_eq!(done, actions, "a step for each action");
+        let windows: Vec<WindowSize> = steps.iter().map(|step| step.state.window).collect();
+        assert_eq!(windows, [small, small, large], "the state after each action");
+        for (step, size) in steps.iter().zip(["300x200", "300x200", "800x600"]) {
+            let heading = format!("view test in a window {size}\n");
+            assert!(step.text.starts_with(&heading), "{size}: {}", step.text);
+        }
+        let export = parse("export a/b.svg").expect("an export");
+        assert_eq!(export, [Action::Export(PathBuf::from("a/b.svg"))], "a path as written");
+    }
+
+    // Goal: a line that is no action is refused with its number and every action's form, so
+    // that an agent can correct its script; a known action with the wrong number of words
+    // and a script without actions are refused with those forms. A view or a size that is none is
+    // refused too.
+    #[test]
+    fn an_unknown_action_names_the_known_ones() {
+        let forms = "view <name>, resize <width> <height>, export <file>";
+        let refusal = |script: &str| format!("{:#}", parse(script).expect_err(script));
+        assert_eq!(
+            refusal("view test\n\nzoom 2"),
+            format!("line 3 of the script: unknown action \"zoom 2\"; the actions are: {forms}"),
+            "an unknown action"
+        );
+        for script in ["view", "resize 300", "resize 1 2 3", "export", "export a b", "# none"] {
+            assert!(refusal(script).ends_with(forms), "{script}: {}", refusal(script));
+        }
+        assert!(refusal("view nothing").ends_with("the views are: test"), "an unknown view");
+        for script in ["resize 0 10", "resize 10 0", "resize -1 10", "resize 10 65536"] {
+            assert!(refusal(script).starts_with("line 1 of the script"), "{script}");
+        }
+    }
+
+    // Goal: a window too small for its scene ends the script with an error that names the
+    // action, not a panic.
+    #[test]
+    fn a_window_too_small_for_its_scene_ends_the_script() {
+        let actions = parse("resize 20 20").expect("a size");
+        let error = run(State::initial(), &actions, Path::new("unused"), &Monospace)
+            .expect_err("no room for a scene");
+        assert!(error.to_string().starts_with("after Resize"), "{error:#}");
+    }
+}

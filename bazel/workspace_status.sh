@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bazel's workspace status (.bazelrc, --workspace_status_command): the commit of the checkout and
-# whether the tree differs from it, for the output header (ADR-0041). Bazel runs it on every
+# whether the tree differs from it, for a checkpoint's index (ADR-0041). Bazel runs it on every
 # build, but a library reads the values only under --stamp (bazel/cargo_package.bzl).
 # STABLE_ keys rebuild what reads them when they change.
 #

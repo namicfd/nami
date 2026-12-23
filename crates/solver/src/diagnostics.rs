@@ -1,8 +1,9 @@
 //! Diagnostics: per-step JSON Lines and one-line error messages (ADR-0041, point 4).
 //!
-//! A run writes one JSON object per step to its diagnostics file: the step number, the time, the
-//! time step, the conservation total of each variable, and the activation count of each
-//! positivity mechanism or floor (`docs/ARCHITECTURE.md`, 6.3):
+//! An output of kind `scalars` writes one JSON object to its file, `<run>/<name>.jsonl`, every
+//! `step_interval` steps and after the last one: the step number, the time, the time step, the
+//! conservation total of each variable, and the activation count of each positivity mechanism or
+//! floor (`docs/ARCHITECTURE.md`, 6.3; ADR-20261217-0001, point 2):
 //!
 //! ```text
 //! {"step":1,"time":2.5e-1,"time_step":1.25e-1,"totals":{"u":1e0},"activations":{}}
@@ -76,7 +77,7 @@ pub struct StepRecord<'record> {
 /// Writes one JSON line per step to its sink, from a buffer sized at init.
 #[derive(Debug)]
 pub struct StepWriter<Sink> {
-    /// Where the lines go, such as the run's diagnostics file.
+    /// Where the lines go, such as the file of a `scalars` output.
     sink: Sink,
     /// Names of the conserved variables, the keys of `totals`.
     variable_names: Box<[Box<str>]>,

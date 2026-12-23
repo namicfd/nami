@@ -2,24 +2,28 @@
 
 - Date: 2026-11-29
 - Deciders: maintainer
-- Amends: ADR-0008 ("Everything else merges automatically", the AI review), ADR-0017 (point 8,
-  and the known gap "The ruleset that point 8 needs" and the Consequences that assume "approve
-  the last push" is off), ADR-0022 (an additive PR "with no approval needed": it needs the
-  reviewer app's approval of its last push), ADR-0012 (point 2, the model mix: the merge
-  gate's reviewer runs a cheaper model, Decision 6)
+- Amends: ADR-0008 ("Everything else merges automatically", the AI review), ADR-0022 (an additive
+  PR "with no approval needed": it needs the reviewer app's approval of its last push), ADR-0012
+  (point 2, the model mix: the merge gate's reviewer runs a cheaper model, Decision 6)
 - Summary: `main` keeps "approve the last push", so every PR needs an approval of its head by
-  someone other than its last pusher. The `nami-reviewer` app gives it from the CI-hosted
-  review (`review.yml`) when nothing blocks, and for the `bot/passes` PR once `ci` passed on
-  its head. A push dismisses it; code owners still approve protected paths.
+  someone other than its last pusher. The `nami-reviewer` app gives it from the CI-hosted review
+  (`review.yml`) when nothing blocks. A push dismisses it; code owners still approve protected
+  paths.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary and Consequences leave out the
+  `bot/passes` PR, point 3 says that it is gone, and Consequences gives the review's budget of today
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the alternative that `nami-ci` approves, the
+  `bot/passes` PR is gone (ADR-20261129-1827, point 8)
+- Changed: 2026-12-23, #1123, ruled by the maintainer: point 5 and Consequences, the model job may
+  sign in with the subscription's stored token (ADR-20261205-0519)
 
 ## Context
 
-ADR-0008 says that PRs touching no owned path merge once the gates pass and an AI review has
-run. ADR-0017, point 8, says that the `bot/passes` PR needs no human. Both assumed that `main`'s
-ruleset asks for no approval when no owned path changed. It does: "Require approval of the most
-recent reviewable push" asks for one approval of every PR by someone other than its last
-pusher, whatever the approval count. Every PR's last push is a bot's, so every PR waited for
-the maintainer's click. #84, the first `passes` PR, and #47, which touched only
+ADR-0008 says that PRs touching no owned path merge once the gates pass and an AI review has run.
+The `bot/passes` PR, which then set a finished task's `passes`, needed no human either. Both
+assumed that `main`'s ruleset asks for no approval when no owned path changed. It does: "Require
+approval of the most recent reviewable push" asks for one approval of every PR by someone other
+than its last pusher, whatever the approval count. Every PR's last push is a bot's, so every PR
+waited for the maintainer's click. #84, the first `passes` PR, and #47, which touched only
 `docs/research/`, both sat green and blocked until the maintainer approved them.
 
 On 2026-11-28 the maintainer decided to keep the setting on (runbook, step 3). An approval
@@ -55,23 +59,19 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
    marked ready. The CI review skips drafts, and runs when the PR is marked ready and on every
    later push while it stays ready. The local review runs on the subscription, the CI review on
    API money (AGENTS.md, "Done means"). The local review approves nothing.
-3. **This replaces ADR-0017, point 8.** The `bot/passes` PR needs the reviewer app's
-   approval. The app gives it without a model run, once `ci` passed on the head, after checking
-   the PR's shape again: open, by `nami-ci[bot]`, from `bot/passes` in this repository. That
-   PR's review is `cargo xtask task check-pr` in `ci`'s `gate`, which judges every flip
-   (ADR-0017, point 4). `nami-ci` cannot approve it itself: GitHub never lets a PR's author
-   approve it, and its approval would only repeat the required checks. For the same reason,
-   ADR-0017's known gap "The ruleset that point 8 needs" and its Consequences that ask for
-   "approve the last push" to be off no longer hold. Neither does ADR-0022's "with no approval
-   needed" for an additive rule-path PR, which merges on the ratchet's proof plus the app's
-   approval of its last push.
+3. **An additive rule-path PR needs the app's approval too.** ADR-0022's "with no approval needed"
+   no longer holds for it: it merges on the ratchet's proof plus the app's approval of its last
+   push. The `bot/passes` PR got the app's approval without a model run, until ADR-20261129-1827,
+   point 8, removed that PR and the approval.
 4. **Only the reviewer resolves its threads** (ADR-0022). A thread that anyone else resolves
    stays open, and the app opens it again. The app reads replies only from `nami-agent[bot]`
    and the code owners.
-5. **No stored key reaches a PR's code or an authoring machine.** The app's key is a secret of
-   the environment `nami-reviewer`, which only `main` may use, in a job that runs no PR code
-   (ADR-0023). The model job signs in to Anthropic through workload identity federation, whose
-   rule accepts only the OIDC token of `review.yml` on `main`.
+5. **No stored key reaches a PR's code or an authoring machine.** The app's key and the token of the
+   maintainer's Claude subscription are secrets of the environment `nami-reviewer`, which only
+   `main` may use (ADR-0023). The post job names only the key, the model job only the token, and
+   neither runs PR code. The model job signs in to Anthropic through workload identity federation,
+   whose rule accepts only the OIDC token of `review.yml`'s model job on `main`, or with that token
+   (ADR-20261205-0519).
 6. **The CI review runs Claude Haiku 5.5 at xhigh effort, for the lead and both reviewers**
    (the maintainer's decision of 2026-11-29: a review budget of about 200 USD a month). Opus
    5.5 at high cost 0.61 to 1.23 USD a run. The choice rests on replays of the CI review, with
@@ -102,9 +102,10 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
 
 ## Consequences
 
-- A PR that touches no owned path, and the `bot/passes` PR, merge with no human once the app
-  approves. Protected paths still wait for the code owner.
-- Each pushed head of a reviewed PR costs one model run, capped at about 2 USD (#59).
+- A PR that touches no owned path merges with no human once the app approves. Protected paths still
+  wait for the code owner.
+- Each pushed head of a reviewed PR costs one model run, capped at 10 USD (ADR-20261217-0951). On
+  the subscription the cap bounds the run's size, not money (ADR-20261205-0519, point 6).
 - A review that a PR misleads could approve it: the model reads the PR. Only trusted authors'
   PRs are reviewed, the model's tools only read, and the sampled audits of ADR-0008 stand
   behind it.
@@ -134,8 +135,8 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
 
 - **Turn "approve the last push" off.** The maintainer chose it briefly on 2026-11-28, then
   kept the setting. Off, no approval would name the reviewed commit.
-- **`nami-ci` approves.** It cannot: it opens the PR, and authors cannot approve. It would
-  also only repeat the required checks.
+- **`nami-ci` approves.** It could not: it opened the `bot/passes` PR, which this was about, and
+  authors cannot approve. It would also only have repeated the required checks.
 - **A local session posts as the reviewer.** Rejected in #59: the key would be on the machines
   that write the PRs.
 - **A stored Anthropic API key in CI.** Replaced by federation at the maintainer's request:

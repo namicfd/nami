@@ -49,15 +49,10 @@ const RATCHET_JOBS: [(&str, &str); 2] =
     [("guardrails.yml", "ratchet-head"), ("guardrails.yml", "ratchet")];
 
 /// The jobs, as workflow file and job key, whose `runs-on:` is [`CHECKS_RUNS_ON`]: `gate
-/// (checks)`, `gate (tests)`, `gate (release-checked tests)`, `lints (UI tests)` and `base gate`.
+/// (checks)`, `gate (tests)`, `gate (release-checked tests)` and `lints (UI tests)`.
 /// Not the aggregator `gate`, nor `ratchet (pull request head)`.
-const CHECKS_JOBS: [(&str, &str); 5] = [
-    ("ci.yml", "checks"),
-    ("ci.yml", "tests"),
-    ("ci.yml", "release-checked"),
-    ("ci.yml", "lints"),
-    ("guardrails.yml", "base-gate"),
-];
+const CHECKS_JOBS: [(&str, &str); 4] =
+    [("ci.yml", "checks"), ("ci.yml", "tests"), ("ci.yml", "release-checked"), ("ci.yml", "lints")];
 
 /// The jobs whose `runs-on:` is [`NIGHTLY_RUNS_ON`]: `mutants (full) <k>/<n>`.
 const NIGHTLY_JOBS: [(&str, &str); 1] = [("post-merge.yml", "mutants-full")];

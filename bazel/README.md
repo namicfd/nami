@@ -115,9 +115,9 @@ compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
 rustfmt and dylint aspects check the test code.
 
-taskui's tests render with wgpu, which on Linux needs a Vulkan driver and fonts, and viewer's
-will from `viewer-headless` on; both apps' tests get Mesa's software driver, lavapipe, the
-Vulkan loader, libglvnd's libEGL and the DejaVu fonts from the Ubuntu packages of
+taskui's and viewer's tests render with wgpu, which on Linux needs a Vulkan driver and fonts;
+both apps' tests get Mesa's software driver, lavapipe, the
+Vulkan loader, libglvnd's libEGL, libxkbcommon and the DejaVu fonts from the Ubuntu packages of
 `@taskui_tools`, and an environment that points at them and away from the host's
 (`TASKUI_TEST_ENV` in `bazel/cargo_package.bzl`): `LD_LIBRARY_PATH` is the tree's library
 directory, `VK_DRIVER_FILES` an `lvp_icd.json` and `FONTCONFIG_FILE` a `fonts.conf` that
@@ -154,7 +154,7 @@ checkout's git state, and gets the lockfile's absolute path in `NAMI_CARGO_LOCK`
 `NAMI_BUILD_SYSTEM=bazel`. It must not run git itself: in a worktree whose output base lies
 inside the main checkout, git would find that checkout's repository and report its commit. The library of a package with a build script
 (and its unit test, which compiles the same sources) gets `NAMI_BUILD_COMMIT` and
-`NAMI_BUILD_DIRTY` for output headers (ADR-0041): under `--stamp`, the commit and `true` or
+`NAMI_BUILD_DIRTY` for a checkpoint's index (ADR-0041): under `--stamp`, the commit and `true` or
 `false` from `bazel/workspace_status.sh`, which `.bazelrc` runs on every build; otherwise the
 literal `unstamped`, so that builds and tests without `--stamp` stay cached when the commit
 changes. Dirty is defined as under cargo: a tracked file differs from the commit, or an
@@ -445,8 +445,8 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | cargo-nextest | `MODULE.bazel` (`cargo_nextest`, `cargo_nextest_macos`) | each release URL (macOS's is `universal-apple-darwin`), the version `.github/actions/setup` installs; the release publishes no sha256, so download the archive twice, check that both sha256s agree, and pin that one |
 | git and its libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `test_tools`) | a newer snapshot, then each package's `Filename` and `SHA256` from that snapshot's `dists/noble-updates/main/binary-amd64/Packages.xz` (or `noble`'s, `noble-security`'s); a library git newly loads (`readelf -d`, `NEEDED`) gets a package of its own |
 | git and its libraries on macOS | `MODULE.bazel` (`test_tools_macos`) | git's newest `osx-arm64` `.conda` file and its `sha256` from `https://api.anaconda.org/package/conda-forge/<name>/files`, then for each library a file whose version lies within the range that git's `depends` gives; a library that a program of the tree newly loads (an `@rpath/` name in the load commands, `otool -L`, of `bin/git*`, of `libexec/git-core`'s programs and of the dylibs) gets a package of its own, or the program goes into `exclude` |
-| taskui's driver, fonts and their libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `taskui_tools`) | as for git; the packages are the Depends closure of `mesa-vulkan-drivers`, `libvulkan1`, `libegl1`, `libglvnd0` and `fonts-dejavu-core` but `libc6`, each at its highest version in the snapshot, and `libegl-dev` alone for its link `libEGL.so`; the tree's own `lvp_icd.json` (`files`) copies `api_version` from the new package's `usr/share/vulkan/icd.d/lvp_icd.json`; a driver or layer that a new `mesa-vulkan-drivers` adds is excluded by name |
-| The C toolchain: gcc, binutils and the C library | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `c_toolchain`) | as for git; `packages` are the Depends closure of `gcc-13` and `binutils` but `libc6`, `sysroot_packages` that of `libc6-dev` less those, each at its highest version in the snapshot; a new gcc major version changes the `-13` in `bazel/c_tool.sh` |
+| taskui's and viewer's driver, fonts and their libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `taskui_tools`) | as for git; the packages are the Depends closure of `mesa-vulkan-drivers`, `libvulkan1`, `libegl1`, `libglvnd0` and `fonts-dejavu-core` but `libc6`, each at its highest version in the snapshot, `libegl-dev` alone for its link `libEGL.so`, and `libxkbcommon0`, which both apps link, without the `xkb-data` it depends on, as no test reads that; the tree's own `lvp_icd.json` (`files`) copies `api_version` from the new package's `usr/share/vulkan/icd.d/lvp_icd.json`; a driver or layer that a new `mesa-vulkan-drivers` adds is excluded by name |
+| The C toolchain: gcc, binutils and the C library | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `c_toolchain`) | as for git; `packages` are the Depends closure of `gcc-13` and `binutils` but `libc6`, `sysroot_packages` that of `libc6-dev` less those, and `libxkbcommon0` and `libxkbcommon-dev`, which the link of both apps reads, without `xkb-data`, which no link or test reads, each at its highest version in the snapshot; a new gcc major version changes the `-13` in `bazel/c_tool.sh` |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
 
 ## What stays on cargo
@@ -458,7 +458,7 @@ nami's own tools that check no code, the Claude Code hooks' driver, rust-analyze
 and, until the stop hook pins darwin-arm64, macOS where Bazel is not there yet. It also lists
 the checks that still run on cargo until their Bazel forms exist, and the order in which their
 cargo forms go. Today these are the lints' UI tests (`cargo test --locked` in `lints/`), the
-determinism hash, CI's test-integrity job, check-pr, the ratchet with `base gate` and the
+determinism hash, CI's test-integrity job, check-pr, the ratchet and its
 canonical diffs (locally, `bazel run //:ratchet` supplies only the xtask binaries), and a
 fork's gate.
 
@@ -487,7 +487,7 @@ fork's gate.
   wrapper; the guard does not check that this wrapper runs it. Flags that no checked-in file
   holds, on a command line, in `.bazelrc.local` or in `~/.bazelrc`, are the machine's, and the
   guard does not see them.
-- **taskui's tests still read two host directories of the Vulkan loader:** it lists the
+- **taskui's and viewer's tests still read two host directories of the Vulkan loader:** it lists the
   manifests in `/etc/vulkan/implicit_layer.d`, which its version, 1.3.275, has no variable to
   move, and reads `/etc/vulkan/loader_settings.d/vk_loader_settings.json` if it exists.
   `VK_LOADER_LAYERS_DISABLE=~implicit~` keeps every implicit layer's library from loading.

@@ -11,6 +11,8 @@
   AGENTS.md ("Be pragmatic") allows and the PR lists the gap's fix as an open issue by
   `nami-agent[bot]` or a code owner. The model sees code owners' comments and those issues'
   facts only, never anyone else's text.
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Consequences, an issue that others edited
+  last no longer reaches the model (ADR-20261203-2250)
 
 ## Context
 
@@ -97,10 +99,10 @@ paid review:
   further human step.
 - An agent could file an issue for a gap that is not short, and the review would let it close
   the thread. The PR names the issue, and the issue stays open where the maintainer sees it.
-- A trusted author's issue title, and a code owner's comment, reach the model that approves.
-  A trusted author could paste a stranger's words into either. That is the trust ADR-0021
-  already gives those authors. An issue's title edited by someone else still reaches the model:
-  REST does not say who edited an issue, which is the gap that #76 tracks.
+- A trusted author's issue title, and a code owner's comment, reach the model that approves. A
+  trusted author could paste a stranger's words into either. That is the trust ADR-0021 already
+  gives those authors. An issue that others edited last is not described to the model
+  (ADR-20261203-2250).
 - A code owner's confirmation counts whatever head it was given on. If the code changes after
   it in a way that matters, a reviewer raises a new finding about the new code; the maintainer
   may narrow this to the head it was given on.

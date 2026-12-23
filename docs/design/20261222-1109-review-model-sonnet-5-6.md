@@ -2,19 +2,20 @@
 
 - Date: 2026-12-22
 - Deciders: maintainer
-- Amends: ADR-20261215-2115 (point 1: the model and the effort of the CI review);
-  ADR-20261129-0635 (Decision 6: the same)
+- Amends: ADR-20261129-0635 (Decision 6: the model and the effort of the CI review)
 - Summary: The CI review runs Claude Sonnet 5.6 at medium effort, for the lead and both
   reviewers, on Claude Code 2.1.355. A run in which a safeguard flags the lead or a reviewer
   gives no verdict, and never moves to an older model. The budget cap of 10 USD a run and the
   sign-in stay.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the Context, point 1 and Amends name the
+  model that it replaced
 
 ## Context
 
-ADR-20261215-2115 put the CI review on Sonnet 5.5 at xhigh effort. Sonnet 5.6 came out on
-2026-12-21 at the same token prices. In CodeRabbit's code review tests, published that day, it
-finds more of the known issues at every effort level than Sonnet 5.5 finds at xhigh, and more
-effort adds little:
+Since 2026-12-15 (#885) the CI review ran Sonnet 5.5 at xhigh effort, which the maintainer chose
+as a middle tier between Haiku and Opus. Sonnet 5.6 came out on 2026-12-21 at the same token
+prices. In CodeRabbit's code review tests, published that day, it finds more of the known issues
+at every effort level than Sonnet 5.5 finds at xhigh, and more effort adds little:
 
 | Known issues found | Low | Medium | High | xHigh |
 |---|---|---|---|---|
@@ -32,9 +33,9 @@ there than from Sonnet 5.5. The maintainer did not accept that, and ruled on thi
 
 ## Decision
 
-1. **The CI review runs Claude Sonnet 5.6 (`claude-sonnet-5-6`) at medium effort, for the lead
-   and both reviewers.** This replaces Sonnet 5.5 at xhigh in point 1 of ADR-20261215-2115, and
-   the xhigh effort of ADR-20261129-0635, Decision 6.
+1. **The CI review runs Claude Sonnet 5.6 (`claude-sonnet-5-6`) at medium effort, for the lead and
+   both reviewers.** This replaces Sonnet 5.5 at xhigh, and the model and effort of
+   ADR-20261129-0635, Decision 6.
 2. **Claude Code is pinned to 2.1.355,** the release tested (Evidence). Sonnet 5.6 needs 2.1.354
    or later.
 3. **A run in which a safeguard flags a request gives no verdict,** and the pull request falls

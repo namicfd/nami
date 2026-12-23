@@ -2,20 +2,22 @@
 
 - Date: 2026-12-17
 - Deciders: maintainer
-- Amends: ADR-0041 (point 4, the diagnostics file; point 5, the output format; points 6 and 7,
-  `format_version`)
 - Summary: Everything a run writes is a named output of one kind: `checkpoint`, a reduction such
   as `cast`, or `scalars`. Each output time is a `.ndf` directory with a text index, the
   resolved configuration, a block table and data files, one per node: no ghost cells, the
   problem's definition included, unknown fields ignored unless `[requires]` names them.
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Amends is gone, since ADR-0041 now says it;
+  the Context and point 6, the wording that goes with that
+- Changed: 2026-12-23, #1134, ruled by the maintainer: point 1, ADR-20261222-2149 defines the
+  interface of the outputs extension point
 
 ## Context
 
-ADR-0041 fixed nami's own output format for M0: one file per output time, a text header, then
+ADR-0041 first fixed nami's own output format for M0: one file per output time, a text header, then
 each block's raw `f64` values with their ghost cells, at offsets computed in advance. Checkpoints
 are the same files, and the per-step diagnostics go to `diagnostics.jsonl`. That served the 1D
-walking skeleton. The maintainer's planning for a data viewer (2026-12-16 and 2026-12-17) found
-what it lacks for the viewer, for 3D and MHD, and for runs on many nodes:
+walking skeleton. The maintainer's planning for a data viewer (2026-12-16 and 2026-12-17) found what
+it lacks for the viewer, for 3D and MHD, and for runs on many nodes:
 
 - **What a reader needs to know.** The header names no variable and gives no coordinates, and it
   does not say which problem the run solved, so a viewer cannot pick the exact solution to
@@ -47,8 +49,9 @@ parallel I/O literature) is summarised under Evidence.
    - reductions of the state, each cheaper and so written more often: `cast` (chosen variables
      cast to `f32` or `f64`) first, and later kinds such as slices and projections. A problem
      crate may add its own kinds, for example to store a derived field, through the outputs
-     extension point of ADR-0035 and ADR-0037. That point has no interface yet: ADR-0037 leaves
-     it to "the first plan that needs one", which is the `outputs` plan that follows this ADR.
+     extension point of ADR-0035 and ADR-0037. ADR-20261222-2149 defines that point's
+     interface. ADR-0037 leaves it to "the first plan that needs one", which is the `outputs`
+     plan that follows this ADR.
    - `scalars`: global numbers every n steps (the time, the time step, the conservation totals
      and the activation counts of ADR-0041, point 4), one JSON line per record, with every
      float in the shortest form that reads back to the same bits. This replaces the diagnostics
@@ -89,8 +92,7 @@ parallel I/O literature) is summarised under Evidence.
      problem's pulse, is such a key, so that a reader can rebuild the exact solution;
    - the mesh: the domain's bounds, the coordinate system, the block size, the levels;
    - each variable: its name, centring, vector component and type.
-6. **Versions and unknown content.** The version is a major and a minor number, which replace
-   `format_version`.
+6. **Versions and unknown content.** The version is a major and a minor number.
    - A reader refuses another major version and reads any minor one. A minor version only adds
      content that older readers may ignore.
    - Readers ignore unknown keys and sections of the index, except `[requires]`. That section

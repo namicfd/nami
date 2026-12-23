@@ -180,6 +180,7 @@ impl<C: Combination<System = Burgers>> Problem for Averages<C> {
     type Combination = C;
     type Settings = ();
 
+    const NAME: &'static str = "averages";
     /// Burgers' equation has no parameter, so the configuration has only the solver's keys.
     const SCHEMA: &'static [Key] = &SOLVER_KEYS;
 
@@ -282,9 +283,10 @@ fn configuration(problem: &BurgersProblem<'_>) -> String {
     let [cells_x, cells_y, cells_z] = active.map(|is_active| if is_active { cells } else { 1 });
     assert_eq!(cells_x * cells_y * cells_z, cells, "a 1D run has {cells} cells in all");
     format!(
-        "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\n\
+        "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\
+         boundary = \"periodic\"\n\n\
          [time]\ncourant = {:?}\nend = {END_TIME:?}\n\n[memory]\nbudget_bytes = {BUDGET_BYTES}\n\n\
-         [output]\ndirectory = \".\"\n",
+         [run]\ndirectory = \".\"\n",
         problem.courant(),
     )
 }
