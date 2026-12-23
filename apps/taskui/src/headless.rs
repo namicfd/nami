@@ -16,6 +16,7 @@ use gpui::{
 };
 use image::RgbaImage;
 
+use crate::app::View;
 use crate::board::Board;
 use crate::scene::Scene;
 use crate::view::BoardView;
@@ -156,7 +157,8 @@ fn draw(
     board: &Board,
     window: WindowSize,
 ) -> anyhow::Result<Shot> {
-    let (handle, bounds) = open(headless, BoardView::new(board.clone()), window)?;
+    let scene = Scene::new(board.clone(), &View::initial(), window);
+    let (handle, bounds) = open(headless, BoardView::showing(scene), window)?;
     capture(headless, handle.into(), bounds)
 }
 
