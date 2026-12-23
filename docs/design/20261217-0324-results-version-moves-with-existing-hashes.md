@@ -26,7 +26,7 @@ fail it if it did not (#930). The code owner ruled on #930: "`results_version` g
 an existing hash line in `crates/solver/determinism.txt` changes. Adding a new problem's line,
 or editing a comment, does not bump it. The planned check compares the existing lines, not the
 `changes-results` label; the label job stays as it is." This ADR records that ruling
-(ADR-20261129-1613, point 1).
+(ADR-0000, point 1).
 
 ## Decision
 

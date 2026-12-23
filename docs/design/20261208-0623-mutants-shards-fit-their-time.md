@@ -10,7 +10,7 @@
   Consequences: every mutant runs every night, in as many shards as the mutants need
   (ADR-20261222-1311)
 - Changed: 2026-12-23, #1122, ruled by the maintainer: Amends no longer names ADR-20261204-1926,
-  which says itself how many shards run
+  whose point 6 no longer gives the shards a night or the value of `PER_SHARD`
 
 ## Context
 
