@@ -2,14 +2,16 @@
 
 - Date: 2026-11-26
 - Deciders: maintainer
-- Amends, once accepted: ADR-0007 (thresholds as Rust constants; Athena++ as a second source of
+- Amends: ADR-0007 (thresholds as Rust constants; Athena++ as a second source of
   reference data) and ADR-0001 (the pinned Athena++ of ADR-0034 point 8 becomes a
   reference-generation tool beside SymPy and PyClaw)
 - Summary: Check suites chosen by declared properties, owned by `reference`. An outside anchor per
   system, Athena++ as a second source of reference data, bitwise architecture tests, a split gate,
-  thresholds as Rust constants. Amends 0007 and 0001 once accepted.
+  thresholds as Rust constants. Amends 0007 and 0001.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: what the two bitwise tests need for
   constrained transport
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Amends and the Summary are not conditional,
+  since the ADR is in force (ADR-20261129-1613, point 4)
 
 ## Context
 

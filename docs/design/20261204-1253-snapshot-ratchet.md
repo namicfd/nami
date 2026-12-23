@@ -10,6 +10,8 @@
   it from cache, and `cargo xtask ratchet snapshot --update` writes it but refuses a loosening.
   Later stages batch the corpus's tree copies and add a snapshot step to the CI judge. Every
   random placement of ADR-0022 stays, so no safeguard loosens.
+- Changed: 2026-12-23, #1123, ruled by the maintainer: the alternative of one snapshot file, no
+  evidence is carried into the merge queue (ADR-20261205-1116)
 
 ## Context
 
@@ -211,9 +213,9 @@ That is why this ADR thins no placement: the spot check is all of them.
 - **bazel-lib's `write_source_files` with a `diff_test`** (#406's sketch). It needs a new Bazel
   module in `MODULE.bazel`, and its writer cannot refuse a loosening, which point 3 needs. A unit
   test of xtask's own code gives the same cached comparison, under cargo too.
-- **One file for the whole snapshot, or one for the tables.** Every rule PR would change it, and
-  rule PRs would invalidate each other's carried evidence in the merge queue, as
-  `docs/RULES.md` did (ADR-20261201-1517). One file per id instead.
+- **One file for the whole snapshot, or one for the tables.** Every rule PR would change it, so rule
+  PRs would collide in it, as they did in `docs/RULES.md` (ADR-20261201-1517). One file per id
+  instead.
 
 ## Evidence
 

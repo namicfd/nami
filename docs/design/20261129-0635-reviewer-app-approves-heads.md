@@ -13,6 +13,8 @@
   `bot/passes` PR, point 3 says that it is gone, and Consequences gives the review's budget of today
 - Changed: 2026-12-23, #1122, ruled by the maintainer: the alternative that `nami-ci` approves, the
   `bot/passes` PR is gone (ADR-20261129-1827, point 8)
+- Changed: 2026-12-23, #1123, ruled by the maintainer: point 5 and Consequences, the model job may
+  sign in with the subscription's stored token (ADR-20261205-0519)
 
 ## Context
 
@@ -64,10 +66,12 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
 4. **Only the reviewer resolves its threads** (ADR-0022). A thread that anyone else resolves
    stays open, and the app opens it again. The app reads replies only from `nami-agent[bot]`
    and the code owners.
-5. **No stored key reaches a PR's code or an authoring machine.** The app's key is a secret of
-   the environment `nami-reviewer`, which only `main` may use, in a job that runs no PR code
-   (ADR-0023). The model job signs in to Anthropic through workload identity federation, whose
-   rule accepts only the OIDC token of `review.yml` on `main`.
+5. **No stored key reaches a PR's code or an authoring machine.** The app's key and the token of the
+   maintainer's Claude subscription are secrets of the environment `nami-reviewer`, which only
+   `main` may use (ADR-0023). The post job names only the key, the model job only the token, and
+   neither runs PR code. The model job signs in to Anthropic through workload identity federation,
+   whose rule accepts only the OIDC token of `review.yml`'s model job on `main`, or with that token
+   (ADR-20261205-0519).
 6. **The CI review runs Claude Haiku 5.5 at xhigh effort, for the lead and both reviewers**
    (the maintainer's decision of 2026-11-29: a review budget of about 200 USD a month). Opus
    5.5 at high cost 0.61 to 1.23 USD a run. The choice rests on replays of the CI review, with
@@ -100,7 +104,8 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
 
 - A PR that touches no owned path merges with no human once the app approves. Protected paths still
   wait for the code owner.
-- Each pushed head of a reviewed PR costs one model run, capped at 10 USD (ADR-20261217-0951).
+- Each pushed head of a reviewed PR costs one model run, capped at 10 USD (ADR-20261217-0951). On
+  the subscription the cap bounds the run's size, not money (ADR-20261205-0519, point 6).
 - A review that a PR misleads could approve it: the model reads the PR. Only trusted authors'
   PRs are reviewed, the model's tools only read, and the sampled audits of ADR-0008 stand
   behind it.

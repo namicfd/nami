@@ -2,12 +2,14 @@
 
 - Date: 2026-11-26
 - Deciders: maintainer
-- Amends, once accepted: ADR-0001 (a system library besides `libm`) and ADR-0014 points 2 to 4
+- Amends: ADR-0001 (a system library besides `libm`) and ADR-0014 points 2 to 4
   (`unsafe` in a second crate, an `#[expect]` budget of at least 2, and the first `unsafe` in
   runtime code)
 - Summary: A crate `fabric` binds `libibverbs` behind the off-by-default feature `infiniband`,
   with `unsafe` confined to it. Amends 0001 and 0014 points 2 to 4 (a second crate with `unsafe`,
-  a second `#[expect]`, the first `unsafe` in runtime code) once accepted.
+  a second `#[expect]`, the first `unsafe` in runtime code).
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Amends, the Summary and point 5 are not
+  conditional, since the ADR is in force (ADR-20261129-1613, point 4)
 
 ## Context
 
@@ -37,7 +39,7 @@ library. ADR-0034 accepted a small binding crate in principle. This ADR gives it
 4. **The system library is linked only with the cargo feature `infiniband`,** which is off by
    default. Workstation builds, CI and every test run without it. No external crate is added, so
    the dependency closure of ADR-0001 stays `{libm}`.
-5. **It is built in M7.** This ADR is accepted before then, so that M7's plan can rely on it.
+5. **It is built in M7.** This ADR is in force before then, so that M7's plan can rely on it.
 
 ## Enforcement
 

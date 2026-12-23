@@ -6,6 +6,8 @@
 - Summary: The ratchet's rule-set check reads `NAME_BANS` row by row, as it reads `PATH_BANS`
   and `MACRO_BANS`: a new name ban row is additive, a change to an existing row's snapshot is an
   edit, and a removed, narrowed or moved row is a loosening.
+- Changed: 2026-12-23, #1123, ruled by the maintainer: point 6, ADR-0022 now says itself what a
+  changed snapshot does
 
 ## Context
 
@@ -46,13 +48,9 @@ exceptions, or it is a loosening, and the fields that say which are `names`, `al
    snapshot is an existing rule-path file that changed, an edit (ADR-20261204-1253, point 7).
    So it needs the reviewer app's or a code owner's approval, as the same change to a path or
    macro ban does. The rule-set check still reports a loosening there.
-6. **"Registry rows", the sentence after the lists.** That point says "So a change to the tables
-   alone in those fields (rows added, scopes widened, allowed lists shrunk, messages reworded) is
-   additive and passes with no mutant at all." Since ADR-20261204-1253, read it as "So a change
-   to the tables alone in those fields is additive and passes with no mutant at all when it
-   changes no committed snapshot: rows added, with their new snapshots, and messages reworded.
-   A widened scope or a shrunk allowed list changes the row's snapshot, so it is an edit
-   (ADR-20261204-1253, point 7)". This holds for all three ban tables.
+6. **"Registry rows", the sentence after the lists.** What ADR-0022 says there of a change to the
+   tables alone holds for all three ban tables: it is additive only when it changes no committed
+   snapshot (ADR-20261204-1253, point 7).
 
 ## Enforcement
 

@@ -2,11 +2,14 @@
 
 - Date: 2026-11-26
 - Deciders: maintainer
-- Amends, once accepted: ADR-0001 (a numpy-only output reader in `tools/`, a Python tool besides
+- Amends: ADR-0001 (a numpy-only output reader in `tools/`, a Python tool besides
   reference generation)
 - Summary: Problem binaries with `run`, `check` and `restart`; a strict TOML subset with no
   defaults; own binary format with version metadata; restart refuses a different build. Bitwise
   across platforms, decompositions and restarts.
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Amends is not conditional, since the ADR is
+  in force (ADR-20261129-1613, point 4); points 4 to 8, an output is a `.ndf` directory with an
+  index, not a file with a header (ADR-20261217-0001)
 
 ## Context
 
@@ -25,27 +28,29 @@ has changed.
 3. **The configuration is a strict subset of TOML,** read by nami's own parser. It has no
    defaults. Unknown keys, missing keys and wrong types are errors whose message names the file,
    the line and the fix.
-4. **Diagnostics:** per-step JSON Lines (time, time step, conservation totals, activation counts),
-   and errors as single `ERROR` lines on stderr. Their buffers are allocated at init.
-5. **Output:** nami's own binary format. One file per output, written in parallel with `pwrite`
-   at offsets computed in advance. A self-describing header, then raw little-endian `f64`.
-   Checkpoints use the same format and keep exact bits. A numpy-only Python reader lives in
-   `tools/`. An XDMF sidecar is optional.
-6. **Version metadata** in every output and checkpoint: `format_version`; `results_version`,
-   which every `changes-results` PR increments; the nami commit with a dirty flag; the `rustc`
-   version; a hash of `Cargo.lock`; the target and its CPU flags; the type names of the compiled
-   combination; and the resolved configuration. A `std`-only build script gathers the build
-   fields.
+4. **Diagnostics:** JSON Lines every n steps (time, time step, conservation totals, activation
+   counts), which are an output of the kind `scalars` (ADR-20261217-0001, point 1), and errors as
+   single `ERROR` lines on stderr. Their buffers are allocated at init.
+5. **Output:** nami's own binary format, `.ndf` (ADR-20261217-0001). Each output time is a
+   directory: a text index that describes it, the resolved configuration, a block table, and raw
+   little-endian values at offsets computed in advance. Checkpoints use the same format and keep
+   exact bits. A numpy-only Python reader lives in `tools/`. An XDMF sidecar is optional.
+6. **Version metadata** in every `.ndf` output, checkpoints among them: the format's version, a
+   major and a minor number (ADR-20261217-0001, point 6); `results_version`, which every
+   `changes-results` PR increments; the nami commit with a dirty flag; the `rustc` version; a hash
+   of `Cargo.lock`; the target and its CPU flags; the type names of the compiled combination; and
+   the resolved configuration. A `std`-only build script gathers the build fields.
 7. **Restart compares builds.** If a field that affects bits differs, the restart is refused:
-   `format_version`, `results_version`, the `rustc` version, the `Cargo.lock` hash or the
-   compiled combination. The commit, the dirty flag and the target are recorded but do not
-   refuse a restart, since point 8 promises the same bits across them.
-   `--allow-different-build` overrides this and records it in the output.
+   `results_version`, the `rustc` version, the `Cargo.lock` hash or the compiled combination. The
+   commit, the dirty flag and the target are recorded but do not refuse a restart, since point 8
+   promises the same bits across them. `--allow-different-build` overrides this and records it in
+   the output. A checkpoint of another major version of the format is always refused
+   (ADR-20261217-0001, point 8).
 8. **Guarantees:** with the same source, `Cargo.lock`, toolchain and configuration, results are
-   bitwise reproducible across platforms (ADR-0005), across decompositions and across restarts.
-   Bits are not guaranteed across `results_version` changes, and each such change is explained
-   (ADR-0005). A determinism hash covers the data, not the header, whose commit and dirty flag
-   change with every commit.
+   bitwise reproducible across platforms (ADR-0005), across decompositions and across restarts. Bits
+   are not guaranteed across `results_version` changes, and each such change is explained
+   (ADR-0005). A determinism hash covers the data, not the index, whose commit and dirty flag change
+   with every commit.
 9. **No Python bindings.**
 
 ## Enforcement
