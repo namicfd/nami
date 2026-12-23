@@ -108,9 +108,10 @@ pub trait Producer: Sized {
 /// The exact solution of linear advection along one axis of [0, 1) with periodic boundaries:
 /// u(x, t) = u₀(x − a t), from the smooth profile or the pulse of `reference::advection`.
 ///
-/// Its shift a t is one `f64` product, off by up to half a unit in its last place. That is
-/// 2⁻⁵³ of the distance moved, so after k periods the averages are those of a profile up to
-/// about k · 2⁻⁵³ periods away from the exact one.
+/// Its shift a t is one `f64` product, off by up to half a unit in its last place, which is at
+/// most 2⁻⁵³ of the distance moved. For a < 0, reducing it into [0, 1] rounds again, by up to 2⁻⁵⁴
+/// of a period. So after k periods the averages are those of a profile up to about
+/// (k + ½) · 2⁻⁵³ periods away from the exact one.
 #[derive(Clone, Copy, Debug)]
 pub struct Advection {
     /// The speed a along the active axis, finite.
@@ -307,8 +308,8 @@ mod tests {
     use super::*;
     use crate::run::support::{Written, description};
 
-    /// The definition of a run of the pulse [0.3, 0.45) with speed 1 on 32 cells along x, as the
-    /// solver's advection example records it.
+    /// The definition of a run of the pulse [0.3, 0.45) with speed 1 on 32 cells along x: its
+    /// problem, parameters and mesh are as the solver's advection example records them.
     fn pulse_run() -> Description {
         let mut defined = description(&Written::new(Values::F64(&[0.0; 32])));
         let parameter = |name: &str, value| Parameter { name: name.into(), value };
