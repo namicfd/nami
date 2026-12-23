@@ -16,6 +16,7 @@
 pub mod advection;
 pub mod burgers;
 pub mod coordinates;
+pub mod euler;
 pub mod integrator;
 pub mod limiter;
 pub mod math;
