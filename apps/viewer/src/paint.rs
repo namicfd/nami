@@ -189,6 +189,7 @@ fn paint_raster(raster: &Raster, origin: Position<Pixels>, window: &mut Window) 
     for row in &rows {
         for column in &columns {
             let Rgba([red, green, blue, alpha]) = *pixels.get_pixel(*column, *row);
+            assert!(alpha == u8::MAX, "a raster's pixels are opaque, got alpha {alpha}");
             // The bytes of gpui's images are BGRA.
             bytes.extend([blue, green, red, alpha]);
         }
