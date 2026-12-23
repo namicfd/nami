@@ -15,8 +15,6 @@ use gpui::{
 };
 
 use crate::app::{Action, BAR_HEIGHT, FONT_FAMILY, State, ViewKind};
-#[cfg(target_os = "linux")]
-use crate::display;
 use crate::headless::WindowSize;
 use crate::paint::{self, Measurer};
 use crate::views::profile::{BUTTON_WIDTH, KNOB_WIDTH, Profiles, SLIDER_HEIGHT, Track};
@@ -193,26 +191,19 @@ fn content_size(window: &Window) -> WindowSize {
     WindowSize { width: side(whole.width.0), height: side(whole.height.0) }
 }
 
-/// The gpui application on this desktop, which has not started yet.
-///
-/// # Errors
-///
-/// On Linux, [`display::check`] finds no Wayland display that answers, without which gpui would
-/// panic.
+/// The gpui application on this desktop, which has not started yet. Call
+/// [`crate::display::check`] first: without a Wayland display that answers, gpui panics.
 #[cfg(target_os = "linux")]
-pub fn application() -> Result<Application> {
-    display::check(&gpui::GraphicalEnvironment::detect())?;
-    Ok(gpui_platform::linux(gpui::WindowingModes::WAYLAND))
+#[must_use]
+pub fn application() -> Application {
+    gpui_platform::linux(gpui::WindowingModes::WAYLAND)
 }
 
 /// The gpui application on this desktop, which has not started yet.
-///
-/// # Errors
-///
-/// None on this platform.
 #[cfg(not(target_os = "linux"))]
-pub fn application() -> Result<Application> {
-    Ok(gpui_platform::application())
+#[must_use]
+pub fn application() -> Application {
+    gpui_platform::application()
 }
 
 /// The state that `actions` leave, run from the app's first state, with text measured by `system`.

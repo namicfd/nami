@@ -15,8 +15,8 @@
 #   (ADR-20261204-1959): to judge such a head with cargo, a person runs `cargo xtask ratchet`,
 #   or passes a head xtask built by other means as `--head-xtask`.
 #
-# Everything else, the planting, tidy and dylint runs and the mutation testing, is the
-# ratchet's own, with cargo where it uses cargo.
+# Everything else, the planting and the tidy and dylint runs, is the ratchet's own, with cargo
+# where it uses cargo.
 #
 # Usage (from bazel run): ratchet.sh <xtask> <ratchet arguments...>
 set -euo pipefail

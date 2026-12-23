@@ -248,8 +248,8 @@ struct Row {
 /// Every changed field of a registry row that no check proves, as an unproven item.
 ///
 /// Those are the fields that the rule-set check does not compare ([`COMPARED`]) and that are
-/// not documentation only ([`DOCUMENTATION`]): no data check proves them, and a table makes no
-/// mutant. Rows are matched by table and id; a new or removed row changes every field it has.
+/// not documentation only ([`DOCUMENTATION`]): no data check proves them. Rows are matched by table
+/// and id; a new or removed row changes every field it has.
 ///
 /// # Errors
 ///
