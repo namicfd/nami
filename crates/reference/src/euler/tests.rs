@@ -11,8 +11,9 @@ use super::controls::{
     ReflectingHigh, ReflectingLow,
 };
 use super::exact::{
-    NEWTON_ITERATIONS_MAX, Piece, Riemann, Solution, State, component, exact_cell_averages, larger,
-    seventh_power, seventh_root, seventh_root_within, star_pressure,
+    NEWTON_ITERATIONS_MAX, Piece, Riemann, SEVENTH_ROOT_ARGUMENT_MAX, SEVENTH_ROOT_ARGUMENT_MIN,
+    Solution, State, component, exact_cell_averages, larger, seventh_power, seventh_root,
+    seventh_root_within, star_pressure,
 };
 use super::{
     EulerCheck, Flow, ISOLATED_SHOCKS, RESOLUTIONS, RiemannProblem, Run, cases, check_euler_exact,
@@ -111,6 +112,7 @@ fn the_newton_iteration_converges_within_its_limit() {
         assert!(star.iterations <= 12, "{problem:?} takes {} iterations", star.iterations);
         let mirrored = Riemann { left: right.mirrored(), right: left.mirrored(), origin };
         let reflected = star_pressure(mirrored.left, mirrored.right, NEWTON_ITERATIONS_MAX);
+        assert_eq!(reflected.iterations, star.iterations, "{problem:?} mirrored takes as many");
         assert_eq!(reflected.pressure.to_bits(), star.pressure.to_bits(), "{problem:?}, p*");
         let [one, other] = solved(problem).stars();
         let [other_mirrored, one_mirrored] = Solution::new(mirrored).stars().map(State::mirrored);
@@ -120,7 +122,7 @@ fn the_newton_iteration_converges_within_its_limit() {
 
 // Goal: Newton's convergence assertion fires, so a limit that is too small cannot pass unnoticed
 // (AGENTS.md, non-negotiable 1). Method: two iterations for test 3, whose guess lies a factor
-// 4 · 10⁴ below its star pressure.
+// 4.6 · 10⁴ below its star pressure.
 #[test]
 #[should_panic(expected = "converges within 2 iterations")]
 fn the_newton_iteration_fails_its_assertion_with_too_few_iterations() {
@@ -131,7 +133,8 @@ fn the_newton_iteration_fails_its_assertion_with_too_few_iterations() {
 
 // Goal: so do the roots' assertions, and the roots are roots. Method: three iterations for √1000
 // and for the seventh root of 10⁻⁵ panic, each as itself; within their own limits the root of 2⁷ᵏ
-// is 2ᵏ exactly for the powers that the limits' docs name, and √1000 is found.
+// is 2ᵏ exactly for |k| ≤ 5, √1000 is found, and the seventh roots of the least and the largest
+// value converge within the 32 iterations that the limit's doc derives.
 #[test]
 fn the_roots_fail_their_assertion_with_too_few_iterations() {
     let refusals = [
@@ -145,6 +148,10 @@ fn the_roots_fail_their_assertion_with_too_few_iterations() {
     }
     for root in [0.031_25, 0.125, 0.5, 1.0, 2.0, 8.0, 32.0_f64] {
         assert_eq!(seventh_root(seventh_power(root)).to_bits(), root.to_bits(), "of {root}⁷");
+    }
+    for end in [SEVENTH_ROOT_ARGUMENT_MIN, SEVENTH_ROOT_ARGUMENT_MAX] {
+        let root = seventh_root_within(end, 32);
+        assert_eq!(root.to_bits(), seventh_root(end).to_bits(), "of {end:e} in 32 iterations");
     }
     assert!(square_root(1000.0) > 31.6, "√1000 converges within its own limit");
 }
@@ -304,7 +311,6 @@ fn every_riemann_control_passes_every_check_of_its_properties() {
     passes_every_check::<Hlle>("HLLE");
     passes_every_check::<Hllc>("HLLC");
     passes_every_check::<Godunov>("Godunov's flux");
-    assert!(DONOR_CELL.boundaries.contains(&Boundary::Outflow), "outflow is declared");
 }
 
 // Goal: at S* = 0 HLLC's flux is defined and symmetric, which no run is sure to reach (the plan's

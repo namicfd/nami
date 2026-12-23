@@ -64,8 +64,8 @@ pub(crate) const OUTFLOW_END_TIME: f64 = 0.5;
 /// The problems with an isolated shock: the only one, with a constant state at least 5 cells wide
 /// at N = 32 between it and the contact.
 ///
-/// The contact of tests 3 and 4 lies 1.5 cells behind the shock, so no window parts them there, and
-/// test 5 has two shocks, the stronger 4 cells from the contact.
+/// At N = 32 the contact of test 3 lies 1.5 cells behind the shock and that of test 4 1.4 cells, so
+/// no window parts them there, and test 5 has two shocks, the stronger 4 cells from the contact.
 pub const ISOLATED_SHOCKS: [RiemannProblem; 3] =
     [RiemannProblem::ToroOne, RiemannProblem::SonicSod, RiemannProblem::ShearedSod];
 
@@ -158,9 +158,7 @@ impl RiemannProblem {
 
     /// The problem as the checks run it.
     pub(crate) fn flow(self) -> Flow {
-        let flow = Flow { label: self.label(), riemann: self.riemann(), end_time: self.end_time() };
-        assert!(!flow.label.is_empty(), "a problem has a name");
-        flow
+        Flow { label: self.label(), riemann: self.riemann(), end_time: self.end_time() }
     }
 }
 

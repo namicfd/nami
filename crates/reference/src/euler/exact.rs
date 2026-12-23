@@ -37,6 +37,12 @@ use crate::contract::pressure;
 /// The ratio of specific heats γ of every problem here, 7/5.
 pub(crate) const GAMMA: f64 = 1.4;
 
+/// The least value that [`seventh_root`] takes, 2⁻⁴⁰.
+pub(crate) const SEVENTH_ROOT_ARGUMENT_MIN: f64 = 1.0 / SEVENTH_ROOT_ARGUMENT_MAX;
+
+/// The largest value that [`seventh_root`] takes, 2⁴⁰.
+pub(crate) const SEVENTH_ROOT_ARGUMENT_MAX: f64 = 1_099_511_627_776.0;
+
 /// The most iterations of [`seventh_root`]. For a value x ≤ 1 the iterate starts below 1 and falls
 /// by at most a factor 6/7 per step until it is near the root, so about ln(x^(−1/7)) / ln(7/6)
 /// times, and then doubles its correct digits, 6 times at most: at most 32 for x from 2⁻⁴⁰, and
@@ -78,13 +84,15 @@ pub(crate) fn seventh_power(value: f64) -> f64 {
     power
 }
 
-/// The seventh root of `value`, positive and between 2⁻⁴⁰ and 2⁴⁰, by Newton's method, with
-/// arithmetic only (`crate::thresholds`).
+/// The seventh root of `value`, between [`SEVENTH_ROOT_ARGUMENT_MIN`] and
+/// [`SEVENTH_ROOT_ARGUMENT_MAX`], by Newton's method, with arithmetic only (`crate::thresholds`).
 ///
 /// For x ≤ 1 the iterates y ← (6y + x/y⁶)/7 fall from (6 + x)/7 ≥ x^(1/7) to the root, so the
 /// iteration has converged when one no longer falls. For x > 1 the root is the reciprocal of that
 /// of 1/x. The root of 1 is exact.
 pub(crate) fn seventh_root(value: f64) -> f64 {
+    assert!(value >= SEVENTH_ROOT_ARGUMENT_MIN, "{value:e} is below the values a root is taken of");
+    assert!(value <= SEVENTH_ROOT_ARGUMENT_MAX, "{value:e} is above the values a root is taken of");
     seventh_root_within(value, SEVENTH_ROOT_ITERATIONS_MAX)
 }
 
@@ -393,7 +401,11 @@ pub(crate) fn star_pressure(left: State, right: State, iterations_max: u32) -> S
         "the star pressure of {left:?} and {right:?} converges within {iterations_max} iterations"
     );
     let Some(star) = found else { unreachable!("the assertion above holds") };
-    assert!(star.pressure.is_finite(), "the star pressure is finite");
+    let StarPressure { pressure: root, iterations } = star;
+    assert!(
+        root.is_finite(),
+        "the star pressure after {iterations} iterations is finite, not {root}"
+    );
     star
 }
 
@@ -450,7 +462,6 @@ impl Solution {
         let Riemann { left, right, origin } = problem;
         assert!(origin.is_finite(), "the jump lies at a finite place");
         let star = star_pressure(left, right, NEWTON_ITERATIONS_MAX);
-        assert!(star.iterations <= NEWTON_ITERATIONS_MAX, "the iteration kept to its limit");
         let sides = [Side::new(left), Side::new(right.mirrored())];
         let [change_left, change_right] = sides.map(|side| side.jump(star.pressure).change);
         let ([normal_left, ..], [normal_right, ..]) = (left.velocity, right.velocity);

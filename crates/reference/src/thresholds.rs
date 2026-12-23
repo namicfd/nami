@@ -713,7 +713,10 @@ pub const EULER_SPEED_ROUNDING: f64 = 6.0 * f64::EPSILON;
 ///   size 5 `c_K`, and by 6 |`f_K`| across a shock. The residual f(p) errs by those and by twice
 ///   the size of its terms, δ in all. Newton's method stops where the residual's sign is lost, so
 ///   p* errs by a relative κ = δ/(p* f′(p*)) + 1, at most 125 on the 123 problem and 45 on those
-///   with a shock, and u* by 1.2 δ, at most 32 S;
+///   with a shock, and u* by 1.2 δ, at most 32 S. On the 123 problem p* may be the closed-form
+///   guess itself, of which the first step finds no residual to correct: there both sound speeds
+///   are equal, and it errs by at most 7 (1.15 · 3.5 + 2.2 + 5 + 1) + 6 ≤ 92, from the sound
+///   speeds, the velocities, the weight, the quotient and the power, which is below that κ;
 /// - **the states.** The star densities err by 5 (κ/7 + 4.2) + 4 ≤ 115 behind a rarefaction, and by
 ///   ¾ κ + 5 behind a shock, so the star momenta by 115 + 32 + 1 and the star energies by κ + 4 of
 ///   their scales. Inside a fan the depth s errs by 7, u by 41 S and a product of n linear factors
@@ -775,7 +778,9 @@ pub const EULER_SHOCK_POSITION_TOLERANCE: f64 = 1.0;
 /// the geometric mean of 0.089 and 0.233, separates them by a factor of 1.5 or more on each side.
 ///
 /// A wall at the other face alone, which only the rarefaction reaches, measures as little as 0.051
-/// and passes: the mirrored run catches it.
+/// and passes: the mirrored run catches it. Ghost cells that are filled once and never again pass
+/// both runs, at most at 0.086: they keep the far state, which is what lies beyond the face on the
+/// whole line. So the check does not show that a scheme fills them before every stage.
 pub const EULER_OUTFLOW_RATIO: f64 = 0.15;
 
 /// The rounding bound of the exact cell averages of Burgers' equation (`crate::burgers`).
@@ -1695,6 +1700,9 @@ mod tests {
         let [_, _, speed] = m2_star_errors(RiemannProblem::ToroOne.riemann());
         reach = larger(reach, speed * OUTFLOW_END_TIME);
         assert!(reach <= 1.1, "t S is at most 1.1, not {reach}");
+        // The closed-form guess on the 123 problem, which enters as κ does.
+        let guess = 7.0 * (1.15 * 3.5 + 2.2 + 5.0 + 1.0) + 6.0;
+        assert!(guess <= 92.0, "the guess errs by {guess}, below the κ of 125 used there");
         // The states: the star's density, momentum and energy, and a fan's momentum and pressure.
         let density = 5.0 * (125.0 / 7.0 + 4.2) + 4.0;
         assert!(density <= 115.0, "behind a rarefaction, {density}");
