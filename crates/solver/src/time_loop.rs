@@ -10,7 +10,7 @@
 //! below), then takes the CFL time step from it, and runs the integrator's table: per stage, over
 //! every block, in the phases of ADR-0038, which numbers them:
 //!
-//! - phase 1, the periodic ghost fill;
+//! - phase 1, the ghost fill: face by face, each by its boundary condition;
 //! - phase 2, the fluxes along each active direction: primitive variables, reconstruction, and the
 //!   Riemann solver in the face frame at every face of the interior;
 //! - phase 4, the update: the combination of the 3S* registers (`kernels::integrator`), then the
@@ -49,8 +49,10 @@
 //! [`StepError`]: the counter never wraps.
 //!
 //! M0 runs 1D problems (the M0 plan, Problem): init refuses a mesh with more than one active
-//! axis. The domain is the unit cube, in one block with periodic boundaries.
+//! axis. The domain is the unit cube, in one block, whose faces all have the boundary condition
+//! of [`KEY_BOUNDARY`].
 
+use core::any::type_name;
 use core::error::Error;
 use core::fmt;
 use core::ops::Range;
@@ -65,13 +67,13 @@ use kernels::riemann::RiemannSolver;
 use kernels::system::{Direction, EquationSystem as _, FaceFrame as _};
 use kernels::update::{FaceFluxes, Sweep, update_row};
 use mesh::block::{AxisGeometry, Block, BlockLayout, Geometry, InteriorCells};
-use mesh::ghost::PeriodicFill;
+use mesh::ghost::{Face, OutflowFill, PeriodicFill};
 use mesh::pool::{BlockIndex, MemoryBudget, Pool};
 use ndf::write::PATH_BYTES_LIMIT;
 
 use crate::config::{Config, Key, Kind};
 use crate::problem::{
-    BlockCoordinates as _, Combination, ParametersOf, Problem, SystemOf, Variables as _,
+    BlockCoordinates as _, Boundary, Combination, ParametersOf, Problem, SystemOf, Variables as _,
 };
 
 /// The cells along x. 1 makes x inactive.
@@ -98,16 +100,14 @@ pub const KEY_CELLS_Z: Key = Key {
     defines_problem: false,
 };
 
-/// The boundary condition on every face of the domain: [`BOUNDARY_PERIODIC`], the only one.
+/// The boundary condition on every face of the domain: the name of a [`Boundary`] that the
+/// problem's combination allows ([`Combination::BOUNDARIES`]).
 pub const KEY_BOUNDARY: Key = Key {
     name: "mesh.boundary",
     kind: Kind::Text,
     meaning: "the boundary condition of the domain",
     defines_problem: true,
 };
-
-/// The value of [`KEY_BOUNDARY`] for a domain that is periodic along every axis.
-pub const BOUNDARY_PERIODIC: &str = "periodic";
 
 /// The Courant number ν of the time step ν Δx / s.
 pub const KEY_COURANT: Key = Key {
@@ -279,6 +279,8 @@ struct Settings {
     interior: InteriorCells,
     /// The one active axis.
     direction: Direction,
+    /// The boundary condition of each face of the block, in the order in which they are filled.
+    boundaries: [(Face, Boundary); 6],
     /// The cell length along the active axis.
     spacing: f64,
     /// The Courant number ν, in (0, 1] and at most the combination's
@@ -359,8 +361,10 @@ pub struct Solver<P: Problem> {
     fluxes: Pool,
     /// The scratch arrays of the flux phase.
     scratch: Scratch,
-    /// The periodic ghost fill.
-    fill: PeriodicFill,
+    /// The ghost fill of a periodic face.
+    periodic: PeriodicFill,
+    /// The ghost fill of an outflow face.
+    outflow: OutflowFill,
     /// The simulation time reached.
     time: f64,
     /// The steps taken.
@@ -393,11 +397,11 @@ impl<P: Problem> Solver<P> {
     /// active axis or more than one, an active axis with fewer cells than the ghost width, a
     /// block too large to count in `u32`, a Courant number above the combination's
     /// [`Combination::COURANT_MAX`], an end time that is not positive or that needs more
-    /// than [`STEPS_MAX`] steps, a budget below one block, a boundary other than
-    /// [`BOUNDARY_PERIODIC`], a run's directory that is empty or too long, or a time step that is
-    /// not a positive finite number. The problem's own refusal of a parameter or setting, from
-    /// [`Problem::parameters`], as it returned it. And one that names the block, for initial
-    /// conditions that are not finite.
+    /// than [`STEPS_MAX`] steps, a budget below one block, a boundary that
+    /// [`Combination::BOUNDARIES`] does not list, a run's directory that is empty or too long, or a
+    /// time step that is not a positive finite number. The problem's own refusal of a parameter
+    /// or setting, from [`Problem::parameters`], as it returned it. And one that names the
+    /// block, for initial conditions that are not finite.
     pub fn init(config: &Config, problem: P) -> Result<Self, InitError> {
         assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
         let settings = settings_read::<P::Combination>(config)?;
@@ -440,7 +444,8 @@ impl<P: Problem> Solver<P> {
             initial,
             fluxes,
             scratch,
-            fill: PeriodicFill::new(layout),
+            periodic: PeriodicFill::new(layout),
+            outflow: OutflowFill::new(layout),
             time: 0.0,
             steps: StepCount::new(0),
             signal_speed: 0.0,
@@ -683,7 +688,12 @@ impl<P: Problem> Solver<P> {
         assert!(stage.is_finite(), "a stage's coefficients are finite: {stage:?}");
         assert!(stage.beta > 0.0, "a stage adds a positive fraction of the step: {stage:?}");
         for (_, mut block) in self.state.blocks_mut() {
-            self.fill.fill(&mut block);
+            for (face, boundary) in self.settings.boundaries {
+                match boundary {
+                    Boundary::Periodic => self.periodic.fill_face(&mut block, face),
+                    Boundary::Outflow => self.outflow.fill_face(&mut block, face),
+                }
+            }
         }
         let frame = Frame::<P::Combination>::new(&self.parameters, self.settings.direction);
         // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
@@ -751,7 +761,7 @@ pub fn schema_holds_solver_keys(schema: &[Key]) -> bool {
 /// Reads and checks the solver's keys.
 fn settings_read<C: Combination>(config: &Config) -> Result<Settings, InitError> {
     let (interior, direction, cells) = mesh_read::<C>(config)?;
-    boundary_check(config)?;
+    let boundaries = boundaries_read::<C>(config)?;
     let courant = config.float(KEY_COURANT.name);
     let limit = const {
         assert!(
@@ -786,7 +796,7 @@ fn settings_read<C: Combination>(config: &Config) -> Result<Settings, InitError>
     assert!(courant > 0.0, "Config::parse checks that the Courant number is positive");
     assert!(courant <= 1.0, "Config::parse checks that the Courant number is at most 1");
     assert!(spacing > 0.0, "a cell of the unit cube has a positive length");
-    Ok(Settings { interior, direction, spacing, courant, end, budget, run_directory })
+    Ok(Settings { interior, direction, boundaries, spacing, courant, end, budget, run_directory })
 }
 
 /// Reads the cells along each axis, and checks that exactly one axis is active, that it holds
@@ -842,19 +852,32 @@ fn mesh_read<C: Combination>(
     Ok((interior, direction, count))
 }
 
-/// Refuses a boundary condition other than [`BOUNDARY_PERIODIC`], the only one that the ghost
-/// fill of a stage applies.
-fn boundary_check(config: &Config) -> Result<(), InitError> {
-    let name = KEY_BOUNDARY.name;
-    let boundary = config.text(name);
-    if boundary != BOUNDARY_PERIODIC {
-        return Err(configuration_error(format!(
-            "{name} = {boundary:?} is not a boundary condition of nami; set it to \
-             {BOUNDARY_PERIODIC:?}, the only one"
-        )));
+/// Reads the boundary condition of the domain, which each face of the block takes, and checks
+/// that the combination allows it. A refusal names the key, the combination and what it allows.
+fn boundaries_read<C: Combination>(config: &Config) -> Result<[(Face, Boundary); 6], InitError> {
+    const { assert!(!C::BOUNDARIES.is_empty(), "a combination allows a boundary condition") };
+    let key = KEY_BOUNDARY.name;
+    let name = config.text(key);
+    let named = || Boundary::ALL.into_iter().filter(|boundary| boundary.name() == name);
+    assert!(named().count() <= 1, "no two boundary conditions share a name: {name:?}");
+    let known = named().next();
+    if let Some(boundary) = known.filter(|boundary| C::BOUNDARIES.contains(boundary)) {
+        return Ok(Face::ALL.map(|face| (face, boundary)));
     }
-    assert!(!boundary.is_empty(), "a boundary condition has a name");
-    Ok(())
+    let wrong = if known.is_some() {
+        "is not a boundary condition that the run's combination allows"
+    } else {
+        "is not a boundary condition of nami"
+    };
+    let allowed: Vec<String> =
+        C::BOUNDARIES.iter().map(|boundary| format!("{:?}", boundary.name())).collect();
+    let path = type_name::<C>();
+    let combination = path.rsplit("::").next().unwrap_or(path);
+    assert!(!combination.is_empty(), "a combination's type has a name: {path}");
+    Err(configuration_error(format!(
+        "{key} = {name:?} {wrong}; set it to one that {combination} allows: {}",
+        allowed.join(" or "),
+    )))
 }
 
 /// Reads the run's directory and checks that it is not empty and that every output's path in it
@@ -1454,7 +1477,7 @@ mod tests {
         AdvectionPlmMcHlleSspRk3, AdvectionPlmMcLlfSspRk2, AdvectionPlmMcLlfSspRk3,
         AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
         AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
-        AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, Combination, Problem,
+        AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, Boundary, Combination, Problem,
     };
 
     /// The velocity along x.
@@ -1564,6 +1587,7 @@ mod tests {
         type Riemann = LocalLaxFriedrichs;
         type System = Advection;
 
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
         /// M0's: the stencil is never run.
         const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = FORWARD_EULER;
@@ -1604,6 +1628,7 @@ mod tests {
         type Riemann = LocalLaxFriedrichs;
         type System = Advection;
 
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
         /// M0's: SSP-RK2's SSP coefficient is 1, so it keeps forward Euler's limit.
         const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = SSPRK2;
@@ -1926,6 +1951,7 @@ mod tests {
         type Riemann = FlagsLargeStates;
         type System = Advection;
 
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
         /// M0's: the flux is LLF's.
         const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = FORWARD_EULER;
@@ -1997,6 +2023,7 @@ mod tests {
         type Riemann = LocalLaxFriedrichs;
         type System = Advection;
 
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
         /// M0's: the step stops at PLM's row assertion.
         const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = FORWARD_EULER;
@@ -2513,6 +2540,7 @@ mod tests {
         type Riemann = LocalLaxFriedrichs;
         type System = Advection;
 
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
         /// M0's: the test takes three steps and claims no stability.
         const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = FORWARD_EULER;
@@ -2608,17 +2636,20 @@ mod tests {
         assert_eq!(spacings, [1.0_f64, 0.25, 1.0].map(f64::to_bits), "the cells' lengths");
     }
 
-    // Goal: the only boundary condition is the periodic one: any other name, one in capitals
-    // included, is refused with the allowed value.
+    // Goal: M0's combination allows the periodic boundary condition only: any other name, one in
+    // capitals included, is refused with the allowed value, and so is `outflow`, which nami has
+    // but the combination does not allow.
     #[test]
     fn a_boundary_other_than_periodic_is_refused() {
         let run =
             Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.45, end: 0.3 };
-        for boundary in ["outflow", "Periodic", ""] {
+        let unknown = "is not a boundary condition of nami";
+        let disallowed = "is not a boundary condition that the run's combination allows";
+        for (boundary, wrong) in [("outflow", disallowed), ("Periodic", unknown), ("", unknown)] {
             let message = refusal(run, &varied(4), &[&format!("mesh.boundary={boundary:?}")]);
             let expected = format!(
-                "mesh.boundary = {boundary:?} is not a boundary condition of nami; set it to \
-                 \"periodic\", the only one"
+                "mesh.boundary = {boundary:?} {wrong}; set it to one that AdvectionDonorCellLlf \
+                 allows: \"periodic\""
             );
             assert_eq!(&*message, expected.as_str(), "it names the allowed value");
         }

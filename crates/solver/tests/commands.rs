@@ -710,8 +710,8 @@ fn init_refuses_a_boundary_other_than_periodic() {
             command(&[name, &path, "--set", "mesh.boundary=\"outflow\""]);
         assert_eq!((status, report.as_str()), (Status::Failure, ""), "{name} refuses it");
         let expected = format!(
-            "ERROR {path}: mesh.boundary = \"outflow\" is not a boundary condition of nami; set \
-             it to \"periodic\", the only one\n"
+            "ERROR {path}: mesh.boundary = \"outflow\" is not a boundary condition that the run's \
+             combination allows; set it to one that AdvectionDonorCellLlf allows: \"periodic\"\n"
         );
         assert_eq!(errors, expected, "{name} names the key and the allowed value");
         assert!(!directory.join("outputs").exists(), "{name} writes nothing");

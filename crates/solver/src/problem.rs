@@ -3,8 +3,9 @@
 //! A run is a compiled combination of extension points (ADR-0037, point 1). A problem names its
 //! combination as a type that implements [`Combination`], lists the keys of its configuration,
 //! turns the configuration into the equation system's parameters and its own settings, and sets
-//! the initial conditions from them. User boundary conditions and source terms come later: M0 has
-//! periodic boundaries only, and no sources.
+//! the initial conditions from them. Each combination lists the boundary conditions that a run may
+//! choose, of those that nami has ([`Boundary`]). User boundary conditions and source terms come
+//! later.
 //!
 //! Two small traits tie the extension points of `kernels` to the solver:
 //!
@@ -53,8 +54,8 @@ use crate::time_loop::InitError;
 
 /// The extension points that a run is compiled with (ADR-0037, point 2), named as types.
 ///
-/// Boundary conditions are not part of it: they are chosen per block face at init, and M0 has
-/// only periodic ones.
+/// The boundary condition of a run is not part of it: the configuration chooses it at init, for
+/// each block face, among those that the combination allows ([`Combination::BOUNDARIES`]).
 pub trait Combination {
     /// The equation system, with the bounds on its Riemann fan and its variables.
     type System: WaveSpeedBounds + Variables;
@@ -64,6 +65,10 @@ pub trait Combination {
     type Riemann: RiemannSolver<Self::System>;
     /// The face areas, cell volumes and geometric source terms.
     type Coordinates: BlockCoordinates;
+    /// The boundary conditions that a run may choose, at least one: those of the combination's row
+    /// in `reference::combinations::TABLE`, whose checks run it with each. `Solver::init` refuses
+    /// another. It has no default, so that each combination states its own.
+    const BOUNDARIES: &'static [Boundary];
     /// The time integrator: a table of stages in the 3S* form.
     const INTEGRATOR: Table;
     /// The largest Courant number ν at which the scheme keeps the claims of its row in
@@ -74,6 +79,30 @@ pub trait Combination {
     /// plan, Courant limits). `Solver::init` refuses a larger `time.courant`. It has no
     /// default, so that each combination states its own.
     const COURANT_MAX: f64;
+}
+
+/// A boundary condition of a block's face. `crate::time_loop` fills the face's ghost cells by it
+/// at every stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Boundary {
+    /// The face joins the opposite one: its ghost cells are the interior cells there.
+    Periodic,
+    /// Zero gradient: each ghost cell is a copy of the interior cell next to the face.
+    Outflow,
+}
+
+impl Boundary {
+    /// Every boundary condition of nami.
+    pub const ALL: [Self; 2] = [Self::Periodic, Self::Outflow];
+
+    /// The value of `mesh.boundary` that chooses it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Periodic => "periodic",
+            Self::Outflow => "outflow",
+        }
+    }
 }
 
 /// The name of a component of a combination.
@@ -373,6 +402,10 @@ pub const COMBINATIONS: [&str; 35] = [
     "BurgersPlmMcExactSspRk3",
 ];
 
+/// The boundary conditions of every combination of linear advection and of Burgers' equation: their
+/// rows in `reference::combinations::TABLE` list the periodic one only.
+const BOUNDARIES_PERIODIC: &[Boundary] = &[Boundary::Periodic];
+
 /// The largest Courant number of linear advection's donor cell under forward Euler, with LLF or
 /// HLLE: 1. Both fluxes are the upwind flux for linear advection, and upwind's new average is the
 /// convex combination (1 − ν) ūᵢ + ν ūᵢ₋₁ for a > 0, monotone for ν ≤ 1 (R. J. `LeVeque`, *Finite
@@ -398,6 +431,7 @@ impl Combination for AdvectionDonorCellLlf {
     type Riemann = LocalLaxFriedrichs;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_DONOR_CELL;
     const INTEGRATOR: Table = FORWARD_EULER;
 }
@@ -413,6 +447,7 @@ impl Combination for AdvectionDonorCellHlle {
     type Riemann = Hlle;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_DONOR_CELL;
     const INTEGRATOR: Table = FORWARD_EULER;
 }
@@ -428,6 +463,7 @@ impl Combination for AdvectionPlmMinmodLlfSspRk2 {
     type Riemann = LocalLaxFriedrichs;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -443,6 +479,7 @@ impl Combination for AdvectionPlmMinmodLlfSspRk3 {
     type Riemann = LocalLaxFriedrichs;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -458,6 +495,7 @@ impl Combination for AdvectionPlmMinmodHlleSspRk2 {
     type Riemann = Hlle;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -473,6 +511,7 @@ impl Combination for AdvectionPlmMinmodHlleSspRk3 {
     type Riemann = Hlle;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -488,6 +527,7 @@ impl Combination for AdvectionPlmVanLeerLlfSspRk2 {
     type Riemann = LocalLaxFriedrichs;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -503,6 +543,7 @@ impl Combination for AdvectionPlmVanLeerLlfSspRk3 {
     type Riemann = LocalLaxFriedrichs;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -518,6 +559,7 @@ impl Combination for AdvectionPlmVanLeerHlleSspRk2 {
     type Riemann = Hlle;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -533,6 +575,7 @@ impl Combination for AdvectionPlmVanLeerHlleSspRk3 {
     type Riemann = Hlle;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -548,6 +591,7 @@ impl Combination for AdvectionPlmMcLlfSspRk2 {
     type Riemann = LocalLaxFriedrichs;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -563,6 +607,7 @@ impl Combination for AdvectionPlmMcLlfSspRk3 {
     type Riemann = LocalLaxFriedrichs;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -578,6 +623,7 @@ impl Combination for AdvectionPlmMcHlleSspRk2 {
     type Riemann = Hlle;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -593,6 +639,7 @@ impl Combination for AdvectionPlmMcHlleSspRk3 {
     type Riemann = Hlle;
     type System = Advection;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_PLM;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -642,6 +689,7 @@ impl Combination for BurgersDonorCellLlf {
     type Riemann = LocalLaxFriedrichs;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_DONOR_CELL_LLF;
     const INTEGRATOR: Table = FORWARD_EULER;
 }
@@ -657,6 +705,7 @@ impl Combination for BurgersDonorCellHlle {
     type Riemann = Hlle;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_DONOR_CELL_HLLE;
     const INTEGRATOR: Table = FORWARD_EULER;
 }
@@ -672,6 +721,7 @@ impl Combination for BurgersDonorCellExact {
     type Riemann = ExactBurgers;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_DONOR_CELL_EXACT;
     const INTEGRATOR: Table = FORWARD_EULER;
 }
@@ -687,6 +737,7 @@ impl Combination for BurgersPlmMinmodLlfSspRk2 {
     type Riemann = LocalLaxFriedrichs;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -702,6 +753,7 @@ impl Combination for BurgersPlmMinmodLlfSspRk3 {
     type Riemann = LocalLaxFriedrichs;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -717,6 +769,7 @@ impl Combination for BurgersPlmMinmodHlleSspRk2 {
     type Riemann = Hlle;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -732,6 +785,7 @@ impl Combination for BurgersPlmMinmodHlleSspRk3 {
     type Riemann = Hlle;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -747,6 +801,7 @@ impl Combination for BurgersPlmMinmodExactSspRk2 {
     type Riemann = ExactBurgers;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -762,6 +817,7 @@ impl Combination for BurgersPlmMinmodExactSspRk3 {
     type Riemann = ExactBurgers;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -777,6 +833,7 @@ impl Combination for BurgersPlmVanLeerLlfSspRk2 {
     type Riemann = LocalLaxFriedrichs;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -792,6 +849,7 @@ impl Combination for BurgersPlmVanLeerLlfSspRk3 {
     type Riemann = LocalLaxFriedrichs;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -807,6 +865,7 @@ impl Combination for BurgersPlmVanLeerHlleSspRk2 {
     type Riemann = Hlle;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -822,6 +881,7 @@ impl Combination for BurgersPlmVanLeerHlleSspRk3 {
     type Riemann = Hlle;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -837,6 +897,7 @@ impl Combination for BurgersPlmVanLeerExactSspRk2 {
     type Riemann = ExactBurgers;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -852,6 +913,7 @@ impl Combination for BurgersPlmVanLeerExactSspRk3 {
     type Riemann = ExactBurgers;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -867,6 +929,7 @@ impl Combination for BurgersPlmMcLlfSspRk2 {
     type Riemann = LocalLaxFriedrichs;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -882,6 +945,7 @@ impl Combination for BurgersPlmMcLlfSspRk3 {
     type Riemann = LocalLaxFriedrichs;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_LLF;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -897,6 +961,7 @@ impl Combination for BurgersPlmMcHlleSspRk2 {
     type Riemann = Hlle;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -912,6 +977,7 @@ impl Combination for BurgersPlmMcHlleSspRk3 {
     type Riemann = Hlle;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -927,6 +993,7 @@ impl Combination for BurgersPlmMcExactSspRk2 {
     type Riemann = ExactBurgers;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK2;
 }
@@ -942,6 +1009,7 @@ impl Combination for BurgersPlmMcExactSspRk3 {
     type Riemann = ExactBurgers;
     type System = Burgers;
 
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
     const COURANT_MAX: f64 = COURANT_MAX_BURGERS_PLM_HLLE_EXACT;
     const INTEGRATOR: Table = SSP_RK3;
 }
@@ -965,14 +1033,14 @@ mod tests {
         AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
         AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
         AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, BlockCoordinates as _,
-        BurgersDonorCellExact, BurgersDonorCellHlle, BurgersDonorCellLlf, BurgersPlmMcExactSspRk2,
-        BurgersPlmMcExactSspRk3, BurgersPlmMcHlleSspRk2, BurgersPlmMcHlleSspRk3,
-        BurgersPlmMcLlfSspRk2, BurgersPlmMcLlfSspRk3, BurgersPlmMinmodExactSspRk2,
-        BurgersPlmMinmodExactSspRk3, BurgersPlmMinmodHlleSspRk2, BurgersPlmMinmodHlleSspRk3,
-        BurgersPlmMinmodLlfSspRk2, BurgersPlmMinmodLlfSspRk3, BurgersPlmVanLeerExactSspRk2,
-        BurgersPlmVanLeerExactSspRk3, BurgersPlmVanLeerHlleSspRk2, BurgersPlmVanLeerHlleSspRk3,
-        BurgersPlmVanLeerLlfSspRk2, BurgersPlmVanLeerLlfSspRk3, COMBINATIONS, Scheme, Selectable,
-        Variables as _,
+        Boundary, BurgersDonorCellExact, BurgersDonorCellHlle, BurgersDonorCellLlf,
+        BurgersPlmMcExactSspRk2, BurgersPlmMcExactSspRk3, BurgersPlmMcHlleSspRk2,
+        BurgersPlmMcHlleSspRk3, BurgersPlmMcLlfSspRk2, BurgersPlmMcLlfSspRk3,
+        BurgersPlmMinmodExactSspRk2, BurgersPlmMinmodExactSspRk3, BurgersPlmMinmodHlleSspRk2,
+        BurgersPlmMinmodHlleSspRk3, BurgersPlmMinmodLlfSspRk2, BurgersPlmMinmodLlfSspRk3,
+        BurgersPlmVanLeerExactSspRk2, BurgersPlmVanLeerExactSspRk3, BurgersPlmVanLeerHlleSspRk2,
+        BurgersPlmVanLeerHlleSspRk3, BurgersPlmVanLeerLlfSspRk2, BurgersPlmVanLeerLlfSspRk3,
+        COMBINATIONS, Scheme, Selectable, Variables as _,
     };
 
     /// The name of an equation system as `reference::combinations::TABLE` spells it.
@@ -989,9 +1057,9 @@ mod tests {
         const NAME: &'static str = "Burgers";
     }
 
-    /// An entry of COMBINATIONS: its type's name, its system's name in the table, its scheme
-    /// and its Courant limit.
-    type Entry = (&'static str, &'static str, Scheme<'static>, f64);
+    /// An entry of COMBINATIONS: its type's name, its system's name in the table, its scheme,
+    /// its Courant limit and its boundaries.
+    type Entry = (&'static str, &'static str, Scheme<'static>, f64, &'static [Boundary]);
 
     /// The entry of the combination `C`, whose scheme it checks against `names`: the
     /// reconstruction, the Riemann solver and the integrator, as `C`'s type names them.
@@ -1006,7 +1074,7 @@ mod tests {
         assert_eq!(C::SCHEME, expected, "{name}: its components are named as its type says");
         let system = <C::System as SystemName>::NAME;
         assert!(!system.is_empty(), "{name}: its system has a name");
-        (name, system, C::SCHEME, C::COURANT_MAX)
+        (name, system, C::SCHEME, C::COURANT_MAX, C::BOUNDARIES)
     }
 
     /// The entries of every combination of this module, in the order of COMBINATIONS, each
@@ -1068,7 +1136,7 @@ mod tests {
     fn each_combination_is_chosen_by_the_components_of_its_row() {
         let entries = entries();
         assert_eq!(entries.len(), COMBINATIONS.len(), "one entry per combination");
-        for ((name, system, scheme, _), listed) in entries.iter().zip(COMBINATIONS) {
+        for ((name, system, scheme, ..), listed) in entries.iter().zip(COMBINATIONS) {
             assert_eq!(name.rsplit("::").next(), Some(listed), "the entries follow COMBINATIONS");
             let rows = TABLE.iter().filter(|row| {
                 let combination = row.combination;
@@ -1084,7 +1152,7 @@ mod tests {
             assert_eq!(rows.count(), 1, "{listed}: {scheme} spells the components of one row");
             let same = entries
                 .iter()
-                .filter(|(_, other_system, other, _)| other_system == system && other == scheme)
+                .filter(|(_, other_system, other, ..)| other_system == system && other == scheme)
                 .count();
             assert_eq!(same, 1, "{listed}: no other combination has {scheme}");
         }
@@ -1106,7 +1174,7 @@ mod tests {
     // scheme, and compare its `courant_limit` with the entry's limit, by their bits.
     #[test]
     fn each_combination_declares_the_courant_limit_of_its_row() {
-        for (name, system, scheme, courant_max) in entries() {
+        for (name, system, scheme, courant_max, _) in entries() {
             let mut rows = TABLE.iter().filter(|row| {
                 let combination = row.combination;
                 let components = [
@@ -1128,6 +1196,36 @@ mod tests {
                 limit.to_bits(),
                 "{name}: COURANT_MAX is {courant_max}, its row's limit {limit}"
             );
+        }
+    }
+
+    // Goal: every combination allows the boundaries of its row in
+    // `reference::combinations::TABLE`, in the row's order and no other, so that `Solver::init`
+    // refuses a boundary that the row's checks do not run. Method: find the row of each entry's
+    // system and scheme, and compare the names of the variants: a
+    // boundary's variant has the same name in both enums.
+    #[test]
+    fn each_combination_allows_the_boundaries_of_its_row() {
+        for (name, system, scheme, _, boundaries) in entries() {
+            let mut rows = TABLE.iter().filter(|row| {
+                let combination = row.combination;
+                let components = [
+                    combination.reconstruction,
+                    combination.riemann_solver,
+                    combination.integrator,
+                ];
+                combination.system == system
+                    && components
+                        == [scheme.reconstruction, scheme.riemann_solver, scheme.integrator]
+            });
+            let row = rows.next().expect("every combination has a row");
+            assert!(rows.next().is_none(), "{name}: one row has its system and scheme");
+            let allowed: Vec<String> =
+                boundaries.iter().map(|boundary| format!("{boundary:?}")).collect();
+            let listed: Vec<String> =
+                row.properties.boundaries.iter().map(|boundary| format!("{boundary:?}")).collect();
+            assert!(!allowed.is_empty(), "{name}: allows a boundary");
+            assert_eq!(allowed, listed, "{name}: BOUNDARIES are its row's");
         }
     }
 
