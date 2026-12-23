@@ -18,8 +18,8 @@ kinds, for example to store a derived field. What the interface has to fit:
   before anything is written. A record's length is exactly the sum of its variables' sizes.
 - **No allocation after init** (ADR-0003), and no `dyn` and no function pointers outside `xtask`
   (tidy's `kernel-indirection`).
-- **The configuration** is strict, has no defaults, and names the allowed values when it refuses
-  one (ADR-0041, point 3). `Config::parse` knows a problem by its schema alone.
+- **The configuration** is strict and has no defaults (ADR-0041, point 3), and a refused kind or
+  value names the allowed ones (ADR-20261217-0001, Enforcement). `Config::parse` knows a problem by its schema alone.
 - **Most problems add no kind.** Every problem crate and test implements `Problem`.
 
 ## Decision

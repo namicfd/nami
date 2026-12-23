@@ -11,11 +11,12 @@
 //! `crate::cast` is the second implementation, and a problem adds its own with
 //! `Problem::own_outputs` (`crate::problem`) and a [`crate::config::Declaration`] in its schema.
 //!
-//! **What every output writes.** One directory per output time, `<run>/<name>/NNNNNN.ndf/`, with
-//! the container's writer (`ndf::write`). Its index holds what a reader needs to use the data
-//! without this code: the output's name, kind and parameters, the time and the steps, the
-//! problem's name, equation system and parameters, the mesh, the variables, and the build. Its
-//! `configuration.toml` is the resolved configuration, as `Config::to_toml` writes it.
+//! **What every output of fields writes.** One directory per output time,
+//! `<run>/<name>/NNNNNN.ndf/`, with the container's writer (`ndf::write`). Its index holds what a
+//! reader needs to use the data without this code: the output's name, kind and parameters, the time
+//! and the steps, the problem's name, equation system and parameters, the mesh, the variables, and
+//! the build. Its `configuration.toml` is the resolved configuration, as `Config::to_toml` writes
+//! it.
 //!
 //! **A checkpoint** holds the full state, from which a restart runs (`crate::restart`). A block's
 //! record holds its **interior cells** alone, one variable after the other, in the order
@@ -27,8 +28,9 @@
 //! that wrote the output or in any run it was restarted from (`crate::restart`). It is empty for
 //! a run whose every restart was by the same build.
 //!
-//! A run makes one [`FieldWriter`] per output at init, which does all the allocation, the buffers
-//! that a variable of a block is filled in included. [`FieldWriter::write`] then allocates nothing
+//! A run makes one [`FieldWriter`] per output of fields. All the allocation is at init: the kind
+//! allocates its own state in [`FieldOutput::init`], and the writer the buffers that a variable of
+//! a block is filled in. [`FieldWriter::write`] then allocates nothing
 //! unless it fails (ADR-0003). [`read`] reads a checkpoint back, and allocates: only a restart uses
 //! it, at init.
 
@@ -169,7 +171,7 @@ pub enum WriteError {
     Refused(Box<str>),
 }
 
-/// What every output of a run records about how the run was made (ADR-0041, point 6), besides
+/// What every output of fields records about how the run was made (ADR-0041, point 6), besides
 /// the results version and the configuration.
 #[derive(Clone, Copy, Debug)]
 pub struct Provenance<'text> {

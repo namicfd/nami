@@ -2173,7 +2173,7 @@ where
     (checkpoints_made, reductions.into_iter().zip(timed).map(reduction_of).collect())
 }
 
-/// What every output of a run records of the run.
+/// What every output of fields records of the run.
 #[derive(Clone, Copy, Debug)]
 struct RunText<'text> {
     /// The resolved configuration, as `Config::to_toml` writes it.

@@ -350,7 +350,7 @@ fn a_cast_to_f32_writes_the_chosen_variables_in_f32() {
 
 // Goal: a value beyond `f32`'s range ends the run with one error that names the variable, the
 // cell and the fix, and writes no output time of the cast, and not an infinity; the checkpoint
-// of the same time is written, and both fixes hold: the cast to `f64` of the same state succeeds.
+// of the same time is written, and the fix holds: the cast to `f64` of the same state succeeds.
 // The largest `f32` itself is within the range. A variable that the state lacks is refused before
 // the run writes anything.
 #[test]
@@ -433,10 +433,10 @@ fn a_cast_to_f64_is_bitwise_the_checkpoints_values() {
     assert_eq!(first, averages.map(f64::to_bits), "the initial averages, bit for bit");
 }
 
-// Goal: a problem's own output kind is configured, written and read beside nami's: its key is
-// asked for and its value checked by the kind, its variables are the kind's, derived from the
-// state and a parameter of the problem, and the checkpoint and the cast of the same run are as
-// they are without it. A problem that does not add the kind refuses it, with the kinds it has.
+// Goal: a problem's own output kind is configured, written and read beside nami's: the kind checks
+// the value of its key, its variables are the kind's, derived from the state and a parameter of
+// the problem, and the checkpoints and the casts of the same run hold the bits of a run without
+// it. A problem that does not add the kind refuses it, with the kinds it has.
 #[test]
 fn a_problems_own_output_kind_is_written_beside_the_built_in_ones() {
     let directory = scratch("own");
@@ -470,7 +470,15 @@ fn a_problems_own_output_kind_is_written_beside_the_built_in_ones() {
     }
     let whole = doubles(&opened(&directory, "restart", 0), 0);
     assert_eq!(whole, FRACTIONS.map(f64::to_bits), "the checkpoint is the state");
-    assert_eq!(singles(&opened(&directory, "small", 2)).len(), 8, "the cast is written too");
+    let without = scratch("own-without");
+    let bare = configuration(&without, &cast("f32"));
+    assert_eq!(command(Cells(FRACTIONS), &["run", &bare]), "", "the run without the kind");
+    for number in 0..3 {
+        let state = [&directory, &without].map(|run| doubles(&opened(run, "restart", number), 0));
+        assert_eq!(state[0], state[1], "{number}: the checkpoint is as without the kind");
+        let small = [&directory, &without].map(|run| singles(&opened(run, "small", number)));
+        assert_eq!(small[0], small[1], "{number}: the cast is as without the kind");
+    }
 }
 
 // Goal: a restart goes on with a cast from the checkpoint's time under the number that the

@@ -131,21 +131,33 @@ impl FieldOutput for Cast {
         for (cell, (single, &value)) in (0_u32..).zip(singles.iter_mut().zip(&*cells)) {
             let Some(rounded) = single_of(value) else {
                 let [along_x, along_y, along_z] = cell_position(cell, *block_cells);
+                let left_out = left_out_fix(output, sources, &source.name);
                 return Err(format!(
                     "the variable `{}` is {value:e} at cell ({along_x}, {along_y}, {along_z}) of \
                      block {}, beyond the largest f32, {:e}, so the output `{output}` cannot hold \
-                     it; set output.{output}.{PRECISION} = \"f64\", or leave `{}` out of \
-                     output.{output}.{VARIABLES}, in the configuration or with --set on a restart",
+                     it; set output.{output}.{PRECISION} = \"f64\"{left_out}, in the \
+                     configuration or with --set on a restart",
                     source.name,
                     block.value(),
                     f32::MAX,
-                    source.name,
                 ));
             };
             *single = rounded;
         }
         Ok(())
     }
+}
+
+/// The second fix of a refused value of the variable `name`, for the end of the first: to leave the
+/// variable out of the list of the output `output`. Empty when `sources` has no other variable,
+/// since a cast of none is refused.
+fn left_out_fix(output: &str, sources: &[Source], name: &str) -> String {
+    assert!(!output.is_empty(), "an output has a name");
+    assert!(sources.iter().any(|source| &*source.name == name), "the cast lists `{name}`");
+    if sources.len() == 1 {
+        return String::new();
+    }
+    format!(", or leave `{name}` out of output.{output}.{VARIABLES}")
 }
 
 /// The type that `text`, the value of `precision` of the output `output`, names.
@@ -237,7 +249,8 @@ mod tests {
     use crate::cli::KEY_OUTPUTS;
     use crate::config::{Config, Input, Key, OutputTable};
     use crate::output::{
-        Contents, FieldWriter, Provenance, Request, StateLayout, initialise, unit_mesh, variables,
+        Contents, FieldOutput as _, FieldWriter, Provenance, Request, Slot, StateLayout, ValuesMut,
+        initialise, unit_mesh, variables,
     };
 
     // `assert_no_allocations` sees allocations through the counting allocator that the crate
@@ -401,6 +414,27 @@ mod tests {
             read.index.description.variables.iter().map(|variable| &*variable.name).collect();
         assert_eq!(names, ["energy", "density"], "the order of the list");
         (scratch, read)
+    }
+
+    // Goal: the refusal of a value offers to leave its variable out of the list only when the cast
+    // has another one, since a cast of no variable is refused.
+    #[test]
+    fn a_refusal_offers_to_leave_a_variable_out_only_beside_another() {
+        for (list, offered) in [("energy", false), ("energy, density", true)] {
+            let sources = sources_read("small", list, &state()).expect("the variables exist");
+            let cells = vec![0.0; 24].into_boxed_slice();
+            let mut cast = Cast { output: "small".into(), sources, block_cells: [4, 3, 2], cells };
+            let mut singles = [0.0_f32; 24];
+            let values = ValuesMut::F32(&mut singles);
+            let (block, variable) = (BlockNumber::new(0), VariableNumber::new(0));
+            let gather = |_: BlockNumber, _: VariableNumber, state: &mut [f64]| state.fill(1.0e39);
+            let filled = cast.fill(Slot { block, variable, values }, &gather);
+            let refusal = filled.expect_err("the value is beyond the range");
+            assert!(refusal.contains("set output.small.precision = \"f64\""), "{refusal}");
+            let offer = ", or leave `energy` out of output.small.variables, in the configuration";
+            assert_eq!(refusal.contains(offer), offered, "{list}: {refusal}");
+        }
+        assert!(sources_read("small", "", &state()).is_err(), "an empty list is refused");
     }
 
     // Goal: a cell's position follows from its number, with x fastest, then y, then z.
