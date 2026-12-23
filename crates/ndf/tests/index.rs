@@ -310,6 +310,17 @@ fn a_parameter_below_a_key_of_the_section_is_a_programmer_error() {
     assert!(written(&description).is_empty(), "the parameter is refused before this");
 }
 
+// Goal: a parameter below another one, which would make that one a value and a table at once, is a
+// programmer error of the writer.
+#[test]
+#[should_panic(expected = "the parameter `cast` has a value and is no table")]
+fn a_parameter_below_another_is_a_programmer_error() {
+    let mut description = description();
+    let parameter = |name: &str| Parameter { name: name.into(), value: Value::Integer(1) };
+    description.output.parameters = Box::new([parameter("cast.step"), parameter("cast")]);
+    assert!(written(&description).is_empty(), "the parameters are refused before this");
+}
+
 // Goal: a single build field that the subset cannot hold is a programmer error of the writer.
 #[test]
 #[should_panic(expected = "the subset holds the build's strings")]

@@ -249,7 +249,8 @@ pub enum Reason {
     Syntax,
     /// A key or a table is written twice, or a key is set twice with `--set`.
     ///
-    /// A table that both a header and dotted keys define counts as written twice.
+    /// A table that both a header and dotted keys define counts as written twice, and so does a
+    /// name that has a value and is a table too.
     Duplicate,
     /// A key that the schema does not list, or a table that holds none of its keys.
     Unknown,
