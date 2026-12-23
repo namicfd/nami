@@ -12,8 +12,8 @@
   the forks' gate and of check-pr, and the recipe for the lints' UI tests; point 11.1, the cargo
   steps of the macOS jobs), ADR-20261204-1031 (point 5 and its Enforcement, `cargo xtask deny`
   and `just deny`; point 6, the `just` jobs and the stop hook's `just check dylint`), ADR-20261205-1211 (points 1 and 3, and Enforcement: a checkout without
-  `MODULE.bazel` has no gate and fails), ADR-20261217-0827 (points 1 to 3 and Enforcement, the
-  `bare metal` job), ADR-0003 (Enforcement, CI's `bare-metal` job and `just bare-metal`),
+  `MODULE.bazel` has no gate and fails), ADR-20261217-0827 (points 1 to 3, Enforcement and
+  Consequences, the `bare metal` job), ADR-0003 (Enforcement, CI's `bare-metal` job and `just bare-metal`),
   ADR-20261129-1827 (point 7, how the acceptance tests run), ADR-0009 (the
   gate's commands, `just check`), ADR-0019 (the stop gate's command), ADR-0033 (points 6 and 8,
   `just fmt`, `just fmt-check` and `just check`), ADR-20261222-1807 (point 2, the `just`
@@ -46,7 +46,8 @@ ratchet and the nightly's cargo-gamma on cargo for now.
    `bazel/check-full.sh --config=ci`, the check that `RESULTS_VERSION` follows the hashes
    (ADR-20261217-0324), and check-pr. It keeps the name `gate`, so the ruleset need not change for
    it. `gate (checks)`, `gate (tests)`, `gate (release-checked tests)` and the aggregator are
-   deleted, and so are the cargo steps of `gate (macOS arm64)` and `taskui (macos)`.
+   deleted, and so are the cargo steps of `gate (macOS arm64)`, `taskui (macos)` and
+   `viewer (macos)`.
 2. **`NAMI_BAZEL_RUNNER` only names a runner.** While it is set, a pull request from this
    repository and a merge group run at home. Without it, and always for a fork's pull request, the
    same commands run on `ubuntu-latest`, without the host's cache. This is ADR-20261217-0159,
@@ -119,8 +120,8 @@ ratchet and the nightly's cargo-gamma on cargo for now.
   deleted.
 - **The rustdoc check keeps its Bazel form alone:** the `_rustdoc` targets, which `//...`
   builds. The recipe `just doc`, its cargo form, goes with the `justfile`.
-- **Other ADRs still name a recipe or a job of the cargo path in passing,** such as ADR-0006's
-  `just check`. Those names are of their time: `bazel/README.md`, Commands, lists the command
+- **Other ADRs and the active plans still name a recipe or a job of the cargo path in
+  passing,** such as ADR-0006's `just check`. Those names are of their time: `bazel/README.md`, Commands, lists the command
   of each check. Tidy's `cross-ref` lets every file below `docs/`, runbooks and playbooks
   included, go on naming the deleted commands `deny`, `test` and `way-out` of `cargo xtask`, and
   the deleted files `bazel/measure.sh`, `xtask/src/deny.rs` and `xtask/tests/ci_gate_recipes.rs`
