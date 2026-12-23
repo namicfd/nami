@@ -1,5 +1,6 @@
 # ADR-20261129-2041: The ratchet's review run triggers on reviews only
 
+- Status: Superseded by ADR-20261222-1448
 - Date: 2026-11-29
 - Deciders: maintainer
 - Amends: ADR-0022 ("After a review": the events that run the judge again, and those that

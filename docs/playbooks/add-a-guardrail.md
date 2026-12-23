@@ -96,7 +96,8 @@ and what tidy reports on its fixtures. A change to an existing rule updates that
 snapshot, and those of other rules whose fixtures it touches; commit them. If the update
 refuses because it loosens a snapshot, fix the rule: a pair that a firing fixture no longer
 reports, or a passing fixture that reports anything other than before, is a loosening. The
-ratchet fails it in CI too, wherever its placements meet it.
+ratchet fails it in CI too. Only a PR whose purpose is that loosening writes it with `--loosen`
+and lists it (section 7, A deliberate loosening).
 
 ### A dylint lint
 
@@ -159,8 +160,6 @@ not ready: file an issue and leave it out.
   current UTC minute (ADR-20261128-1856). The PR is the proposal, and the maintainer's
   approval decides it (ADR-20261129-1613).
 
-CI's base gate then shows the code owner what your rule finds in `main`'s tree.
-
 If the PR changes only rule paths (ADR-0022: the rule tables and source-rule modules of tidy,
 the workspace rules of `workspace.rs` and `rules_doc.rs`, `lints/src/`, the fixtures, the
 workspace cases, the UI cases and `docs/RULES.md`, which is no longer committed), the
@@ -168,22 +167,25 @@ required `ratchet` check runs `main`'s `cargo xtask ratchet` on your tree. It fa
 that `main` writes down no longer holds through your tools. It runs no mutation testing
 (ADR-20261204-2002), and neither does the nightly on these paths (ADR-20261222-1311), so
 check yourself that a test fails without each part of your rule.
-A finding names the fixture or UI case and the line. Fix the rule, never the case: `main`'s cases count,
-whatever your branch did to its own copies. Only the reviewer app's review counts, not the agents'
-bot. What else the PR needs depends on its class, which the summary names (`pass (additive)`,
-`no verdict (edit)`):
+A finding names the fixture or UI case and the line. Fix the rule, never the case: `main`'s cases
+count, whatever your branch did to its own copies. Only the reviewer app's review counts, not the
+agents' bot. What else the PR needs depends on its class, which the summary names
+(`pass (additive)`, `review pending (edit)`). On a pull request, `ratchet` is green when only a
+review or an approval is missing (`review pending`), and the merge queue enforces it
+(ADR-20261222-1448):
 
 - **Additive** (ADR-0022, point 2): new functions and types, one dispatch call per new item, new
   rows of `RULES`, `PATH_BANS`, `MACRO_BANS` and `NAME_BANS` (not of `PLANNED`), new
   fixtures and UI cases, reworded docs. It merges on the ratchet's proof alone, with no approval
   needed (the AI review of AGENTS.md's "Done means" still runs); an open request for changes or
-  thread by the reviewer app still blocks it. Write a new rule this way when you can: add its
-  code beside the old, leave existing functions, constants and tests as they are, and give a
-  new type only plain `impl`s in its own file, of any trait, with lifetime parameters used only
-  in the trait path and the method signatures (`impl<'tcx> LateLintPass<'tcx> for NewPass` is
-  fine). Hand the new rule's reports to the existing ones as `violations.extend(new_rule(&..))`,
-  where `new_rule` returns `Vec<Violation>` and `violations` is the list the function returns
-  or reports into. Pass literals, `&place`, or a `&T` parameter of the function as it is
+  thread by the reviewer app still blocks it in the merge queue. Write a new rule this way when
+  you can: add its code beside the old, leave existing functions, constants and tests as they
+  are, and give a new type only plain `impl`s in its own file, of any trait, with lifetime
+  parameters used only in the trait path and the method signatures
+  (`impl<'tcx> LateLintPass<'tcx> for NewPass` is fine). Hand the new rule's reports to the
+  existing ones as `violations.extend(new_rule(&..))`, where `new_rule` returns
+  `Vec<Violation>` and `violations` is the list the function returns or reports into. Pass
+  literals, `&place`, or a `&T` parameter of the function as it is
   (`new_rule(path, &lines)` in `text::check`). Declare a new lint at `Deny`. Give a new tidy
   rule its firing fixture in the same PR. Don't add a constant or static, not even beside the
   rule: put the value in the function. Add no `use` to an existing file: write full paths. Add
@@ -206,11 +208,22 @@ bot. What else the PR needs depends on its class, which the summary names (`pass
   or const parameters, or with a `where` clause. It waits for the reviewer app's approval of its
   head commit (#59) or a code owner's approval of it. Until that app exists, only a code owner's
   approval counts, and for a manifest or build file it always is the only one. Findings fail the
-  PR even with an approval: fix them. The rule paths have no owner, so GitHub does not ask for
-  that review: once the summary says `(edit)`, request it with
+  PR even with an approval: fix them, or list them (below). The rule paths have no owner, so
+  GitHub does not ask for that review: once the summary says `(edit)`, request it with
   `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`
   (the login in `.github/CODEOWNERS`). Say in the PR description why the edit does not
   loosen the rule.
+
+**A deliberate loosening** (ADR-20261222-1448, point 2): a PR whose purpose is to remove or narrow
+a rule needs a policy ADR that lists every cut and says why it is right. The list is a fenced
+block in the ADR. Its first line is three backticks and `ratchet-cuts`, at the first column, and
+it holds one cut a line, as the ratchet's summary prints them; blank lines and lines that start
+with `#` do not count. A removed rule or lint is one line, `tidy rule <id>: removed` or `lint
+<name>: removed`; if the rule has a `check_*` call of its own, that call is another line,
+`<module>: <function> no longer calls <call>`. The list and the findings must match exactly: an
+unlisted cut fails, and so does a listed one that the ratchet does not find. A code owner
+approves the head commit; the reviewer app's approval is not enough, so push for the last time
+before you ask.
 
 Run the check yourself first, inside a checkout of `main`:
 `cargo xtask ratchet --base . --head <your tree> --no-review`. Without a review, it reports the

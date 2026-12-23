@@ -19,11 +19,9 @@
 //! waits on its `needs` has no check run yet, and the newest check run of its name is the older
 //! attempt's. The command therefore also reads the commit's workflow runs
 //! (`actions/runs?head_sha=<sha>`): a required check whose newest check run completed is still
-//! pending while a workflow that may report it ([`reporters`]) has any run on the head that has
+//! pending while the workflow that reports it ([`reporter`]) has any run on the head that has
 //! not completed. Run IDs are not compared: a re-run keeps its run's ID, so an older run can
-//! report the check again after a newer one did. A `ratchet-review.yml` run reports `ratchet`
-//! only for a review that counts, but which kind it is shows only once its `classify` job ends,
-//! so any of its unfinished runs keeps `ratchet` pending until it completes.
+//! report the check again after a newer one did.
 //!
 //! The verdict reads only the required checks, [`REQUIRED`]: `green` when the newest run of each
 //! completed with `success`, `neutral` or `skipped` (what the ruleset accepts) and nothing
@@ -60,17 +58,12 @@ const ACTIONS: &str = "github-actions";
 /// The conclusions that satisfy a required check.
 const PASSING: [&str; 3] = ["success", "neutral", "skipped"];
 
-/// The workflow files whose runs may report the required check `name`: `guardrails.yml` and the
-/// judge's re-run in `ratchet-review.yml` (for a review that counts) for `ratchet`, `ci.yml` for
-/// the others.
+/// The workflow file whose runs report the required check `name`: `guardrails.yml` for `ratchet`,
+/// `ci.yml` for the others.
 #[must_use]
-pub fn reporters(name: &str) -> &'static [&'static str] {
-    assert!(REQUIRED.contains(&name), "only required checks have reporters");
-    if name == "ratchet" {
-        &[".github/workflows/guardrails.yml", ".github/workflows/ratchet-review.yml"]
-    } else {
-        &[".github/workflows/ci.yml"]
-    }
+pub fn reporter(name: &str) -> &'static str {
+    assert!(REQUIRED.contains(&name), "only required checks have a reporter");
+    if name == "ratchet" { ".github/workflows/guardrails.yml" } else { ".github/workflows/ci.yml" }
 }
 
 /// One check run on a commit: one attempt of one job.
@@ -202,15 +195,12 @@ fn is_newer(run: &CheckRun, kept: &CheckRun) -> bool {
     run.identifier > kept.identifier
 }
 
-/// The unfinished workflow run that may report `name` again: any run of one of the check's
-/// [`reporters`] on the head that has not completed. Run IDs are not compared, as a re-run
-/// keeps its run's ID.
+/// The unfinished workflow run that may report `name` again: any run of the check's [`reporter`]
+/// on the head that has not completed. Run IDs are not compared, as a re-run keeps its run's ID.
 fn superseding<'runs>(workflows: &'runs [WorkflowRun], name: &str) -> Option<&'runs WorkflowRun> {
-    let files = reporters(name);
-    assert!(!files.is_empty(), "every required check has a reporter");
-    workflows
-        .iter()
-        .find(|workflow| workflow.status != "completed" && files.contains(&workflow.path.as_str()))
+    let file = reporter(name);
+    assert!(file.starts_with(".github/workflows/"), "a reporter is a workflow: {file}");
+    workflows.iter().find(|workflow| workflow.status != "completed" && workflow.path == file)
 }
 
 /// The state of one required check: its conclusion, its status while it runs, `not reported`,
@@ -423,7 +413,7 @@ mod tests {
 
     use super::{
         CheckRun, Fetch, REQUIRED, Request, Verdict, WorkflowRun, check_run_from_json, execute,
-        exit_status, latest, parse_request, report, reporters, resolve_head, verdict,
+        exit_status, latest, parse_request, report, reporter, resolve_head, verdict,
         workflow_run_from_json,
     };
     use crate::issue::github::parse_lines;
@@ -554,8 +544,8 @@ mod tests {
 
     // Goal: a completed `gate` that failed is pending, not red, while a newer run of `ci.yml`,
     // which will report `gate` again, has not created its check run yet; so is one whose run is
-    // re-run, and a `ratchet` from `ratchet-review.yml` while an older `guardrails.yml` run is
-    // re-run (a re-run keeps its run's ID). Unfinished runs of other workflows supersede nothing.
+    // re-run, and a `ratchet` while an older `guardrails.yml` run is re-run (a re-run keeps its
+    // run's ID). Unfinished runs of other workflows supersede nothing.
     #[test]
     fn an_unfinished_run_of_a_reporter_supersedes_a_completed_check() {
         let mut checks = all_passing();
@@ -575,7 +565,7 @@ mod tests {
         ratchet.push(run(11, "ratchet", Some("failure"), 4));
         let guardrails_again = [
             workflow(3, "guardrails.yml", "in_progress"),
-            workflow(4, "ratchet-review.yml", "completed"),
+            workflow(4, "guardrails.yml", "completed"),
         ];
         let (judged, judged_line) = verdict(&latest(&ratchet), &guardrails_again);
         assert_eq!(judged, Verdict::Pending);
@@ -583,7 +573,7 @@ mod tests {
             judged_line.contains("ratchet failure, superseded by run 3 in_progress;"),
             "{judged_line}"
         );
-        let judged_again = [workflow(9, "ratchet-review.yml", "in_progress")];
+        let judged_again = [workflow(9, "guardrails.yml", "in_progress")];
         assert_eq!(verdict(&latest(&all_passing()), &judged_again).0, Verdict::Pending);
     }
 
@@ -823,20 +813,17 @@ mod tests {
         name == check || (name.starts_with("${{") && name.contains(&format!("'{check}'")))
     }
 
-    // Goal: each workflow that `reporters` names for a required check defines a job of that
-    // name, plainly or as an expression that can evaluate to it (ratchet-review.yml's).
+    // Goal: the workflow that `reporter` names for a required check defines a job of that name,
+    // plainly or as an expression that can evaluate to it.
     #[test]
     fn reporters_define_a_job_of_the_check() {
         let root = workspace_root();
         for check in REQUIRED {
-            let files = reporters(check);
-            assert!(!files.is_empty(), "{check} has a reporter");
-            for file in files {
-                let text = fs::read_to_string(root.join(file)).expect("a reporter exists");
-                let names = job_names(&text);
-                let defines = names.iter().any(|name| names_check(name, check));
-                assert!(defines, "{file} defines no job named {check}: {names:?}");
-            }
+            let file = reporter(check);
+            let text = fs::read_to_string(root.join(file)).expect("a reporter exists");
+            let names = job_names(&text);
+            let defines = names.iter().any(|name| names_check(name, check));
+            assert!(defines, "{file} defines no job named {check}: {names:?}");
         }
     }
 
@@ -867,8 +854,8 @@ mod tests {
         assert_eq!(names, expected, "{names:?}");
     }
 
-    // Goal: no workflow that `reporters` leaves out defines a job named after a required check,
-    // so a job moved to another workflow, or a new one, fails here until `reporters` lists it.
+    // Goal: no workflow but its `reporter` defines a job named after a required check, so a job
+    // moved to another workflow fails here until `reporter` names it, and a second one always.
     #[test]
     fn only_the_reporters_define_a_job_of_a_required_check() {
         let directory = workspace_root().join(".github/workflows");
@@ -886,11 +873,12 @@ mod tests {
                 .into_iter()
                 .filter(|check| names.iter().any(|name| names_check(name, check)))
                 .collect();
-            let unlisted: Vec<&&str> = reported
-                .iter()
-                .filter(|check| !reporters(check).contains(&path.as_str()))
-                .collect();
-            assert!(unlisted.is_empty(), "{path} reports {unlisted:?}, which `reporters` omits");
+            let unlisted: Vec<&&str> =
+                reported.iter().filter(|check| reporter(check) != path).collect();
+            assert!(
+                unlisted.is_empty(),
+                "{path} reports {unlisted:?}, which `reporter` gives to another workflow"
+            );
         }
     }
 }

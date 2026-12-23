@@ -779,7 +779,7 @@ pub const RULES: &[Rule] = &[
         identifier: "executable",
         kind: RuleKind::Workspace,
         summary: "Only the scripts that are run directly, which `EXECUTABLES` in \
-                  `xtask/src/tidy.rs` lists, have an executable bit.",
+                  `xtask/src/tidy/executables.rs` lists, have an executable bit.",
         detail: "Reads the mode of every file of the tree walk: every file below the root, \
                  `docs/`, `.claude/` and tidy's fixtures included, but the root's `.git/` \
                  or `.git` file and, unless git tracks the file, nested checkouts and the paths \
@@ -2002,8 +2002,8 @@ pub const BUILT: &[Built] = &[
 /// A tree from another revision, whose registry differs, fails them by construction, so they
 /// are skipped when tidy judges such a tree (`cargo xtask tidy --root <dir> --policy <dir>`).
 /// A new rule that reads this registry, such as one that checks names against [`RULES`] or
-/// [`PLANNED`], must be listed here, or the foreign gate fails every pull request that changes
-/// the registry. `doc-tag` is not listed: it reads the registry only for `[tidy:<name>]` and
+/// [`PLANNED`], must be listed here, or the foreign gate fails every tree that changes the
+/// registry. `doc-tag` is not listed: it reads the registry only for `[tidy:<name>]` and
 /// `[planned:<name>]` tags, and a foreign gate skips those tags but checks the others.
 pub const REGISTRY_BOUND_RULES: [&str; 1] = ["planned-task"];
 

@@ -24,7 +24,7 @@ use xtask::ratchet::review::{
 use xtask::ratchet::tree::Scratch;
 use xtask::ratchet::{
     Check, Faults, Finding, Reason, ReviewSource, STEPS, Step, Tools, Verdict, canonical, check,
-    check_all, judge, judge_all, judge_unobserved, observe, scope, settled,
+    check_all, deferred, judge, judge_all, judge_unobserved, observe, scope, settled,
 };
 
 /// A head's xtask: runs the real one and drops every output line that matches `@DROP@`, for the
@@ -2495,6 +2495,261 @@ fn a_code_owner_approval_stands_in_for_what_is_unproven() {
     assert!(approved.notes.iter().any(|note| note.contains("approval of the head stands in")));
     assert_eq!(verdict(Some(("owner", "earlier"))).unproven.len(), 1, "an earlier commit");
     assert_eq!(verdict(Some(("someone", "head"))).unproven.len(), 1, "not a code owner");
+}
+
+/// Where a test's policy ADR is.
+const POLICY_ADR: &str = "docs/design/20261222-1448-cuts.md";
+
+/// Writes the policy ADR of `head`, which lists the cuts `lines`.
+fn list_cuts(head: &Path, lines: &[&str]) {
+    let list = lines.join("\n");
+    write(head, POLICY_ADR, &format!("# An ADR\n\n```ratchet-cuts\n# Why.\n{list}\n```\n"));
+}
+
+/// The head of `case` drops the ban `direct-libm`: its row, its snapshot, and every report of it
+/// by the head's tidy, whose tools this returns, with `reviews` as GitHub.
+fn drop_direct_libm<'a>(case: &Case, reviews: &'a FakeReviews) -> Tools<'a> {
+    write(&case.base(), "xtask/fixtures/tidy/direct-libm.snapshot", SNAPSHOT);
+    let path = "xtask/src/tidy/registry.rs";
+    let text = real(path);
+    let start = text.find("&[PathBan {").expect("the table of path bans");
+    let rest = &text[start..];
+    let end = rest.find("}];").expect("the end of the table");
+    let row = &rest[..end];
+    assert_eq!(row.matches("identifier:").count(), 1, "direct-libm is the only path ban: {row}");
+    write(&case.head(), path, &format!("{}&[];{}", &text[..start], &rest[end + 3..]));
+    case.tools(&FakeXtask { drop: "error\\[direct-libm\\]", ..HONEST }, reviews)
+}
+
+/// The line that lists what [`drop_direct_libm`] cuts.
+const NO_DIRECT_LIBM: &str = "tidy rule direct-libm: removed";
+
+/// The verdict on the head of `case` as a merge group gives it, and as a pull request's run does.
+fn enforced_and_pending(case: &Case, tools: &Tools<'_>) -> (Verdict, Verdict) {
+    let judged = check_all(&case.base(), &case.head(), tools);
+    let settle = |verdict| settled(&case.base(), tools, verdict).expect("no evidence is missing");
+    (settle(judged.clone()), settle(deferred(judged)))
+}
+
+// Goal: a cut that the policy ADR lists passes with a code owner's approval of the head commit.
+// A removed rule is one line, whatever its row, its snapshot, the corpus and the end to end runs
+// report of it. Without an approval, with the reviewer app's alone, or with a code owner's of an
+// older head, a merge group gives no verdict and a pull request's run says "review pending".
+#[test]
+fn a_listed_cut_needs_a_code_owner_s_approval_of_the_head() {
+    let case = Case::new("listed-cut");
+    list_cuts(&case.head(), &[NO_DIRECT_LIBM]);
+    let older = FakeReviews { approval: Some(("owner", "older")), ..APPROVED };
+    for reviews in [&REVIEWED, &APPROVED, &older] {
+        let tools = drop_direct_libm(&case, reviews);
+        let (enforced, pending) = enforced_and_pending(&case, &tools);
+        assert_eq!(enforced.findings, [], "{}", enforced.summary());
+        assert_eq!(enforced.cuts, [NO_DIRECT_LIBM], "{}", enforced.summary());
+        let checks: Vec<Check> = enforced.listed.iter().map(|finding| finding.check).collect();
+        for check in [Check::RuleSet, Check::Snapshot, Check::TidyCorpus, Check::EndToEnd] {
+            assert!(checks.contains(&check), "{check:?} finds the cut: {checks:?}");
+        }
+        assert!(enforced.line().starts_with("ratchet: no verdict (edit)"), "{}", enforced.line());
+        let needs = "1 listed cut(s) need a code owner's approval of the head commit";
+        assert!(enforced.unproven.iter().any(|what| what.starts_with(needs)));
+        assert!(pending.line().starts_with("ratchet: review pending (edit)"), "{}", pending.line());
+        assert!(pending.pending.iter().any(|what| what.starts_with(needs)));
+        assert!(pending.unproven.is_empty(), "{}", pending.summary());
+    }
+    let tools = drop_direct_libm(&case, &OWNER_APPROVED);
+    let (approved, on_the_pull) = enforced_and_pending(&case, &tools);
+    for verdict in [&approved, &on_the_pull] {
+        assert!(verdict.line().starts_with("ratchet: pass (edit)"), "{}", verdict.summary());
+        assert!(verdict.summary().contains(NO_DIRECT_LIBM), "{}", verdict.summary());
+    }
+}
+
+// Goal: a review by the code owner that CODEOWNERS still asks for does not stand in for the
+// approval that a listed cut needs, as it does for an edit.
+#[test]
+fn a_review_to_come_does_not_settle_a_listed_cut() {
+    let case = Case::new("owned-cut");
+    list_cuts(&case.head(), &[NO_DIRECT_LIBM]);
+    write(&case.head(), "xtask/expect-budget.txt", "0\n\n");
+    let tools = drop_direct_libm(&case, &APPROVED);
+    let (enforced, _) = enforced_and_pending(&case, &tools);
+    assert!(enforced.owner_reviews, "the head changes an owned path");
+    assert_eq!(enforced.unproven.len(), 1, "{}", enforced.summary());
+    assert!(enforced.line().starts_with("ratchet: no verdict (edit)"), "{}", enforced.line());
+}
+
+// Goal: a cut that no list names fails, approved or not, on a pull request as in a merge group,
+// and the summary prints its line; so does the rest of a list that names only a part.
+#[test]
+fn an_unlisted_cut_fails_whoever_approved() {
+    let case = Case::new("unlisted-cut");
+    let tools = drop_direct_libm(&case, &OWNER_APPROVED);
+    let assert_fails = |unlisted: &[&str]| {
+        let (enforced, pending) = enforced_and_pending(&case, &tools);
+        for verdict in [&enforced, &pending] {
+            assert!(verdict.line().starts_with("ratchet: fail (edit)"), "{}", verdict.summary());
+            assert_eq!(verdict.unlisted, unlisted, "{}", verdict.summary());
+        }
+        enforced
+    };
+    let bare = assert_fails(&[NO_DIRECT_LIBM]);
+    assert!(bare.owner_approved, "{}", bare.summary());
+    assert!(bare.listed.is_empty(), "{}", bare.summary());
+    assert!(bare.summary().contains(&format!("\n{NO_DIRECT_LIBM}\n")), "{}", bare.summary());
+    // A second loosening in the same head: the lint loses a place, which three checks find.
+    set_fake_lint(&case.head(), &["2:5"]);
+    let lost = [
+        "lint nami_fake: no error at lints/ui/main.rs:4:1",
+        "lint nami_fake: no error by `xtask dylint` at lints/ui/main.rs:4:1",
+        "lint nami_fake: no error by `xtask dylint` on the probe at 4:1",
+    ];
+    list_cuts(&case.head(), &[NO_DIRECT_LIBM, lost[0]]);
+    let partly = assert_fails(&lost[1..]);
+    assert_eq!(partly.cuts, [lost[0], NO_DIRECT_LIBM], "{}", partly.summary());
+    list_cuts(&case.head(), &[NO_DIRECT_LIBM, lost[0], lost[1], lost[2]]);
+    let (whole, _) = enforced_and_pending(&case, &tools);
+    assert!(whole.line().starts_with("ratchet: pass (edit)"), "{}", whole.summary());
+}
+
+// Goal: a ban that loses a name and is allowed in more places is two cuts, and a list of one leaves
+// the other unlisted. A committed snapshot that is gone while its rule stays is a cut of its own,
+// which does not say that the rule is removed and so does not stand for the other two.
+#[test]
+fn each_loosening_of_a_ban_is_a_line_of_its_own() {
+    let case = Case::new("ban-cuts");
+    let path = "xtask/src/tidy/registry.rs";
+    let renamed = replaced(&real(path), "segment: \"libm\"", "segment: \"libmath\"");
+    let math = "\"crates/kernels/src/math.rs\"";
+    let widened = format!("allowed: &[{math}, \"crates/solver\"]");
+    let looser = replaced(&renamed, &format!("allowed: &[{math}]"), &widened);
+    write(&case.head(), path, &looser);
+    let tools = case.tools(&HONEST, &OWNER_APPROVED);
+    let allowed = "tidy rule direct-libm: is allowed in [\"crates/solver\"] as well";
+    let banned = "tidy rule direct-libm: no longer bans [\"libm\"]";
+    let assert_lists = |lines: &[&str], unlisted: &[&str]| {
+        list_cuts(&case.head(), lines);
+        let (enforced, _) = enforced_and_pending(&case, &tools);
+        assert_eq!(enforced.unlisted, unlisted, "{}", enforced.summary());
+        let line = if unlisted.is_empty() { "ratchet: pass" } else { "ratchet: fail" };
+        assert!(enforced.line().starts_with(line), "{}", enforced.summary());
+    };
+    assert_lists(&[], &[allowed, banned]);
+    assert_lists(&[banned], &[allowed]);
+    assert_lists(&[allowed], &[banned]);
+    assert_lists(&[banned, allowed], &[]);
+    write(&case.base(), "xtask/fixtures/tidy/direct-libm.snapshot", SNAPSHOT);
+    let unrecorded = "tidy rule direct-libm: not in the snapshots";
+    assert_lists(&[unrecorded], &[allowed, banned]);
+    assert_lists(&[banned, allowed], &[unrecorded]);
+    assert_lists(&[banned, allowed, unrecorded], &[]);
+}
+
+// Goal: a list that names more than the ratchet finds fails, approved or not, also when the head
+// changes no tooling at all; and a rule that fires on correct code is no cut, so no list lifts it.
+#[test]
+fn a_list_that_names_too_much_fails() {
+    let case = Case::new("over-listed");
+    let more = "tidy rule line-length: removed";
+    list_cuts(&case.head(), &[NO_DIRECT_LIBM, more]);
+    let tools = drop_direct_libm(&case, &OWNER_APPROVED);
+    let (enforced, pending) = enforced_and_pending(&case, &tools);
+    for verdict in [&enforced, &pending] {
+        assert_eq!(found(verdict), [(Check::Cuts, POLICY_ADR.to_owned())]);
+        assert!(verdict.findings[0].message.contains(more), "{}", verdict.summary());
+        assert!(verdict.line().starts_with("ratchet: fail (edit), 1"), "{}", verdict.line());
+    }
+    let bare = Case::new("over-listed-alone");
+    fs::remove_file(bare.head().join("docs/RULES.md")).expect("the head's change");
+    list_cuts(&bare.head(), &[more]);
+    let (alone, _) = enforced_and_pending(&bare, &bare.tools(&HONEST, &OWNER_APPROVED));
+    assert_eq!(found(&alone), [(Check::Cuts, POLICY_ADR.to_owned())], "{}", alone.summary());
+    let firing = Case::new("fires-on-correct-code");
+    let add = "STEPS_MAX";
+    let fires = firing.tools(&FakeXtask { add, ..HONEST }, &OWNER_APPROVED);
+    let (correct, _) = enforced_and_pending(&firing, &fires);
+    assert!(!correct.findings.is_empty(), "{}", correct.summary());
+    assert_eq!(correct.unlisted, Vec::<String>::new(), "no line would list it");
+}
+
+// Goal: a code owner's approval and a complete list never settle missing evidence, on a pull
+// request either: without the observations the rule-set cut is found, and there is no verdict.
+#[test]
+fn a_listed_cut_without_evidence_is_no_verdict() {
+    let case = Case::new("unobserved-cut");
+    list_cuts(&case.head(), &[NO_DIRECT_LIBM]);
+    let tools = drop_direct_libm(&case, &OWNER_APPROVED);
+    let judged = judge_unobserved(&case.base(), &case.head(), &tools, "the record is lost");
+    assert_eq!((judged.cuts.len(), judged.findings.len()), (1, 0), "{}", judged.summary());
+    for verdict in [judged.clone(), deferred(judged)] {
+        let refused = settled(&case.base(), &tools, verdict).expect_err("missing evidence");
+        assert!(refused.contains("the record is lost"), "{refused}");
+        assert!(refused.contains("No approval settles missing or broken evidence"), "{refused}");
+    }
+}
+
+// Goal: on a pull request, what only a review or an approval can settle is pending: the reviewer
+// app's request for changes, its open thread, one that the wrong account resolved, an edit nobody
+// approved and a manifest; in a merge group each still fails or is no verdict. A pull request that
+// the reviewer app opened, and a rule whose reports the head loses, fail in both.
+#[test]
+fn an_open_review_is_pending_on_a_pull_request_and_enforced_in_a_merge_group() {
+    let case = Case::new("pending");
+    let objections = [
+        FakeReviews { state: "CHANGES_REQUESTED", ..REVIEWED },
+        FakeReviews { resolved_by: None, ..REVIEWED },
+        FakeReviews { resolved_by: Some(AUTHOR_APP), ..REVIEWED },
+    ];
+    for reviews in &objections {
+        let (enforced, pending) = enforced_and_pending(&case, &case.tools(&HONEST, reviews));
+        assert!(enforced.line().starts_with("ratchet: fail (additive), 1"), "{}", enforced.line());
+        assert_eq!(pending.pending, [enforced.findings[0].message.clone()]);
+        assert!(pending.line().starts_with("ratchet: review pending (additive), 1 thing(s)"));
+        assert_eq!(found(&pending), [], "{}", pending.summary());
+    }
+    write(&case.head(), "lints/src/Cargo.toml", "[package]\nname = \"cases\"\n");
+    let (enforced, pending) = enforced_and_pending(&case, &case.tools(&HONEST, &REVIEWED));
+    assert!(enforced.line().starts_with("ratchet: no verdict (edit), 2"), "{}", enforced.line());
+    assert!(pending.line().starts_with("ratchet: review pending (edit), 2"), "{}", pending.line());
+    assert_eq!(pending.pending, enforced.unproven, "{}", pending.summary());
+    let tools = case.tools(&FakeXtask { drop: "unbounded-loop", ..HONEST }, &objections[1]);
+    let (loosened, failing) = enforced_and_pending(&case, &tools);
+    assert!(loosened.line().starts_with("ratchet: fail (edit)"), "{}", loosened.summary());
+    assert!(failing.line().starts_with("ratchet: fail (edit)"), "{}", failing.summary());
+    assert!(failing.findings.iter().all(|finding| finding.check != Check::Review));
+    let mut own = case.tools(&HONEST, &REVIEWED);
+    let opened = OpenedByReviewer;
+    own.review = Some(ReviewSource {
+        reviews: &opened,
+        pull: 7,
+        head: "head".to_owned(),
+        reviewer: Some(REVIEWER_APP.to_owned()),
+    });
+    let (enforced_own, pending_own) = enforced_and_pending(&case, &own);
+    for verdict in [&enforced_own, &pending_own] {
+        assert!(verdict.line().starts_with("ratchet: fail (edit)"), "{}", verdict.summary());
+        assert!(verdict.findings[0].message.contains("opened this pull request"));
+    }
+}
+
+/// GitHub as [`REVIEWED`] answers it, but the reviewer app opened the pull request.
+struct OpenedByReviewer;
+
+impl Reviews for OpenedByReviewer {
+    fn pull(&self, _pull: u32) -> Result<Pull, String> {
+        Ok(Pull { head: "head".to_owned(), author: Actor::app(REVIEWER_APP) })
+    }
+
+    fn reviews(&self, pull: u32) -> Result<Vec<Review>, String> {
+        REVIEWED.reviews(pull)
+    }
+
+    fn threads(&self, pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
+        REVIEWED.threads(pull, after)
+    }
+
+    fn dismissed(&self, pull: u32) -> Result<BTreeMap<u64, String>, String> {
+        REVIEWED.dismissed(pull)
+    }
 }
 
 /// GitHub before the reviewer app exists, on a pull request nobody has reviewed: what an

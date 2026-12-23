@@ -7,7 +7,7 @@
 //!   judge:    --observations <file>             judge what they printed
 //!   neither:  observe and judge in one process
 //!
-//!   (--pr <number> --pr-head <sha> [--reviewer <app login>]
+//!   (--pr <number> --pr-head <sha> [--reviewer <app login>] [--review-pending]
 //!    | --no-review)                                           judge and neither
 //!   [--commits <base>..<head>]                                judge and neither
 //!   [--pr-head <sha>] [--commit <sha>]                        observe
@@ -19,7 +19,10 @@
 //! `--pr-head` is the pull request's head commit that was judged: reviews count only on it,
 //! and the judge gives no verdict if the pull request has moved on. `--commits` names the
 //! commits whose trees are judged, for the summary; its head must be the commit that `observe`
-//! recorded with `--commit`, if it did. Without `--seed`, the placements are drawn
+//! recorded with `--commit`, if it did. `--review-pending` reports what only a review or an
+//! approval can settle as pending, and passes ([`super::deferred`]): CI's `pull_request` runs give
+//! it, and its merge groups do not. It is not `--no-review`, which reads no reviews and so, on a
+//! change to the rule paths, ends in no verdict at best. Without `--seed`, the placements are drawn
 //! from a seed of the head's content, so that a re-run draws the same ones.
 
 use std::ffi::OsString;
@@ -40,7 +43,8 @@ const EXIT_NO_VERDICT: u8 = 2;
 /// The usage line, appended to every error about the command line.
 const USAGE: &str = "usage: cargo xtask ratchet [observe --out <file> | judge --observations \
                      <file>] --base <dir> --head <dir> [(--pr <number> --pr-head <sha> \
-                     [--reviewer <login>]) | --no-review] [--commits <base>..<head>] \
+                     [--reviewer <login>] [--review-pending]) | --no-review] \
+                     [--commits <base>..<head>] \
                      [--commit <sha>] [--head-xtask <file>] [--seed <number>] \
                      [--work <dir>]";
 
@@ -76,6 +80,8 @@ struct Arguments {
     /// `--reviewer`: the reviewer app's login, or `None` when the option is absent or empty, as
     /// it is when the repository variable is unset.
     reviewer: Option<String>,
+    /// Whether `--review-pending` is given.
+    open_reviews: OpenReviews,
     /// `--commits`: the commits judged, as `<base>..<head>`, for the summary.
     commits: Option<String>,
     /// `--commit`: the commit whose tree `observe` copies.
@@ -105,6 +111,7 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
         (None, None, None, None, NoReview::Absent);
     let (mut pull_head, mut commits, mut commit) = (None, None, None);
     let (mut head_xtask, mut seed, mut work, mut file) = (None, None, None, None);
+    let mut open_reviews = OpenReviews::Enforced;
     // Each pass reads an option, and its value if it takes one: at most one pass per word, which
     // a line of one-word options needs.
     let passes = 0..options.len();
@@ -122,6 +129,7 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
             "--commit" => commit = Some(value()?.to_owned()),
             "--reviewer" => reviewer = Some(value()?.to_owned()).filter(|login| !login.is_empty()),
             "--no-review" => no_review = NoReview::Given,
+            "--review-pending" => open_reviews = OpenReviews::Pending,
             "--head-xtask" => head_xtask = Some(PathBuf::from(value()?)),
             "--seed" => seed = Some(number::<u64>("--seed", value()?)?),
             "--work" => work = Some(PathBuf::from(value()?)),
@@ -131,6 +139,9 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
         }
     }
     let mode = mode_of(subcommand, file, pull, no_review)?;
+    if open_reviews == OpenReviews::Pending && pull.is_none() {
+        return Err(format!("`--review-pending` needs `--pr`, whose reviews it reads; {USAGE}"));
+    }
     check_commits(pull, pull_head.as_deref(), commits.as_deref())?;
     if !commit.as_deref().is_none_or(is_commit) {
         return Err(format!("`--commit` takes a full commit; {USAGE}"));
@@ -145,6 +156,7 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
         pull,
         pull_head,
         reviewer,
+        open_reviews,
         commits,
         commit,
         head_xtask,
@@ -160,6 +172,15 @@ enum NoReview {
     Absent,
     /// It does.
     Given,
+}
+
+/// What becomes of what only a review or an approval can settle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenReviews {
+    /// It fails, or is no verdict, as in a merge group.
+    Enforced,
+    /// `--review-pending`: it is a note, and the verdict passes as `review pending`.
+    Pending,
 }
 
 /// The mode, from the subcommand and its file, checked against the review options `--pr`
@@ -235,6 +256,18 @@ fn directory(path: &Path, what: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
+/// The exit code of `verdict`: 1 with a finding, 2 while something is not judged or unproven, and
+/// otherwise 0, also while a review is pending.
+fn exit_status(verdict: &Verdict) -> u8 {
+    if !verdict.findings.is_empty() {
+        1
+    } else if verdict.unproven.is_empty() && verdict.failed.is_empty() {
+        0
+    } else {
+        EXIT_NO_VERDICT
+    }
+}
+
 /// `cargo xtask ratchet`: see the module documentation of [`super`] for the protocol.
 pub fn run(options: &[&str]) -> ExitCode {
     match run_checked(options) {
@@ -244,13 +277,7 @@ pub fn run(options: &[&str]) -> ExitCode {
                 eprintln!("{finding}");
             }
             print!("{}", verdict.summary());
-            if !verdict.findings.is_empty() {
-                ExitCode::FAILURE
-            } else if verdict.unproven.is_empty() && verdict.failed.is_empty() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(EXIT_NO_VERDICT)
-            }
+            ExitCode::from(exit_status(&verdict))
         }
         Err(problem) => {
             eprintln!("ratchet: no verdict: {problem}");
@@ -312,12 +339,28 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
             let read = Observations::read(file);
             let observed = read.as_ref().map_err(String::as_str);
             let judged = super::judge_with(&base, &head, observed, &tools);
-            super::settled(&base, &tools, judged).map(Some)
+            concluded(&base, &tools, judged, arguments.open_reviews).map(Some)
         }
         Mode::Both => {
-            super::settled(&base, &tools, super::check_all(&base, &head, &tools)).map(Some)
+            let judged = super::check_all(&base, &head, &tools);
+            concluded(&base, &tools, judged, arguments.open_reviews).map(Some)
         }
     }
+}
+
+/// `judged`, deferred if `open_reviews` says so, and then settled by a code owner if it can be.
+fn concluded(
+    base: &Path,
+    tools: &Tools<'_>,
+    judged: Verdict,
+    open_reviews: OpenReviews,
+) -> Result<Verdict, String> {
+    assert!(judged.pending.is_empty(), "the judge itself defers nothing");
+    let verdict = match open_reviews {
+        OpenReviews::Enforced => judged,
+        OpenReviews::Pending => super::deferred(judged),
+    };
+    super::settled(base, tools, verdict)
 }
 
 #[cfg(test)]
@@ -325,7 +368,8 @@ mod tests {
     use std::env;
     use std::path::Path;
 
-    use super::{Mode, parse};
+    use super::{Mode, OpenReviews, concluded, exit_status, parse};
+    use crate::ratchet::{Check, Finding, Reason, Step, Verdict, plain_tools};
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -377,6 +421,49 @@ mod tests {
             parse(&["--base", "b", "--head", "h", "--pr", "3", "--pr-head", SHA, "--reviewer", ""])
                 .unwrap();
         assert_eq!(empty_reviewer.reviewer, None, "an unset repository variable is no reviewer");
+    }
+
+    // Goal: reviews are enforced unless `--review-pending` is given, which needs the pull request
+    // whose reviews it reads: with `--no-review`, or for `observe`, it is an error.
+    #[test]
+    fn reviews_are_enforced_unless_pending_is_asked_for() {
+        let trees = ["--base", "b", "--head", "h"];
+        let pull = ["--pr", "3", "--pr-head", SHA];
+        let enforced = parse(&[trees, pull].concat()).unwrap();
+        assert_eq!(enforced.open_reviews, OpenReviews::Enforced);
+        let pending = parse(&[&trees[..], &pull, &["--review-pending"]].concat()).unwrap();
+        assert_eq!(pending.open_reviews, OpenReviews::Pending);
+        let skipped = parse(&[&trees[..], &["--no-review", "--review-pending"]].concat());
+        assert!(skipped.unwrap_err().starts_with("`--review-pending` needs `--pr`"));
+        let observed = [&["observe"], &trees[..], &["--out", "o", "--review-pending"]].concat();
+        assert!(parse(&observed).unwrap_err().starts_with("`--review-pending` needs `--pr`"));
+    }
+
+    // Goal: what only an approval can settle, here a refused form, is no verdict (exit 2) when
+    // reviews are enforced, and `review pending` (exit 0) when they are pending; missing evidence
+    // is no verdict in both, and a finding fails both (exit 1).
+    #[test]
+    fn pending_reviews_pass_and_nothing_else_does() {
+        let (base, tools) = (Path::new("/b"), plain_tools());
+        let exit = |verdict: &Verdict, open_reviews| {
+            let ended = concluded(base, &tools, verdict.clone(), open_reviews);
+            ended.map_or(super::EXIT_NO_VERDICT, |settled| exit_status(&settled))
+        };
+        let both = |verdict: &Verdict| {
+            (exit(verdict, OpenReviews::Enforced), exit(verdict, OpenReviews::Pending))
+        };
+        let mut verdict = Verdict::default();
+        assert_eq!(both(&verdict), (0, 0));
+        verdict.fail_for(Step::Scope, Reason::Refused, "a symbolic link");
+        assert_eq!(both(&verdict), (2, 0));
+        let shown = concluded(base, &tools, verdict.clone(), OpenReviews::Pending).unwrap();
+        assert_eq!(shown.pending, ["scope: a symbolic link"]);
+        assert!(shown.line().starts_with("ratchet: review pending, 1 thing(s)"));
+        assert!(shown.summary().contains("- **Review pending:** scope: a symbolic link"));
+        verdict.fail(Step::LintLibrary, "the library run was killed");
+        assert_eq!(both(&verdict), (2, 2), "missing evidence is never pending");
+        verdict.findings.push(Finding::new("a.rs:3", Check::TidyCorpus, "what; fix".to_owned()));
+        assert_eq!(both(&verdict), (1, 1), "a finding is never pending");
     }
 
     // Goal: `observe` takes the commits it records.

@@ -40,6 +40,7 @@ use std::path::Path;
 use std::{fs, io};
 
 use super::corpus::parse_reports;
+use super::cuts::Cut;
 use super::observations::{Observations, Run};
 use super::tree::is_plain_relative;
 use super::{Check, Compared, Finding, Step, Verdict};
@@ -431,7 +432,8 @@ fn head_reports(case: &Case, run: &Run) -> Result<BTreeSet<(String, u32)>, Strin
 }
 
 /// The findings for one case: on a firing case, each pair of `expected` that the head did not
-/// report; on a passing case, where `expected` is empty, each pair the head reported.
+/// report, a cut of its rule; on a passing case, where `expected` is empty, each pair the head
+/// reported, which is no cut.
 fn compare(
     case: &Case,
     expected: &BTreeSet<(String, u32)>,
@@ -461,7 +463,12 @@ fn compare(
     };
     differing
         .into_iter()
-        .map(|(path, line)| Finding::new(&case.file, Check::WorkspaceCorpus, message(path, *line)))
+        .map(|(path, line)| {
+            let place = format!("not reported at {path}:{line} of {}", case.file);
+            let cut = case.fires.then(|| Cut::of_rule(rule, place));
+            let finding = Finding::new(&case.file, Check::WorkspaceCorpus, message(path, *line));
+            finding.with_cuts(cut)
+        })
         .collect()
 }
 

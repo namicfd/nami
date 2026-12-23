@@ -531,12 +531,12 @@ fn a_macos_gate_dispatch_runs_no_nightly_job() {
 }
 
 // Goal: `ci` runs `test integrity` (ADR-0033, point 7) on every pull request and merge group,
-// with the base's `xtask` on the pull request's tree, as the base gate does (ADR-0020). The base
-// is the test merge's first parent, as `check-pr` takes it, never the event's possibly stale
-// base commit. The step checks the base out in a worktree of its own and runs the command from
-// there, with `--root` at the pull request's checkout and `--base` at the base; no step may fail
-// or be skipped while the job passes. It never runs the pull request's own `xtask`: a base
-// without the command fails the job.
+// with the base's `xtask` on the pull request's tree. The base is the test merge's first
+// parent, as `check-pr` takes it, never the event's possibly stale base commit. The step checks
+// the base out in a worktree of its own and runs the command from there, with `--root` at the
+// pull request's checkout and `--base` at the base; no step may fail or be skipped while the job
+// passes. It never runs the pull request's own `xtask`: a base without the command fails the
+// job.
 #[test]
 fn ci_gate_runs_test_integrity() {
     let job = job_named(&read(".github/workflows/ci.yml"), "test integrity");
@@ -560,6 +560,35 @@ fn ci_gate_runs_test_integrity() {
     assert_eq!(entered, 1, "the job enters only the base's tree: {:?}", job.lines);
     let stale = job.lines.iter().any(|line| line.contains("pull_request.base.sha"));
     assert!(!stale, "the job names no stale base: {:?}", job.lines);
+}
+
+// Goal: `ratchet` leaves reviews pending only on a pull request (ADR-20261222-1448, point 1):
+// the one line that names the option to the judge sits in a branch on the event's name, which
+// `EVENT` holds, and that branch also asks whether the base knows the option. A merge group takes
+// no branch, so the judge enforces the reviews there.
+#[test]
+fn the_ratchet_leaves_reviews_pending_only_on_a_pull_request() {
+    let job = job_named(&read(".github/workflows/guardrails.yml"), "ratchet");
+    let events = job.lines.iter().filter(|line| line.starts_with("EVENT")).count();
+    assert_eq!(events, 1, "`EVENT` is set once: {:?}", job.lines);
+    let event = job.position("EVENT: ${{ github.event_name }}");
+    let start = job.position("pending=()");
+    assert!(event < start, "the step sets it first: {:?}", job.lines);
+    let branch = [
+        "pending=()",
+        "if [ \"${EVENT}\" = pull_request ] \\",
+        "&& grep --quiet '\"--review-pending\"' xtask/src/ratchet/cli.rs; then",
+        "pending=(--review-pending)",
+        "fi",
+    ];
+    assert_eq!(job.lines.get(start..start + branch.len()).expect("the branch"), branch);
+    let named = job.lines.iter().filter(|line| line.contains("--review-pending")).count();
+    assert_eq!(named, 2, "only the branch names the option: {:?}", job.lines);
+    let set = job.lines.iter().filter(|line| line.contains("pending=")).count();
+    assert_eq!(set, 2, "nothing else sets it: {:?}", job.lines);
+    let passed = job
+        .position("--reviewer \"${REVIEWER}\" \"${pending[@]}\" --work \"${RUNNER_TEMP}/work\" \\");
+    assert!(passed > start, "the judge gets it after the branch: {:?}", job.lines);
 }
 
 /// The step that runs the determinism hash (ADR-0005), in `ci`'s gate and the macOS gate.
