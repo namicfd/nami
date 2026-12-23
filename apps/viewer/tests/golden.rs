@@ -126,8 +126,18 @@ fn golden(name: &str) -> PathBuf {
     directory.join(name)
 }
 
-/// How `render` differs from `expected` by more than [`TOLERANCE`]; `None` if it does not.
-fn difference(render: &RgbaImage, expected: &RgbaImage) -> Option<String> {
+/// A render and the image that it is compared with.
+#[derive(Clone, Copy)]
+struct Comparison<'image> {
+    /// The render.
+    render: &'image RgbaImage,
+    /// The image it should look as.
+    expected: &'image RgbaImage,
+}
+
+/// How the render differs from the expected image by more than [`TOLERANCE`]; `None` if it does
+/// not.
+fn difference(Comparison { render, expected }: Comparison<'_>) -> Option<String> {
     if render.dimensions() != expected.dimensions() {
         let (sizes, wanted) = (render.dimensions(), expected.dimensions());
         return Some(format!("it is {sizes:?} pixels, not {wanted:?}"));
@@ -166,7 +176,7 @@ fn the_profile_view_matches_its_golden_image() {
 
     let path = golden("profile.png");
     let differs = match image::open(&path) {
-        Ok(expected) => difference(&render, &expected.into_rgba8()),
+        Ok(image) => difference(Comparison { render: &render, expected: &image.into_rgba8() }),
         Err(error) => Some(format!("{} cannot be read: {error}", path.display())),
     };
     if let Some(how) = differs {
@@ -184,14 +194,17 @@ fn one_pixel_past_the_tolerance_differs() {
     let expected = RgbaImage::from_pixel(4, 3, Rgba([100, 100, 100, 200]));
     let mut render = expected.clone();
     render.put_pixel(2, 1, Rgba([116, 84, 100, 184]));
-    assert_eq!(difference(&render, &expected), None, "16 of 255 is within it");
+    let within = difference(Comparison { render: &render, expected: &expected });
+    assert_eq!(within, None, "16 of 255 is within it");
     for past in
         [[117, 100, 100, 200], [100, 83, 100, 200], [100, 100, 117, 200], [100, 100, 100, 183]]
     {
         render.put_pixel(2, 1, Rgba(past));
-        let how = difference(&render, &expected).expect("17 of 255 is past it");
+        let differs = difference(Comparison { render: &render, expected: &expected });
+        let how = differs.expect("17 of 255 is past it");
         assert_eq!(how, "1 pixels differ, the first at (2, 1)", "{past:?}");
     }
     let wide = RgbaImage::from_pixel(5, 3, Rgba([100, 100, 100, 200]));
-    assert!(difference(&wide, &expected).is_some(), "another size");
+    let sizes = difference(Comparison { render: &wide, expected: &expected });
+    assert_eq!(sizes.as_deref(), Some("it is (5, 3) pixels, not (4, 3)"), "another size");
 }
