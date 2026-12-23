@@ -192,7 +192,7 @@ fn lane_left(lane: u16) -> u16 {
     u16::try_from(left).expect("LANES_MAX keeps every lane within u16")
 }
 
-/// The board the binary draws: three lanes with a card in each of the four states.
+/// The board that `taskui <png>` draws: three lanes with a card in each of the four states.
 #[must_use]
 pub fn fixed() -> Board {
     let card = |task: &str, state: State| Card { task: task.to_owned(), state };
@@ -257,8 +257,9 @@ mod tests {
     use crate::model;
 
     // Goal: the fixed board, a fixture that the binary and the tests share, changes only on
-    // purpose: its lanes in their order, and its claimed card with its claim, which the board
-    // does not draw. Method: pin them, so that a change to them must change this test too.
+    // purpose: its lanes in their order, and its claimed card with its claim, of which the
+    // board draws only the age. Method: pin them, so that a change to them must change this test
+    // too.
     #[test]
     fn the_fixed_board_stays_fixed() {
         let board = fixed();

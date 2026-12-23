@@ -123,7 +123,8 @@ pub fn render(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
     draw(&mut app(), board, window)
 }
 
-/// `shot`, unless it is one colour, so that nothing was drawn: the binary writes no such shot.
+/// `shot`, unless it is one colour, so that nothing was drawn. The binary writes no such shot of
+/// the fixed board, nor of a scene with a whole card in the window ([`SceneWindow::shot`]).
 ///
 /// # Errors
 ///
@@ -252,8 +253,8 @@ mod tests {
                            lavapipe: mesa-vulkan-drivers and libvulkan1) and DejaVu Sans \
                            (fonts-dejavu-core)";
 
-    // Goal: an image is one colour exactly when no pixel differs from the first, so the
-    // binary refuses a blank render, and an empty image counts as blank.
+    // Goal: an image is one colour exactly when no pixel differs from the first, so that
+    // `refuse_blank` finds a blank render, and an empty image counts as blank.
     #[test]
     fn one_colour_means_nothing_was_drawn() {
         let mut image = RgbaImage::from_pixel(3, 2, Rgba([13, 16, 23, 255]));
@@ -263,9 +264,9 @@ mod tests {
         assert!(is_one_colour(&RgbaImage::new(0, 0)), "an empty image");
     }
 
-    // Goal: the binary writes only a shot in which something was drawn: a shot of two colours
-    // passes unchanged, and one of one colour is refused with the reason that the binary
-    // prints. It renders nothing, so it runs on macOS too.
+    // Goal: where a card should be seen, the binary writes only a shot in which something was
+    // drawn: a shot of two colours passes unchanged, and one of one colour is refused with the
+    // reason that the binary prints. It renders nothing, so it runs on macOS too.
     #[test]
     fn a_shot_of_one_colour_is_refused() {
         let mut image = RgbaImage::from_pixel(3, 2, Rgba([13, 16, 23, 255]));
@@ -278,9 +279,9 @@ mod tests {
         assert!(drawn.scale.total_cmp(&2.0).is_eq(), "with its scale factor");
     }
 
-    // Goal: the board the binary draws has three lanes, each with a heading and a card, cards
-    // in all four states, and every label inside the binary's window. It renders nothing, so
-    // it runs on macOS too, where the tests that render are not compiled.
+    // Goal: the board that `taskui <png>` draws has three lanes, each with a heading and a card,
+    // cards in all four states, and every label inside that command's window. It renders nothing,
+    // so it runs on macOS too, where the tests that render are not compiled.
     #[test]
     fn the_fixed_board_has_three_lanes() {
         let fixed = board::fixed();

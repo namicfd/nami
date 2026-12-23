@@ -10,7 +10,8 @@
 //!   ([`taskui::script`]) from such a state. After each it writes the render, the state and the
 //!   text snapshot to the directory, which it creates if it is missing, as `<n>.png`,
 //!   `<n>.state.json` and `<n>.snapshot.txt`, where `<n>` is the action's place, from `01`. If an
-//!   action fails, the files of those before it stay.
+//!   action fails, the files of those before it stay. So do files that an earlier run left there:
+//!   give each run a directory of its own.
 //!
 //! It renders on the main thread, which macOS's headless renderer needs. It exits non-zero on
 //! any failure, a render of one colour included if it should show a card, so a run is judged by

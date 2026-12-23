@@ -146,8 +146,8 @@ mod tests {
         assert_eq!(run(&["taskui", ""]), Err(empty.to_owned()), "an empty path");
     }
 
-    // Goal: `state` alone is the state command, any other single argument that is not empty a PNG
-    // path, and an error names both commands.
+    // Goal: `state` alone is the state command, any other single argument a PNG path unless it is
+    // empty, `shot` or `script`, and an error names `taskui <png>` and `taskui state`.
     #[test]
     fn the_command_is_state_or_a_png_path() {
         let given =
