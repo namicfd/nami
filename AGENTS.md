@@ -93,7 +93,7 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
 | `docs/design/` | Policy ADRs: every rule, its reason and how it is enforced. |
 | `docs/decisions/` | Technical ADRs: numerics, data layout, architecture and interfaces, decided within the rules. |
 | `docs/operations/` | Runbooks: how GitHub and the `nami-agent` bot are set up, and how to set them up again. |
-| `docs/TIGER_STYLE.md` | The full style guide. Each rule ends with a tag that names its check; tidy verifies the tags. |
+| `docs/TIGER_STYLE.md` | The full style guide. Each rule ends with a tag that names its check. |
 | `docs/playbooks/` | Steps for recurring jobs, such as adding a guardrail. |
 | `docs/exec-plans/` | Plans and `tasks.json` task lists (ADR-0011). |
 | `docs/research/` | Background research. |
@@ -151,7 +151,10 @@ non-negotiables or the rules in "When a check fails": those hold in full.
 ## Non-negotiables
 
 Each rule is checked mechanically or in review; the tags in `docs/TIGER_STYLE.md` say which. The
-reference says where the reason is written down.
+reference says where the reason is written down. The checks hold `crates/` and `apps/` to all of
+them. The tools (`xtask`, `agent-token`, `task-model`, `lints`) have a baseline: formatting,
+compiler warnings, a short clippy table in their own manifests, and the tidy rules that apply
+everywhere (ADR-20261223-0701).
 
 1. **No recursion.** Loops are `for` over bounded ranges or iterators. Iterative methods name their
    iteration limit and assert convergence. (ADR-0006)

@@ -28,8 +28,8 @@
 //! report none either. A passing case pins a count from both sides: `expect-budget` fires
 //! whether the count is above or below the budget, so only a tree whose count equals its budget
 //! shows a head that counts one more or one fewer. Reports of other rules are not compared: a
-//! case pins its own rule, and the rules that happen to fire on it as well, such as
-//! `planned-task` on every tree without plans, change with the registry.
+//! case pins its own rule, and the rules that happen to fire on it as well change with the
+//! registry.
 //!
 //! Known limit: the trees are not disguised the way the tidy corpus disguises its fixtures'
 //! headers, so a head written to recognise a case could pass it. That takes code whose only
@@ -512,7 +512,7 @@ mod tests {
         let all = cases(&crate::workspace_root()).unwrap();
         let ids: Vec<&str> =
             all.iter().filter(|case| case.fires).map(|case| case.identifier.as_str()).collect();
-        for rule_id in ["assertion-density", "expect-budget", "planned-task", "rules-doc"] {
+        for rule_id in ["assertion-density", "expect-budget", "expect-listed", "rules-doc"] {
             assert!(ids.contains(&rule_id), "{rule_id} has a firing workspace case");
         }
         assert!(all.iter().any(|case| !case.fires), "a passing case");
@@ -564,7 +564,7 @@ mod tests {
     fn every_rule_in_a_rule_path_has_a_case_on_main() {
         let root = crate::workspace_root();
         assert_eq!(source::rules_without_cases(&root, &root), Ok(Vec::new()));
-        for rule_id in ["assertion-density", "expect-budget", "planned-task", "rules-doc"] {
+        for rule_id in ["assertion-density", "expect-budget", "expect-listed", "rules-doc"] {
             assert_eq!(has_case(&root, rule_id), Ok(true), "{rule_id}");
         }
     }
