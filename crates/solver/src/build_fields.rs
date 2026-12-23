@@ -89,11 +89,6 @@ impl BuildFields {
             target: env!("NAMI_BUILD_TARGET").into(),
             cpu_flags: enabled.collect::<Vec<_>>().join(",").into(),
         };
-        let hexadecimal = |text: &str, length: usize| {
-            let digits =
-                text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-            text.len() == length && digits
-        };
         let unstamped = &*fields.commit == UNSTAMPED;
         assert_eq!(
             unstamped,
@@ -105,8 +100,7 @@ impl BuildFields {
         let lock_hash = fields.cargo_lock.strip_prefix("fnv1a64:");
         let lock_measured = lock_hash.is_some_and(|hash| hexadecimal(hash, 16));
         assert!(lock_measured, "the Cargo.lock hash is 16 hexadecimal digits: {fields:?}");
-        let parts = fields.target.split('-').count();
-        assert!((3..=4).contains(&parts), "the target is a triple: {fields:?}");
+        assert!(is_triple(&fields.target), "the target is a triple: {fields:?}");
         fields
     }
 
@@ -155,6 +149,18 @@ impl TreeState {
     }
 }
 
+/// Whether `text` is `length` lowercase hexadecimal digits.
+fn hexadecimal(text: &str, length: usize) -> bool {
+    let digits = text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    text.len() == length && digits
+}
+
+/// Whether `target` has the three or four parts of a target triple, separated by hyphens.
+fn is_triple(target: &str) -> bool {
+    let parts = target.split('-').count();
+    (3..=4).contains(&parts)
+}
+
 /// Whether `text` can be quoted as it is, in an index or a message: no double quote, backslash or
 /// control character.
 #[must_use]
@@ -164,7 +170,7 @@ pub fn quotable(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{BuildFields, TreeState, UNSTAMPED};
+    use super::{BuildFields, FEATURES, TreeState, UNSTAMPED, hexadecimal, is_triple, quotable};
 
     // Goal: the running build records a real commit, unless it is a Bazel build without
     // `--stamp`, which says so; a cargo build always records one. The other fields are
@@ -197,6 +203,63 @@ mod tests {
     fn an_empty_build_field_is_rejected() {
         let fields = BuildFields { rustc: "".into(), ..BuildFields::current() };
         assert!(fields.texts().is_empty(), "texts refuses the empty rustc before it returns");
+    }
+
+    // Goal: the CPU features are the names of those that the build was compiled with, in the order
+    // of `FEATURES`, separated by commas.
+    #[test]
+    fn the_cpu_flags_are_the_enabled_features() {
+        let fields = BuildFields::current();
+        let mut recorded = fields.cpu_flags.split(',').filter(|name| !name.is_empty());
+        for (name, enabled) in FEATURES {
+            if enabled {
+                assert_eq!(recorded.next(), Some(name), "{fields:?}");
+            }
+        }
+        assert_eq!(recorded.next(), None, "no other feature is recorded: {fields:?}");
+    }
+
+    // Goal: a build for a target without any of `FEATURES` records no CPU feature, which is no
+    // error, unlike any other empty field.
+    #[test]
+    fn a_build_without_cpu_features_is_accepted() {
+        let fields = BuildFields { cpu_flags: "".into(), ..BuildFields::current() };
+        assert_eq!(fields.texts().last(), Some(&("cpu_flags", "")));
+    }
+
+    // Goal: a hash is lowercase hexadecimal digits, all of them, and of its length.
+    #[test]
+    fn a_hash_is_hexadecimal_digits_of_its_length() {
+        assert!(hexadecimal("0189abcdef", 10), "every kind of digit");
+        assert!(!hexadecimal("0189abcdef", 11), "too short");
+        assert!(!hexadecimal("0189abcdef", 9), "too long");
+        for other in ["g", "x", "A", "-", "`", "/", ":", "\u{1}"] {
+            assert!(!hexadecimal(&format!("a{other}"), 2), "{other:?} is no digit");
+        }
+    }
+
+    // Goal: a target has three or four parts between hyphens, and no other character separates
+    // them.
+    #[test]
+    fn a_target_triple_has_three_or_four_parts() {
+        for target in ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] {
+            assert!(is_triple(target), "{target}");
+        }
+        for other in ["", "linux", "linux-gnu", "a-b-c-d-e", "axbxc"] {
+            assert!(!is_triple(other), "{other}");
+        }
+    }
+
+    // Goal: a double quote, a backslash or a control character anywhere in a text makes it one
+    // that cannot be quoted as it is, and nothing else does.
+    #[test]
+    fn a_text_with_a_quote_a_backslash_or_a_control_character_is_not_quotable() {
+        for text in ["", "rustc 1.100.0 (é, 2026-12-01)", "it's"] {
+            assert!(quotable(text), "{text:?}");
+        }
+        for text in ["a\"b", "a\\b", "a\nb", "a\u{7f}b"] {
+            assert!(!quotable(text), "{text:?}");
+        }
     }
 
     // Goal: a tree state's text reads back as the same state, and the build's `true` and

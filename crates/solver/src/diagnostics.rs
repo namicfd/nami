@@ -239,7 +239,9 @@ fn step_writer_line(variable_names: &[Box<str>], mechanism_names: &[Box<str>]) -
         + LINE_END.len();
     assert!(!variable_names.is_empty(), "every line holds at least one total");
     // Within each object, every entry but the first follows a separator.
+    // #[gamma::skip(arith.mul_to_div, reason = "the separator is one byte long")]
     let mut capacity = fixed + (variable_names.len() - 1) * ENTRY_SEPARATOR.len();
+    // #[gamma::skip(arith.mul_to_div, reason = "the separator is one byte long")]
     capacity += mechanism_names.len().saturating_sub(1) * ENTRY_SEPARATOR.len();
     for name in variable_names {
         capacity += name.len() + ENTRY_QUOTES_COLON.len() + FLOAT_TEXT_LENGTH_MAX;
@@ -287,6 +289,7 @@ struct ErrorEscaper<'line> {
 impl fmt::Write for ErrorEscaper<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         for character in s.chars() {
+            // #[gamma::skip(literal.int_increment, reason = "only the bytes encoded are read")]
             let mut encoded = [0_u8; UTF8_LENGTH_MAX];
             let bytes: &[u8] = match character {
                 '\n' => b"\\n",
@@ -313,11 +316,11 @@ impl fmt::Write for ErrorEscaper<'_> {
 #[cfg(test)]
 mod tests {
     use core::str;
-    use std::io::Cursor;
+    use std::io::{Cursor, ErrorKind};
 
     use super::{
         ERROR_LINE_CAPACITY, ErrorWriter, FLOAT_TEXT_LENGTH_MAX, StepRecord, StepWriter,
-        conservation_total,
+        conservation_total, step_writer_names, write_step_line,
     };
 
     /// Splits the bytes a writer wrote into lines, each with its newline.
@@ -442,6 +445,48 @@ mod tests {
         let capacity = ERROR_LINE_CAPACITY;
         assert!(lines[1].len() <= capacity, "the line fits the buffer");
         assert!(lines[1].len() > capacity - 4, "the buffer is used up to a character");
+    }
+
+    // Goal: a message that fills the buffer to its last byte is written whole, and once a message
+    // is cut nothing after the cut is written, even a character that would still fit. Method: the
+    // buffer has an odd number of bytes for the message, so characters of two bytes leave one.
+    #[test]
+    fn a_message_is_cut_only_when_it_does_not_fit() {
+        let room = ERROR_LINE_CAPACITY - "ERROR ".len() - " [truncated]\n".len();
+        assert_eq!(room % 2, 1, "characters of two bytes leave one byte");
+        let whole = "a".repeat(room);
+        let fitting = "é".repeat(room / 2);
+        let mut storage = vec![0_u8; 4096];
+        let mut writer = ErrorWriter::new(Cursor::new(storage.as_mut_slice()));
+        writer.write_error(format_args!("{whole}")).unwrap();
+        writer.write_error(format_args!("{fitting}éa")).unwrap();
+        let written = usize::try_from(writer.into_sink().position()).unwrap();
+        let lines = lines(&storage[..written]);
+        assert_eq!(lines.len(), 2, "one line per error");
+        assert_eq!(lines[0], format!("ERROR {whole}\n"), "the message fits");
+        assert_eq!(lines[1], format!("ERROR {fitting} [truncated]\n"), "nothing after the cut");
+    }
+
+    // Goal: a line that its destination cannot hold is an error at whichever part does not fit,
+    // not a panic. Method: format one line into every length shorter than it, then into its own.
+    #[test]
+    fn a_line_that_does_not_fit_is_an_error() {
+        let (variables, mechanisms) = (step_writer_names(&["u"]), step_writer_names(&["floor"]));
+        let record =
+            StepRecord { step: 1, time: 0.5, time_step: 0.25, totals: &[1.0], activations: &[2] };
+        let expected = "{\"step\":1,\"time\":5e-1,\"time_step\":2.5e-1,\
+                        \"totals\":{\"u\":1e0},\"activations\":{\"floor\":2}}\n";
+        let mut storage = vec![0_u8; expected.len()];
+        for length in 0..expected.len() {
+            let mut cursor = &mut storage[..length];
+            let refused = write_step_line(&mut cursor, &record, &variables, &mechanisms)
+                .expect_err("the line is longer");
+            assert_eq!(refused.kind(), ErrorKind::WriteZero, "in {length} bytes");
+        }
+        let mut cursor = storage.as_mut_slice();
+        write_step_line(&mut cursor, &record, &variables, &mechanisms).unwrap();
+        assert!(cursor.is_empty(), "the line fills its own length");
+        assert_eq!(str::from_utf8(&storage), Ok(expected));
     }
 
     // Goal: a total of one block is the compensated sum times the cell volume. Method: values
