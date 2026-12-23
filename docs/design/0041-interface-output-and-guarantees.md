@@ -10,6 +10,8 @@
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Amends is not conditional, since the ADR is
   in force (ADR-20261129-1613, point 4); points 4 to 8, an output is a `.ndf` directory with an
   index, not a file with a header (ADR-20261217-0001)
+- Changed: 2026-12-23, #1168, ruled by the maintainer: point 5, only an output time
+  of a checkpoint or a reduction is a directory
 
 ## Context
 
@@ -31,10 +33,11 @@ has changed.
 4. **Diagnostics:** JSON Lines every n steps (time, time step, conservation totals, activation
    counts), which are an output of the kind `scalars` (ADR-20261217-0001, point 1), and errors as
    single `ERROR` lines on stderr. Their buffers are allocated at init.
-5. **Output:** nami's own binary format, `.ndf` (ADR-20261217-0001). Each output time is a
-   directory: a text index that describes it, the resolved configuration, a block table, and raw
-   little-endian values at offsets computed in advance. Checkpoints use the same format and keep
-   exact bits. A numpy-only Python reader is to live in `tools/`. An XDMF sidecar is optional.
+5. **Output:** nami's own binary format, `.ndf` (ADR-20261217-0001). Each output time of
+   a checkpoint or a reduction is a directory: a text index that describes it, the resolved
+   configuration, a block table, and raw little-endian values at offsets computed in advance.
+   Checkpoints use the same format and keep exact bits. A numpy-only Python reader is to live in
+   `tools/`. An XDMF sidecar is optional.
 6. **Version metadata** in every `.ndf` output, checkpoints among them: the format's version, a
    major and a minor number (ADR-20261217-0001, point 6); `results_version`, which every
    `changes-results` PR increments; the nami commit with a dirty flag; the `rustc` version; a hash
