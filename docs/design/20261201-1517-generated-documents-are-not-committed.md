@@ -6,7 +6,7 @@
   and `cargo xtask rules`, never committed. Tidy's `rules-doc` fails when anything exists at
   `docs/RULES.md`, and `adr-index-doc` when the `README.md` of an ADR directory holds a table.
 - Changed: 2026-12-23, #1122, ruled by the maintainer: Amends and the last paragraph of the
-  Decision are gone, since the ADRs that spoke of the committed files now say themselves what holds
+  Decision are gone, since the ADRs that it amended now say themselves what holds
 
 ## Context
 

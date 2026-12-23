@@ -7,7 +7,7 @@
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the known gaps of the recursion lint, the
   float-sum lint and clippy's fixtures
 - Changed: 2026-12-23, #1122, ruled by the maintainer: point 6, the rules document is printed and
-  not committed (ADR-20261201-1517)
+  not committed, and point 8, so another tree is checked with `rules-doc` too (ADR-20261201-1517)
 
 ## Context
 
@@ -92,7 +92,7 @@ New rules that check the documents themselves: `doc-tag` (point 4), `rules-doc` 
 
 ### 8. Tidy can check another tree
 
-`cargo xtask tidy --root <dir> [--policy <dir>]` runs this binary's rules on another checkout. With `--policy`, the `#[expect]` budget is read from that directory, and the rules that compare documents with the binary's own registry (`doc-tag`, `rules-doc`, `planned-task`) are skipped. ADR-0020 uses this for the base gate.
+`cargo xtask tidy --root <dir> [--policy <dir>]` runs this binary's rules on another checkout. With `--policy`, the `#[expect]` budget is read from that directory, and the rules that compare documents with the binary's own registry (`doc-tag`, `planned-task`) are skipped. ADR-0020 uses this for the base gate.
 
 ### 9. `just dylint` lints every crate again after a lint changed
 
