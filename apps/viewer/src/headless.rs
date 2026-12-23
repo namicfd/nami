@@ -282,8 +282,8 @@ mod tests {
     // Goal: the fixed label renders at the window's size in device pixels, its logical size
     // times its scale factor as gpui rounds it, and its glyphs are drawn: the render is not one
     // colour, while the same window with an empty label is, so a text system that lays text out
-    // but draws no glyphs fails here. It renders, so it is compiled off macOS only, and names
-    // what it needs in full rather than through imports that macOS would not use.
+    // but draws no glyphs fails here. It renders, so it is compiled off macOS only, and what
+    // only it needs is named in full or imported inside it, since macOS would not use the imports.
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_fixed_label_renders_at_the_window_size() {
