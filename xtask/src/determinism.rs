@@ -13,8 +13,8 @@
 //! example problem binaries that Bazel built, `<example>_example`, and the command runs those and
 //! builds nothing. `bazel test //:determinism` runs it so, in every run of `//...` and with
 //! `--config=release` too, and `bazel run //:determinism_write` writes the file
-//! (`bazel/checks.bzl`, ADR-20261222-2121). Without `--examples`, only the builds of the matrix
-//! that have no Bazel form run, through cargo.
+//! (`bazel/checks.bzl`, ADR-20261222-2121). Without `--examples`, the command runs only the
+//! matrix's builds, through cargo: `--profile`, `--target-cpu` and `--miri`.
 //!
 //! **The hash** covers the data, not the index, whose commit and dirty flag change with every
 //! commit (ADR-0041, point 8). It covers the data in global order, so that it does not depend on

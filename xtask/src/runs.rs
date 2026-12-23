@@ -48,7 +48,7 @@ use crate::issue::github::{GitHubCli, optional_string, parse_lines, string_at};
 use crate::json::Value;
 
 /// The required checks of `main`'s ruleset, as `docs/operations/github-setup.md` lists them
-/// (ADR-0022, ADR-0033 point 7, ADR-0003).
+/// (ADR-0022, ADR-0033 point 7).
 pub const REQUIRED: [&str; 4] = ["gate", "lints (UI tests)", "ratchet", "test integrity"];
 
 /// The app slug of GitHub Actions, the source that the ruleset requires the checks from.

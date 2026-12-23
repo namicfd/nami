@@ -46,9 +46,10 @@ fn main() -> ExitCode {
             eprintln!("       | ratchet <options> | fmt [--check]");
             eprintln!("       | doctor | dylint");
             eprintln!(
-                "       | determinism [--write | --profile <profile> | --target-cpu <cpu> | --miri"
+                "       | determinism <--examples <directory> [--write | --profile <profile>]"
             );
-            eprintln!("         | --results-version <base>]");
+            eprintln!("         | --profile <profile> | --target-cpu <cpu> | --miri");
+            eprintln!("         | --results-version <base>>");
             eprintln!("       | protected [--base <ref>]");
             eprintln!("       | pr-body [--base <ref>]");
             eprintln!("       | hook <post-edit|stop|session-start> | task <command>");
