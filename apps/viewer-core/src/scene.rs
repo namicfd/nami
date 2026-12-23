@@ -15,7 +15,7 @@ use anyhow::{Result, ensure};
 use image::RgbaImage;
 use kernels::math;
 
-use crate::axes::{Axis, Extent};
+use crate::axes::{Axis, Extent, Scale};
 
 /// The space between the scene's edges and what it holds, and between the frame and the legend.
 const MARGIN: f64 = 8.0;
@@ -277,6 +277,8 @@ pub struct AxisSettings {
     pub label: String,
     /// The most intervals its ticks divide it into, from 2 to 100.
     pub intervals: u32,
+    /// How its values are spread along it. A logarithmic axis takes values above zero only.
+    pub scale: Scale,
 }
 
 /// A plot to lay out: its series, its axes and the scene's size and font.
@@ -309,21 +311,17 @@ impl Frame {
     /// The distance from the scene's left edge of `abscissa`, a value on the horizontal axis.
     #[must_use]
     pub fn left_of(&self, abscissa: f64) -> f64 {
-        let axis = &self.horizontal;
-        assert!(abscissa >= axis.low, "{abscissa} lies below the axis from {}", axis.low);
-        assert!(abscissa <= axis.high, "{abscissa} lies above the axis up to {}", axis.high);
-        let fraction = (abscissa - axis.low) / (axis.high - axis.low);
-        self.area.left + fraction * self.area.width
+        let left = self.area.left + self.horizontal.fraction(abscissa) * self.area.width;
+        assert!(left.is_finite(), "{abscissa} must lie at a finite place, got {left}");
+        left
     }
 
     /// The distance from the scene's top edge of `ordinate`, a value on the vertical axis.
     #[must_use]
     pub fn top_of(&self, ordinate: f64) -> f64 {
-        let axis = &self.vertical;
-        assert!(ordinate >= axis.low, "{ordinate} lies below the axis from {}", axis.low);
-        assert!(ordinate <= axis.high, "{ordinate} lies above the axis up to {}", axis.high);
-        let fraction = (axis.high - ordinate) / (axis.high - axis.low);
-        self.area.top + fraction * self.area.height
+        let top = self.area.top + self.vertical.fraction_from_high(ordinate) * self.area.height;
+        assert!(top.is_finite(), "{ordinate} must lie at a finite place, got {top}");
+        top
     }
 
     /// The point of the scene where `sample` lies.
@@ -352,7 +350,7 @@ pub struct Figure {
 /// # Errors
 ///
 /// - a scene wider or higher than 100 000 pixels;
-/// - an axis that cannot cover its series' values ([`Axis::linear`]);
+/// - an axis that cannot cover its series' values ([`Axis::linear`], [`Axis::logarithmic`]);
 /// - a scene too small to hold its frame beside the axes' labels;
 /// - an axis's label that does not fit in the scene;
 /// - a legend that does not fit in the frame, for a long name or many series.
@@ -488,6 +486,21 @@ fn width_of<M: MeasureText>(measure: &M, text: &str, font: &Font) -> f64 {
     width
 }
 
+/// The axis over `extent` on the scale and with the intervals that `settings` ask for.
+///
+/// # Errors
+///
+/// The axis cannot cover `extent`, as [`Axis::linear`] and [`Axis::logarithmic`] say.
+fn axis_over(extent: Extent, settings: &AxisSettings) -> Result<Axis> {
+    let axis = match settings.scale {
+        Scale::Linear => Axis::linear(extent, settings.intervals)?,
+        Scale::Logarithmic => Axis::logarithmic(extent, settings.intervals)?,
+    };
+    assert_eq!(axis.scale, settings.scale, "the axis has the scale asked for");
+    assert!(axis.ticks.len() >= 2, "an axis has two ticks at least, got {axis:?}");
+    Ok(axis)
+}
+
 /// The frame of `plot`: its axes over the series' values, and the rectangle that the margins
 /// leave. On the left they leave room for the widest label of the vertical axis, and for half
 /// the first label of the horizontal axis, which is centred on the frame's left edge, whichever
@@ -495,9 +508,9 @@ fn width_of<M: MeasureText>(measure: &M, text: &str, font: &Font) -> f64 {
 /// frame's right edge.
 fn frame<M: MeasureText>(plot: &Plot, measure: &M) -> Result<Frame> {
     let horizontal_extent = plot_extent(&plot.series, Side::Horizontal);
-    let horizontal = Axis::linear(horizontal_extent, plot.horizontal.intervals)?;
+    let horizontal = axis_over(horizontal_extent, &plot.horizontal)?;
     let vertical_extent = plot_extent(&plot.series, Side::Vertical);
-    let vertical = Axis::linear(vertical_extent, plot.vertical.intervals)?;
+    let vertical = axis_over(vertical_extent, &plot.vertical)?;
     let font = &plot.font;
     let widest = vertical
         .ticks
@@ -679,8 +692,8 @@ fn push_legend<M: MeasureText>(
 mod tests {
     use super::{
         Anchor, AxisSettings, Cells, Colour, Curve, DIGIT_MIDDLE, Figure, Font, GAP, INK, Item,
-        LEGEND_SAMPLE, MARGIN, MeasureText, PAPER, Plot, Point, Sample, Series, Size, TICK_LENGTH,
-        Text, lay_out,
+        LEGEND_SAMPLE, MARGIN, MeasureText, PAPER, Plot, Point, Sample, Scale, Series, Size,
+        TICK_LENGTH, Text, lay_out,
     };
 
     /// The colour of the series under test, which no other line of a plot has but its legend's.
@@ -716,8 +729,8 @@ mod tests {
         Plot {
             size: Size { width: 400.0, height: 300.0 },
             font,
-            horizontal: AxisSettings { label: "x".to_owned(), intervals: 4 },
-            vertical: AxisSettings { label: "u".to_owned(), intervals: 4 },
+            horizontal: AxisSettings { label: "x".to_owned(), intervals: 4, scale: Scale::Linear },
+            vertical: AxisSettings { label: "u".to_owned(), intervals: 4, scale: Scale::Linear },
             series: series.into(),
         }
     }
@@ -1014,5 +1027,41 @@ mod tests {
         huge.size.height = 1.0e18;
         let refused = lay_out(&huge, &MONOSPACE).expect_err("a scene too high");
         assert!(refused.to_string().contains("at most"), "the refusal says why: {refused}");
+    }
+
+    // Goal: each axis has the scale that its settings ask for: on logarithmic axes a power law is a
+    // straight line and the ticks are powers of ten, one axis may be logarithmic alone, and a value
+    // without a logarithm is refused. Method: 1 / x at 1, 10 and 100 on both axes, whose points lie
+    // at the frame's corners and centre; then with the vertical axis linear, where the middle
+    // point lies at nine tenths of the height; then the parabola through (0, 0).
+    #[test]
+    fn a_logarithmic_axis_spreads_its_values_by_their_ratios() {
+        let mut plot = plot_of(vec![line("run", RED, &[(1.0, 1.0), (10.0, 0.1), (100.0, 0.01)])]);
+        plot.horizontal.scale = Scale::Logarithmic;
+        plot.vertical.scale = Scale::Logarithmic;
+        let figure = lay_out(&plot, &MONOSPACE).expect("laid out");
+        let labels: Vec<&str> = texts(&figure).iter().map(|text| &*text.content).collect();
+        assert_eq!(labels[..6], ["1", "10", "100", "0.01", "0.1", "1"], "powers of ten");
+        let assert_places = |shown: &Figure, expected: [(f64, f64); 3]| {
+            let area = shown.frame.area;
+            let points = series_points(shown);
+            assert_eq!(points.len(), 3, "a point for each sample");
+            for (point, (across, down)) in points.iter().zip(expected) {
+                let left = area.left + across * area.width;
+                let top = area.top + down * area.height;
+                assert!((point.left - left).abs() <= 1.0e-9, "{point:?} lies {across} across");
+                assert!((point.top - top).abs() <= 1.0e-9, "{point:?} lies {down} down");
+            }
+        };
+        assert_places(&figure, [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)]);
+
+        plot.vertical.scale = Scale::Linear;
+        let mixed = lay_out(&plot, &MONOSPACE).expect("laid out");
+        assert_places(&mixed, [(0.0, 0.0), (0.5, 0.9), (1.0, 0.99)]);
+
+        let mut zero = parabola();
+        zero.vertical.scale = Scale::Logarithmic;
+        let refused = lay_out(&zero, &MONOSPACE).expect_err("0 has no logarithm");
+        assert!(refused.to_string().contains("above zero"), "the refusal says why: {refused}");
     }
 }

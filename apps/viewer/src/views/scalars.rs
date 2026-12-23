@@ -12,6 +12,7 @@
 use std::path::Path;
 
 use anyhow::{Result, ensure};
+use viewer_core::axes::Scale;
 use viewer_core::scalars::{self, Against, Column, Quantity, Scalars};
 use viewer_core::scene::{AxisSettings, Curve, Font, Plot, Sample, Series, Size};
 
@@ -103,8 +104,16 @@ impl OpenScalars {
         Plot {
             size,
             font: Font { family: FONT_FAMILY.to_owned(), size: FONT_SIZE },
-            horizontal: AxisSettings { label: horizontal.to_owned(), intervals: INTERVALS },
-            vertical: AxisSettings { label: vertical.to_owned(), intervals: INTERVALS },
+            horizontal: AxisSettings {
+                label: horizontal.to_owned(),
+                intervals: INTERVALS,
+                scale: Scale::Linear,
+            },
+            vertical: AxisSettings {
+                label: vertical.to_owned(),
+                intervals: INTERVALS,
+                scale: Scale::Linear,
+            },
             series,
         }
     }

@@ -214,6 +214,22 @@ impl Axis {
             }
         }
     }
+
+    /// How far `value` lies from the axis's high end, as a fraction of its length: 1 at the low
+    /// end and 0 at the high end. It is [`Axis::fraction`] from the other end, computed from there
+    /// and so rounded on its own. The axis must cover `value`.
+    #[must_use]
+    pub fn fraction_from_high(&self, value: f64) -> f64 {
+        assert!(value >= self.low, "{value} lies below the axis from {}", self.low);
+        assert!(value <= self.high, "{value} lies above the axis up to {}", self.high);
+        match self.scale {
+            Scale::Linear => (self.high - value) / (self.high - self.low),
+            Scale::Logarithmic => {
+                let high = math::log(self.high);
+                (high - math::log(value)) / (high - math::log(self.low))
+            }
+        }
+    }
 }
 
 /// Asserts that an axis may be divided into `intervals` intervals.
@@ -756,9 +772,13 @@ mod tests {
         for (value, expected) in [(1.0, 0.0), (10.0, 0.25), (100.0, 0.5), (10_000.0, 1.0)] {
             let fraction = decades.fraction(value);
             assert!((fraction - expected).abs() <= 1.0e-15, "{value} lies at {fraction}");
+            let rest = decades.fraction_from_high(value);
+            assert!((rest - (1.0 - expected)).abs() <= 1.0e-15, "{value} lies {rest} from the end");
         }
         let even = Axis::linear(Extent { low: 0.0, high: 4.0 }, 4).expect("an axis");
         assert_eq!(even.scale, Scale::Linear, "its scale");
         assert_eq!(even.fraction(1.0).to_bits(), 0.25_f64.to_bits(), "a quarter of the way");
+        let rest = even.fraction_from_high(1.0);
+        assert_eq!(rest.to_bits(), 0.75_f64.to_bits(), "three quarters from the end");
     }
 }

@@ -18,6 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use viewer_core::axes::Scale;
 use viewer_core::request::{self, ProfileRequest};
 use viewer_core::run::{Run, RunTime};
 use viewer_core::scene::{AxisSettings, Cells, Colour, Curve, Font, Plot, Series, Size};
@@ -215,8 +216,12 @@ impl Profiles {
         Ok(Plot {
             size,
             font: Font { family: FONT_FAMILY.to_owned(), size: FONT_SIZE },
-            horizontal: AxisSettings { label: axis.name().to_owned(), intervals: INTERVALS },
-            vertical: AxisSettings { label, intervals: INTERVALS },
+            horizontal: AxisSettings {
+                label: axis.name().to_owned(),
+                intervals: INTERVALS,
+                scale: Scale::Linear,
+            },
+            vertical: AxisSettings { label, intervals: INTERVALS, scale: Scale::Linear },
             series: series.into(),
         })
     }
