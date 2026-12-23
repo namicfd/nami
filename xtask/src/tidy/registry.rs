@@ -679,12 +679,17 @@ pub const RULES: &[Rule] = &[
                  `xtask/agent-token.sh`; \
                  for files below `docs/` also other paths that are planned or gone, or that a \
                  record names. A section is what follows the \
-                 guide's name and a comma, if it starts with a capital letter: a heading or the \
-                 bold lead of a paragraph. A rule is the code span after the words tidy rule, or \
-                 the id in the brackets of an error outside string literals, where a check of the \
-                 ratchet, an xtask command and a rustc error count too. A command is the word \
+                 guide's name and a comma or a possessive, in quotes or not, if it starts with a \
+                 capital letter: a heading or the bold lead of a paragraph. A rule is the code \
+                 span after the words tidy rule, in any case, each code span of the list after the \
+                 plural, or the id in the brackets of an error outside string literals, where a \
+                 check of the ratchet, an xtask command and a rustc error count too. A file below \
+                 `docs/` may also cite a rule that is planned, after the words tidy rule: an \
+                 acceptance test of a task that does not pass yet is called `<rule>_rule_fires`, \
+                 with `_` for `-`. A command is the word \
                  after `cargo xtask`, wherever it stands. ADR ids are `adr-reference`'s. Not \
-                 seen: block comments, a path in a longer code span or outside one, a path \
+                 seen: a rule or a section named in other words, block comments, a path in a \
+                 longer code span or outside one, a path \
                  relative to another directory, a file name alone, an item after `::`, a link's \
                  anchor and a link by reference. A file that is not UTF-8 is a finding.",
         reference: "ADR-0033, point 10",

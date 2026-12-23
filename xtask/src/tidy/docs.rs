@@ -386,6 +386,9 @@ pub(crate) struct Citable {
     paths: BTreeSet<String>,
     /// The paths that the unfinished tasks own, which they may still create.
     planned: Vec<String>,
+    /// The tidy rules that the unfinished tasks build, by their acceptance tests: the test
+    /// `usize_rule_fires` names the rule `usize`.
+    planned_rules: BTreeSet<String>,
     /// The style guide's headings, and the bold leads of its paragraphs, without the full stop.
     sections: Vec<String>,
     /// The ids of tidy's rules, from the snapshots in `xtask/fixtures/tidy/`, one per rule.
@@ -419,10 +422,15 @@ impl Citable {
         // A tree without plans, such as a scratch one, plans nothing.
         let has_plans = root.join("docs/exec-plans/active").is_dir();
         let tasks = if has_plans { plan::load(root)?.0 } else { Vec::new() };
-        let open = tasks.into_iter().filter(|task| !task.passes);
+        let (mut planned, mut planned_rules) = (Vec::new(), BTreeSet::new());
+        for task in tasks.into_iter().filter(|task| !task.passes) {
+            planned.extend(task.owner_paths);
+            planned_rules.extend(task.acceptance.iter().filter_map(|test| tested_rule(test)));
+        }
         let citable = Self {
             paths,
-            planned: open.flat_map(|task| task.owner_paths).collect(),
+            planned,
+            planned_rules,
             sections: sections_of(&read(super::STYLE_GUIDE)?),
             rules,
             commands: commands_of(&read("xtask/src/main.rs")?),
@@ -462,6 +470,15 @@ impl Citable {
         let is_known = self.rules.contains(identifier) || self.commands.contains(identifier);
         is_rustc || is_ratchet || is_known
     }
+}
+
+/// The tidy rule whose firing the acceptance test `test` checks: `xtask::tidy::a::b_c_rule_fires`
+/// checks `b-c`.
+fn tested_rule(test: &str) -> Option<String> {
+    let name = test.rsplit("::").next().unwrap_or_default();
+    let rule = name.strip_suffix("_rule_fires")?.replace('_', "-");
+    assert!(!rule.contains(':'), "the last part of a path");
+    Some(rule)
 }
 
 /// The section names of the style guide `text`: its headings, and the bold leads of its
@@ -529,7 +546,9 @@ impl Passage {
     }
 
     /// The code spans, each with its offset and its text: what lies between two runs of
-    /// backticks of one length, as `CommonMark` pairs them. An unpaired run opens nothing.
+    /// backticks of one length, as `CommonMark` pairs them in one paragraph. An unpaired run opens
+    /// nothing. Known limit: list items and table rows without a blank line between them are one
+    /// passage here, and an escaped backtick counts, so a stray one shifts the pairs after it.
     fn code_spans(&self) -> Vec<(usize, &str)> {
         let mut runs: Vec<(usize, usize)> = Vec::new();
         for (offset, _) in self.text.match_indices('`') {
@@ -576,8 +595,9 @@ fn source_passages(relative: &Path, text: &str) -> Vec<Passage> {
         super::text::comment_passages(text).into_iter().map(Passage::of_lines).collect();
     let is_test =
         |part: Component<'_>| part.as_os_str() == "tests" || part.as_os_str() == "tests.rs";
-    // Only a path, a section or a command is read in a literal, so a text with none is not lexed.
-    let may_cite = text.contains('`') || text.contains("TIGER_STYLE.md");
+    // A path or a rule is cited in backticks, a section by the guide's name and a command by
+    // xtask's, so a text without any of the three cites nothing and is not lexed.
+    let may_cite = ["`", "TIGER_STYLE.md", "xtask"].iter().any(|mark| text.contains(mark));
     if !may_cite || relative.components().any(is_test) {
         return passages;
     }
@@ -707,13 +727,13 @@ fn name_problems(relative: &Path, passage: &Passage, citable: &Citable) -> Vec<(
     let is_record = relative.starts_with("docs");
     let is_recorded = |name: &str| is_record && RECORDED_NAMES.contains(&name);
     for (offset, found) in text.match_indices("TIGER_STYLE.md") {
-        let after = text[offset + found.len()..].trim_start_matches('`');
-        let Some(section) = after.strip_prefix(", ") else {
+        let Some(section) = cited_section(&text[offset + found.len()..]) else {
             continue;
         };
         let is_name = section.starts_with(char::is_uppercase) && !section.starts_with("ADR-");
         if is_name && !citable.starts_with_section(section) {
-            let name = section.split(['.', ',', ';', ':', ')', '`']).next().unwrap_or_default();
+            let ends = ['.', ',', ';', ':', ')', '`', '"', '”'];
+            let name = section.split(ends).next().unwrap_or_default();
             problems.push((
                 offset,
                 format!("docs/TIGER_STYLE.md has no section `{name}`; name one of its headings"),
@@ -737,9 +757,9 @@ fn name_problems(relative: &Path, passage: &Passage, citable: &Citable) -> Vec<(
     if citable.rules.is_empty() {
         return problems;
     }
-    for (offset, found) in text.match_indices("tidy rule `") {
-        let rule = leading_word(&text[offset + found.len()..]);
-        if !rule.is_empty() && !citable.rules.contains(rule) && !is_recorded(rule) {
+    let is_planned = |rule: &str| is_record && citable.planned_rules.contains(rule);
+    for (offset, rule) in cited_rules(text) {
+        if !citable.rules.contains(rule) && !is_recorded(rule) && !is_planned(rule) {
             problems.push((offset, missing_rule(rule)));
         }
     }
@@ -753,9 +773,50 @@ fn name_problems(relative: &Path, passage: &Passage, citable: &Citable) -> Vec<(
     problems
 }
 
+/// What a citation names of the style guide, if `after`, the text after the guide's file name,
+/// goes on with a comma or a possessive: `, Naming`, `, "Naming"` and `'s "Naming"` name
+/// `Naming`. The name is the start of the text returned.
+fn cited_section(after: &str) -> Option<&str> {
+    let after = after.trim_start_matches('`');
+    let section = after.strip_prefix(", ").or_else(|| after.strip_prefix("'s "))?;
+    let name = section.strip_prefix(['"', '“']).unwrap_or(section);
+    assert!(name.len() <= after.len(), "the name is part of the text");
+    Some(name)
+}
+
+/// The rule ids that `text` cites, each with its offset: the code span after the words tidy rule,
+/// in any case, and each code span of the list after the words tidy rules.
+fn cited_rules(text: &str) -> Vec<(usize, &str)> {
+    let lower = text.to_ascii_lowercase();
+    assert_eq!(lower.len(), text.len(), "ASCII letters alone change, each to one byte");
+    let mut rules = Vec::new();
+    for (offset, found) in lower.match_indices("tidy rule `") {
+        rules.push((offset, leading_word(&text[offset + found.len()..])));
+    }
+    for (offset, found) in lower.match_indices("tidy rules `") {
+        // The odd pieces lie between two backticks, and the even ones after them join the list.
+        let list = text[offset + found.len()..].split('`').collect::<Vec<&str>>();
+        for (index, pair) in list.chunks(2).enumerate() {
+            let is_joined =
+                |joint: &&str| [", ", " and ", ", and ", " or ", ", or "].contains(joint);
+            let before = index.checked_sub(1).and_then(|previous| list.get(previous * 2 + 1));
+            if index > 0 && !before.is_some_and(is_joined) {
+                break;
+            }
+            rules.extend(pair.first().map(|rule| (offset, leading_word(rule))));
+        }
+    }
+    rules.retain(|(_, rule)| !rule.is_empty());
+    rules
+}
+
 /// What is wrong with a citation of `rule`, which is no registered tidy rule.
 fn missing_rule(rule: &str) -> String {
-    format!("no tidy rule is called `{rule}`; `cargo xtask rules` lists them")
+    format!(
+        "no tidy rule is called `{rule}`; `cargo xtask rules` lists them. A document may cite a \
+         planned one, if an acceptance test of an unfinished task ends in `{}_rule_fires`",
+        rule.replace('-', "_")
+    )
 }
 
 /// The lower-case letters, digits and dashes that `text` starts with.
@@ -794,7 +855,7 @@ mod tests {
         tree.write("docs/exec-plans/active/p/plan.md", "### next\n");
         let task = "{\"tasks\": [{\"id\": \"next\", \"title\": \"T\", \"depends_on\": [], \
                     \"owner_paths\": [\"xtask/new\"], \
-                    \"acceptance\": [\"a\"], \"passes\": false}]}";
+                    \"acceptance\": [\"x::soon_built_rule_fires\"], \"passes\": false}]}";
         tree.write("docs/exec-plans/active/p/tasks.json", task);
         let files = tree_files(tree.root()).unwrap();
         let citable = Citable::of_tree(tree.root(), &files).unwrap();
@@ -866,10 +927,60 @@ mod tests {
         assert_eq!(source("fn a() {} // `docs/gone.md`\n"), [1], "a trailing comment");
         let message = "fn a() {\n    panic!(\"see `docs/gone.md`\");\n}\n";
         assert_eq!(source(message), [2], "a message, in a macro's arguments");
+        let plain = "fn a() {\n    eprintln!(\"run cargo xtask gone\");\n}\n";
+        assert_eq!(source(plain), [2], "a command, in a source without a backtick");
         assert_eq!(cross_ref_lines("xtask/tests/a.rs", message), none, "a test's input");
         assert_eq!(source(&format!("#[cfg(test)]\nmod tests {{\n{message}}}\n")), none, "as well");
         assert_eq!(source("fn a() { format!(\"error[gone]\") }\n"), none, "output, no citation");
         assert_eq!(cross_ref_lines("docs/a.txt", "`docs/gone.md`\n"), none, "neither kind of file");
+    }
+
+    // Goal: a rule is cited in any case and in a list, and a section in quotes and after a
+    // possessive; quoted prose, which starts with a small letter, names no section, and a code
+    // span that a list does not join is no rule of it.
+    #[test]
+    fn cross_ref_reads_each_form_of_a_name() {
+        let missing = [
+            "Tidy rule `gone`",
+            "tidy rules `gone` and `usize`",
+            "Tidy rules `usize`, `usize`, and `gone`",
+            "tidy rules `usize` or `usize`, `gone`",
+            "`TIGER_STYLE.md`, \"Gone\"",
+            "`TIGER_STYLE.md`'s \"Gone\"",
+            "TIGER_STYLE.md's “Gone”",
+            "TIGER_STYLE.md's Gone",
+            "`TIGER_STYLE.md`, \"Safetynet\"",
+        ];
+        for text in missing {
+            assert_eq!(cross_ref_lines("docs/b.md", &format!("{text}.\n")), [1], "{text}");
+        }
+        let found = [
+            "Tidy rule `usize`",
+            "tidy rules `usize` and `usize`",
+            "tidy rules `usize` read `gone`",
+            "TIGER_STYLE.md, \"Safety\"",
+            "`TIGER_STYLE.md`'s \"How it works\"",
+            "`TIGER_STYLE.md`'s \"say what you mean\"",
+            "`TIGER_STYLE.md`'s rule",
+        ];
+        for text in found {
+            let lines = cross_ref_lines("docs/b.md", &format!("{text}.\n"));
+            assert_eq!(lines, [0; 0], "{text}");
+        }
+    }
+
+    // Goal: a rule that an unfinished task builds, as its acceptance test `<rule>_rule_fires`
+    // says, is cited by documents only, in each form; a rule that no test names is reported.
+    #[test]
+    fn cross_ref_knows_the_planned_rules() {
+        let none: Vec<u32> = Vec::new();
+        let planned = ["Tidy rule `soon-built`.\n", "tidy rules `usize` and `soon-built`\n"];
+        for text in planned {
+            assert_eq!(cross_ref_lines("docs/b.md", text), none, "{text}");
+            assert_eq!(cross_ref_lines("bazel/a.md", text), [1], "not below docs/: {text}");
+        }
+        assert_eq!(cross_ref_lines("xtask/src/a.rs", "// Tidy rule `soon-built`.\n"), [1], "code");
+        assert_eq!(cross_ref_lines("docs/b.md", "Tidy rule `soon`.\n"), [1], "in no test");
     }
 
     // Goal: a path that an open task may create is cited by documents only; a path of the table is
