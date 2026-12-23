@@ -506,7 +506,7 @@ mod tests {
         }
     }
 
-    // Goal: a registry row change needs no mutant if every field it changes is one the
+    // Goal: a registry row change has no unproven item if every field it changes is one the
     // rule-set check compares or one that only documents: a reworded message, summary,
     // reference, description or detail, a shrunk allowed list and a new ban row are covered.
     #[test]
