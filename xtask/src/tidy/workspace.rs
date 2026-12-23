@@ -16,6 +16,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, btree_map};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::{fs, io, mem};
 
@@ -917,6 +918,194 @@ pub(crate) fn density_violations(
         }
     }
     violations
+}
+
+/// The crate roots that Cargo finds in a package without a manifest entry, relative to the
+/// package: `*` stands for one file or directory name.
+const CRATE_ROOTS: [&str; 11] = [
+    "build.rs",
+    "src/lib.rs",
+    "src/main.rs",
+    "src/bin/*.rs",
+    "src/bin/*/main.rs",
+    "tests/*.rs",
+    "tests/*/main.rs",
+    "benches/*.rs",
+    "benches/*/main.rs",
+    "examples/*.rs",
+    "examples/*/main.rs",
+];
+
+/// Upper bound on the module files that the walk from the crate roots visits.
+const MODULE_FILES_MAX: u32 = 100_000;
+
+/// `orphan-module`: every `.rs` file of the product ([`super::is_product`]) in `files` lies in a
+/// Cargo package and is a crate root that Cargo finds ([`CRATE_ROOTS`]), or is reached from one
+/// through `mod name;` items. Rust ignores any other file without a word, so its tests never run.
+/// A package is a directory whose `Cargo.toml` has a `[package]` table ([`is_package_header`]).
+/// `#[path]` is not followed, since ADR-20261202-1021 forbids it, so the file it names is
+/// reported.
+///
+/// # Errors
+///
+/// Returns an error if a manifest or a module file cannot be read.
+pub(crate) fn orphan_module_violations(
+    root: &Path,
+    files: &[PathBuf],
+) -> io::Result<Vec<Violation>> {
+    let packages = packages(root, files)?;
+    let package_of = |file: &Path| package_of(file, &packages);
+    let sources: Vec<(&PathBuf, Option<PathBuf>)> = files
+        .iter()
+        .filter(|file| file.extension().is_some_and(|extension| extension == "rs"))
+        .filter(|file| super::is_product(file))
+        .map(|file| (file, package_of(file)))
+        .collect();
+    let roots: Vec<PathBuf> = sources
+        .iter()
+        .filter_map(|(file, owner)| owner.as_ref().map(|package| (file, package)))
+        .filter(|(file, package)| is_crate_root(file, package))
+        .map(|(file, _)| (*file).clone())
+        .collect();
+    let reached = reached_modules(root, roots, files)?;
+    let mut violations = Vec::new();
+    for (file, package) in &sources {
+        let message = if package.is_none() {
+            "no package holds this file, so Cargo never compiles it and its tests never run; \
+             move it into a crate, or delete it (ADR-0033, point 10)"
+        } else if reached.contains(*file) {
+            continue;
+        } else {
+            "no `mod` item reaches this file, so Rust never compiles it and its tests never run; \
+             declare it with `mod`, or delete it (ADR-0033, point 10)"
+        };
+        violations.push(Violation::new(file, 0, "orphan-module", message));
+    }
+    assert!(violations.len() <= sources.len(), "one violation per source at most");
+    Ok(violations)
+}
+
+/// True if the manifest line `line` opens the `[package]` table, read as `manifest`'s rules read
+/// a header: whatever its spaces, quotes and a trailing comment, `[ "package" ] # the crate`.
+fn is_package_header(line: &str) -> bool {
+    let header = line.trim_start();
+    header.starts_with('[')
+        && !header.starts_with("[[")
+        && super::manifest::header_segments(header) == ["package"]
+}
+
+/// True if `file` is a crate root that Cargo finds in `package` ([`CRATE_ROOTS`]).
+fn is_crate_root(file: &Path, package: &Path) -> bool {
+    let Ok(inside) = file.strip_prefix(package) else {
+        return false;
+    };
+    let parts: Vec<&OsStr> = inside.iter().collect();
+    CRATE_ROOTS.iter().any(|pattern| {
+        let pattern_parts: Vec<&str> = pattern.split('/').collect();
+        pattern_parts.len() == parts.len()
+            && pattern_parts.iter().zip(&parts).all(|(expected, part)| match *expected {
+                "*" => true,
+                "*.rs" => Path::new(part).extension().is_some_and(|extension| extension == "rs"),
+                name => *part == name,
+            })
+    })
+}
+
+/// Every module file that a `mod name;` chain from `roots` reaches, the roots included, among
+/// `files`. A crate root and a `mod.rs` own their directory; any other file `a.rs` owns `a/`.
+/// An inline `mod a { .. }` adds `a/` to the directory of the `mod` items inside it.
+fn reached_modules(
+    root: &Path,
+    roots: Vec<PathBuf>,
+    files: &[PathBuf],
+) -> io::Result<BTreeSet<PathBuf>> {
+    let owns_directory: BTreeSet<PathBuf> = roots.iter().cloned().collect();
+    let mut reached = BTreeSet::new();
+    let mut pending = roots;
+    for _ in 0..MODULE_FILES_MAX {
+        let Some(file) = pending.pop() else {
+            return Ok(reached);
+        };
+        if !reached.insert(file.clone()) {
+            continue;
+        }
+        let parent = file.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
+        let is_mod_file = file.file_name().is_some_and(|name| name == "mod.rs");
+        let directory = if owns_directory.contains(&file) || is_mod_file {
+            parent
+        } else {
+            parent.join(file.file_stem().unwrap_or_default())
+        };
+        let text = fs::read_to_string(root.join(&file))?;
+        for (name, module_directory) in declared_modules(&text, &directory) {
+            let candidates = [
+                module_directory.join(format!("{name}.rs")),
+                module_directory.join(&name).join("mod.rs"),
+            ];
+            pending.extend(candidates.into_iter().filter(|candidate| files.contains(candidate)));
+        }
+    }
+    panic!(
+        "the crate roots reach {MODULE_FILES_MAX} or more module files, a file counted once for \
+         each root or `mod` item that leads to it"
+    );
+}
+
+/// The `mod name;` items of a file whose modules live in `directory`, at any depth of inline
+/// modules, each with the directory its file lies in. A `mod` with `#[path]` is left out, and so
+/// is every item of a file that does not parse, which the `parse` rule reports.
+fn declared_modules(text: &str, directory: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(file) = super::nesting::parse_file(text) else {
+        return Vec::new();
+    };
+    let mut declared = Vec::new();
+    let mut pending: Vec<(Vec<syn::Item>, PathBuf)> = vec![(file.items, directory.to_path_buf())];
+    for _ in 0..MODULE_FILES_MAX {
+        let Some((items, inside)) = pending.pop() else {
+            return declared;
+        };
+        for item in items {
+            let syn::Item::Mod(module) = item else {
+                continue;
+            };
+            let name = module.ident.to_string().trim_start_matches("r#").to_owned();
+            let has_path = module.attrs.iter().any(|attribute| attribute.path().is_ident("path"));
+            match module.content {
+                Some((_, inner)) => pending.push((inner, inside.join(&name))),
+                None if !has_path => declared.push((name, inside.clone())),
+                None => {}
+            }
+        }
+    }
+    panic!("a file holds {MODULE_FILES_MAX} or more item lists, its own and one per inline module");
+}
+
+/// The packages among `files`: the directories whose `Cargo.toml` has a `[package]` table
+/// ([`is_package_header`]).
+///
+/// # Errors
+///
+/// Returns an error if a manifest cannot be read.
+fn packages(root: &Path, files: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+    let mut packages = Vec::new();
+    for manifest in
+        files.iter().filter(|file| file.file_name().is_some_and(|name| name == "Cargo.toml"))
+    {
+        let text = fs::read_to_string(root.join(manifest))?;
+        if text.lines().any(is_package_header) {
+            packages.push(manifest.parent().expect("a manifest lies in a directory").to_path_buf());
+        }
+    }
+    Ok(packages)
+}
+
+/// The package that holds `file`, the nearest of `packages` above it.
+fn package_of(file: &Path, packages: &[PathBuf]) -> Option<PathBuf> {
+    assert!(file.is_relative(), "the path is relative to the root");
+    file.ancestors()
+        .skip(1)
+        .find(|directory| packages.iter().any(|package| package == directory))
+        .map(Path::to_path_buf)
 }
 
 #[cfg(test)]

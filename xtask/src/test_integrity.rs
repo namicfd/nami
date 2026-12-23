@@ -27,8 +27,10 @@
 //! - the label, read when the check runs, lifts the test changes of every later push to the pull
 //!   request until a code owner removes it;
 //! - every `#[test]` in every walked file counts, whether or not a `mod` reaches its file, so
-//!   removing `mod tests;` and keeping `tests.rs` turns its tests off unseen, which is left to
-//!   review (ADR-20261223-0701);
+//!   removing `mod tests;` and keeping `tests.rs` turns its tests off unseen. Tidy's
+//!   `orphan-module` rule closes this for `crates/` and `apps/`: every `.rs` file there is reached
+//!   from a crate root, or is a root itself. For the tools it is left to review
+//!   (ADR-20261223-0701);
 //! - a float literal is compared by value, not by its place: a new factor beside a kept literal
 //!   passes, and literals in the helpers that a test calls are not compared;
 //! - an assertion is matched by its macro's name and its condition arguments, its message left out:

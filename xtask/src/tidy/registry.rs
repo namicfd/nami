@@ -713,6 +713,24 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Floating point",
     },
     Rule {
+        identifier: "orphan-module",
+        kind: RuleKind::Workspace,
+        summary: "Every `.rs` file below `crates/` and `apps/` lies in a Cargo package and is a \
+                  crate root that Cargo finds, or is reached from one through `mod` items.",
+        detail: "A package is a directory of the tree walk whose `Cargo.toml` has a `[package]` \
+                 table, read as the manifest rules read a header (spaces, quotes, a trailing \
+                 comment); the walk is `executable`'s. The roots are `build.rs`, `src/lib.rs`, \
+                 `src/main.rs`, and the `.rs` files and `*/main.rs` of `src/bin/`, `tests/`, \
+                 `benches/` and `examples/`. Every `mod name;` is followed, gated by `cfg` or \
+                 not, to `name.rs` or `name/mod.rs` in the directory its file owns, through \
+                 inline modules too. A crate root and a `mod.rs` own their directory, any other \
+                 `a.rs` owns `a/`. Not followed: `#[path]`, which ADR-20261202-1021 forbids, so \
+                 the file it names is reported; a `mod` inside a function or written by a \
+                 macro; a root that a manifest names with `path`. The tools' files are not read \
+                 (ADR-20261223-0701).",
+        reference: "ADR-20261202-1021",
+    },
+    Rule {
         identifier: "parse",
         kind: RuleKind::Source,
         summary: "Every Rust source file parses.",

@@ -266,7 +266,8 @@ impl Scope {
 const PRODUCT_DIRECTORIES: [&str; 2] = ["crates", "apps"];
 
 /// True for a file of the product, `crates/` or `apps/`, which the rules on a loop's bound, a
-/// test's goal and an assertion's shape read; the tools are not held to them.
+/// test's goal, an assertion's shape and a file that no `mod` reaches read; the tools are not held
+/// to them.
 #[must_use]
 pub fn is_product(relative: &Path) -> bool {
     assert!(relative.is_relative(), "the path must be relative to the workspace root");
@@ -395,7 +396,7 @@ pub enum Part {
     /// the documents generated from the registry.
     Documents,
     /// `adr-reference`: the ADRs that every walked file, document and agent file cites exist;
-    /// the file-tree rule `executable` on every file of the tree
+    /// the file-tree rules, `orphan-module` and `executable`, on every file of the tree
     /// (`tree_files`); and `cross-ref`, that what the sources and documents cite is in the tree.
     /// It reads every file, so any edit reruns it; it is cheaper than the sources.
     References,
@@ -902,10 +903,12 @@ fn is_skipped(root: &Path, relative: &Path) -> bool {
     is_checkout || is_excluded
 }
 
-/// The file-tree rule on every file of [`tree_files`]: `executable`, which reads a file's mode, which a workspace case cannot set.
+/// The file-tree rules on every file of [`tree_files`]: `orphan-module` in [`workspace`], and
+/// `executable` here, which reads a file's mode, which a workspace case cannot set.
 fn check_tree_files(root: &Path) -> io::Result<Vec<Violation>> {
     let files = tree_files(root)?;
-    let violations = executable_violations(root, &files)?;
+    let mut violations = workspace::orphan_module_violations(root, &files)?;
+    violations.extend(executable_violations(root, &files)?);
     assert!(violations.iter().all(|violation| violation.path.is_relative()), "relative paths");
     Ok(violations)
 }
@@ -1057,12 +1060,14 @@ mod tests {
         let scratch = broken_workspace("walk");
         let violations = check(scratch.root()).unwrap();
         let rules: Vec<&str> = violations.iter().map(|violation| violation.rule).collect();
+        // `crates/demo` has no `[package]` table, so its `.rs` files lie in no package:
+        // `orphan-module` reports each.
         assert_eq!(
             rules,
             ["runtime-dependency", "bazel-lockfile-fresh", "assertion-density"]
                 .into_iter()
-                .chain(["runtime-dependency", "unbounded-loop"])
-                .chain(["snapshot-draft", "crate-header", "rules-doc"])
+                .chain(["runtime-dependency", "orphan-module", "unbounded-loop"])
+                .chain(["snapshot-draft", "crate-header", "orphan-module", "rules-doc"])
                 .chain(["adr-kind", "adr-status", "adr-in-force", "adr-index-doc"])
                 .chain(["adr-id", "document-suppression", "adr-number"])
                 .chain(["adr-section"; 6])
@@ -1726,5 +1731,49 @@ mod tests {
         scratch.write("xtask/plain.sh", "x\n");
         let reported = tree_paths(scratch.root(), "executable");
         assert_eq!(reported, ["crates/a/b.rs", "docs/a.md", "xtask/run.sh"], "any bit counts");
+    }
+    // Goal: a `.rs` file below `crates/` or `apps/` that no `mod` reaches is reported, and so is
+    // one outside every package (a workspace manifest without `[package]` is none); the crate
+    // roots that Cargo finds and the files that `mod` reaches (gated, `mod.rs`, inside an
+    // inline module, from a test root) are not. A `[package]` header with spaces and a comment,
+    // or with a quoted key, opens a package. A file that only `#[path]` names is reported. No
+    // file of a tool is.
+    #[test]
+    fn orphan_module_rule_fires() {
+        let scratch = Scratch::new("tree-orphan-module");
+        scratch.write("Cargo.toml", "[workspace]\nmembers = [\"crates/a\"]\n");
+        scratch.write("crates/loose.rs", "fn a() {}\n");
+        scratch.write("crates/a/Cargo.toml", "[\"package\"]\nname = \"a\"\n");
+        let lib = "mod plain;\n#[cfg(test)]\nmod tests;\nmod nested { mod inner; }\n\
+                   #[path = \"hidden.rs\"]\nmod renamed;\n";
+        scratch.write("crates/a/src/lib.rs", lib);
+        scratch.write("crates/a/src/plain.rs", "mod deeper;\n");
+        scratch.write("crates/a/src/plain/deeper/mod.rs", "\n");
+        scratch.write("crates/a/src/tests.rs", "\n");
+        scratch.write("crates/a/src/nested/inner.rs", "\n");
+        scratch.write("crates/a/src/hidden.rs", "\n");
+        scratch.write("crates/a/src/forgotten.rs", "\n");
+        scratch.write("crates/a/src/bin/tool.rs", "fn main() {}\n");
+        scratch.write("crates/a/build.rs", "fn main() {}\n");
+        scratch.write("crates/a/tests/check.rs", "mod common;\n");
+        scratch.write("crates/a/tests/common/mod.rs", "\n");
+        scratch.write("crates/a/tests/stray/helper.rs", "\n");
+        scratch.write("apps/b/Cargo.toml", "[ package ] # the app\nname = \"b\"\n");
+        scratch.write("apps/b/src/main.rs", "fn main() {}\n");
+        scratch.write("apps/b/src/tests.rs", "\n");
+        for tool in ["xtask", "xtask/agent-token", "task-model", "lints"] {
+            scratch.write(&format!("{tool}/Cargo.toml"), "[package]\nname = \"tool\"\n");
+            scratch.write(&format!("{tool}/src/forgotten.rs"), "\n");
+        }
+        scratch.write("bazel/dylint/driver.rs", "fn main() {}\n");
+        let reported = tree_paths(scratch.root(), "orphan-module");
+        let expected = [
+            "apps/b/src/tests.rs",
+            "crates/a/src/forgotten.rs",
+            "crates/a/src/hidden.rs",
+            "crates/a/tests/stray/helper.rs",
+            "crates/loose.rs",
+        ];
+        assert_eq!(reported, expected, "the files no `mod` reaches, and the one in no package");
     }
 }
