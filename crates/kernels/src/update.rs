@@ -752,4 +752,26 @@ mod tests {
         let flagged = along_x(&passing, from_origin(0.03), &flux, &state);
         assert_eq!(bits(&flagged), bits(&expected), "passing flags give Cartesian's bits");
     }
+
+    // Goal: the row furthest along x whose positions fit in u32 is updated: its last cell is at
+    // position u32::MAX − 1, whose high face is at u32::MAX. Method: two cells whose fluxes
+    // differ by 1, with Δt = 0.5 and Δx = 1, so each loses 0.5.
+    #[test]
+    fn a_row_that_ends_at_the_last_position_is_updated() {
+        let sweep = Sweep { time_step: 0.5, cell_first: position([u32::MAX - 2, 0, 0]) };
+        let swept = along_x(&Cartesian::new([1.0; 3]), sweep, &[0.0, 1.0, 2.0], &[1.0, 3.0]);
+        assert_eq!(bits(&swept), bits(&[0.5, 2.5]), "both cells lose half the flux difference");
+    }
+
+    // Goal: as `a_row_whose_high_faces_pass_u32_is_rejected`, for a sweep along z, whose high
+    // faces are at the next position along z and not along another axis.
+    #[test]
+    #[should_panic(expected = "the row's high faces fit in u32")]
+    fn a_row_whose_high_faces_pass_u32_along_z_is_rejected() {
+        let mut row = [1.0];
+        let sweep = Sweep { time_step: 0.5, cell_first: position([0, 0, u32::MAX]) };
+        let fluxes = FaceFluxes::across_rows(Direction::AlongZ, &[0.0], &[0.0]);
+        update_row(&Given { area: 1.0, volume: 1.0 }, sweep, fluxes, &mut row);
+        unreachable!("update_row must panic, not leave {row:?}");
+    }
 }

@@ -208,6 +208,7 @@ fn same_sign(first: f64, second: f64) -> bool {
 /// their order, bit for bit.
 fn smaller_magnitude(first: f64, second: f64) -> f64 {
     debug_assert!(same_sign(first, second), "minmod compares values of the same sign");
+    // #[gamma::skip(relational.lt_to_le, reason = "a tie is between equal values")]
     if second.abs() < first.abs() { second } else { first }
 }
 
@@ -220,6 +221,7 @@ fn smaller_magnitude(first: f64, second: f64) -> f64 {
 /// the result does not depend on their order, bit for bit.
 fn larger_magnitude(first: f64, second: f64) -> f64 {
     debug_assert!(same_sign(first, second), "van Leer compares values of the same sign");
+    // #[gamma::skip(relational.lt_to_le, reason = "a tie is between equal values")]
     if second.abs() < first.abs() { first } else { second }
 }
 

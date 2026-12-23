@@ -128,6 +128,7 @@ fn change_by_areas(
     debug_assert!(fluxes.flux_high.is_finite(), "the update asserts the fluxes finite first");
     let change =
         time_step_over_volume * (area_high * fluxes.flux_high - area_low * fluxes.flux_low);
+    // #[gamma::skip(collection.reverse_array, reason = "every value is checked, in any order")]
     let checks_pass = all_positive_and_finite([area_low, area_high, time_step_over_volume]);
     CheckedChange { change, checks_pass }
 }
