@@ -601,14 +601,16 @@ mod tests {
     }
 
     // Goal: as `the_flag_is_false_for_each_wrong_bound`, for a speed just below a state's signal
-    // speed: a shortfall of any size makes the flag false. Method: the states 3 and 1 on either
-    // side, whose signal speeds are 6 and 2, at the speed 5.5; the speed 6 passes.
+    // speed: a shortfall of one unit in the last place makes the flag false. Method: the states 3
+    // and 1 on either side, whose signal speeds are 6 and 2, at the largest speed below 6; the
+    // speed 6 passes.
     #[test]
     fn a_speed_just_below_a_states_bound_trips_the_row_backstop() {
         let symmetric = SignalSpeeds { lower: -6.0, upper: 6.0 };
+        let below = 6.0_f64.next_down();
         for (left, right) in [(3.0, 1.0), (1.0, 3.0)] {
             let face = Face { left, right };
-            assert!(!checks_pass(face, symmetric, 5.5), "{left}, {right}: 5.5 is below 6");
+            assert!(!checks_pass(face, symmetric, below), "{left}, {right}: {below} is below 6");
             assert!(checks_pass(face, symmetric, 6.0), "{left}, {right}: 6 reaches 6");
         }
     }

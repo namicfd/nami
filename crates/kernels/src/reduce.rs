@@ -52,7 +52,7 @@ pub fn sum_compensated(values: &[f64]) -> f64 {
     let mut compensation = 0.0_f64;
     for &value in values {
         let total = sum + value;
-        // #[gamma::skip(relational.ge_to_gt, reason = "at a tie both branches add +0")]
+        // #[gamma::skip(relational.ge_to_gt, reason = "at a tie both branches add the same value")]
         if sum.abs() >= value.abs() {
             compensation += (sum - total) + value;
         } else {
