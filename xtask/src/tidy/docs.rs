@@ -813,8 +813,9 @@ fn cited_rules(text: &str) -> Vec<(usize, &str)> {
 /// What is wrong with a citation of `rule`, which is no registered tidy rule.
 fn missing_rule(rule: &str) -> String {
     format!(
-        "no tidy rule is called `{rule}`; `cargo xtask rules` lists them. A document may cite a \
-         planned one, if an acceptance test of an unfinished task ends in `{}_rule_fires`",
+        "no tidy rule is called `{rule}`; `cargo xtask rules` lists them. A file below `docs/` \
+         may cite a planned one after the words tidy rule, if an acceptance test of an \
+         unfinished task ends in `{}_rule_fires`",
         rule.replace('-', "_")
     )
 }
