@@ -3,10 +3,9 @@
 - Date: 2026-12-05
 - Deciders: maintainer
 - Amends: ADR-0022 (point 3, the Mutants row, the null mutant and what an approval settles;
-  point 5, the merge queue's carried evidence; Enforcement), ADR-20261204-2002 (point 2, a run
-  without `--no-mutants`; Enforcement; Consequences, the code that stays), ADR-0023 and
-  ADR-0021 (point 6: the queue-failure job's token goes back to `issues: write` only), ADR-0009
-  (an infrastructure failure in the merge queue is re-queued by hand)
+  point 5, the merge queue's carried evidence; Enforcement), ADR-0023 and ADR-0021 (point 6: the
+  queue-failure job's token goes back to `issues: write` only), ADR-0009 (an infrastructure
+  failure in the merge queue is re-queued by hand)
 - Summary: The ratchet has no mutation code: no mutation or null-mutant runs, no reuse of earlier
   runs, no carried evidence and no `rule-paths` subcommand, and since #503 no `--no-mutants` option.
   The merge group's step that downloaded the carried evidence is gone, with the `ratchet` job's
@@ -15,6 +14,8 @@
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary, points 1 and 4, Enforcement and
   Consequences: #479 is done, so `--no-mutants` and `contents: write` are gone; the Context says
   what the automatic re-queue was; the quotes that ADR-20261204-2002 no longer has are gone
+- Changed: 2026-12-23, #1122, ruled by the maintainer: Amends no longer names ADR-20261204-2002,
+  which says so itself
 
 ## Context
 

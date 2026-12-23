@@ -2,14 +2,15 @@
 
 - Date: 2026-12-08
 - Deciders: maintainer
-- Amends: ADR-20261204-1926 (point 6, the shards a night and `PER_SHARD`), ADR-20261202-2031
-  (point 7, the sizing now rests on the home runner's speed)
+- Amends: ADR-20261202-2031 (point 7, the sizing now rests on the home runner's speed)
 - Summary: A nightly `mutants (full)` shard is sized so that the fullest takes at most about 60% of
   its 185-minute step on a 5-vCPU home runner. At most four shards run at once, so the nightly never
   holds more than four runners. Every 5 minutes the gamma step logs how many verdicts it has so far.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary, points 1, 2, 3, 5 and 6 and
   Consequences: every mutant runs every night, in as many shards as the mutants need
   (ADR-20261222-1311)
+- Changed: 2026-12-23, #1122, ruled by the maintainer: Amends no longer names ADR-20261204-1926,
+  which says itself how many shards run
 
 ## Context
 

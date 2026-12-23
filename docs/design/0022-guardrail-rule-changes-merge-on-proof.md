@@ -7,8 +7,9 @@
 - Changed: 2026-12-22, #1103, ruled by the maintainer: point 2 (b), the additive registration; point
   3, the End to end and Mutants rows and the fault-injection test; point 5, the queue's 60 minutes
   and the jobs' times; Enforcement of the End to end row; the example of a merge by the bypass
-- Changed: 2026-12-23, #1122, ruled by the maintainer: point 1's table, point 2 (f) and the
-  documentation-only fields, the rules document is not committed (ADR-20261201-1517)
+- Changed: 2026-12-23, #1122, ruled by the maintainer: point 1's table, point 2 (f), the
+  documentation-only fields and Consequences, the rules document is not committed
+  (ADR-20261201-1517)
 
 **The number.** #45 also uses 0022, for `0022-purpose-users-and-success-criteria.md`, and 0023 to 0031 after it. The maintainer decided that this ADR keeps 0022 and #45 renumbers. `main` already holds ADR-0023 and ADR-0032, so #45's new numbers must avoid those as well. The ratchet's code, CODEOWNERS, the workflows, `AGENTS.md`, the playbook, the runbook and this index refer to this ADR as ADR-0022.
 
@@ -323,7 +324,7 @@ The ratchet lands in shadow mode first: the core moves, then `ratchet observe` a
 - **A data-only change to the registry's tables needs no mutant** (maintainer's decision on #57). The rule-set check reads the tables as data and proves that they only tighten. That holds only for the fields that check compares and those that only document (point 3); a change to any other field is an edit.
 - **An edit to existing rule code waits for the reviewer app's approval of its head commit,** or a code owner's: a changed constant, function, `impl` or test, a fixture changed or deleted, a reworked lint like #31's. Its checks still run, and still fail it on a finding.
 - **The dialect no longer holds code to the base.** Rounds 3 and 4 of #57's review added hold lists for constants, reads of the environment and the functions that apply a ban row; each round found a form they missed. The class replaces them: any change to an existing item is an edit.
-- **A new rule whose tag goes in `docs/TIGER_STYLE.md` still needs the owner for now,** because the style guide is core (#53). Tags are to move out of the style guide in a separate PR (#77; maintainer's decision). Until then, no check asks for a tag: a rule may merge untagged, as the canonical `trailing-space` diff does, and `docs/RULES.md` lists it.
+- **A new rule whose tag goes in `docs/TIGER_STYLE.md` still needs the owner for now,** because the style guide is core (#53). Tags are to move out of the style guide in a separate PR (#77; maintainer's decision). Until then, no check asks for a tag: a rule may merge untagged, as the canonical `trailing-space` diff does, and `cargo xtask rules` lists it.
 - **Until the reviewer app exists, an edit needs a code owner's approval of its head commit**, as today, but never the admin bypass. An additive PR does not wait for the app.
 - **Time.** Measured on the maintainer's 32-core machine with warm caches:
   - the ratchet without mutants takes about 30 s for a tidy change and a minute for a lint change, with three placements per case;

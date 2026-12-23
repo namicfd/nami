@@ -11,6 +11,8 @@
   paths.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary and Consequences leave out the
   `bot/passes` PR, point 3 says that it is gone, and Consequences gives the review's budget of today
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the alternative that `nami-ci` approves, the
+  `bot/passes` PR is gone (ADR-20261129-1827, point 8)
 
 ## Context
 
@@ -128,8 +130,8 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
 
 - **Turn "approve the last push" off.** The maintainer chose it briefly on 2026-11-28, then
   kept the setting. Off, no approval would name the reviewed commit.
-- **`nami-ci` approves.** It cannot: it opens the PR, and authors cannot approve. It would
-  also only repeat the required checks.
+- **`nami-ci` approves.** It could not: it opened the `bot/passes` PR, which this was about, and
+  authors cannot approve. It would also only have repeated the required checks.
 - **A local session posts as the reviewer.** Rejected in #59: the key would be on the machines
   that write the PRs.
 - **A stored Anthropic API key in CI.** Replaced by federation at the maintainer's request:

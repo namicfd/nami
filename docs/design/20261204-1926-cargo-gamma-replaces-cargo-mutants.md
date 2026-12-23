@@ -4,9 +4,7 @@
 - Deciders: maintainer
 - Amends: ADR-0001 (Decision, the pinned binaries: cargo-gamma instead of cargo-mutants); ADR-0009
   (Decision, the post-merge "full mutation testing": its tool); ADR-0022 (Enforcement, the
-  canonical diffs' end-to-end tests: no mutation testing and no carried evidence);
-  ADR-20261204-2002 (point 6, the interim ends: no mutation tests on pull requests stays the
-  rule)
+  canonical diffs' end-to-end tests: no mutation testing and no carried evidence)
 - Summary: cargo-gamma, pinned at 0.8.0 by version and checksum, replaces cargo-mutants, which is
   removed. It runs only in the nightly `mutants (full)`: all mutators, no test selection, libtest,
   in hash shards over `crates/` and `apps/`. No pull request runs mutation tests (ADR-20261204-2002
@@ -14,7 +12,8 @@
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary, points 2, 3, 5, 6, 8, 9 and 10,
   Enforcement and Consequences say what holds since ADR-20261205-1116, ADR-20261222-1311 and #464;
   point 13, the head job's time and the merge queue's 60 minutes; Amends and the Context
-- Changed: 2026-12-23, #1122, ruled by the maintainer: wording of the Consequence on survivors
+- Changed: 2026-12-23, #1122, ruled by the maintainer: wording of the Consequence on survivors;
+  Amends no longer names ADR-20261204-2002, which says so itself
 
 ## Context
 
