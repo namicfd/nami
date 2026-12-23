@@ -910,6 +910,7 @@ mod tests {
             ..EULER_COMBINATION
         });
         assert_eq!(row.properties.system, System::Euler, "{} claims so", row.combination);
+        assert_eq!(row.properties.boundaries.len(), 2, "{} has both", row.combination);
         row
     }
 
@@ -933,23 +934,29 @@ mod tests {
     // names the plan fixes.
     #[test]
     fn the_euler_plm_rows_declare_order_two() {
+        let mut rows = 0_u32;
         for (reconstruction, limiter) in PLM_LIMITERS {
             for riemann_solver in EULER_RIEMANN_SOLVERS {
-                assert_euler_plm_rows(reconstruction, limiter, riemann_solver);
+                rows += assert_euler_plm_rows(reconstruction, limiter, riemann_solver);
             }
         }
+        assert_eq!(rows, 18, "three limiters, three Riemann solvers and two integrators");
     }
 
     /// Asserts the order and the method of the Euler rows of `reconstruction` with `limiter` and
-    /// `riemann_solver` under each SSP integrator.
-    fn assert_euler_plm_rows(reconstruction: &str, limiter: Limiter, riemann_solver: &str) {
+    /// `riemann_solver` under each SSP integrator, and returns how many rows it checked.
+    fn assert_euler_plm_rows(reconstruction: &str, limiter: Limiter, riemann_solver: &str) -> u32 {
+        let mut rows = 0_u32;
         for (integrator, ssp) in SSP_INTEGRATORS {
             let row = euler_row(reconstruction, riemann_solver, integrator);
             let properties = row.properties;
             assert_eq!(properties.formal_order, 2, "{} is second order", row.combination);
             let method = Method::Plm { limiter, integrator: ssp };
             assert_eq!(properties.method, method, "{}: its method", row.combination);
+            rows += 1;
         }
+        assert_eq!(rows, 2, "{reconstruction} with {riemann_solver}: one row per integrator");
+        rows
     }
 
     // Goal: every component of M2's Euler rows appears in a row under the name the plan fixes, and
@@ -1054,6 +1061,7 @@ mod tests {
             let lower = if normal < 1.0 { normal - 1.0 } else { 0.0 };
             let upper = if normal > -1.0 { normal + 1.0 } else { 0.0 };
             assert!(lower < upper, "the bounds hold a sound speed on some side of 0");
+            assert!((speed - normal).abs() <= 1.0, "a wave moves through the gas at most at c");
             match riemann_solver {
                 "LLF" => normal.abs() + 1.0,
                 "HLLE" => ((upper + lower) * speed - 2.0 * (upper * lower)) / (upper - lower),

@@ -828,6 +828,8 @@ fn row_with<F: Solver>(method: Method) -> &'static Row {
 fn holds_on_its_row<S: EulerScheme, F: Solver>(method: Method) -> u32 {
     let row = row_with::<F>(method);
     assert!(COURANT_NUMBER < row.courant_limit, "{}: the runs' ν", row.combination);
+    let exact = exact_checks(&row.properties);
+    assert!(exact.contains(&EulerCheck::Outflow), "{}: outflow is checked", row.combination);
     passes_every_smooth_check::<S>(&row.properties, F::SOLVER);
     1
 }
@@ -847,6 +849,7 @@ fn donor_cell_holds() -> u32 {
 fn plm_holds<L: Slope, I: Stages>() -> u32 {
     let method = method_of::<L, I>();
     assert!(matches!(method, Method::Plm { .. }), "a PLM control");
+    assert!(method.stages() >= 2, "{method} steps by an SSP integrator");
     holds_on_its_row::<Plm<L, I, Llf>, Llf>(method)
         + holds_on_its_row::<Plm<L, I, Hlle>, Hlle>(method)
         + holds_on_its_row::<Plm<L, I, Hllc>, Hllc>(method)
