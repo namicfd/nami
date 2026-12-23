@@ -288,15 +288,17 @@ without Bazel files gets the ratchet's own cargo build. A head whose Bazel build
 run, with no fallback to cargo (ADR-20261204-1959): to judge it with cargo, run
 `cargo xtask ratchet` with the same arguments.
 
-On a probe head (one rule-path file changed), `cargo xtask ratchet --no-review`, without
-mutation testing, and `bazel run //:ratchet` printed the same summary in about the same time: 56 s and 37 s with
+On a probe head (one rule-path file changed), `cargo xtask ratchet --no-review` and
+`bazel run //:ratchet` printed the same summary in about the same time: 56 s and 37 s with
 cargo, 49 s and 40 s with Bazel (load about 29). Caching the ratchet would mean splitting the
 observer into Bazel actions, a change to the ratchet itself; a cached test of the whole ratchet
 was sketched and dropped (below), and its redesign is a separate piece of work.
 
 **Where a run's time goes.** `xtask/src/ratchet.rs` and `ratchet/corpus.rs` instrumented, run
 locally on 62fd48f (a rule-path edit of `xtask/src/tidy/manifest.rs`) and on a one-line edit of
-`lints/src/recursion.rs`, 8 jobs, load 11 to 30. The per-planting rows are summed over the
+`lints/src/recursion.rs`, 8 jobs, load 11 to 30. The rule-path run took 662 s, 640 s of it
+mutation testing, which the ratchet no longer runs (ADR-20261204-2002, ADR-20261205-1116), so the
+table leaves that out. The per-planting rows are summed over the
 corpus's parallel workers, so they exceed the wall time:
 
 | Part | Rule-path edit | Lint edit |
@@ -308,18 +310,17 @@ corpus's parallel workers, so they exceed the wall time:
 | of which `tidy --root` (firing fixtures) | 231 × 673 ms = 155 s | 231 × 664 ms = 153 s |
 | lint corpus (dylint on the UI cases) | none | 43.1 s |
 | judge (tidy corpus, lint corpus, proof) | 0.6 s | 25.3 s, 24.7 of it the lint corpus |
-| mutants (cargo-mutants, 64 mutants) | 640 s, about 10 s each | not run |
-| end to end | 662 s | 100 s |
+| end to end, without mutation testing | 662 s - 640 s = 22 s | 100 s |
 
-Locally, mutation testing is nearly all of a rule-path run, and `tidy --root` nearly all of
-the rest; copying trees costs little. In CI (guardrails runs of 2026-12-03 and 12-04) the
+The tidy corpus is nearly all of what is left of the rule-path run, and `tidy --root` nearly all
+of the corpus; copying trees costs little. In CI (guardrails runs of 2026-12-03 and 12-04) the
 merge-queue job `ratchet (head)` took 586 to 726 s, of which 479 to 532 s were
 `.github/actions/setup` installing the tools and 79 to 200 s the observation; the `ratchet`
 job took 87 to 132 s, 68 to 107 s of it judging. A PR run observed in 83 s and judged in 18 s.
 
 **What the last 50 merges to `main` needed** (2026-12-02 to 12-04, by `scope.rs`'s classes):
 16 touched no `xtask/` or `lints/` path, so the ratchet stops after its scope step; 25 touched
-xtask's core only (the tidy corpus and end to end, no class, mutants or review gate); 9 touched
+xtask's core only (the tidy corpus and end to end, no class or review gate); 9 touched
 a rule path. The lint corpus ran for 5 of them (3 rule, 2 core).
 
 **The dropped design.** The ratchet as one cached Bazel test: a skeleton of the base and head
