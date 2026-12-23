@@ -236,6 +236,7 @@ impl StackText {
         assert!(limit <= PATH_BYTES_LIMIT, "the buffer holds {PATH_BYTES_LIMIT} bytes");
         let below = usize::try_from(limit).expect("a u32 fits in usize");
         assert!(start.len() < below, "the start of a text stays under its limit");
+        // #[gamma::skip(literal.int_increment, reason = "a byte past the length is never read")]
         let mut bytes = [0_u8; PATH_BUFFER_BYTES];
         let slot = bytes.get_mut(..start.len()).expect("the start fits the buffer");
         slot.copy_from_slice(start);
@@ -269,6 +270,7 @@ fn records_deal(keys: &[Key], file_count: u32, record_length: u64) -> (Box<[Reco
     assert!((1..=count).contains(&file_count), "each record file holds a block");
     let (share, extra) = (count.div_euclid(file_count), count.rem_euclid(file_count));
     let mut records = Vec::with_capacity(keys.len());
+    // #[gamma::skip(expr.increment, expr.decrement, reason = "a capacity is only a hint")]
     let mut lengths = Vec::with_capacity(usize::try_from(file_count).expect("a u32 fits"));
     let mut remaining = keys.iter();
     for file in 0..file_count {
@@ -333,10 +335,11 @@ impl Paths<'_> {
     /// [`Reason::System`] when the operating system refuses a removal, and [`Reason::Foreign`]
     /// when the directory holds a file that no writer names.
     fn directory_remove(self, number: u32, suffix: &str) -> Result<bool, Error> {
+        // #[gamma::skip(collection.reverse_array, reason = "contains ignores the order")]
         let left = [PARTIAL_SUFFIX, OLD_SUFFIX].contains(&suffix);
         assert!(left, "only a partial or an old output time is removed: {suffix:?}");
         for name in [FileName::Index, FileName::Configuration, FileName::Table] {
-            let _: bool = file_remove(self.file(number, suffix, name).path())?;
+            file_remove(self.file(number, suffix, name).path())?;
         }
         for count in RECORD_FILE_WIDTH_COUNTS {
             Self { file_count: count, ..self }.records_remove(number, suffix)?;
@@ -376,29 +379,28 @@ impl Paths<'_> {
             }
         }
         for file in (0..held).rev() {
-            let _: bool = file_remove(record(file).path())?;
+            file_remove(record(file).path())?;
         }
         assert!(held <= self.file_count, "at most the width's files are removed");
         Ok(())
     }
 }
 
-/// Removes the file at `path`, and says whether there was one.
+/// Removes the file at `path`, if there is one.
 ///
 /// # Errors
 ///
 /// [`Reason::System`] when the operating system refuses the removal.
-fn file_remove(path: &Path) -> Result<bool, Error> {
+fn file_remove(path: &Path) -> Result<(), Error> {
     assert!(path.file_name().is_some(), "a file to remove has a name");
     let limit = usize::try_from(PATH_BYTES_LIMIT).expect("a u32 fits in usize");
     let stacked = path.as_os_str().len() < limit;
     assert!(stacked, "the path stays under the {PATH_BYTES_LIMIT} bytes converted on the stack");
-    let removed = match fs::remove_file(path) {
-        Ok(()) => true,
-        Err(refusal) if refusal.kind() == io::ErrorKind::NotFound => false,
-        Err(refusal) => return Err(Error::system(path, &refusal, FIX_WRITE)),
-    };
-    Ok(removed)
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(refusal) if refusal.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(refusal) => Err(Error::system(path, &refusal, FIX_WRITE)),
+    }
 }
 
 impl Writer {
@@ -430,9 +432,11 @@ impl Writer {
         let (records, file_lengths) = records_deal(keys, file_count, record_length);
         let shape = TableShape { count, record_bytes: RECORD_BYTES };
         let (head, tail) = index::text_around_moment(description, shape, file_count);
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         text_check(description, &head, &tail);
         let variables = extents(description);
         let flags = keys.len() * variables.len();
+        // #[gamma::skip(literal.bool_flip, reason = "begin clears every flag before a write")]
         Self {
             directory: bytes,
             head: head.into_bytes().into_boxed_slice(),
@@ -476,6 +480,8 @@ impl Writer {
         }
         let file_count = u32::try_from(self.files.len()).expect("at most 100000 files");
         let paths = Paths { directory: &self.directory, file_count };
+        // `Writer::new` leaves room for a file's path after the directory:
+        // #[gamma::skip(expr.decrement, reason = "the directory is shorter by far more than 1")]
         let output = StackText::new(&self.directory, PATH_BYTES_LIMIT);
         match fs::create_dir(output.path()) {
             Ok(()) => {}
@@ -483,12 +489,15 @@ impl Writer {
             Err(refusal) => return Err(Error::system(output.path(), &refusal, FIX_WRITE)),
         }
         // A crash may or may not have left either directory: both are gone after this.
+        // #[gamma::skip(bool_expr.negate, reason = "the answer is not read")]
         let _: bool = paths.directory_remove(number, PARTIAL_SUFFIX)?;
+        // #[gamma::skip(bool_expr.negate, reason = "the answer is not read")]
         let _: bool = paths.directory_remove(number, OLD_SUFFIX)?;
         let partial = paths.directory(number, PARTIAL_SUFFIX);
         fs::create_dir(partial.path())
             .map_err(|refusal| Error::system(partial.path(), &refusal, FIX_WRITE))?;
         let slots = self.files.iter_mut().zip(&self.file_lengths);
+        // #[gamma::skip(range.exclusive_to_inclusive, reason = "zip ends with the slots")]
         for (position, (slot, &length)) in (0..file_count).zip(slots) {
             let name = FileName::Record(FileNumber::new(position));
             let path = paths.file(number, PARTIAL_SUFFIX, name);
@@ -516,6 +525,8 @@ fn foreign(directory: &Path, refusal: &io::Error) -> Error {
     let Ok(entries) = fs::read_dir(directory) else {
         return Error::system(directory, refusal, FIX_WRITE);
     };
+    // A second entry is looked at only after an error, after which Linux's `ReadDir` ends:
+    // #[gamma::skip(literal.int_increment, reason = "no entry follows an error")]
     let first = entries.take(1).find_map(Result::ok);
     let Some(entry) = first else {
         return Error::system(directory, refusal, FIX_WRITE);
@@ -530,7 +541,9 @@ fn foreign(directory: &Path, refusal: &io::Error) -> Error {
 
 /// Where each variable of `description` lies in a block's record.
 fn extents(description: &Description) -> Box<[Extent]> {
+    // #[gamma::skip(expr.increment, reason = "zip ends with the variables")]
     let count = u32::try_from(description.variables.len()).expect("at most 1024 variables");
+    // #[gamma::skip(range.exclusive_to_inclusive, reason = "zip ends with the variables")]
     let extents: Box<[Extent]> = (0..count)
         .zip(&description.variables)
         .map(|(position, variable)| {
@@ -551,6 +564,7 @@ fn extents(description: &Description) -> Box<[Extent]> {
 /// Whether the index's text, `head` and `tail` around a moment, reads back as `description`:
 /// a check at init that the writer writes what the reader reads.
 fn text_check(description: &Description, head: &str, tail: &str) {
+    // #[gamma::skip(literal.float_to_one, literal.int_increment, reason = "any moment does")]
     let moment = Moment { time: 0.0, steps: 0 };
     let mut lines = StackText::new(&[], MOMENT_BYTES_MAX);
     assert!(index::moment_write(moment, &mut lines).is_ok(), "the moment fits its bytes");
@@ -652,7 +666,9 @@ impl OutputWrite<'_> {
         for (name, pieces) in texts {
             file_write(disk, paths.file(number, PARTIAL_SUFFIX, name).path(), pieces)?;
         }
-        for (position, slot) in (0..paths.file_count).zip(&mut *writer.files) {
+        // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "zip ends first")]
+        let positions = 0..paths.file_count;
+        for (position, slot) in positions.zip(&mut *writer.files) {
             let file = slot.take().expect("begin created every record file");
             disk.sync_all(&file).map_err(|refusal| {
                 let name = FileName::Record(FileNumber::new(position));
@@ -735,6 +751,7 @@ where
     Encode: Fn(Value) -> [u8; BYTES],
 {
     assert!(BYTES == 4 || BYTES == 8, "a value is an f32 or an f64");
+    // #[gamma::skip(literal.int_increment, reason = "only encoded bytes are written")]
     let mut buffer = [0_u8; CHUNK_BYTES];
     let mut next = position;
     for chunk in values.chunks(CHUNK_BYTES.div_euclid(BYTES)) {
@@ -754,6 +771,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::os::fd::OwnedFd;
     use std::path::PathBuf;
     use std::{env, process, thread};
 
@@ -1066,6 +1084,208 @@ mod tests {
                 let BlockVariable { block, variable } = place(number);
                 let held = read.values(block, variable).expect("a read");
                 assert_eq!(held, Stored::F64(expected.into_boxed_slice()), "{block:?}");
+            }
+        }
+    }
+
+    /// The file system, except that a directory is put at `path` once a file is sized, so that no
+    /// file can be created there.
+    struct ObstructingDisk {
+        /// Where the directory goes.
+        path: PathBuf,
+    }
+
+    impl Disk for ObstructingDisk {
+        fn set_len(&mut self, file: &File, length: u64) -> io::Result<()> {
+            fs::create_dir(&self.path)?;
+            FileSystem.set_len(file, length)
+        }
+
+        fn write_all_at(&mut self, file: &File, bytes: &[u8], position: u64) -> io::Result<()> {
+            FileSystem.write_all_at(file, bytes, position)
+        }
+
+        fn sync_all(&mut self, file: &File) -> io::Result<()> {
+            FileSystem.sync_all(file)
+        }
+    }
+
+    /// The paths of an output in `directory` with two record files.
+    fn paths(directory: &Path) -> Paths<'_> {
+        assert!(directory.is_absolute(), "a scratch directory's path is absolute");
+        Paths { directory: directory.as_os_str().as_bytes(), file_count: 2 }
+    }
+
+    /// Checks that `error` is the operating system's and names the path that ends in `place`.
+    fn system_check(error: &Error, place: &str) {
+        let message = &error.message;
+        assert_eq!(error.reason, Reason::System, "the system refused: {message}");
+        assert!(message.contains(&format!("{place}: ")), "the error names {place}: {message}");
+    }
+
+    // Goal: the file system's sync asks the operating system, whose refusal it returns: a pipe
+    // cannot be synced. A sync that did nothing would succeed.
+    #[test]
+    fn a_sync_is_the_operating_system_s() {
+        let (_reader, pipe) = io::pipe().expect("a pipe can be made");
+        let file = File::from(OwnedFd::from(pipe));
+        let synced = FileSystem.sync_all(&file);
+        assert!(synced.is_err(), "a pipe cannot be synced: {synced:?}");
+    }
+
+    // Goal: a text holds up to one byte fewer than its limit, and a write that would reach the
+    // limit is an error that leaves the text as it was, not a panic.
+    #[test]
+    fn a_text_grows_to_one_byte_below_its_limit() {
+        let mut text = StackText::new(b"ab", 6);
+        assert!(text.write_str("cdef").is_err(), "six bytes are not below the limit of six");
+        assert_eq!(text.bytes(), b"ab", "a refused write appends nothing");
+        text.write_str("cde").expect("five bytes are below the limit of six");
+        assert_eq!(text.bytes(), b"abcde", "the write is appended");
+        let started = StackText::new(b"abcde", 6);
+        assert_eq!(started.bytes(), b"abcde", "a start of five bytes is below the limit of six");
+    }
+
+    // Goal: a start as long as the limit is the caller's bug, which an assertion stops.
+    #[test]
+    #[should_panic(expected = "the start of a text stays under its limit")]
+    fn a_text_whose_start_reaches_its_limit_is_refused() {
+        let text = StackText::new(b"abcdef", 6);
+        panic!("the text was made: {:?}", text.bytes());
+    }
+
+    // Goal: the deal gives one length per record file, the bytes of the records it holds.
+    #[test]
+    fn each_record_file_has_one_length() {
+        let keys: Vec<Key> = (0..5).map(|block| Key::new(0, [block, 0, 0])).collect();
+        let (records, lengths) = records_deal(&keys, 2, 100);
+        assert_eq!(*lengths, [300, 200], "three records of 100 bytes, then two");
+        assert_eq!(records.len(), 5, "one record per block");
+    }
+
+    // Goal: a writer's paths count its record files, and that count sets the width of the
+    // numbers in their names.
+    #[test]
+    fn the_paths_count_the_writer_s_record_files() {
+        let scratch = Scratch::new("count");
+        let writer = writer(&scratch.output());
+        assert_eq!(writer.paths().file_count, BLOCKS, "one record file per block");
+    }
+
+    // Goal: 1000 record files, the most whose numbers take three digits, are named `data-000` to
+    // `data-999`, by the paths of the writer and by those of begin alike. Method: begin keeps its
+    // record files open, and 1000 may be more than a process may open, so the disk refuses to size
+    // the first, and the error holds the name that begin gave it.
+    #[test]
+    fn a_thousand_record_files_have_names_of_three_digits() {
+        let scratch = Scratch::new("thousand");
+        let small = writer(&scratch.output());
+        let bytes = [&*small.head, b"time = 0.0\nsteps = 0\n", &*small.tail].concat();
+        let text = str::from_utf8(&bytes).expect("the index is UTF-8");
+        let index = index::read(Source { file: INDEX_FILE, text }).expect("the index reads back");
+        let keys: Vec<Key> = (0..1000).map(|block| Key::new(0, [block, 0, 0])).collect();
+        let layout = Layout { keys: &keys, file_count: 1000 };
+        let mut thousand =
+            Writer::new(&scratch.output(), &index.description, layout, "[advection]\n");
+        for (file, name) in [(0, "data-000"), (999, "data-999")] {
+            let record = FileName::Record(FileNumber::new(file));
+            let path = thousand.paths().file(ABSENT, PARTIAL_SUFFIX, record);
+            assert!(path.path().ends_with(name), "{name}: {}", path.path().display());
+        }
+        let mut disk = RefusingDisk::new(Operation::Size, 0);
+        let error = thousand.begin_on(&mut disk, ABSENT, MOMENT).expect_err("a refused sizing");
+        refusal_check(&error, ABSENT, "data-000");
+        let partial = scratch.output().join("000004.ndf.partial");
+        let created = fs::read_dir(partial).expect("the directory can be read").count();
+        assert_eq!(created, 1, "begin stops at the first record file");
+    }
+
+    // Goal: a path of 383 bytes, the most that the standard library converts on the stack, is
+    // accepted, and a file that is missing is no error.
+    #[test]
+    fn a_missing_file_with_the_longest_path_is_no_error() {
+        let path = format!("/{}/{}", "d".repeat(200), "f".repeat(181));
+        assert_eq!(path.len(), 383, "one byte below the limit");
+        assert_eq!(file_remove(Path::new(&path)), Ok(()), "there is no such file");
+    }
+
+    // Goal: a path of 384 bytes, which the standard library would copy to the heap, is the
+    // writer's bug, which an assertion stops.
+    #[test]
+    #[should_panic(expected = "the path stays under the 384 bytes converted on the stack")]
+    fn a_file_whose_path_reaches_the_limit_is_not_removed() {
+        let path = format!("/{}/{}", "d".repeat(200), "f".repeat(182));
+        assert_eq!(path.len(), 384, "as long as the limit");
+        let removed = file_remove(Path::new(&path));
+        panic!("the path was taken: {removed:?}");
+    }
+
+    // Goal: removing an output time's directory says whether there was one, which the replacement
+    // of an output time asserts of the old one.
+    #[test]
+    fn a_removal_says_whether_there_was_a_directory() {
+        let scratch = Scratch::new("removal");
+        let old = scratch.0.join("000003.ndf.old");
+        fs::create_dir(&old).expect("a left directory");
+        let paths = paths(&scratch.0);
+        assert_eq!(paths.directory_remove(EXISTING, OLD_SUFFIX), Ok(true), "it was there");
+        assert!(!old.exists(), "the directory is gone");
+        assert_eq!(paths.directory_remove(EXISTING, OLD_SUFFIX), Ok(false), "it was not there");
+    }
+
+    // Goal: a record file that cannot be looked up, since its directory is a file, is an error
+    // that names it, and is not taken for a missing one.
+    #[test]
+    fn a_record_file_that_cannot_be_looked_up_is_an_error() {
+        let scratch = Scratch::new("look-up");
+        fs::write(scratch.0.join("000004.ndf.old"), b"a file").expect("a file");
+        let width = Paths { file_count: 1_000, ..paths(&scratch.0) };
+        let error = width.records_remove(ABSENT, OLD_SUFFIX).expect_err("the look-up is refused");
+        system_check(&error, "/000004.ndf.old/data-000");
+    }
+
+    // Goal: a rename of the new output time into place that the system refuses, here since its
+    // directory is missing, is an error that names that directory, not a panic.
+    #[test]
+    fn a_refused_rename_into_place_is_an_error() {
+        let scratch = Scratch::new("rename");
+        let error = output_time_replace(paths(&scratch.0), ABSENT).expect_err("nothing to rename");
+        system_check(&error, "/000004.ndf.partial");
+        assert!(!scratch.0.join("000004.ndf").exists(), "no output time is put in place");
+    }
+
+    // Goal: a record file that cannot be created is an error that names it, not a panic.
+    #[test]
+    fn a_record_file_that_cannot_be_created_is_an_error() {
+        let scratch = Scratch::new("create");
+        let mut writer = writer(&scratch.output());
+        let path = scratch.output().join("000004.ndf.partial").join("data-001");
+        let mut disk = ObstructingDisk { path };
+        let error = writer.begin_on(&mut disk, ABSENT, MOMENT).expect_err("a directory is there");
+        system_check(&error, "/restart/000004.ndf.partial/data-001");
+    }
+
+    // Goal: values of either type end at their count of bytes past their start, over several
+    // chunks, and a refused write of either is the disk's error, not a panic.
+    #[test]
+    fn values_of_either_type_end_after_their_bytes_or_are_refused() {
+        let scratch = Scratch::new("values");
+        let file = File::create(scratch.0.join("values")).expect("a file can be created");
+        let doubles = [1.5_f64; 600];
+        let singles = [1.5_f32; 1100];
+        let mut disk = FileSystem;
+        let mut opened = DiskFile { disk: &mut disk, file: &file };
+        let end = chunks_write(&mut opened, 16, &doubles, f64::to_le_bytes).expect("a write");
+        assert_eq!(end, 16 + 600 * 8, "eight bytes per f64");
+        let single_end =
+            chunks_write(&mut opened, 16, &singles, f32::to_le_bytes).expect("a write");
+        assert_eq!(single_end, 16 + 1100 * 4, "four bytes per f32");
+        for values in [Values::F64(&doubles), Values::F32(&singles)] {
+            for chunk in 0..2 {
+                let mut full = RefusingDisk::new(Operation::Write, chunk);
+                let mut refusing = DiskFile { disk: &mut full, file: &file };
+                let refusal = values_write(&mut refusing, 0, values).expect_err("a refused write");
+                assert_eq!(refusal.kind(), io::ErrorKind::StorageFull, "the disk's: {refusal}");
             }
         }
     }

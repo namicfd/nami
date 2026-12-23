@@ -170,6 +170,33 @@ impl Board {
         &self.plans
     }
 
+    /// The IDs of the tasks in the chain of `task`: itself, every task that it depends on, directly
+    /// or through others, and every task that depends on it so. Empty if the board has no such
+    /// task.
+    #[must_use]
+    pub fn chain(&self, task: &str) -> BTreeSet<&str> {
+        let depths = self.depths();
+        let mut tasks: Vec<&PlanTask> = self.plans.iter().flat_map(|plan| &plan.tasks).collect();
+        tasks.sort_by_key(|other| depths.get(other.identifier.as_str()));
+        let start = depths.get_key_value(task).map(|(&name, _)| name);
+        // By depth, a task comes after its dependencies, so one pass each way finds them all.
+        let mut needed: BTreeSet<&str> = start.into_iter().collect();
+        for other in tasks.iter().rev() {
+            if needed.contains(other.identifier.as_str()) {
+                needed.extend(other.depends_on.iter().map(String::as_str));
+            }
+        }
+        let mut chain: BTreeSet<&str> = start.into_iter().collect();
+        for other in &tasks {
+            if other.depends_on.iter().any(|dependency| chain.contains(dependency.as_str())) {
+                let _: bool = chain.insert(&other.identifier);
+            }
+        }
+        chain.append(&mut needed);
+        assert_eq!(chain.contains(task), start.is_some(), "a task is in its own chain");
+        chain
+    }
+
     /// Each task's depth in the dependency graph, by ID: zero without dependencies, else one more
     /// than its deepest dependency.
     #[must_use]
@@ -309,10 +336,15 @@ impl Holding {
 /// `board` as one line of JSON.
 #[must_use]
 pub fn to_json(board: &Board) -> String {
-    let plans: Vec<String> = board.plans.iter().map(plan_json).collect();
-    let text = object_json(&[("plans", array_json(&plans))]) + "\n";
+    let text = object_json(&[("plans", plans_json(board))]) + "\n";
     assert_eq!(text.lines().count(), 1, "the board is one line");
     text
+}
+
+/// The plans of `board` as a JSON array.
+pub(crate) fn plans_json(board: &Board) -> String {
+    let plans: Vec<String> = board.plans.iter().map(plan_json).collect();
+    array_json(&plans)
 }
 
 /// `plan` as a JSON object.
@@ -363,7 +395,7 @@ fn state_json(state: &TaskState) -> String {
 }
 
 /// The JSON object of `members`, whose values are JSON already.
-fn object_json(members: &[(&str, String)]) -> String {
+pub(crate) fn object_json(members: &[(&str, String)]) -> String {
     let pairs: Vec<String> =
         members.iter().map(|(key, value)| format!("{}: {value}", json::quote(key))).collect();
     format!("{{{}}}", pairs.join(", "))
@@ -375,7 +407,7 @@ fn array_json(values: &[String]) -> String {
 }
 
 /// `items` as a JSON array of strings.
-fn list_json(items: &[String]) -> String {
+pub(crate) fn list_json(items: &[String]) -> String {
     let quoted: Vec<String> = items.iter().map(|item| json::quote(item)).collect();
     array_json(&quoted)
 }
@@ -440,7 +472,7 @@ fn state_from(value: &Value) -> Result<TaskState> {
 }
 
 /// The string that `value` holds under `key`.
-fn string(value: &Value, key: &str) -> Result<String> {
+pub(crate) fn string(value: &Value, key: &str) -> Result<String> {
     let found = value.get(key).and_then(Value::as_str);
     found.map(str::to_owned).with_context(|| format!("`{key}` is not a string"))
 }
@@ -451,7 +483,7 @@ fn array<'value>(value: &'value Value, key: &str) -> Result<&'value [Value]> {
 }
 
 /// The array of strings that `value` holds under `key`.
-fn strings(value: &Value, key: &str) -> Result<Vec<String>> {
+pub(crate) fn strings(value: &Value, key: &str) -> Result<Vec<String>> {
     let items = array(value, key)?.iter().map(|item| item.as_str().map(str::to_owned));
     items.collect::<Option<_>>().with_context(|| format!("`{key}` holds more than strings"))
 }
@@ -692,5 +724,35 @@ mod tests {
         let document = "### a-long\nLong.\n```\n### a\n```\n### a \nShort.\n";
         assert_eq!(section_of(document, "a"), Some("Short.".to_owned()), "the exact heading");
         assert_eq!(section_of(document, "b"), None, "no such heading");
+    }
+
+    // Goal: a task's chain holds what it depends on and what depends on it, through any number of
+    // tasks, and neither a sibling nor an unknown task. Method: a diamond with a side branch.
+    #[test]
+    fn a_chain_goes_both_ways() {
+        let task = |name: &str, needs: &[&str]| PlanTask {
+            identifier: name.to_owned(),
+            title: String::new(),
+            depends_on: needs.iter().map(|&other| other.to_owned()).collect(),
+            state: TaskState::Ready,
+            owner_paths: Vec::new(),
+            acceptance: Vec::new(),
+            section: String::new(),
+        };
+        let tasks = vec![
+            task("end", &["left", "right"]),
+            task("left", &["mid"]),
+            task("right", &["mid"]),
+            task("mid", &["root"]),
+            task("root", &[]),
+            task("side", &["root"]),
+        ];
+        let plan = Plan { name: "p".to_owned(), active: true, tasks };
+        let board = Board::new(vec![plan]).expect("a board");
+        let chain = |name: &str| board.chain(name).into_iter().collect::<Vec<&str>>();
+        assert_eq!(chain("left"), ["end", "left", "mid", "root"], "not `right` beside it");
+        assert_eq!(chain("mid"), ["end", "left", "mid", "right", "root"], "not `side`");
+        assert_eq!(chain("side"), ["root", "side"], "nothing waits for it");
+        assert!(chain("x").is_empty(), "no such task");
     }
 }

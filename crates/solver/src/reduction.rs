@@ -37,6 +37,7 @@ impl FieldOutput for NoOwn {
         );
     }
 
+    // #[gamma::skip(fn_value.ok, fn_value.err_default, reason = "no value to call it on exists")]
     fn fill<Gather>(&mut self, _slot: Slot<'_>, _gather: &Gather) -> Result<(), String>
     where
         Gather: Fn(BlockNumber, VariableNumber, &mut [f64]),
@@ -68,5 +69,27 @@ impl<Own: FieldOutput> FieldOutput for AnyReduction<Own> {
             Self::Cast(cast) => cast.fill(slot, gather),
             Self::Own(own) => own.fill(slot, gather),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NoOwn;
+    use crate::cli::key_outputs;
+    use crate::config::{Config, Declaration, Input, Key, OutputTable};
+    use crate::output::{FieldOutput as _, Request, StateLayout, unit_mesh, variables};
+
+    // Goal: a problem that declares an output kind and hands over no type that writes it is a
+    // programmer error, which names the kind, not a refusal of the configuration.
+    #[test]
+    #[should_panic(expected = "the problem's schema declares the output kind `excess`")]
+    fn a_declared_kind_that_no_type_writes_is_a_bug() {
+        const SCHEMA: &[Key] = &[key_outputs(&[Declaration { name: "excess", keys: &[] }])];
+        let text = "[output.above]\nkind = \"excess\"\ntime_interval = 0.5\n";
+        let input = Input { file: "excess.toml", text, overrides: &[] };
+        let config = Config::parse(input, SCHEMA).expect("the output parses");
+        let [OutputTable { name, kind }] = config.outputs() else { panic!("one output") };
+        let state = StateLayout { mesh: unit_mesh([4, 1, 1]), variables: variables(&["u"]) };
+        drop(NoOwn::init(Request { output: name, kind, config: &config, state: &state }));
     }
 }

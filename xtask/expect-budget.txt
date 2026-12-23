@@ -1,10 +1,24 @@
-39
+130
 crates/alloc-guard/src/lib.rs gamma 2
 crates/alloc-guard/src/lib.rs unsafe_code 1
-crates/mesh/src/ghost.rs gamma 1
+crates/kernels/src/burgers.rs gamma 6
+crates/kernels/src/coordinates.rs gamma 1
+crates/kernels/src/limiter.rs gamma 2
+crates/kernels/src/reconstruct.rs gamma 2
+crates/kernels/src/reduce.rs gamma 1
+crates/mesh/src/block.rs gamma 2
+crates/mesh/src/ghost.rs gamma 2
+crates/mesh/src/pool.rs gamma 1
+crates/ndf/src/index.rs gamma 35
+crates/ndf/src/toml.rs gamma 17
+crates/ndf/src/write.rs gamma 15
+crates/solver/src/burgers.rs gamma 3
 crates/solver/src/cast.rs clippy::as_conversions,clippy::cast_possible_truncation 1
 crates/solver/src/cli.rs gamma 20
 crates/solver/src/config.rs gamma 5
+crates/solver/src/diagnostics.rs gamma 3
+crates/solver/src/reduction.rs gamma 1
+crates/solver/src/restart.rs gamma 1
 crates/solver/src/time_loop.rs gamma 7
 xtask/agent-token/src/jwt.rs clippy::disallowed_methods 1
 xtask/src/adr.rs clippy::disallowed_methods 1

@@ -12,6 +12,8 @@
   pull request.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: Amends and the Context say which raise point
   4 of ADR-20261215-1734 gave
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, the expect budget has a line of
+  its own in CODEOWNERS (ADR-20261222-1353)
 
 ## Context
 
@@ -67,7 +69,7 @@ reviewers' instructions, in a comment on pull request #1001.
   (ADR-20261215-1734, points 2 and 3; `.claude/skills/review-pr/ci.md` and `SKILL.md`, and
   `.claude/agents/tigerstyle-reviewer.md`).
 - The decision itself: a code owner's comment on pull request #1001 confirms it (Context).
-- `xtask/expect-budget.txt` stays under `/xtask/` in CODEOWNERS, so GitHub still asks the code
+- `xtask/expect-budget.txt` has a line of its own in CODEOWNERS, so GitHub still asks the code
   owner to approve the pull request; that approval no longer needs a ruling on the raise.
 
 ## Consequences

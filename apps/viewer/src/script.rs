@@ -10,6 +10,9 @@
 //!   variable's profiles in that output of each, at the first of their times. A relative path is
 //!   taken from the directory the app was started in, and holds no spaces;
 //! - `time <position>`: moves the time slider to that position, from 0;
+//! - `scalars <quantity> <step|time> <file>`: reads that scalars file, such as
+//!   `<run>/<name>.jsonl`, and plots the quantity, `drift` (of the totals), `time_step` or
+//!   `activations`, against the step or the time. The path is as a run's;
 //! - `export <file>`: writes the current scene as SVG. The path holds no spaces, and a relative one
 //!   is taken from the output directory of `viewer run`, or from the directory that `viewer open`
 //!   was started in.
@@ -18,16 +21,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use viewer_core::scalars::{Against, Quantity};
 use viewer_core::scene::MeasureText;
 
 use crate::app::{Action, State, ViewKind};
 use crate::headless::WindowSize;
 use crate::views::profile::Overlay;
+use crate::views::scalars::ScalarsChoice;
 use crate::{export, snapshot};
 
 /// The actions' forms, for the message that refuses another.
 const FORMS: &str = "view <name>, resize <width> <height>, \
-                     profile <output> <variable> <run>..., time <position>, export <file>";
+                     profile <output> <variable> <run>..., time <position>, \
+                     scalars <quantity> <step|time> <file>, export <file>";
 
 /// One action of a script, done.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +101,11 @@ fn action(words: &[&str]) -> Result<Action> {
                 .parse()
                 .with_context(|| format!("{position:?} is not a position of the slider"))?,
         )),
+        ["scalars", quantity, against, file] => Ok(Action::Scalars(ScalarsChoice {
+            file: (*file).into(),
+            quantity: Quantity::from_name(quantity)?,
+            against: Against::from_name(against)?,
+        })),
         ["export", file] => Ok(Action::Export(PathBuf::from(file))),
         _ => bail!("unknown action {:?}; the actions are: {FORMS}", words.join(" ")),
     }
@@ -147,6 +158,7 @@ mod tests {
     use crate::app::{Action, State, ViewKind};
     use crate::headless::WindowSize;
     use crate::views::profile::testing::Scratch;
+    use crate::views::scalars::testing::ScalarsFile;
 
     // Goal: a script's lines become its actions in their order, comments and empty lines
     // skipped, and running them applies each to the state that the one before left, so that
@@ -182,7 +194,8 @@ mod tests {
     #[test]
     fn an_unknown_action_names_the_known_ones() {
         let forms = "view <name>, resize <width> <height>, \
-                     profile <output> <variable> <run>..., time <position>, export <file>";
+                     profile <output> <variable> <run>..., time <position>, \
+                     scalars <quantity> <step|time> <file>, export <file>";
         let refusal = |script: &str| format!("{:#}", parse(script).expect_err(script));
         assert_eq!(
             refusal("view test\n\nzoom 2"),
@@ -193,7 +206,7 @@ mod tests {
             assert!(refusal(script).ends_with(forms), "{script}: {}", refusal(script));
         }
         assert!(
-            refusal("view nothing").ends_with("the views are: profile, test"),
+            refusal("view nothing").ends_with("the views are: profile, test, scalars"),
             "an unknown view"
         );
         for script in ["resize 0 10", "resize 10 0", "resize -1 10", "resize 10 65536"] {
@@ -229,6 +242,35 @@ mod tests {
             let error = run(State::initial(), &alone, Path::new("unused"), &Monospace)
                 .expect_err("no run is open");
             assert!(format!("{error:#}").contains("no run is open"), "{script}: {error:#}");
+        }
+    }
+
+    // Goal: a script opens a scalars file, and the text shows its series; a form with a word
+    // missing or a name that is none is refused, and so are the view without an open file and a
+    // file that is missing.
+    #[test]
+    fn a_script_opens_a_scalars_file() {
+        let file = ScalarsFile::new("script-scalars", &["mass"]);
+        let choice = file.drift();
+        let actions = parse(&format!("scalars drift time {}", choice.file)).expect("an action");
+        assert_eq!(actions, [Action::Scalars(choice)], "as written");
+        let steps = run(State::initial(), &actions, Path::new("unused"), &Monospace)
+            .expect("the script runs");
+        let text = &steps[0].text;
+        assert!(text.starts_with("view scalars in a window 640x480\n"), "{text}");
+        assert!(text.contains("text \"mass\""), "its legend entry: {text}");
+        for script in ["scalars", "scalars drift time", "scalars mass time f", "scalars drift x f"]
+        {
+            assert!(parse(script).is_err(), "{script} is refused");
+        }
+        for (script, reason) in [
+            ("view scalars", "no scalars file is open"),
+            ("scalars drift time missing.jsonl", "read missing.jsonl"),
+        ] {
+            let alone = parse(script).expect("an action");
+            let error = run(State::initial(), &alone, Path::new("unused"), &Monospace)
+                .expect_err("nothing to show");
+            assert!(format!("{error:#}").contains(reason), "{script}: {error:#}");
         }
     }
 

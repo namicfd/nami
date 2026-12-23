@@ -4,61 +4,73 @@
 //! them. Each check runs a scheme on every [`Case`] it is given, at every resolution of the
 //! case, and fails with one `ERROR` line (ADR-0007, Rules for writing references). A scheme of
 //! linear advection implements [`Scheme`] and runs with both signs of the speed ([`SPEEDS`]); a
-//! scheme of Burgers' equation implements [`BurgersScheme`], and the checks drive it one step at
-//! a time. A correct scheme of a 1D conservation law passes the generic checks that its
-//! properties select, and they show whether a given scheme does; what they compare with is the
-//! scheme's own runs and the problem's data (the step count's bounds, |a|, the initial averages,
-//! the largest |ū| of each state a step starts from), never an exact solution:
+//! scheme of Burgers' equation implements [`BurgersScheme`] and one of the Euler equations
+//! [`EulerScheme`], and the checks drive both one step at a time. A correct scheme of a 1D
+//! conservation law passes the generic checks that its properties select, and they show whether a
+//! given scheme does; what they compare with is the scheme's own runs and the problem's data (the
+//! step count's bounds, |a|, the initial averages, the largest |ū| or |ū| + c of each state a step
+//! starts from, the fluxes of the far states), never an exact solution:
 //!
 //! - **finite first:** every value a run produces is finite, so that no comparison passes on a NaN
 //!   (`invariants`);
+//! - **admissible** for Euler: every state a run produces has ρ > 0 and p > 0 (`euler`);
 //! - **conservation,** **maximum principle,** **total variation** and **wave-speed bound**: the
-//!   invariants tier of ADR-0007 (`invariants`, and `burgers` for Burgers' wave-speed bound, which
-//!   is checked in every step), the round-off margins of the first three set by the system and the
-//!   scheme's method;
-//! - **step count** for advection (`invariants`), and the **step rule** for Burgers, whose steps
-//!   change with the state (`burgers`);
+//!   invariants tier of ADR-0007 (`invariants`, and `steps` for the wave-speed bound of Burgers and
+//!   Euler, which is checked in every step), the round-off margins of the first three set by the
+//!   system and the scheme's method. The maximum principle and the total variation are only for
+//!   scalar laws, and a claim of either for Euler is refused ([`select`]);
+//! - **step count** for advection (`invariants`), and the **step rule** for Burgers and Euler,
+//!   whose steps change with the state (`steps`);
 //! - **entropy decay** for a monotone Burgers scheme (`burgers`), also of the invariants tier;
 //! - **determinism,** **mirror symmetry** and **rotation:** the symmetry and determinism tier, all
 //!   bitwise (`symmetry`). Advection's mirror image reverses the speed; Burgers' negates the data,
-//!   since −u(1 − x, t) solves Burgers' equation when u(x, t) does.
+//!   since −u(1 − x, t) solves Burgers' equation when u(x, t) does; Euler's negates the normal
+//!   momentum alone.
 //!
-//! Each check that both systems share but the wave-speed bound is written once, over the
-//! crate-private contract trait (`contracts`), and each system has its own runner: [`run_check`]
-//! for advection, [`run_burgers_check`] for Burgers.
+//! Each check that several systems share is written once for them, over the crate-private contract
+//! traits (`contracts`, `steps`), but for the wave-speed bound, of which advection has its own.
+//! Each system has its own runner: [`run_check`] for advection, [`run_burgers_check`] for Burgers
+//! and [`run_euler_check`] for Euler.
 //!
 //! The checks that compare with an exact solution come with the system's references, and set up
 //! their own runs: moved correctly, the observed order and the error ceiling for linear
 //! advection (`crate::advection`, which also runs every check a combination's properties imply),
-//! and Burgers' own (`crate::burgers`).
+//! and Burgers' own (`crate::burgers`). Euler has none yet.
 //! The boundary checks follow from the declared boundary types and the system
 //! ([`boundary_checks`]): translation invariance, written once (`symmetry`), and for advection
 //! also the periodic check against its exact solution (`crate::advection`).
 //! The self-tests below prove each generic check on a bad scheme that fails it (`schemes`,
-//! `godunov`), on upwind, which passes every check for advection, and on Godunov's method, which
-//! passes every check for Burgers. The shift scheme, upwind at ν = 1, passes every generic check
+//! `godunov`, `rusanov`), on upwind, which passes every check for advection, on Godunov's method,
+//! which passes every check for Burgers, and on Rusanov's, which passes every check for Euler.
+//! The shift scheme, upwind at ν = 1, passes every generic check
 //! but the step count, whose limit it breaks by stepping at ν = 1. `crate::advection` proves the
 //! rest.
 
 mod burgers;
 pub(crate) mod contracts;
+pub(crate) mod euler;
 #[cfg(test)]
 pub(crate) mod godunov;
 pub(crate) mod invariants;
 #[cfg(test)]
 pub(crate) mod plm;
 #[cfg(test)]
+pub(crate) mod rusanov;
+#[cfg(test)]
 pub(crate) mod schemes;
+pub(crate) mod steps;
 pub(crate) mod symmetry;
 
 use core::fmt;
 
 use base::index::CellCount;
 
-use self::contracts::{Advected, Contract, Stepped};
+use self::contracts::{Advected, Contract, Stepped, Total};
+use self::euler::SteppedEuler;
 use crate::advection;
 use crate::contract::{
-    Axis, Boundary, BurgersScheme, Initial, Method, Problem, Properties, Scheme, System,
+    Axis, Boundary, BurgersScheme, EulerInitial, EulerScheme, Initial, InitialAverages, Method,
+    Problem, Properties, Scheme, System,
 };
 
 /// The speeds of every run: |a| = 1, both signs, as the thresholds assume (`crate::thresholds`).
@@ -70,11 +82,14 @@ pub const CELLS_COARSEST: u32 = 32;
 /// A check that properties can select.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Check {
-    /// Every cell average and the wave-speed bound of every run are finite, and for Burgers the
-    /// time of every step.
+    /// Every cell average and the wave-speed bound of every run are finite, and for Burgers and
+    /// Euler the time of every step.
     Finite,
-    /// The total mass Σ ū Δx changes by no more than the round-off of the steps taken, which
-    /// the system and the method's stages set.
+    /// Every cell average of every state has a density and a pressure above 0. For Euler.
+    Admissible,
+    /// The total Σ Ū Δx of each conserved variable changes, beside what flows in at the ends, by
+    /// no more than the round-off of the steps taken, which the system and the method's stages
+    /// set.
     Conservation {
         /// The scheme's family, which sets the round-off per step.
         method: Method,
@@ -82,18 +97,20 @@ pub enum Check {
     /// The scheme takes the steps of length ν Δx / |a| that reach the end time: not fewer, and
     /// up to round-off not more. For linear advection.
     StepCount,
-    /// Each step of a Burgers run but the last is ν Δx / max |ū| of the state it starts from, up
-    /// to round-off from both sides; the last ends exactly at the time asked for and is no
-    /// longer; and the scheme counts the steps it takes. For Burgers.
+    /// Each step of a run but the last is ν Δx / s, with s the largest signal speed of the state
+    /// it starts from, max |ū| or max(|ū| + c), up to round-off from both sides; the last ends
+    /// exactly at the time asked for and is no longer; and the scheme counts the steps it takes.
+    /// For Burgers and Euler.
     StepRule,
     /// Two runs of the same problem agree bitwise.
     Determinism,
     /// The problem reflected about x = ½ gives the reflected averages, bitwise: with the speed
-    /// reversed for advection, and with the data negated and the averages compared negated for
-    /// Burgers.
+    /// reversed for advection, with the data negated and the averages compared negated for
+    /// Burgers, and with only the normal momentum so for Euler.
     MirrorSymmetry,
     /// The problem along x, y and z gives the same averages, bitwise, on a scheme that reports
-    /// its N cells along the problem's axis and one along each other axis.
+    /// its N cells along the problem's axis and one along each other axis. Euler's momentum turns
+    /// with the axes.
     Rotation,
     /// No average leaves the range of the initial data by more than round-off.
     MaximumPrinciple {
@@ -107,7 +124,8 @@ pub enum Check {
         method: Method,
     },
     /// The scheme's wave-speed bound is at least the true largest wave speed: |a| for advection,
-    /// and for Burgers, in each step, the largest |ū| of the state the step starts from.
+    /// and in each step the largest signal speed of the state the step starts from, |ū| for
+    /// Burgers and |ū| + c for Euler.
     WaveSpeedBound,
     /// The entropy Σ ½ ū² Δx of a Burgers run grows by no more than round-off in any step, and
     /// never exceeds the initial entropy by more than round-off, as a monotone scheme's does not
@@ -138,7 +156,7 @@ pub enum Check {
     /// linear advection.
     Periodic,
     /// The same run from the data rotated by half the cells gives the rotated result and the
-    /// same steps, bitwise, as on a periodic grid every cell is treated alike. For both systems.
+    /// same steps, bitwise, as on a periodic grid every cell is treated alike. For every system.
     TranslationInvariance,
 }
 
@@ -146,27 +164,39 @@ impl Check {
     /// Every generic check for a scheme of `system` and the family `method`, in the order a
     /// report lists them.
     ///
-    /// Both systems share all but two: advection's steps are held to their count, Burgers' to
-    /// the step rule, and Burgers adds entropy decay.
+    /// The systems share all but a few: advection's steps are held to their count, and those of
+    /// Burgers and Euler to the step rule. Burgers adds entropy decay. Euler adds admissible
+    /// states and has no maximum principle and no total variation to bound.
     #[must_use]
     pub fn generic(system: System, method: Method) -> Box<[Self]> {
-        let (steps, entropy): (Self, &[Self]) = match system {
-            System::Advection => (Self::StepCount, &[]),
-            System::Burgers => (Self::StepRule, &[Self::EntropyDecay { method }]),
+        let states: &[Self] = match system {
+            System::Advection | System::Burgers => &[],
+            System::Euler => &[Self::Admissible],
+        };
+        let steps = match system {
+            System::Advection => Self::StepCount,
+            System::Burgers | System::Euler => Self::StepRule,
+        };
+        let scalar: &[Self] = match system {
+            System::Advection | System::Burgers => {
+                &[Self::MaximumPrinciple { method }, Self::TotalVariation { method }]
+            }
+            System::Euler => &[],
+        };
+        let entropy: &[Self] = match system {
+            System::Burgers => &[Self::EntropyDecay { method }],
+            System::Advection | System::Euler => &[],
         };
         let shared = [
-            Self::Finite,
             Self::Conservation { method },
             steps,
             Self::Determinism,
             Self::MirrorSymmetry,
             Self::Rotation,
-            Self::MaximumPrinciple { method },
-            Self::TotalVariation { method },
-            Self::WaveSpeedBound,
         ];
-        let checks: Box<[Self]> = shared.into_iter().chain(entropy.iter().copied()).collect();
-        assert_eq!(checks.len(), shared.len() + entropy.len(), "every check is listed");
+        let checks = [&[Self::Finite], states, &shared, scalar, &[Self::WaveSpeedBound], entropy]
+            .concat()
+            .into_boxed_slice();
         assert_eq!(checks.first(), Some(&Self::Finite), "finite first runs first");
         let distinct = checks
             .iter()
@@ -181,6 +211,7 @@ impl Check {
     pub fn name(self) -> &'static str {
         let name = match self {
             Self::Finite => "finite-first",
+            Self::Admissible => "admissible",
             Self::Conservation { .. } => "conservation",
             Self::StepCount => "step-count",
             Self::StepRule => "step-rule",
@@ -214,7 +245,8 @@ impl fmt::Display for Check {
 /// A failed check: which check, and what it saw. Its `Display` is the one `ERROR` line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
-    /// The check that failed. A non-finite value fails [`Check::Finite`] whichever check ran.
+    /// The check that failed. A value that is not finite fails [`Check::Finite`] whichever check
+    /// ran, and an Euler state that is not admissible [`Check::Admissible`].
     pub check: Check,
     /// The run and the values that failed it, on one line.
     pub message: String,
@@ -227,24 +259,26 @@ impl fmt::Display for Failure {
 }
 
 /// The initial data of one profile at every resolution, and the time each run ends at.
+///
+/// The data is a scalar law's [`Initial`], or [`EulerInitial`].
 #[derive(Clone, Debug)]
-pub struct Case {
+pub struct Case<I = Initial> {
     /// The profile's name in an `ERROR` line, such as `pulse`.
     label: &'static str,
     /// The end time t of every run, positive.
     end_time: f64,
     /// The initial averages at each resolution, at least two, none coarser than
     /// [`CELLS_COARSEST`], finer ones later.
-    initials: Box<[Initial]>,
+    initials: Box<[I]>,
 }
 
-impl Case {
+impl<I: InitialAverages> Case<I> {
     /// A case, asserting the run conditions: at least two resolutions, none coarser than
     /// [`CELLS_COARSEST`], each a power of two (as `crate::thresholds::COURANT_NUMBER` and
     /// `crate::thresholds::STEP_COUNT_ROUNDING` assume), in increasing order, and a positive end
     /// time.
     #[must_use]
-    pub fn new(label: &'static str, end_time: f64, initials: Box<[Initial]>) -> Self {
+    pub fn new(label: &'static str, end_time: f64, initials: Box<[I]>) -> Self {
         assert!(end_time.is_finite(), "the end time {end_time} of {label} is finite");
         assert!(end_time > 0.0, "the end time {end_time} of {label} is positive");
         assert!(initials.len() >= 2, "{label} runs on at least two resolutions");
@@ -274,7 +308,7 @@ impl Case {
 
     /// The initial averages at each resolution, coarsest first.
     #[must_use]
-    pub fn initials(&self) -> &[Initial] {
+    pub fn initials(&self) -> &[I] {
         assert!(self.initials.len() >= 2, "a case has at least two resolutions");
         &self.initials
     }
@@ -297,12 +331,23 @@ impl Case {
 /// a periodic grid the entropy fluxes cancel in the sum, so monotone selects entropy decay. No
 /// such theorem covers the TVD schemes that are not monotone, so they do not select it.
 ///
-/// Two claims are refused. A monotone scheme is TVD (Harten 1983), so a monotone claim without
-/// TVD is inconsistent. A monotone scheme is at most first order (Harten, Hyman and Lax, Comm.
-/// Pure Appl. Math. 29, 1976), so properties that claim both are refused.
+/// No such theorem covers a system either: the total variation of its variables may grow, as where
+/// two waves cross (`LeVeque`, FVM §15.8), and Harten's monotone schemes are those of a scalar
+/// law. So a system of several variables that claims to be TVD or monotone is refused, with an
+/// `ERROR` line, rather than left without the checks it claims.
+///
+/// Two claims of a scalar law are refused too. A monotone scheme is TVD (Harten 1983), so a
+/// monotone claim without TVD is inconsistent. A monotone scheme is at most first order (Harten,
+/// Hyman and Lax, Comm. Pure Appl. Math. 29, 1976), so properties that claim both are refused.
 #[must_use]
 pub fn select(properties: &Properties) -> Box<[Check]> {
     assert!(properties.formal_order >= 1, "a consistent scheme is at least first order");
+    let (system, variables) = (properties.system, properties.system.variables());
+    assert!(
+        variables == 1 || !(properties.tvd || properties.monotone),
+        "ERROR properties: {system} has {variables} variables, and no scheme for a system is \
+         proven TVD or monotone, so a row for it claims neither",
+    );
     assert!(
         !properties.monotone || properties.tvd,
         "a monotone scheme is TVD (Harten 1983), so a monotone claim must also claim tvd",
@@ -328,16 +373,21 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
 /// The boundary checks that the declared boundary types select, each type's in the order
 /// `properties` lists the types (ADR-0007: each boundary type gets its own reference).
 ///
-/// The `match` is exhaustive, so a new [`Boundary`] or [`System`] does not compile without its
-/// checks. A periodic boundary always gets translation invariance, which compares two runs of
-/// the scheme, on the cases it is given, and catches a wrong wrap whose error is too small for
-/// advection's periodic check, such as one shared flux at x = 0 that reads a cell one off. The
-/// flux must depend on the state the wrap reads wrongly, so the cases must make the flux at
-/// x = 0 depend on each of its states in turn (`symmetry`, translation invariance).
+/// The `match` is exhaustive, so a new [`Boundary`] or [`System`] does not compile until an arm
+/// gives it its checks or refuses it. A periodic boundary always gets translation invariance, which
+/// compares two runs of the scheme, on the cases it is given, and catches a wrong wrap whose error
+/// is too small for advection's periodic check, such as one shared flux at x = 0 that reads a cell
+/// one off. The flux must depend on the state the wrap reads wrongly, so the cases must make the
+/// flux at x = 0 depend on each of its states in turn (`symmetry`, translation invariance).
 /// Linear advection's also gets the periodic check, its pulse moved across x = 0 against its
 /// exact shift (`crate::advection`). Burgers' gets no such check of its own, since its moved
 /// correctly already holds each Riemann problem, each with a wave at x = 0, against its exact
-/// solution (`crate::burgers`).
+/// solution (`crate::burgers`). Euler's gets translation invariance alone.
+///
+/// # Panics
+///
+/// If a boundary is outflow, whose check comes with the exact Riemann solution (the M2 plan,
+/// `m2-reference-riemann`): until then no combination may declare it, so that none goes unchecked.
 #[must_use]
 pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
     let selected: Box<[Check]> = properties
@@ -348,7 +398,12 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
                 (Boundary::Periodic, System::Advection) => {
                     &[Check::Periodic, Check::TranslationInvariance]
                 }
-                (Boundary::Periodic, System::Burgers) => &[Check::TranslationInvariance],
+                (Boundary::Periodic, System::Burgers | System::Euler) => {
+                    &[Check::TranslationInvariance]
+                }
+                (Boundary::Outflow, system) => {
+                    unreachable!("ERROR properties: no check of an outflow boundary for {system}")
+                }
             }
         })
         .copied()
@@ -370,7 +425,8 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
 ///
 /// # Panics
 ///
-/// If `check` is one of Burgers' own, [`Check::StepRule`] or [`Check::EntropyDecay`].
+/// If `check` is one of the other systems' own: [`Check::Admissible`], [`Check::StepRule`] or
+/// [`Check::EntropyDecay`].
 ///
 /// # Errors
 ///
@@ -393,8 +449,8 @@ pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure>
         | Check::MaximumPrinciple { .. }
         | Check::TotalVariation { .. }
         | Check::TranslationInvariance => run_shared::<Advected<S>>(check, cases),
-        Check::StepRule | Check::EntropyDecay { .. } => {
-            unreachable!("{check} is a check of Burgers' equation, not of linear advection")
+        Check::Admissible | Check::StepRule | Check::EntropyDecay { .. } => {
+            unreachable!("{check} is not a check of linear advection")
         }
     };
     verified(check, outcome)
@@ -405,8 +461,8 @@ pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure>
 ///
 /// # Panics
 ///
-/// If `check` is one of linear advection's own: the step count, and the checks against its
-/// exact solution, the periodic check included.
+/// If `check` is one of linear advection's own, the step count and the checks against its exact
+/// solution, the periodic check included, or Euler's [`Check::Admissible`].
 ///
 /// # Errors
 ///
@@ -415,8 +471,8 @@ pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure>
 pub fn run_burgers_check<S: BurgersScheme>(check: Check, cases: &[Case]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "{check} runs on at least one case");
     let outcome = match check {
-        Check::StepRule => burgers::step_rule::<S>(cases),
-        Check::WaveSpeedBound => burgers::wave_speed_bound::<S>(cases),
+        Check::StepRule => steps::step_rule::<Stepped<S>>(cases),
+        Check::WaveSpeedBound => steps::wave_speed_bound::<Stepped<S>>(cases),
         Check::EntropyDecay { method } => burgers::entropy_decay::<S>(cases, method),
         Check::Finite
         | Check::Conservation { .. }
@@ -426,19 +482,59 @@ pub fn run_burgers_check<S: BurgersScheme>(check: Check, cases: &[Case]) -> Resu
         | Check::MaximumPrinciple { .. }
         | Check::TotalVariation { .. }
         | Check::TranslationInvariance => run_shared::<Stepped<S>>(check, cases),
-        Check::StepCount
+        Check::Admissible
+        | Check::StepCount
         | Check::MovedCorrectly
         | Check::Order { .. }
         | Check::ErrorCeiling { .. }
         | Check::Periodic => {
-            unreachable!("{check} is a check of linear advection, not of Burgers' equation")
+            unreachable!("{check} is not a check of Burgers' equation")
         }
     };
     verified(check, outcome)
 }
 
-/// Runs one of the checks that both systems share, written once over the contract `C`.
-fn run_shared<C: Contract>(check: Check, cases: &[Case]) -> Result<(), Failure> {
+/// Runs `check` on the Euler scheme type `S` for every case and resolution, stopping at its first
+/// failure.
+///
+/// # Panics
+///
+/// If `check` is not one of Euler's: a check of the scalar laws alone, or one against an exact
+/// solution. If [`Check::TranslationInvariance`] gets no periodic case.
+///
+/// # Errors
+///
+/// The [`Failure`] of the first run that fails the check; [`Check::Finite`] if a run produced a
+/// value that is not finite, or [`Check::Admissible`] if one produced a state with ρ ≤ 0 or p ≤ 0.
+pub fn run_euler_check<S: EulerScheme>(
+    check: Check,
+    cases: &[Case<EulerInitial>],
+) -> Result<(), Failure> {
+    assert!(!cases.is_empty(), "{check} runs on at least one case");
+    let outcome = match check {
+        Check::Admissible => euler::admissible::<S>(cases),
+        Check::StepRule => steps::step_rule::<SteppedEuler<S>>(cases),
+        Check::WaveSpeedBound => steps::wave_speed_bound::<SteppedEuler<S>>(cases),
+        Check::Finite
+        | Check::Conservation { .. }
+        | Check::Determinism
+        | Check::MirrorSymmetry
+        | Check::Rotation
+        | Check::TranslationInvariance => run_shared::<SteppedEuler<S>>(check, cases),
+        Check::StepCount
+        | Check::MaximumPrinciple { .. }
+        | Check::TotalVariation { .. }
+        | Check::EntropyDecay { .. }
+        | Check::MovedCorrectly
+        | Check::Order { .. }
+        | Check::ErrorCeiling { .. }
+        | Check::Periodic => unreachable!("{check} is not a check of the Euler equations"),
+    };
+    verified(check, outcome)
+}
+
+/// Runs one of the checks that several systems share, written once over the contract `C`.
+fn run_shared<C: Contract>(check: Check, cases: &[Case<C::Initial>]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "{check} runs on at least one case");
     assert!(cases.iter().all(|case| case.end_time() > 0.0), "every run ends after time 0");
     let system = C::SYSTEM;
@@ -451,7 +547,8 @@ fn run_shared<C: Contract>(check: Check, cases: &[Case]) -> Result<(), Failure> 
         Check::MirrorSymmetry => symmetry::mirror_symmetry::<C>(cases),
         Check::Rotation => symmetry::rotation::<C>(cases),
         Check::TranslationInvariance => symmetry::translation_invariance::<C>(cases),
-        Check::StepCount
+        Check::Admissible
+        | Check::StepCount
         | Check::StepRule
         | Check::WaveSpeedBound
         | Check::EntropyDecay { .. }
@@ -459,20 +556,18 @@ fn run_shared<C: Contract>(check: Check, cases: &[Case]) -> Result<(), Failure> 
         | Check::Order { .. }
         | Check::ErrorCeiling { .. }
         | Check::Periodic => {
-            unreachable!(
-                "{check} is not one of the checks written once for both systems ({system})"
-            )
+            unreachable!("{check} is not one of the checks written once for {system}")
         }
     }
 }
 
-/// `outcome` of `check`, asserting that a failure is of the check itself or of finite first,
-/// on one line.
+/// `outcome` of `check`, asserting that a failure is of the check itself, of finite first or of
+/// admissible states, on one line.
 fn verified(check: Check, outcome: Result<(), Failure>) -> Result<(), Failure> {
     if let Err(failure) = &outcome {
         assert!(
-            failure.check == check || failure.check == Check::Finite,
-            "{check} fails as itself or as finite first, not as {}",
+            [check, Check::Finite, Check::Admissible].contains(&failure.check),
+            "{check} fails as itself, as finite first or as admissible, not as {}",
             failure.check,
         );
         assert!(!failure.message.contains('\n'), "a failure is one line: {}", failure.message);
@@ -503,6 +598,8 @@ impl Report {
         let mut checks: Vec<Check> = self.failures.iter().map(|failure| failure.check).collect();
         checks.sort_unstable();
         checks.dedup();
+        assert!(checks.len() <= self.failures.len(), "a failure is of one check");
+        assert_eq!(checks.is_empty(), self.failures.is_empty(), "each failure names its check");
         checks.into_boxed_slice()
     }
 
@@ -548,10 +645,21 @@ pub fn run_burgers_checks<S: BurgersScheme>(checks: &[Check], cases: &[Case]) ->
     Report { failures }
 }
 
-/// What one run left behind once it reached its end time, every value checked finite.
+/// Runs each of `checks` on the Euler scheme type `S` for every case, and reports every
+/// failure.
+#[must_use]
+pub fn run_euler_checks<S: EulerScheme>(checks: &[Check], cases: &[Case<EulerInitial>]) -> Report {
+    assert!(!checks.is_empty(), "a report runs at least one check");
+    assert!(!cases.is_empty(), "a report runs at least one case");
+    let failures: Box<[Failure]> =
+        checks.iter().filter_map(|check| run_euler_check::<S>(*check, cases).err()).collect();
+    Report { failures }
+}
+
+/// What one run left behind where it ended, every value checked finite.
 #[derive(Clone, Debug)]
 pub(crate) struct Run {
-    /// The cell averages at the end time, cell i at position i.
+    /// The cell averages at the end, as [`Contract::averages`] lists them.
     pub(crate) averages: Box<[f64]>,
     /// The cells along x, y and z that the scheme reported, in the order of [`Axis::ALL`].
     pub(crate) cells: [CellCount; 3],
@@ -559,16 +667,15 @@ pub(crate) struct Run {
     pub(crate) steps: u32,
     /// The scheme's wave-speed bound in its last step.
     pub(crate) wave_speed: f64,
-    /// The scale of the conservation check, with the factor Δx dropped.
-    pub(crate) mass_scale: f64,
+    /// What the conservation check holds the total of each variable to.
+    pub(crate) totals: Box<[Total]>,
 }
 
 /// Runs `problem` on a new scheme of the contract `C` to `end_time`, and reads it back.
 ///
 /// # Errors
 ///
-/// A [`Check::Finite`] failure, naming `check` and the run, if an average or the wave-speed
-/// bound is not finite.
+/// The failure of [`Contract::advance_to`], or of [`read_back`].
 pub(crate) fn run<C: Contract>(
     problem: &C::Problem<'_>,
     end_time: f64,
@@ -580,8 +687,23 @@ pub(crate) fn run<C: Contract>(
     let context = C::describe(problem, label);
     let mut scheme = C::start(problem);
     scheme.advance_to(end_time, check, &context)?;
-    let averages: Box<[f64]> = scheme.averages().into();
-    assert_eq!(averages.len(), C::initial(problem).averages().len(), "a run keeps its cells");
+    let finished = read_back(&scheme, check, &context)?;
+    assert_eq!(finished.averages.len(), C::initial(problem).values().len(), "the cells are kept");
+    Ok(finished)
+}
+
+/// Reads back the run `context` that `check` advanced `scheme` through.
+///
+/// # Errors
+///
+/// A [`Check::Finite`] failure, naming `check` and the run, if the wave-speed bound is not finite.
+/// The averages were checked as the scheme advanced.
+pub(crate) fn read_back<C: Contract>(
+    scheme: &C,
+    check: Check,
+    context: &str,
+) -> Result<Run, Failure> {
+    assert!(!context.is_empty(), "a failure names its run");
     let wave_speed = scheme.wave_speed();
     if !wave_speed.is_finite() {
         return Err(Failure {
@@ -589,9 +711,12 @@ pub(crate) fn run<C: Contract>(
             message: format!("{context}, in {check}: the wave-speed bound is {wave_speed}"),
         });
     }
+    let averages: Box<[f64]> = scheme.averages().into();
+    assert!(!averages.is_empty(), "a run has at least one cell");
     let cells = Axis::ALL.map(|axis| scheme.cells_along(axis));
-    let (steps, mass_scale) = (scheme.steps(), scheme.mass_scale());
-    Ok(Run { averages, cells, steps, wave_speed, mass_scale })
+    let (steps, totals) = (scheme.steps(), scheme.totals());
+    assert_eq!(totals.len(), C::VARIABLES.len(), "each variable has a total");
+    Ok(Run { averages, cells, steps, wave_speed, totals })
 }
 
 /// The run in an `ERROR` line: the case, the resolution, the speed and the axis.
@@ -607,11 +732,11 @@ pub(crate) fn describe(problem: &Problem<'_>, label: &str) -> String {
 }
 
 /// Calls `body` for every case, initial resolution and run of the contract `C` along x (both
-/// signs of the speed for advection, one run for Burgers), stopping at the first failure.
-pub(crate) fn each_run<C, F>(cases: &[Case], mut body: F) -> Result<(), Failure>
+/// signs of the speed for advection, one run for Burgers and Euler), stopping at the first failure.
+pub(crate) fn each_run<C, F>(cases: &[Case<C::Initial>], mut body: F) -> Result<(), Failure>
 where
     C: Contract,
-    F: FnMut(&Case, C::Problem<'_>) -> Result<(), Failure>,
+    F: FnMut(&Case<C::Initial>, C::Problem<'_>) -> Result<(), Failure>,
 {
     assert!(!cases.is_empty(), "a check runs at least one case");
     for case in cases {

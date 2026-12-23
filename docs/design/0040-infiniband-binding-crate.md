@@ -3,13 +3,17 @@
 - Date: 2026-11-26
 - Deciders: maintainer
 - Amends: ADR-0001 (a system library besides `libm`) and ADR-0014 points 2 to 4
-  (`unsafe` in a second crate, an `#[expect]` budget of at least 2, and the first `unsafe` in
+  (`unsafe` in a second crate, a second `#[expect(unsafe_code)]`, and the first `unsafe` in
   runtime code)
 - Summary: A crate `fabric` binds `libibverbs` behind the off-by-default feature `infiniband`,
   with `unsafe` confined to it. Amends 0001 and 0014 points 2 to 4 (a second crate with `unsafe`,
-  a second `#[expect]`, the first `unsafe` in runtime code).
+  a second `#[expect(unsafe_code)]`, the first `unsafe` in runtime code).
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Amends, the Summary and point 5 are not
   conditional, since the ADR is in force (ADR-20261129-1613, point 4)
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, the `unsafe` allow-list has no
+  code owner (ADR-0022), and the budget rises by one, whatever it is then
+- Changed: 2026-12-23, #1197, ruled by the maintainer: Amends, the Summary and point 3, `fabric`'s
+  `#[expect]` is the second for `unsafe_code`, not the second of all
 
 ## Context
 
@@ -30,7 +34,8 @@ library. ADR-0034 accepted a small binding crate in principle. This ADR gives it
    places:
    - point 2: `unsafe` is allowed in two crates, `crates/alloc-guard` and `crates/fabric`;
    - point 3: `fabric` needs its own `#[expect(unsafe_code, reason = "...")]`, because the
-     workspace sets `unsafe_code = "deny"`, so the `#[expect]` budget becomes at least 2;
+     workspace sets `unsafe_code = "deny"`, so the repository then has two for
+     `unsafe_code`, and the `#[expect]` budget rises by one;
    - point 4: unlike `alloc-guard`, `fabric` is runtime code. It is the first `unsafe` linked
      into a nami binary, and only into builds with the `infiniband` feature.
 
@@ -44,7 +49,9 @@ library. ADR-0034 accepted a small binding crate in principle. This ADR gives it
 ## Enforcement
 
 - Tidy: the `unsafe` allow-list grows from `crates/alloc-guard` to also include `crates/fabric`,
-  and `xtask/expect-budget.txt` goes from 1 to 2. Both are protected changes in M7.
+  and `xtask/expect-budget.txt` rises by one, for `fabric`'s `#[expect(unsafe_code)]`, both in
+  M7. The budget is a protected path. The allow-list, in `xtask/src/tidy/rust_source.rs`, is a
+  rule path without a code owner (ADR-0022).
 - Clippy: `undocumented_unsafe_blocks = "deny"` (ADR-0014) already requires the `// SAFETY:`
   comments. No tidy rule duplicates it (ADR-0006).
 - The ADR-0001 dependency check is unchanged: no external crate.

@@ -21,9 +21,9 @@
 //!
 //! Arrays, inline tables, multi-line strings, quoted keys, dates, underscores in numbers and
 //! integers in other bases are refused, each with an error that says so. So are `nan`, since NaN
-//! is always a bug (ADR-0005), a float literal that is not zero but would read as zero, and a
-//! table that both a header and dotted keys define, as TOML refuses. `inf` is read only so that a
-//! reader's range error can name it.
+//! is always a bug (ADR-0005), a float literal that is not zero but would read as zero, a
+//! table that both a header and dotted keys define, and a name that has a value and is a table
+//! too, as TOML refuses both. `inf` is read only so that a reader's range error can name it.
 //!
 //! A [`Value`] displays as the subset reads it back, bit for bit, so writers format their text
 //! with it.
@@ -105,7 +105,8 @@ pub enum ErrorKind {
     Syntax,
     /// A key or a table is written twice.
     ///
-    /// A table that both a header and dotted keys define counts as written twice.
+    /// A table that both a header and dotted keys define counts as written twice, and so does a
+    /// name that has a value and is a table too.
     Duplicate,
 }
 
@@ -154,6 +155,7 @@ impl PartialEq for Value {
             (Self::Boolean(boolean), Self::Boolean(boolean_other)) => boolean == boolean_other,
             (Self::Text(_) | Self::Integer(_) | Self::Float(_) | Self::Boolean(_), _) => false,
         };
+        // #[gamma::skip(cond.always_false, reason = "equal values always share a type")]
         if equal {
             assert_eq!(self.description(), other.description(), "equal values share a type");
         }
@@ -233,6 +235,7 @@ pub fn echo(text: &str) -> String {
     }
     assert!(!echoed.chars().any(char::is_control), "an echo holds no control character");
     assert!(!echoed.chars().any(echo_escapes), "an echo holds no format character");
+    // #[gamma::skip(cond.always_false, reason = "the loop pushes the others as written")]
     if !text.chars().any(|character| character.is_control() || echo_escapes(character)) {
         assert_eq!(echoed, text, "a text with nothing to escape is echoed as written");
     }
@@ -483,7 +486,8 @@ fn header_check(
     Ok(())
 }
 
-/// Refuses an entry whose key the file already sets, or that defines a table that has a header.
+/// Refuses an entry whose key the file already sets, that makes a table of an earlier key or
+/// gives a value to a table that an earlier key made, or that defines a table that has a header.
 fn entry_check(
     file: &str,
     entry: &Entry,
@@ -496,6 +500,7 @@ fn entry_check(
             format!("`{}` is set twice, also at {}:{}", entry.name, echo(file), earlier.line);
         return Err(Error::new(ErrorKind::Duplicate, &problem, "remove one of the two"));
     }
+    value_or_table_check(file, entry, entries)?;
     if let Some(header) = headers
         .iter()
         .find(|header| Table(&header.table).reopened_by(&entry.name, Table(&entry.table)))
@@ -511,6 +516,27 @@ fn entry_check(
         assert!(Table(&entry.table).holds(&entry.name), "an entry lies in its header's table");
     }
     Ok(())
+}
+
+/// Refuses an entry whose name lies below an earlier entry's, or an earlier entry's below its
+/// own: the outer name would be both a value and a table.
+fn value_or_table_check(file: &str, entry: &Entry, entries: &[Entry]) -> Result<(), Error> {
+    let Entry { name, .. } = entry;
+    assert!(!name.is_empty(), "parse_key refuses an empty key");
+    assert!(entries.iter().all(|earlier| earlier.name != *name), "entry_check compared the names");
+    let below = |earlier: &Entry| Table(&earlier.name).holds(name);
+    let above = |earlier: &Entry| Table(name).holds(&earlier.name);
+    let Some(earlier) = entries.iter().find(|earlier| below(earlier) || above(earlier)) else {
+        return Ok(());
+    };
+    let conflict = if below(earlier) {
+        format!("`{name}` lies below `{}`, which has a value at", earlier.name)
+    } else {
+        format!("`{name}` is already a table, defined by `{}` at", earlier.name)
+    };
+    let problem = format!("{conflict} {}:{}", echo(file), earlier.line);
+    let fix = "rename or remove one of the two, since a name is either a value or a table";
+    Err(Error::new(ErrorKind::Duplicate, &problem, fix))
 }
 
 /// Whether no two entries share a name.
@@ -611,15 +637,18 @@ pub fn parse_value(text: &str) -> Result<(Value, &str), Error> {
     if let Some(after) = content.strip_prefix('\'') {
         return parse_literal_string(after);
     }
+    // #[gamma::skip(collection.reverse_array, reason = "a pattern's order is not read")]
     if content.starts_with(['[', '{']) {
         let problem = "arrays and inline tables are not in nami's subset of TOML";
         let fix = "give each value its own key";
         return Err(Error::new(ErrorKind::Syntax, problem, fix));
     }
+    // #[gamma::skip(collection.reverse_array, reason = "a pattern's order is not read")]
     let end = content.find([' ', '\t', '#']).unwrap_or(content.len());
     let (token, rest) = content.split_at(end);
     let value = parse_scalar(token)?;
     assert!(!token.is_empty(), "parse_scalar refuses an empty value");
+    // #[gamma::skip(cond.always_false, reason = "find ends the token at one of the three")]
     if !rest.is_empty() {
         assert!(rest.starts_with([' ', '\t', '#']), "the token ends at a blank or a `#`");
     }
@@ -635,6 +664,7 @@ fn parse_basic_string(text: &str) -> Result<(Value, &str), Error> {
     for character in characters.by_ref() {
         if escaped {
             string.push(escape_resolve(character)?);
+            // #[gamma::skip(assign_value.default, reason = "the default of bool is false")]
             escaped = false;
         } else if character == '\\' {
             escaped = true;
@@ -700,6 +730,7 @@ fn control_check(character: char) -> Result<(), Error> {
         let fix = "remove it, or write a line break as `\\n` in double quotes";
         return Err(Error::new(ErrorKind::Syntax, &problem, fix));
     }
+    // #[gamma::skip(cond.always_false, reason = "every other one has returned above")]
     if character.is_control() {
         assert_eq!(character, '\t', "tab is the one control character a string may hold");
     }
@@ -718,6 +749,8 @@ fn parse_scalar(token: &str) -> Result<Value, Error> {
             let fix = "write a number: NaN is always a bug (ADR-0005)";
             return Err(Error::new(ErrorKind::Syntax, "`nan` is not allowed", fix));
         }
+        // #[gamma::skip(collection.reverse_array, reason = "a pattern's order is not read")]
+        // #[gamma::skip(logical.and_remove_left, reason = "the float grammar implies it")]
         _ if token.contains(['.', 'e', 'E']) && float_grammar_holds(token) => parse_float(token)?,
         _ if integer_grammar_holds(token) => parse_integer(token)?,
         _ => {
@@ -745,6 +778,7 @@ fn parse_integer(token: &str) -> Result<Value, Error> {
         let fix = "write an integer from -9223372036854775808 to 9223372036854775807";
         return Err(Error::new(ErrorKind::Syntax, &problem, fix));
     };
+    // #[gamma::skip(cond.always_false, literal.int_decrement, reason = "only a minus gives one")]
     if integer < 0 {
         assert!(token.starts_with('-'), "a negative integer is written with a minus");
     }
@@ -762,6 +796,7 @@ fn parse_float(token: &str) -> Result<Value, Error> {
         return Err(Error::new(ErrorKind::Syntax, &problem, fix));
     };
     // A literal that is not zero must not read as zero: that would change the value silently.
+    // #[gamma::skip(collection.reverse_array, reason = "a pattern's order is not read")]
     let mantissa = token.split(['e', 'E']).next().unwrap_or(token);
     let digit_nonzero = mantissa.contains(|character: char| matches!(character, '1'..='9'));
     if digit_nonzero && float.abs() <= 0.0 {
@@ -770,9 +805,11 @@ fn parse_float(token: &str) -> Result<Value, Error> {
         let fix = "write a float of magnitude at least 5e-324, or write zero as `0.0`";
         return Err(Error::new(ErrorKind::Syntax, &problem, fix));
     }
+    // #[gamma::skip(cond.always_false, reason = "f64 parses the sign as written")]
     if float.is_sign_positive() {
         assert!(!token.starts_with('-'), "a float written with a minus reads as negative");
     }
+    // #[gamma::skip(cond.always_false, reason = "f64 parses the sign as written")]
     if float.is_sign_negative() {
         assert!(token.starts_with('-'), "a negative float is written with a minus");
     }
@@ -782,12 +819,14 @@ fn parse_float(token: &str) -> Result<Value, Error> {
 /// Whether `token` is a decimal integer: an optional sign, then `0` or digits without a
 /// leading zero.
 fn integer_grammar_holds(token: &str) -> bool {
+    // #[gamma::skip(collection.reverse_array, reason = "a pattern's order is not read")]
     let unsigned = token.strip_prefix(['+', '-']).unwrap_or(token);
     digits_hold(unsigned) && (unsigned == "0" || !unsigned.starts_with('0'))
 }
 
 /// Whether `token` is a float: an integer part, then a fraction, an exponent or both.
 fn float_grammar_holds(token: &str) -> bool {
+    // #[gamma::skip(collection.reverse_array, reason = "a pattern's order is not read")]
     let (mantissa, exponent) = match token.split_once(['e', 'E']) {
         Some((mantissa, exponent)) => (mantissa, Some(exponent)),
         None => (token, None),
@@ -796,6 +835,7 @@ fn float_grammar_holds(token: &str) -> bool {
         Some((whole, fraction)) => (whole, Some(fraction)),
         None => (mantissa, None),
     };
+    // #[gamma::skip(collection.reverse_array, reason = "a pattern's order is not read")]
     let exponent_holds = exponent
         .is_none_or(|digits| digits_hold(digits.strip_prefix(['+', '-']).unwrap_or(digits)));
     let has_fraction_or_exponent = fraction.is_some() || exponent.is_some();
@@ -803,6 +843,7 @@ fn float_grammar_holds(token: &str) -> bool {
         && fraction.is_none_or(digits_hold)
         && exponent_holds
         && has_fraction_or_exponent;
+    // #[gamma::skip(cond.always_false, reason = "the grammar implies both assertions")]
     if holds {
         assert!(!integer_grammar_holds(token), "a float is never also an integer");
         assert!(token.contains(['.', 'e', 'E']), "a float has a fraction or an exponent");
@@ -1021,5 +1062,41 @@ mod tests {
             document.headers.iter().map(|header| (header.table.as_str(), header.line)).collect();
         assert_eq!(headers, [("format", 1), ("future", 7), ("future.later", 9)]);
         assert_eq!(document.entries.len(), 5, "every key of the text is kept");
+    }
+
+    /// An entry for the key `name` on line 1, written below the header of `table`.
+    fn entry_below(table: &str, name: &str) -> super::Entry {
+        super::Entry { name: name.into(), value: Value::Integer(1), line: 1, table: table.into() }
+    }
+
+    // Goal: names are unique only if no two entries share one, wherever the two lie. Method: no
+    // pair, a pair with an entry of another name between, and a pair of neighbours before one.
+    #[test]
+    fn two_entries_of_one_name_are_not_unique() {
+        let [first, second, other] = ["a", "a", "b"].map(|name| entry_below("", name));
+        assert!(super::names_unique(&[first.clone(), other.clone()]), "`a` and `b` differ");
+        let apart = [first.clone(), other.clone(), second.clone()];
+        assert!(!super::names_unique(&apart), "`a` is first and last");
+        assert!(!super::names_unique(&[first, second, other]), "`a` is there twice");
+    }
+
+    // Goal: an entry whose name lies outside the table of its header is a programmer error.
+    #[test]
+    #[should_panic(expected = "an entry lies in its header's table")]
+    fn an_entry_outside_its_table_is_a_programmer_error() {
+        super::entry_check("index.toml", &entry_below("time", "mesh.cells"), &[], &[])
+            .expect("the assertion comes first");
+    }
+
+    // Goal: the float grammar takes an integer part with a fraction, an exponent or both, and
+    // nothing else, an integer included, which `parse_scalar` never asks it about.
+    #[test]
+    fn the_float_grammar_needs_a_fraction_or_an_exponent() {
+        for token in ["1.5", "-0.0", "+1e5", "1E-5", "12.25e+3"] {
+            assert!(super::float_grammar_holds(token), "`{token}` is a float");
+        }
+        for token in ["12", "", "abc", ".5", "01.5", "1.", "1.x", "1.5e", "1e+", "1.5e2.5"] {
+            assert!(!super::float_grammar_holds(token), "`{token}` is not a float");
+        }
     }
 }

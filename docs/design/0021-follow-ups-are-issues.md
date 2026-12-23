@@ -11,6 +11,8 @@
 - Changed: 2026-12-23, #1123, ruled by the maintainer: the Summary, points 2, 3 and 7 and
   Enforcement, an issue or comment that others edited last is not believed (ADR-20261203-2138,
   ADR-20261203-2250)
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Consequences, which guardrail PRs wait for
+  the code owner (ADR-20261222-1353)
 
 ## Context
 
@@ -160,7 +162,7 @@ The maintainer makes most decisions in a conversation with a session, not on Git
 - Findings live on GitHub, not in git. Moving the repository to another host means exporting them.
 - An outsider's report costs the maintainer a re-filing before agents can act on it. That is the price of the trust rule.
 - A trusted author can still carry untrusted text into an issue, for example an agent that quotes a web page. Review of the fix's PR remains the backstop, and an issue never justifies loosening a check (`AGENTS.md`, "When a check fails").
-- More small PRs. Guardrail ones wait for the code owner, as ADR-0020 intends.
+- More small PRs, as ADR-0020 intends. Guardrail ones that touch a protected path wait for the code owner; the others merge on the checks and the reviewer app's approval (ADR-20261222-1353).
 - A push that fixes a queue failure dismisses the failing PR's approval, so a PR with protected paths waits for the code owner again (point 6).
 
 ## Alternatives considered

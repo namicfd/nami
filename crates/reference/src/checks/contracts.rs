@@ -1,36 +1,66 @@
-//! The two contracts as the shared checks drive them (ADR-0042, point 1: one contract per
-//! equation system).
+//! The contracts as the shared checks drive them (ADR-0042, point 1: one contract per equation
+//! system).
 //!
-//! Every generic check that both systems select but the wave-speed bound is written once, over
-//! [`Contract`]: finite first, conservation, determinism, mirror symmetry, rotation, the maximum
-//! principle and the total variation; so is translation invariance, the periodic boundary's check
-//! that both systems select (`super::boundary_checks`). The wave-speed bound is written for each
-//! system (`super::invariants`, `super::burgers`), since Burgers' is checked in every step. A
-//! contract says how a check sets up the runs of an initial resolution, what the mirror image and
-//! a translation of a problem are, and how a scheme is run to a time and read back:
+//! Every generic check that several systems select is written once. Finite first, conservation,
+//! determinism, mirror symmetry, rotation, the maximum principle and the total variation are
+//! written over [`Contract`], and so is translation invariance, the periodic boundary's check that
+//! every system selects (`super::boundary_checks`). The step rule and the wave-speed bound of the
+//! systems whose speed is their state's are written over [`Stepwise`] (`super::steps`), and
+//! advection has its own (`super::invariants`). A contract says what the conserved variables are,
+//! how a check sets up the runs of an initial resolution, what the mirror image, a turn to
+//! another axis and a translation of a problem are, and how a scheme is run to a time and read
+//! back:
 //!
 //! - [`Advected`] wraps a [`Scheme`] for linear advection, which advances to a time in one call;
 //! - [`Stepped`] wraps a [`BurgersScheme`], which the check steps one step at a time, reading the
-//!   state each step starts from. The Burgers checks that look at every step, the step rule, the
-//!   wave-speed bound and entropy decay, read its [`Stride`]s (`super::burgers`). Its step count is
-//!   the check's own count of the steps it drove, which the step rule holds the scheme's to, so the
-//!   margins that grow with the steps do not trust the scheme's count.
+//!   state each step starts from. The checks that look at every step, the step rule, the wave-speed
+//!   bound and entropy decay, read its [`Stride`]s. Its step count is the check's own count of the
+//!   steps it drove, which the step rule holds the scheme's to, so the margins that grow with the
+//!   steps do not trust the scheme's count;
+//! - `super::euler::SteppedEuler` wraps an `EulerScheme`, stepped the same way.
 
 use base::index::CellCount;
 
 use super::invariants::sum_compensated;
+use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive};
 use super::symmetry::Comparison;
 use super::{Check, Failure, SPEEDS, describe};
 use crate::contract::{
-    Axis, BurgersProblem, BurgersScheme, Courant, Initial, Problem, Scheme, System,
-    largest_magnitude,
+    Axis, Boundary, BurgersProblem, BurgersScheme, Courant, Initial, InitialAverages, Problem,
+    Scheme, System, largest_magnitude,
 };
 use crate::thresholds::{BURGERS_COURANT_NUMBER, COURANT_NUMBER};
 
-/// The most steps a Burgers run may take: far above the ⌈t N max |ū⁰| / ν⌉ steps that a run
-/// takes while max |ū| does not grow, such as 214 at t = 1/4, N = 128, max |ū⁰| = 2 and
-/// ν = 3/10 (`crate::thresholds::BURGERS_COURANT_NUMBER`).
-pub(crate) const STEP_LIMIT: u32 = 1 << 20;
+/// One conserved variable of a system, as the shared checks read it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Variable {
+    /// Its name in an `ERROR` line of a system of several variables.
+    pub(crate) name: &'static str,
+    /// How a mirrored run's averages of it map onto the forward run's.
+    pub(crate) mirror: Comparison,
+}
+
+/// What the conservation check holds the total Σ Ū of one variable to, with the factor Δx dropped.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Total {
+    /// The scale of the round-off (`crate::thresholds::CONSERVATION_CONSTANT`,
+    /// `crate::thresholds::CONSERVATION_CONSTANT_BURGERS`,
+    /// `crate::thresholds::CONSERVATION_CONSTANT_EULER`).
+    pub(crate) scale: f64,
+    /// What has flowed in through the faces at the ends of the axis: 0 on a periodic run.
+    pub(crate) inflow: f64,
+}
+
+/// What a check reads back of a scheme after a step, before it judges any of it finite.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reading<'run> {
+    /// The averages, as [`Contract::averages`] lists them.
+    pub(crate) averages: &'run [f64],
+    /// The time that the step ended at.
+    pub(crate) end: f64,
+    /// The wave-speed bound of the step.
+    pub(crate) bound: f64,
+}
 
 /// A system's contract as the shared checks drive it: the runs a check sets up, and a scheme
 /// in one of them.
@@ -38,38 +68,58 @@ pub(crate) trait Contract: Sized {
     /// The system whose contract this is.
     const SYSTEM: System;
 
-    /// How a mirrored run's averages map onto the forward run's.
-    const MIRROR: Comparison;
+    /// The conserved variables, in the order in which the averages list them.
+    const VARIABLES: &'static [Variable];
+
+    /// The start of a run.
+    type Initial: InitialAverages + 'static;
 
     /// A run that a check sets up, borrowing its initial averages.
     type Problem<'initial>: Copy;
 
     /// The runs along x from `initial`, at the Courant number of the system's reference runs:
-    /// [`COURANT_NUMBER`] for advection and [`BURGERS_COURANT_NUMBER`] for Burgers.
-    fn problems(initial: &Initial) -> Box<[Self::Problem<'_>]>;
+    /// [`COURANT_NUMBER`] for advection and Euler and [`BURGERS_COURANT_NUMBER`] for Burgers.
+    fn problems(initial: &Self::Initial) -> Box<[Self::Problem<'_>]>;
 
-    /// The initial averages of the mirror image of `initial` about x = ½.
-    fn mirror_initial(initial: &Initial) -> Initial;
+    /// The initial averages of the mirror image of `initial`, data along x, about x = ½.
+    fn mirror_initial(initial: &Self::Initial) -> Self::Initial;
 
     /// The mirror image of `problem`, whose initial averages `mirrored` are the mirror image of
     /// its own ([`Contract::mirror_initial`]).
     fn mirror<'mirrored>(
         problem: &Self::Problem<'_>,
-        mirrored: &'mirrored Initial,
+        mirrored: &'mirrored Self::Initial,
     ) -> Self::Problem<'mirrored>;
 
-    /// `problem` along `axis`, the rest kept.
-    fn along<'initial>(problem: &Self::Problem<'initial>, axis: Axis) -> Self::Problem<'initial>;
+    /// `initial`, data along x, turned to lie along `axis`.
+    fn turn_initial(initial: &Self::Initial, axis: Axis) -> Self::Initial;
+
+    /// `problem` along `axis`, whose initial averages `turned` are its own turned to that axis
+    /// ([`Contract::turn_initial`]), the rest kept.
+    fn along<'turned>(
+        problem: &Self::Problem<'_>,
+        turned: &'turned Self::Initial,
+        axis: Axis,
+    ) -> Self::Problem<'turned>;
+
+    /// The averages of a run along `axis`, turned back to lie along x.
+    fn turned_back(averages: &[f64], axis: Axis) -> Box<[f64]>;
 
     /// `problem` from the initial averages `moved`, its own moved by whole cells
-    /// ([`Initial::rotated`]), the rest kept.
+    /// ([`Contract::rotated`]), the rest kept.
     fn translated<'moved>(
         problem: &Self::Problem<'_>,
-        moved: &'moved Initial,
+        moved: &'moved Self::Initial,
     ) -> Self::Problem<'moved>;
 
+    /// `initial` moved along the axis by `rotation` whole cells of the periodic grid.
+    fn rotated(initial: &Self::Initial, rotation: u32) -> Self::Initial;
+
+    /// The boundary at both ends of the axis of `problem`.
+    fn boundary(problem: &Self::Problem<'_>) -> Boundary;
+
     /// The initial averages of `problem`.
-    fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial Initial;
+    fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial Self::Initial;
 
     /// The axis `problem` varies along.
     fn axis(problem: &Self::Problem<'_>) -> Axis;
@@ -82,18 +132,30 @@ pub(crate) trait Contract: Sized {
 
     /// Advances the scheme to `time`, at least the time it reached.
     ///
-    /// A Burgers run ([`Stepped`]) may stop short of `time` without a failure: at a step that
-    /// does not advance its time, or after [`STEP_LIMIT`] steps. Only the step rule reports that
-    /// the run stopped short, and every Burgers selection includes it (`super::select`). The
-    /// other checks judge the state the run stopped at.
+    /// A run that the check steps ([`Stepwise`]) may stop short of `time` without a failure: at a
+    /// step that does not advance its time, or after [`STEP_LIMIT`] steps. Only the step rule
+    /// reports that the run stopped short, and every selection for such a system includes it
+    /// (`super::select`). The other checks judge the state the run stopped at.
     ///
     /// # Errors
     ///
-    /// A [`Check::Finite`] failure, naming `check` and the run `context`, if an average, or for
-    /// Burgers the time or the wave-speed bound of a step, is not finite.
+    /// A [`Check::Finite`] failure, naming `check` and the run `context`, if an average, or for a
+    /// stepped system the time or the wave-speed bound of a step, is not finite; for Euler, a
+    /// [`Check::Admissible`] one if a cell is not admissible.
     fn advance_to(&mut self, time: f64, check: Check, context: &str) -> Result<(), Failure>;
 
-    /// The current cell averages, cell i at position i.
+    /// Advances the scheme toward `time` for as long as what flows through the ends of the axis
+    /// is known ([`Contract::totals`]): to `time` itself on a periodic run, where nothing does.
+    ///
+    /// # Errors
+    ///
+    /// As [`Contract::advance_to`].
+    fn advance_accounted(&mut self, time: f64, check: Check, context: &str) -> Result<(), Failure> {
+        self.advance_to(time, check, context)
+    }
+
+    /// The current cell averages: the N cells of each of [`Contract::VARIABLES`], one variable
+    /// after another, cell i of each at position i.
     fn averages(&self) -> &[f64];
 
     /// The cells along `axis` that the scheme reports.
@@ -105,10 +167,43 @@ pub(crate) trait Contract: Sized {
     /// The wave-speed bound of the last step.
     fn wave_speed(&self) -> f64;
 
-    /// The scale of the conservation check, with the factor Δx dropped
-    /// (`crate::thresholds::CONSERVATION_CONSTANT`,
-    /// `crate::thresholds::CONSERVATION_CONSTANT_BURGERS`).
-    fn mass_scale(&self) -> f64;
+    /// What the conservation check holds the total of each of [`Contract::VARIABLES`] to.
+    fn totals(&self) -> Box<[Total]>;
+
+    /// The first value of `reading` that is not finite, an average, the time or the wave-speed
+    /// bound, as a phrase for an `ERROR` line.
+    fn non_finite(reading: &Reading<'_>) -> Option<String> {
+        let Reading { averages, end, bound } = *reading;
+        assert!(!averages.is_empty(), "a run has at least one cell");
+        rows::<Self>(averages)
+            .find_map(|(variable, row)| {
+                non_finite_average(row).map(|phrase| named::<Self>(variable, &phrase))
+            })
+            .or_else(|| (!end.is_finite()).then(|| format!("the time is {end}")))
+            .or_else(|| (!bound.is_finite()).then(|| format!("the wave-speed bound is {bound}")))
+    }
+}
+
+/// The cells of each variable of the contract `C` in `averages`, which lists them one variable
+/// after another.
+pub(crate) fn rows<C: Contract>(
+    averages: &[f64],
+) -> impl Iterator<Item = (&'static Variable, &[f64])> {
+    let variables = C::VARIABLES.len();
+    assert!(averages.len() >= variables, "every variable has at least one cell");
+    assert!(averages.len().is_multiple_of(variables), "every variable has the same cells");
+    C::VARIABLES.iter().zip(averages.chunks_exact(averages.len().div_euclid(variables)))
+}
+
+/// `phrase` of an `ERROR` line, after the name of `variable` if the contract `C` has several.
+pub(crate) fn named<C: Contract>(variable: &Variable, phrase: &str) -> String {
+    assert!(!phrase.is_empty(), "a phrase says what it saw");
+    assert!(!variable.name.is_empty(), "a variable has a name");
+    if C::VARIABLES.len() > 1 {
+        format!("in {}, {phrase}", variable.name)
+    } else {
+        phrase.to_owned()
+    }
 }
 
 /// The first average of `averages` that is not finite, with its position, as a phrase for an
@@ -132,10 +227,12 @@ pub(crate) struct Advected<S> {
 }
 
 impl<S: Scheme> Contract for Advected<S> {
+    type Initial = Initial;
     type Problem<'initial> = Problem<'initial>;
 
-    const MIRROR: Comparison = Comparison::Reflected;
     const SYSTEM: System = System::Advection;
+    const VARIABLES: &'static [Variable] =
+        &[Variable { name: "ū", mirror: Comparison::Reflected }];
 
     fn problems(initial: &Initial) -> Box<[Problem<'_>]> {
         assert_eq!(SPEEDS[0].to_bits(), (-SPEEDS[1]).to_bits(), "the speeds are ±|a|");
@@ -162,11 +259,23 @@ impl<S: Scheme> Contract for Advected<S> {
         mirror
     }
 
-    fn along<'initial>(problem: &Self::Problem<'initial>, axis: Axis) -> Self::Problem<'initial> {
-        let along =
-            Problem::new(axis, problem.speed(), Courant(problem.courant()), problem.initial());
+    fn turn_initial(initial: &Initial, _axis: Axis) -> Initial {
+        initial.clone()
+    }
+
+    fn along<'turned>(
+        problem: &Problem<'_>,
+        turned: &'turned Initial,
+        axis: Axis,
+    ) -> Problem<'turned> {
+        assert_eq!(turned.cells(), problem.cells(), "the turn keeps the cells");
+        let along = Problem::new(axis, problem.speed(), Courant(problem.courant()), turned);
         assert_eq!(along.axis(), axis, "the run lies along the axis asked for");
         along
+    }
+
+    fn turned_back(averages: &[f64], _axis: Axis) -> Box<[f64]> {
+        averages.into()
     }
 
     fn translated<'moved>(problem: &Problem<'_>, moved: &'moved Initial) -> Problem<'moved> {
@@ -174,6 +283,14 @@ impl<S: Scheme> Contract for Advected<S> {
         let largest = (moved.largest(), problem.initial().largest());
         assert_eq!(largest.0.to_bits(), largest.1.to_bits(), "the translation keeps max |ū|");
         Problem::new(problem.axis(), problem.speed(), Courant(problem.courant()), moved)
+    }
+
+    fn rotated(initial: &Initial, rotation: u32) -> Initial {
+        initial.rotated(rotation)
+    }
+
+    fn boundary(_problem: &Problem<'_>) -> Boundary {
+        Boundary::Periodic
     }
 
     fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial Initial {
@@ -226,30 +343,10 @@ impl<S: Scheme> Contract for Advected<S> {
         self.scheme.wave_speed_max()
     }
 
-    fn mass_scale(&self) -> f64 {
+    fn totals(&self) -> Box<[Total]> {
         assert!(self.scale >= 0.0, "a sum of magnitudes is not negative");
-        self.scale
+        Box::new([Total { scale: self.scale, inflow: 0.0 }])
     }
-}
-
-/// One step that a check drove a Burgers scheme through, as the Burgers checks read it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Stride {
-    /// The largest |ū| of the averages the step started from: the true largest wave speed.
-    pub(crate) speed: f64,
-    /// The full step that the reference computes for that state, ν / (N max |ū|) = ν Δx / max |ū|,
-    /// infinite for a state at rest.
-    pub(crate) full: f64,
-    /// The scheme's time before the step.
-    pub(crate) start: f64,
-    /// The scheme's time after it.
-    pub(crate) end: f64,
-    /// The wave-speed bound the scheme reports for the step.
-    pub(crate) bound: f64,
-    /// The steps the scheme reports after it.
-    pub(crate) steps: u32,
-    /// The steps the check has driven, this one included.
-    pub(crate) driven: u32,
 }
 
 /// A scheme for Burgers' equation in a run, which the check steps one step at a time.
@@ -267,19 +364,10 @@ pub(crate) struct Stepped<S> {
     largest: f64,
 }
 
-impl<S: BurgersScheme> Stepped<S> {
-    /// Drives one step toward `time`, later than the scheme's time, and reads it back.
-    ///
-    /// # Errors
-    ///
-    /// A [`Check::Finite`] failure, naming `check` and the run `context`, if an average, the
-    /// time or the wave-speed bound after the step is not finite.
-    pub(crate) fn step(
-        &mut self,
-        time: f64,
-        check: Check,
-        context: &str,
-    ) -> Result<Stride, Failure> {
+impl<S: BurgersScheme> Stepwise for Stepped<S> {
+    const SPEED: &'static str = "max |ū|";
+
+    fn step(&mut self, time: f64, check: Check, context: &str) -> Result<Stride, Failure> {
         assert!(self.driven < STEP_LIMIT, "a run takes at most STEP_LIMIT steps");
         let start = self.scheme.time();
         assert!(start < time, "a step is driven only toward a later time, {start} < {time}");
@@ -291,10 +379,7 @@ impl<S: BurgersScheme> Stepped<S> {
         let averages = self.scheme.cell_averages();
         assert_eq!(CellCount::from_usize(averages.len()), self.cells, "a run keeps its cells");
         let driven = self.driven;
-        let non_finite = non_finite_average(averages)
-            .or_else(|| (!end.is_finite()).then(|| format!("the time is {end}")))
-            .or_else(|| (!bound.is_finite()).then(|| format!("the wave-speed bound is {bound}")));
-        if let Some(phrase) = non_finite {
+        if let Some(phrase) = Self::non_finite(&Reading { averages, end, bound }) {
             return Err(Failure {
                 check: Check::Finite,
                 message: format!("{context}, in {check} after step {driven}: {phrase}"),
@@ -304,11 +389,13 @@ impl<S: BurgersScheme> Stepped<S> {
         if reached > self.largest {
             self.largest = reached;
         }
-        Ok(Stride { speed, full, start, end, bound, steps: self.scheme.steps(), driven })
+        let steps = self.scheme.steps();
+        // The largest magnitude is exact, so the speed and the step leave no slack.
+        let (speed_slack, full_slack) = (0.0, 0.0);
+        Ok(Stride { speed, speed_slack, full, full_slack, start, end, bound, steps, driven })
     }
 
-    /// The scheme's time, finite: [`Stepped::step`] fails a time that is not.
-    pub(crate) fn time(&self) -> f64 {
+    fn time(&self) -> f64 {
         let time = self.scheme.time();
         assert!(time.is_finite(), "a run's time is finite, as each step checks");
         time
@@ -316,10 +403,12 @@ impl<S: BurgersScheme> Stepped<S> {
 }
 
 impl<S: BurgersScheme> Contract for Stepped<S> {
+    type Initial = Initial;
     type Problem<'initial> = BurgersProblem<'initial>;
 
-    const MIRROR: Comparison = Comparison::ReflectedNegated;
     const SYSTEM: System = System::Burgers;
+    const VARIABLES: &'static [Variable] =
+        &[Variable { name: "ū", mirror: Comparison::ReflectedNegated }];
 
     fn problems(initial: &Initial) -> Box<[BurgersProblem<'_>]> {
         let problem = BurgersProblem::new(Axis::AlongX, Courant(BURGERS_COURANT_NUMBER), initial);
@@ -341,10 +430,23 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
         BurgersProblem::new(problem.axis(), Courant(problem.courant()), mirrored)
     }
 
-    fn along<'initial>(problem: &Self::Problem<'initial>, axis: Axis) -> Self::Problem<'initial> {
-        let along = BurgersProblem::new(axis, Courant(problem.courant()), problem.initial());
+    fn turn_initial(initial: &Initial, _axis: Axis) -> Initial {
+        initial.clone()
+    }
+
+    fn along<'turned>(
+        problem: &BurgersProblem<'_>,
+        turned: &'turned Initial,
+        axis: Axis,
+    ) -> BurgersProblem<'turned> {
+        assert_eq!(turned.cells(), problem.cells(), "the turn keeps the cells");
+        let along = BurgersProblem::new(axis, Courant(problem.courant()), turned);
         assert_eq!(along.axis(), axis, "the run lies along the axis asked for");
         along
+    }
+
+    fn turned_back(averages: &[f64], _axis: Axis) -> Box<[f64]> {
+        averages.into()
     }
 
     fn translated<'moved>(
@@ -355,6 +457,14 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
         let largest = (moved.largest(), problem.initial().largest());
         assert_eq!(largest.0.to_bits(), largest.1.to_bits(), "the translation keeps max |ū|");
         BurgersProblem::new(problem.axis(), Courant(problem.courant()), moved)
+    }
+
+    fn rotated(initial: &Initial, rotation: u32) -> Initial {
+        initial.rotated(rotation)
+    }
+
+    fn boundary(_problem: &BurgersProblem<'_>) -> Boundary {
+        Boundary::Periodic
     }
 
     fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial Initial {
@@ -381,20 +491,7 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
     }
 
     fn advance_to(&mut self, time: f64, check: Check, context: &str) -> Result<(), Failure> {
-        assert!(time.is_finite(), "a run advances to a finite time");
-        assert!(!context.is_empty(), "a failure names its run");
-        // A scheme already past `time` is left there: the step rule fails a step past the end.
-        for _ in 0..STEP_LIMIT {
-            if self.time() >= time || self.driven >= STEP_LIMIT {
-                break;
-            }
-            let stride = self.step(time, check, context)?;
-            if stride.end <= stride.start {
-                // A time that stands still would never reach the end: the step rule fails it.
-                break;
-            }
-        }
-        Ok(())
+        drive(self, Course { time, steps_most: STEP_LIMIT, check, context }, |_, _| Ok(()))
     }
 
     fn averages(&self) -> &[f64] {
@@ -413,8 +510,9 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
         self.scheme.wave_speed_max()
     }
 
-    fn mass_scale(&self) -> f64 {
+    fn totals(&self) -> Box<[Total]> {
         assert!(self.largest > 0.0, "a Burgers run starts from a state not at rest");
-        f64::from(self.cells.value()) * self.largest
+        let scale = f64::from(self.cells.value()) * self.largest;
+        Box::new([Total { scale, inflow: 0.0 }])
     }
 }

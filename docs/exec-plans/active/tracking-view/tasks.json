@@ -99,7 +99,7 @@
         "taskui::snapshot::tests::the_text_snapshot_names_every_visible_card",
         "taskui::golden::the_board_matches_its_golden_image"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "taskui-board",
@@ -116,7 +116,7 @@
         "taskui::board::tests::the_details_show_the_plan_section_and_the_claim",
         "taskui::board::tests::zoom_keeps_the_point_under_the_cursor"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "taskui-live",

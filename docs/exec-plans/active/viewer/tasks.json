@@ -86,7 +86,7 @@
         "viewer::paint::tests::a_painted_raster_draws_each_value_at_its_place",
         "viewer::snapshot::tests::a_raster_is_described_by_its_size_and_place"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "viewer-headless",
@@ -178,7 +178,7 @@
         "viewer_core::scalars::tests::a_malformed_line_names_its_number",
         "viewer::views::scalars::tests::the_scalars_view_plots_one_series_per_total"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "run-model",
@@ -266,7 +266,7 @@
         "viewer_core::producer::tests::a_shift_past_one_period_is_reduced_before_the_call",
         "viewer_core::producer::tests::a_negative_speed_matches_references_averages"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "compare-view",

@@ -2,16 +2,6 @@
 
 - Date: 2026-12-22
 - Deciders: maintainer
-- Amends: ADR-0008 ("Always requires human approval": the guardrails), ADR-0015 (Consequences: the
-  code owner's review of the `justfile` and `xtask/`), ADR-0022 (point 1: the trusted core stays
-  code-owned; Consequences: the workspace rules stay with the owner), ADR-20261204-0428 (point 5:
-  a new workspace rule waits for the owner), ADR-20261204-1031 (points 3 and 4: the shared Bazel
-  files are protected), ADR-20261207-0532 (point 3: `task-model/` is a protected path). And the
-  items that point 4 lists, of ADR-0001, ADR-0006, ADR-0018, ADR-0020, ADR-0021, ADR-0023,
-  ADR-0032, ADR-20261129-1827, ADR-20261203-0900, ADR-20261203-0937, ADR-20261204-1031,
-  ADR-20261204-1907, ADR-20261204-1926, ADR-20261205-1627, ADR-20261205-1700, ADR-20261205-1758,
-  ADR-20261206-1451, ADR-20261206-1902, ADR-20261207-0532, ADR-20261215-1734, ADR-20261217-0001,
-  ADR-20261217-0002, ADR-20261217-0159 and ADR-20261217-1032
 - Summary: The code owner approves policy, CI, agent configuration, manifests and pins, references,
   stored expectations, the expect budget, the trust rule, the token crate and the ratchet's own
   code. The rest of `xtask/`, `task-model/`, `lints/`, `bazel/`, the `justfile` and the root Bazel
@@ -19,6 +9,8 @@
   requires one approval. A task names the approvals its PR will need.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the lists of older ADRs leave out the deleted
   ones
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Amends is gone and point 4 lists no items,
+  since the ADRs that they named now say it themselves
 
 ## Context
 
@@ -54,26 +46,8 @@ narrows the label `changes-tests`, which another pull request does.
 3. **These paths are not rule paths.** `RULE_PATHS` in `xtask/src/ratchet/scope.rs`, the lines
    without an owner in `.github/CODEOWNERS`, and the proof for them are unchanged. The trusted core
    of ADR-0022 is still what the ratchet does not vouch for. It is no longer all code-owned.
-4. **Where an ADR rests on the code owner's review of a path that point 2 frees, read the reviewer
-   app's review.** The items are in Enforcement, unless noted:
-   - ADR-0001, ADR-0006, ADR-0018 and ADR-20261129-1827: CODEOWNERS on `xtask/`, and on `lints/`;
-   - ADR-0020 (point 5) and ADR-0021 (Consequences): that every guardrail pull request waits for the
-     code owner;
-   - ADR-0023: CODEOWNERS on `xtask/`, of which the token crate and the trust rule keep their owner;
-   - ADR-0032 (the edits that could later run outside the sandbox): that a committed change to `xtask/` or the `justfile` waits for a code owner;
-   - ADR-20261203-0900 (point 1), ADR-20261203-0937 (the test `xtask/tests/workflow_runners.rs`),
-     ADR-20261204-1926 (CODEOWNERS), ADR-20261205-1700 (point 3) and ADR-20261217-0001 (points 3
-     and 5: `xtask/src/determinism.rs`): `xtask/`;
-   - ADR-20261217-0002 (point 4): that a name added to the lints' skip list, `SKIPPED` in
-     `xtask/src/dylint.rs`, needs the code owner;
-   - ADR-20261204-1031 (points 3 and 4), ADR-20261204-1907, ADR-20261205-1627 (point 1),
-     ADR-20261205-1758 (points 1 to 5) and ADR-20261206-1902 (points 1 and 2): `bazel/`,
-     `.bazelrc` and the build files that `build-file-form` exempts;
-   - ADR-20261207-0532 (point 3): `task-model/`;
-   - ADR-20261217-0159 (points 2 and 4): the `justfile`, `bazel/` and `xtask/`.
-
-   ADR-20261206-1451, ADR-20261215-1734 and ADR-20261217-1032 name `/xtask/` as the line that
-   covers the token crate or the expect budget. Each now has lines of its own.
+4. **Where an ADR rests on the review of a path that point 2 frees,** that review is the reviewer
+   app's, not the code owner's.
 5. **The ruleset of `main` requires one approval,** up from none. "Approve the last push" already
    asked for one from someone other than the last pusher, so no pull request waits for more than
    before. The count states it directly, now that this approval is all that holds most of the
