@@ -972,6 +972,7 @@ fn schema_assert(schema: &[Key]) {
         }
     }
     if let Some(own) = own_kinds_of(schema) {
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         own_kinds_assert(own);
     }
 }
@@ -986,6 +987,7 @@ fn own_kinds_assert(own: &[Declaration]) {
         assert!(once, "a problem declares the kind `{name}` once");
         for (place, key) in keys.iter().enumerate() {
             assert!(toml::bare_key_holds(key.name), "`{}` is not one bare word", key.name);
+            // #[gamma::skip(collection.reverse_array, reason = "contains ignores the order")]
             let taken = [OUTPUT_KIND, TIME_INTERVAL, STEP_INTERVAL].contains(&key.name);
             assert!(!taken, "`{}` is not the kind's to declare: nami reads it", key.name);
             assert!(!key.meaning.is_empty(), "the key `{}` must say what it means", key.name);
@@ -1174,6 +1176,9 @@ fn missing_error(
     // The headers above the line come before it in the file, and the others after it.
     let line_valid = headers.iter().all(|header| {
         let table = Table(&header.table);
+        // The innermost header itself, on `line_outer`, passes both checks: a key below it
+        // defines only tables inside its own.
+        // #[gamma::skip(relational.le_to_lt, reason = "that header passes both checks")]
         if header.line <= line_outer {
             !table.reopened_by(name, outer)
         } else {
@@ -1189,6 +1194,9 @@ fn missing_error(
             let fix = format!("add `{relative} = ` and {expectation} below this header");
             (Place::Line { file, line: header.line }, fix)
         }
+        // Without a header that holds the key, only one that names the key or a table inside it
+        // would make the line invalid, and no schema has a key there.
+        // #[gamma::skip(match_guard.always_true, reason = "the line is always valid here")]
         None if line_valid => {
             let fix =
                 format!("add `{relative} = ` and {expectation} before the first table header");
@@ -1217,8 +1225,9 @@ mod tests {
     use ndf::toml::Value;
 
     use super::{
-        Config, ConfigError, Declaration, Input, Key, Kind, OUTPUT_PATTERN, OutputKey, OutputKind,
-        OutputTable, OutputValue, Reason, alternatives, echo, listed,
+        Config, ConfigError, Declaration, Entry, Input, Key, Kind, OUTPUT_PATTERN, OutputKey,
+        OutputKind, OutputTable, OutputValue, Place, Reason, alternatives, echo, listed,
+        names_unique,
     };
     use crate::time_loop::OUTPUT_NAME_BYTES_MAX;
 
@@ -2292,5 +2301,183 @@ mod tests {
         assert_eq!(alternatives(&["a"]), "\"a\"");
         assert_eq!(alternatives(&["a", "b"]), "\"a\" or \"b\"");
         assert_eq!(alternatives(&["a", "b", "c"]), "\"a\", \"b\" or \"c\"");
+    }
+
+    // Goal: a schema without the outputs' pattern gives the table `output` no special meaning: a
+    // table below it and a key of such a table are refused as unknown, from the file and from a
+    // `--set`.
+    #[test]
+    fn an_output_table_is_unknown_without_the_pattern() {
+        let table = refused(&format!("{VALID}[output.restart]\n"), &[], Reason::Unknown);
+        let start = "run.toml:18: table `[output.restart]` holds no key of this problem: ";
+        assert!(table.starts_with(start), "{table}");
+        let set = "output.restart.kind=\"cast\"";
+        let key = refused(VALID, &[set], Reason::Unknown);
+        let key_start =
+            format!("--set {set}: `output.restart.kind` is not a key of this problem: ");
+        assert!(key.starts_with(&key_start), "{key}");
+    }
+
+    // Goal: each `--set` that is refused before its value is checked gives its whole message:
+    // the place, what is wrong and the fix. Method: no `=`, a key that is no bare word, text
+    // after the value, and a key set twice. An error displays as its message.
+    #[test]
+    fn a_malformed_set_names_its_fix() {
+        let cases: [(&[&str], Reason, &str); 4] = [
+            (
+                &["mesh.cells"],
+                Reason::Syntax,
+                "--set mesh.cells: an override has no `=`: write `--set key=value`, as in \
+                 `--set time.end=0.5`",
+            ),
+            (
+                &["mesh cells=8"],
+                Reason::Syntax,
+                "--set mesh cells=8: `mesh cells` is not a key nami reads: write bare keys of \
+                 `A-Z`, `a-z`, `0-9`, `_` and `-`, joined by dots, without quotes",
+            ),
+            (
+                &["mesh.cells=8 9"],
+                Reason::Syntax,
+                "--set mesh.cells=8 9: ` 9` follows the value: give one value per `--set`, and \
+                 quote a string that holds spaces",
+            ),
+            (
+                &["time.end=1.0", "time.end=2.0"],
+                Reason::Duplicate,
+                "--set time.end=2.0: `time.end` is set twice, also by --set time.end=1.0: remove \
+                 one of the two",
+            ),
+        ];
+        for (overrides, reason, message) in cases {
+            assert_eq!(refused(VALID, overrides, reason), message, "{overrides:?}");
+        }
+        let error = read(VALID, &["mesh.cells"]).expect_err("an override has no `=`");
+        assert_eq!(error.to_string(), *error.message, "an error displays as its message");
+        let blank = read(VALID, &["mesh.cells=8 \t"]).expect("blanks may follow the value");
+        assert_eq!(blank.cells("mesh.cells").value(), 8, "the value before the blanks");
+    }
+
+    // Goal: a `--set` counts as a dotted key outside any table for the fix of a missing key,
+    // whether it supplies a key or replaces one that the file writes below a header. Method:
+    // `[a.b.x]` before `[a]` rules out the line `b.c` below `[a]`, and the `--set`, which
+    // defines `a.b`, rules out a header `[a.b]`, so the fix names the line alone.
+    #[test]
+    fn a_set_rules_out_the_header_of_its_table() {
+        let missing = |text: &str, set: &str, schema: &'static [Key]| {
+            let input = Input { file: "run.toml", text, overrides: &[set] };
+            Config::parse(input, schema).expect_err("a.b.c is missing").message
+        };
+        let line_alone = "run.toml: `a.b.c` (a nested key) is missing: add `a.b.c = ` and an \
+                          integer where TOML allows it";
+        let supplied = missing("[a.b.x]\nk = 1\n[a]\nx.k = 4\n", "a.b.y=2", DOTTED);
+        assert_eq!(&*supplied, line_alone, "a key that the file lacks");
+        let replaced_key = missing("[a.b.x]\nk = 1\n[a]\nd = 1\n", "a.b.x.k=2", NESTED);
+        assert_eq!(&*replaced_key, line_alone, "a key that the file writes below a header");
+    }
+
+    // Goal: the line of a missing key goes before the first header when no header holds the key,
+    // also when that header is on the first line and lies in the key's outermost table.
+    #[test]
+    fn a_missing_key_goes_before_a_header_on_the_first_line() {
+        let text = "[a.x]\nk = 4\n";
+        let parse = |file_text: &str| {
+            Config::parse(Input { file: "run.toml", text: file_text, overrides: &[] }, DOTTED)
+        };
+        let error = parse(text).expect_err("a.b.c is missing");
+        assert_eq!(
+            &*error.message,
+            "run.toml: `a.b.c` (a nested key) is missing: add `a.b.c = ` and an integer before \
+             the first table header",
+        );
+        let fixed = parse(&format!("a.b.c = 3\na.b.y = 2\na.b.x.k = 1\n{text}"));
+        assert_eq!(fixed.expect("the line is valid").integer("a.b.c"), 3);
+    }
+
+    /// An entry of the key `name` that the line `line` of the file writes.
+    fn entry(name: &str, line: u32) -> Entry<'static> {
+        assert!(line > 0, "lines count from one");
+        let place = Place::Line { file: "run.toml", line };
+        Entry { name: name.to_owned(), value: Value::Integer(1), place, table: String::new() }
+    }
+
+    // Goal: the names of entries are unique only when no two of them are equal, side by side or
+    // apart, whatever the others are.
+    #[test]
+    fn entries_with_equal_names_are_not_unique() {
+        let unique = |names: &[&str]| {
+            let entries: Vec<Entry<'_>> =
+                names.iter().zip(1_u32..).map(|(name, line)| entry(name, line)).collect();
+            names_unique(&entries)
+        };
+        assert!(unique(&[]), "no entry");
+        assert!(unique(&["a", "b", "c"]), "three names");
+        assert!(!unique(&["a", "a"]), "side by side");
+        assert!(!unique(&["a", "b", "a"]), "apart");
+        assert!(!unique(&["a", "b", "b"]), "after a name of its own");
+    }
+
+    // Goal: a place is that of an override only when it is a `--set` of the same text.
+    #[test]
+    fn a_place_is_set_by_its_own_text_alone() {
+        let place = Place::Set { text: "time.end=1.0" };
+        assert!(place.is_set_by("time.end=1.0"), "its own text");
+        assert!(!place.is_set_by("time.end=2.0"), "another override");
+        let line = Place::Line { file: "time.end=1.0", line: 1 };
+        assert!(!line.is_set_by("time.end=1.0"), "a line of a file");
+    }
+
+    // Goal: a problem may declare several output kinds of different names.
+    #[test]
+    fn two_declared_kinds_are_accepted() {
+        const TWO: &[Key] = &[Key {
+            name: OUTPUT_PATTERN,
+            kind: Kind::Output(&[
+                Declaration { name: "slice", keys: &[] },
+                Declaration { name: "probe", keys: &[] },
+            ]),
+            meaning: "the run's outputs",
+            defines_problem: false,
+        }];
+        let text = "[output.cut]\nkind = \"probe\"\ntime_interval = 0.25\n";
+        let config = Config::parse(Input { file: "run.toml", text, overrides: &[] }, TWO)
+            .expect("both kinds are accepted");
+        let kinds: Vec<&str> = config.outputs().iter().map(|output| output.kind.name()).collect();
+        assert_eq!(kinds, ["probe"], "the second kind");
+    }
+
+    // Goal: a problem that declares a kind twice, side by side, is a programmer error.
+    #[test]
+    #[should_panic(expected = "a problem declares the kind `slice` once")]
+    fn a_kind_declared_twice_panics() {
+        const TWICE: &[Key] = &[Key {
+            name: OUTPUT_PATTERN,
+            kind: Kind::Output(&[
+                Declaration { name: "slice", keys: &[] },
+                Declaration { name: "slice", keys: &[] },
+            ]),
+            meaning: "the run's outputs",
+            defines_problem: false,
+        }];
+        schema_refused(TWICE);
+    }
+
+    // Goal: a kind that declares a key twice, side by side, is a programmer error.
+    #[test]
+    #[should_panic(expected = "the kind `slice` declares `axis` once")]
+    fn a_kinds_key_declared_twice_panics() {
+        const TWICE: &[Key] = &[Key {
+            name: OUTPUT_PATTERN,
+            kind: Kind::Output(&[Declaration {
+                name: "slice",
+                keys: &[
+                    OutputKey { name: "axis", value: OutputValue::Text, meaning: "the axis" },
+                    OutputKey { name: "axis", value: OutputValue::Text, meaning: "the axis" },
+                ],
+            }]),
+            meaning: "the run's outputs",
+            defines_problem: false,
+        }];
+        schema_refused(TWICE);
     }
 }
