@@ -13,6 +13,9 @@
 //! - `scalars <quantity> <step|time> <file>`: reads that scalars file, such as
 //!   `<run>/<name>.jsonl`, and plots the quantity, `drift` (of the totals), `time_step` or
 //!   `activations`, against the step or the time. The path is as a run's;
+//! - `compare <output> <number> <variable> <run> [<other run>]`: shows the difference of the
+//!   variable, in the output time of that number, from the other run at the same time, or without
+//!   one from the run's exact solution, with its norms. The paths are as a run's;
 //! - `export <file>`: writes the current scene as SVG. The path holds no spaces, and a relative one
 //!   is taken from the output directory of `viewer run`, or from the directory that `viewer open`
 //!   was started in.
@@ -26,6 +29,7 @@ use viewer_core::scene::MeasureText;
 
 use crate::app::{Action, State, ViewKind};
 use crate::headless::WindowSize;
+use crate::views::compare::Comparison;
 use crate::views::profile::Overlay;
 use crate::views::scalars::ScalarsChoice;
 use crate::{export, snapshot};
@@ -33,7 +37,8 @@ use crate::{export, snapshot};
 /// The actions' forms, for the message that refuses another.
 const FORMS: &str = "view <name>, resize <width> <height>, \
                      profile <output> <variable> <run>..., time <position>, \
-                     scalars <quantity> <step|time> <file>, export <file>";
+                     scalars <quantity> <step|time> <file>, \
+                     compare <output> <number> <variable> <run> [<other run>], export <file>";
 
 /// One action of a script, done.
 #[derive(Debug, Clone, PartialEq)]
@@ -106,6 +111,17 @@ fn action(words: &[&str]) -> Result<Action> {
             quantity: Quantity::from_name(quantity)?,
             against: Against::from_name(against)?,
         })),
+        ["compare", output, number, variable, run, other @ ..] if other.len() <= 1 => {
+            Ok(Action::Compare(Comparison {
+                output: (*output).into(),
+                number: number
+                    .parse()
+                    .with_context(|| format!("{number:?} is not an output time's number"))?,
+                variable: (*variable).into(),
+                run: (*run).into(),
+                other: other.first().map(|&directory| directory.into()),
+            }))
+        }
         ["export", file] => Ok(Action::Export(PathBuf::from(file))),
         _ => bail!("unknown action {:?}; the actions are: {FORMS}", words.join(" ")),
     }
@@ -157,6 +173,7 @@ mod tests {
     use crate::app::testing::Monospace;
     use crate::app::{Action, State, ViewKind};
     use crate::headless::WindowSize;
+    use crate::views::compare::Comparison;
     use crate::views::profile::testing::Scratch;
     use crate::views::scalars::testing::ScalarsFile;
 
@@ -195,7 +212,8 @@ mod tests {
     fn an_unknown_action_names_the_known_ones() {
         let forms = "view <name>, resize <width> <height>, \
                      profile <output> <variable> <run>..., time <position>, \
-                     scalars <quantity> <step|time> <file>, export <file>";
+                     scalars <quantity> <step|time> <file>, \
+                     compare <output> <number> <variable> <run> [<other run>], export <file>";
         let refusal = |script: &str| format!("{:#}", parse(script).expect_err(script));
         assert_eq!(
             refusal("view test\n\nzoom 2"),
@@ -206,7 +224,7 @@ mod tests {
             assert!(refusal(script).ends_with(forms), "{script}: {}", refusal(script));
         }
         assert!(
-            refusal("view nothing").ends_with("the views are: profile, test, scalars"),
+            refusal("view nothing").ends_with("the views are: profile, test, scalars, compare"),
             "an unknown view"
         );
         for script in ["resize 0 10", "resize 10 0", "resize -1 10", "resize 10 65536"] {
@@ -271,6 +289,41 @@ mod tests {
             let error = run(State::initial(), &alone, Path::new("unused"), &Monospace)
                 .expect_err("nothing to show");
             assert!(format!("{error:#}").contains(reason), "{script}: {error:#}");
+        }
+    }
+
+    // Goal: a script compares a run with another or with its exact solution, and the text shows the
+    // norms; a form with a word missing or too many, or a number that is none, is refused, and a
+    // comparison that cannot be made ends the script with the reason.
+    #[test]
+    fn a_script_compares_two_runs() {
+        let scratch = Scratch::new("script-compare");
+        scratch.write("one", (3, 0.5), &[4.0, 1.0, 2.0, -3.0]);
+        scratch.write("two", (0, 0.5), &[1.0, 5.0, 2.0, -3.0]);
+        let alone = format!("compare field 3 u {}", scratch.run("one"));
+        let text = format!("{alone} {}", scratch.run("two"));
+        let comparison = Comparison {
+            output: "field".into(),
+            number: 3,
+            variable: "u".into(),
+            run: scratch.run("one"),
+            other: Some(scratch.run("two")),
+        };
+        let actions = parse(&text).expect("an action");
+        assert_eq!(actions, [Action::Compare(comparison.clone())], "as written");
+        let steps = run(State::initial(), &actions, Path::new("unused"), &Monospace)
+            .expect("the script runs");
+        let shown = &steps[0].text;
+        assert!(shown.starts_with("view compare in a window 640x480\n"), "{shown}");
+        assert!(shown.contains("L1 = 1.750e0, L2 = 2.500e0, L∞ = 4.000e0"), "{shown}");
+        let exact = parse(&alone).expect("an action");
+        assert_eq!(exact, [Action::Compare(Comparison { other: None, ..comparison })], "exact");
+        let error = run(State::initial(), &exact, Path::new("unused"), &Monospace)
+            .expect_err("no producer covers the run");
+        assert!(format!("{error:#}").contains("no exact solution"), "{error:#}");
+        for script in ["compare", "compare field 3 u", "compare field x u a", "compare f 0 u a b c"]
+        {
+            assert!(parse(script).is_err(), "{script} is refused");
         }
     }
 

@@ -2,9 +2,9 @@
 //! (ADR-20261217-0004, point 7).
 //!
 //! A [`State`] is all that decides what the app shows: the view, the window's size, the runs that
-//! the profile view overlays, and the file that the scalars view plots. An [`Action`] is what a
-//! person or a script does to it. The switcher, a bar above the scene, names every view of
-//! [`ViewKind::ALL`].
+//! the profile view overlays, the file that the scalars view plots, and what the compare view
+//! compares. An [`Action`] is what a person or a script does to it. The switcher, a bar above the
+//! scene, names every view of [`ViewKind::ALL`].
 
 use std::path::PathBuf;
 
@@ -15,6 +15,7 @@ use viewer_core::scene::{
 };
 
 use crate::headless::WindowSize;
+use crate::views::compare::Comparison;
 use crate::views::profile::{Overlay, Profiles, SLIDER_HEIGHT};
 use crate::views::scalars::{OpenScalars, ScalarsChoice};
 
@@ -45,11 +46,13 @@ pub enum ViewKind {
     Test,
     /// The drift of a run's totals, its time step or its activation counts over time.
     Scalars,
+    /// The difference of a run from its exact solution or another run, with its norms.
+    Compare,
 }
 
 impl ViewKind {
     /// Every view, in the switcher's order.
-    pub const ALL: [Self; 3] = [Self::Profile, Self::Test, Self::Scalars];
+    pub const ALL: [Self; 4] = [Self::Profile, Self::Test, Self::Scalars, Self::Compare];
 
     /// The view's name, in the switcher, in scripts and in the state's JSON.
     #[must_use]
@@ -58,6 +61,7 @@ impl ViewKind {
             Self::Profile => "profile",
             Self::Test => "test",
             Self::Scalars => "scalars",
+            Self::Compare => "compare",
         }
     }
 
@@ -86,6 +90,8 @@ pub enum Action {
     Time(u32),
     /// Reads a scalars file and shows a quantity of it.
     Scalars(ScalarsChoice),
+    /// Shows the difference of a run from its exact solution or another run.
+    Compare(Comparison),
     /// Writes the current scene as SVG to a file. It leaves the state as it is.
     Export(PathBuf),
 }
@@ -101,6 +107,8 @@ pub struct State {
     pub profile: Option<Profiles>,
     /// What the scalars view shows, once a file is open.
     pub scalars: Option<OpenScalars>,
+    /// What the compare view compares, once something is.
+    pub compare: Option<Comparison>,
 }
 
 impl State {
@@ -108,7 +116,7 @@ impl State {
     #[must_use]
     pub const fn initial() -> Self {
         let window = WindowSize { width: 640, height: 480 };
-        Self { view: ViewKind::Test, window, profile: None, scalars: None }
+        Self { view: ViewKind::Test, window, profile: None, scalars: None, compare: None }
     }
 
     /// The state after `action`. The effect of an export, its file, is
@@ -117,7 +125,7 @@ impl State {
     /// # Errors
     ///
     /// Runs or a scalars file that cannot be opened, or a time without open runs or past the
-    /// slider's last.
+    /// slider's last. The runs of a comparison are not opened here, but by [`State::scene`].
     pub fn after(&self, action: &Action) -> Result<Self> {
         let before = self.clone();
         let after = match action {
@@ -133,6 +141,9 @@ impl State {
             Action::Scalars(choice) => {
                 let scalars = Some(OpenScalars::open(choice.clone())?);
                 Self { view: ViewKind::Scalars, scalars, ..before }
+            }
+            Action::Compare(comparison) => {
+                Self { view: ViewKind::Compare, compare: Some(comparison.clone()), ..before }
             }
             Action::Export(_) => before,
         };
@@ -160,19 +171,32 @@ impl State {
         self.scalars.as_ref().context(missing)
     }
 
+    /// What the compare view compares.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is compared; the message says how to compare.
+    fn open_comparison(&self) -> Result<&Comparison> {
+        let missing = "no comparison is open: open one with \
+                       `compare <output> <number> <variable> <run> [<other run>]`";
+        self.compare.as_ref().context(missing)
+    }
+
     /// The scene that the state shows below the switcher's bar, and below the slider of the
-    /// profile view, its text measured by `measure`. The profile view reads its runs' files.
+    /// profile view, its text measured by `measure`. The profile view and the compare view
+    /// read their runs' files.
     ///
     /// # Errors
     ///
     /// The window is too small to hold the bar, the slider and the view's scene, or the profile
     /// view has no open run, or runs that [`Profiles::plot`] refuses, or the scalars view has no
-    /// open file, or values that no axis covers.
+    /// open file, or the compare view has nothing to compare or what [`Comparison::plot`] refuses,
+    /// or values that no axis covers.
     pub fn scene<M: MeasureText>(&self, measure: &M) -> Result<Scene> {
         let WindowSize { width, height } = self.window;
         let above = match self.view {
             ViewKind::Profile => BAR_HEIGHT + SLIDER_HEIGHT,
-            ViewKind::Test | ViewKind::Scalars => BAR_HEIGHT,
+            ViewKind::Test | ViewKind::Scalars | ViewKind::Compare => BAR_HEIGHT,
         };
         ensure!(width > 0, "a window {width}x{height} has no room for a scene");
         ensure!(height > above, "a window {width}x{height} has no room below its controls");
@@ -181,6 +205,7 @@ impl State {
             ViewKind::Profile => self.open_profiles()?.plot(size, u32::from(width))?,
             ViewKind::Test => test_plot(size),
             ViewKind::Scalars => self.open_scalars()?.plot(size, u32::from(width)),
+            ViewKind::Compare => self.open_comparison()?.plot(size, u32::from(width))?,
         };
         let scene = lay_out(&plot, measure)?.scene;
         assert!(!scene.items.is_empty(), "a view draws something");
@@ -260,7 +285,7 @@ mod tests {
         let error = ViewKind::from_name("nothing").expect_err("no such view");
         assert_eq!(
             error.to_string(),
-            "unknown view \"nothing\"; the views are: profile, test, scalars",
+            "unknown view \"nothing\"; the views are: profile, test, scalars, compare",
             "named"
         );
     }
