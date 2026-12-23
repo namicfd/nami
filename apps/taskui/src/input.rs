@@ -328,7 +328,8 @@ mod tests {
     }
 
     // Goal: each key does what it is for: the commands outside a search, and during one the text,
-    // whose keys are then no commands. Method: every key once, in both.
+    // whose keys are then no commands. Method: each command's key outside a
+    // search, and during one letters and the keys that change or end it.
     #[test]
     fn keys_command_or_type() {
         let now = View::initial();

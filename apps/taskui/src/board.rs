@@ -514,7 +514,7 @@ mod tests {
     }
 
     /// The board of the tests with more tasks in `beta`: two done ones, one that waits for the
-    /// ready one, and one that waits for that.
+    /// ready one, and one that waits for that; and with a completed plan `gamma`.
     fn grown() -> model::Board {
         let mut plans = testing::state().board().plans().to_vec();
         let task = |name: &str, needs: &[&str], state: model::TaskState| model::PlanTask {

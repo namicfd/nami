@@ -83,15 +83,17 @@ struct Palette {
     card: u32,
     /// The selected card's background.
     selected: u32,
-    /// A heading, a card's task ID, and the name and text in the details.
+    /// A heading, a card's task ID, the name and text in the details, and the status line's text.
     label: u32,
     /// A card's state word, and the title and headings in the details.
     note: u32,
-    /// The line of a dependency, the line below a heading and the left border of the details.
+    /// The line of a dependency, the line below a heading, the left border of the details and the
+    /// upper one of the status line.
     line: u32,
-    /// The line of a dependency in the selected task's chain.
+    /// The line of a dependency between two highlighted tasks: of the selected task's chain, of
+    /// the critical path, or that a search finds.
     chain: u32,
-    /// The background of the details.
+    /// The background of the details and of the status line.
     panel: u32,
 }
 
@@ -141,8 +143,8 @@ pub struct BoardView {
 }
 
 impl BoardView {
-    /// A view that draws `board` in the view that the app starts with, for a window of [`WINDOW`]'s
-    /// size.
+    /// A view that draws every card of `board`, with the pan, zoom and theme that the app starts
+    /// with, for a window of [`WINDOW`]'s size.
     #[must_use]
     pub fn new(board: Board) -> Self {
         let chart = Chart::of_columns(board);
@@ -274,7 +276,8 @@ impl BoardView {
         handle
     }
 
-    /// Does what the key of `event` means. One with a modifier that types nothing means nothing.
+    /// Does what the key of `event` means. One with control or the platform's key held means
+    /// nothing, nor does one with alt that types nothing.
     fn press_key(&mut self, event: &KeyDownEvent, context: &mut Context<'_, Self>) {
         let stroke = &event.keystroke;
         let held = stroke.modifiers;

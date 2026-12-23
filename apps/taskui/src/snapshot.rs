@@ -61,8 +61,8 @@ pub fn to_json(state: &State) -> String {
 ///
 /// # Errors
 ///
-/// As [`model::from_json`], when a key of the view other than `rest`, `scroll` and `theme` is
-/// missing, when one holds another kind of value, or as [`State::new`].
+/// As [`model::from_json`], when the view lacks `selected`, `pan`, `zoom` or `folded`, when a key
+/// holds another kind of value, or as [`State::new`].
 pub fn from_json(text: &str) -> Result<State> {
     let board = model::from_json(text)?;
     let document = json::parse(text)
@@ -295,9 +295,8 @@ mod tests {
         assert_eq!(from_json(&bare).expect("a board"), first, "the first state");
     }
 
-    // Goal: a view that lacks a key other than `rest`, `scroll` and `theme`, holds another kind of
-    // value or does not fit the board is an error that says which. Method: spoil the JSON of a
-    // state.
+    // Goal: a view that lacks a key that it needs, holds another kind of value or does not fit the
+    // board is an error that says which. Method: spoil the JSON of a state.
     #[test]
     fn a_spoiled_view_is_refused() {
         let json = to_json(&after(&[Action::Select("a-held".to_owned())]));

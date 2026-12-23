@@ -691,8 +691,8 @@ mod tests {
     }
 
     // Goal: a refresh keeps the view, and drops what it says of tasks and plans that are gone.
-    // Method: fold one plan and select the other's task, scrolled down, then read a board without
-    // that task, and one without that plan.
+    // Method: fold one plan and select the other's task, scrolled down, then read the same
+    // board, one on which that task's details are shorter, and one without the task and the plan.
     #[test]
     fn a_refresh_keeps_what_is_still_there() {
         let select = Action::Select("a-held".to_owned());

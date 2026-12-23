@@ -1,11 +1,11 @@
 //! The `taskui` app: a gpui board of nami's plans and claims (ADR-20261201-2115).
 //!
 //! The plans and claims are read into the [`model`], and the state ([`app`]) says how the window
-//! shows them. It is plain Rust, as are its actions, what the mouse means ([`input`]) and the
-//! visible elements ([`scene`]); gpui only draws those and hands over the input ([`view`]). Every
-//! state also renders headlessly to an image ([`headless`]), runs a script of actions
-//! ([`script`]), and is written as JSON and text ([`snapshot`]), so that agents, who cannot see a
-//! window, can test it.
+//! shows them. It is plain Rust, as are its actions, what the mouse and the keys mean
+//! ([`input`]) and the visible elements ([`scene`]); gpui only draws those and hands over the input
+//! ([`view`]). Every state also renders headlessly to an image ([`headless`]), runs a script of
+//! actions ([`script`]), and is written as JSON and text ([`snapshot`]), so that agents, who cannot
+//! see a window, can test it.
 //!
 //! The cards ([`board`]) stand in a lane per plan, in rows by their dependencies ([`layout`]), with
 //! an edge for each dependency ([`chart`]), and a panel shows the selected task ([`details`]).
