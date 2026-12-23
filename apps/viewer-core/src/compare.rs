@@ -64,8 +64,8 @@ pub enum Origin {
 /// The norms of a difference d over the N cells. L1 and L2 are means over the domain, so they do
 /// not grow with its width; on a domain of width 1 they are the integral norms.
 ///
-/// A difference below about 1.5e-154 has a square that is subnormal or zero, so if no cell has a
-/// larger one, the L2 norm is inaccurate, and may be 0.
+/// A nonzero difference below about 1.5e-154 has a square that is subnormal or zero, so if no cell
+/// has a larger one, the L2 norm can be inaccurate, even 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Norms {
     /// L1: Σ|d| / N.
