@@ -48,8 +48,9 @@ checks the ones it cites against the book, as ADR-0007 asks for Toro's tables.
 - **The system.** ∂u/∂t + ∂(½u²)/∂x = 0 for one scalar u (FVM ch. 11; Toro, *Riemann Solvers
   and Numerical Methods for Fluid Dynamics*, ch. 2). In the 3D data model the flux along every
   face normal is ½u², that is ∂u/∂t + ∇·(½u² (1, 1, 1)) = 0. The parameters are an empty struct,
-  so the configuration has no Burgers key, and the face frame leaves the state as it is, which
-  makes the problem along y and z give the bits of the problem along x (ADR-0042, point 4). The
+  so the configuration has no key for a parameter of the equation, and the face frame leaves the
+  state as it is, which makes the problem along y and z give the bits of the problem along x
+  (ADR-0042, point 4). The
   alternative, a flux ½u² **b** with a direction **b** as a parameter, like advection's velocity,
   adds a key and buys nothing in 1D. The variable count is 1 (`docs/ARCHITECTURE.md` § 2).
 - **Signal speeds.** The characteristic speed is u. `signal_speed_max` is |u|. The fan of the
