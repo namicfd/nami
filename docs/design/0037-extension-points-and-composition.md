@@ -46,8 +46,9 @@ them. Data layout and kernel shape are decided separately, in ADR-0043.
    - the equation of state belongs to the equation-system point, as in ADR-0035. Its interface is
      designed with M2's plan, Euler being the first system that has one;
    - refinement criteria stay an extension point, and their interface is designed with M9's plan;
-   - outputs stay an extension point; ADR-0041 fixes the format, and the interface for
-     user-defined outputs comes with the first plan that needs one.
+   - outputs stay an extension point; ADR-0041 fixes the format, and ADR-20261222-2149
+     defines the interface for user-defined outputs, which this ADR leaves to the first plan that
+     needs one.
 3. **The face frame.** Riemann solvers see states rotated into the face frame, normal component
    first and the transverse components in cyclic order (for a y face: z, then x). That is an
    exact permutation on structured grids, and a general rotation on unstructured grids later.
