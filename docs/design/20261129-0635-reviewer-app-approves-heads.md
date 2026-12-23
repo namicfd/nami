@@ -15,6 +15,8 @@
   `bot/passes` PR is gone (ADR-20261129-1827, point 8)
 - Changed: 2026-12-23, #1123, ruled by the maintainer: point 5 and Consequences, the model job may
   sign in with the subscription's stored token (ADR-20261205-0519)
+- Changed: 2026-12-23, #1168, ruled by the maintainer: the alternative of a stored API
+  key, it is federation that has no secret to leak
 
 ## Context
 
@@ -140,7 +142,7 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
 - **A local session posts as the reviewer.** Rejected in #59: the key would be on the machines
   that write the PRs.
 - **A stored Anthropic API key in CI.** Replaced by federation at the maintainer's request:
-  there is no secret to leak or rotate.
+  federation has no secret to leak or rotate.
 
 ## Evidence
 

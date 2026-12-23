@@ -7,6 +7,8 @@
   what tidy reports there
 - Changed: 2026-12-23, #1122, ruled by the maintainer: tidy checks the form of the ADRs and no
   index, since none is committed (ADR-20261201-1517)
+- Changed: 2026-12-23, #1168, ruled by the maintainer: Enforcement, `just check` runs
+  rustdoc, and what `just check-full` adds, which is no mutation testing (ADR-20261204-2002)
 
 ## Context
 
@@ -48,7 +50,7 @@ Three tools. **Each rule lives in exactly one of them.**
 
 ## Enforcement
 
-- `just check` runs fmt → tidy → clippy → tests. `just check-full` adds dylint and diff mutants.
+- `just check` runs fmt → tidy → clippy → rustdoc → tests. `just check-full` adds `cargo deny`, dylint, and the tests of `crates/` and `apps/` in the `release-checked` and `release` profiles.
 - CI runs both.
 - CODEOWNERS on `clippy.toml`, the lint tables, `xtask/`, `lints/` and the expect-budget file.
 
