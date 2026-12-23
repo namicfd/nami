@@ -808,7 +808,7 @@ pub const EULER_OUTFLOW_RATIO: f64 = 0.15;
 /// - the ends y of a piece, which lie 9 off with their own rounding, and move the mean of U J,
 ///   whose slope is at most 13.6 (4 · 1.29 from U and 2.8 · 3 from J), by 123;
 /// - the coefficients. Each product of [`crate::euler`]'s polynomials convolves terms of one sign,
-///   of which at most 5 add up, 6 a product: 1.4 for c₀ and 45 for its seventh power, 14 for u₀²
+///   of which at most 5 add up, 6 a product: 1.4 for c₀ and 45 for its seventh power, 13.6 for u₀²
 ///   and J, and 10 for the binomials, the mean and the sums. That is at most 70 of the value, 254.
 ///
 /// So an average errs by at most 58 N + 377, below 77 N ε at N ≥ 4. In the mean the feet between
