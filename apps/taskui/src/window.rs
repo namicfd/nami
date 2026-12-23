@@ -1,8 +1,7 @@
 //! The window on the desktop that shows a board and takes the mouse's input.
 //!
 //! On Linux it needs a Wayland display. gpui panics when it cannot connect to one, so [`run`] looks
-//! first and says what is missing. It also panics in a build without gpui's `wayland` feature,
-//! which this package's manifest does not name: a build that shares gpui with the viewer has it.
+//! first and says what is missing.
 
 use std::sync::mpsc;
 #[cfg(target_os = "linux")]
