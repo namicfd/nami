@@ -110,10 +110,12 @@ crate_universe:
 
 Each test is an `sh_test` that runs its compiled test through `bazel/crate_test.sh`, which gives
 it an empty `PATH`, or the base's for a doc test, whose runner needs `env` and `ln`
-(ADR-20261206-1406), and a fresh, empty `TMPDIR` below `TEST_TMPDIR` in place of the client's,
-which Bazel sets outside the test's key (ADR-20261217-0423). A doc test's runner replaces
-that `TMPDIR` with `TEST_TMPDIR` itself, which holds the wrapper's `bin` and `tmp` (the runner
-is described under taskui's doc test below). The
+(ADR-20261206-1406), and as `TMPDIR` a symbolic link, `tmp`, to a fresh, empty directory,
+`real-tmp`, both below `TEST_TMPDIR`, in place of the client's, which Bazel sets outside the
+test's key (ADR-20261217-0423). So a test that compares a path below `TMPDIR` with the same path
+resolved fails before the merge, not only on macOS. A doc test's runner gives its examples
+`TEST_TMPDIR` as their `TMPDIR` (it is described under taskui's doc test below), so the wrapper
+sets a doc test's `TEST_TMPDIR` to the same link. The
 compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `--test_tag_filters` leaves out, so `bazel test` never runs one on its own; doc tests' are
 `manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
