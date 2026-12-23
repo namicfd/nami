@@ -199,7 +199,7 @@ impl Quantity {
     /// Every quantity.
     pub const ALL: [Self; 3] = [Self::Drift, Self::TimeStep, Self::Activations];
 
-    /// The quantity's name, as a line of a scalars file or a script writes it.
+    /// The quantity's name, as a script and the viewer's JSON write it.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -225,7 +225,7 @@ impl Against {
     /// Both.
     pub const ALL: [Self; 2] = [Self::Step, Self::Time];
 
-    /// Its name, as a line of a scalars file or a script writes it.
+    /// Its name, as a script and the viewer's JSON write it.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -322,8 +322,10 @@ fn nearest(count: u64) -> f64 {
     const UPPER_WEIGHT: f64 = 4_294_967_296.0;
     let half = |bits: u64| f64::from(u32::try_from(bits).expect("half of a u64 fits in u32"));
     // Both halves are exact, so only the sum rounds.
-    let number = half(count >> 32) * UPPER_WEIGHT + half(count & u64::from(u32::MAX));
-    assert!(number >= 0.0, "a count is not negative");
+    let upper = half(count >> 32) * UPPER_WEIGHT;
+    let number = upper + half(count & u64::from(u32::MAX));
+    assert!(number >= upper, "the lower half only adds");
+    assert!(number <= upper + UPPER_WEIGHT, "the lower half is below 2^32");
     number
 }
 

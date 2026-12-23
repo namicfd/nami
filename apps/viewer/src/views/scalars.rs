@@ -79,7 +79,7 @@ impl OpenScalars {
             .collect();
         assert_eq!(series.len(), self.columns.len(), "a colour for each series");
         let vertical = match self.choice.quantity {
-            Quantity::Drift => "relative drift of the totals",
+            Quantity::Drift => "drift of the totals",
             Quantity::TimeStep => "time step",
             Quantity::Activations => "activations",
         };
