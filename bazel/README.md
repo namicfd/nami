@@ -134,7 +134,9 @@ driver whose manifest lies in `/etc/vulkan/icd.d`; with the manifest missing, it
 at all. Under strace, a taskui test process opens nothing from the host but glibc (`libc.so.6`,
 `libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits below. On macOS the
 GUI apps' tests get none of it: the tests that render are compiled only off macOS, where they
-would render with Metal. The apps' doc tests get none of it either. A doc test's runner, which
+would render with Metal. On both systems, taskui's tests also get the pinned git of xtask's
+tests, by the path in `NAMI_TEST_GIT` and not on their `PATH`, for the test that refreshes from
+a bare repository. The apps' doc tests get none of it. A doc test's runner, which
 rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs` writes, starts rustdoc's
 process wrapper with `env -`, which clears the environment. It passes through only Bazel's
 `TEST_*` and `RUNFILES_*` variables, and it adds fixed values of its own and, when `TEST_TMPDIR`

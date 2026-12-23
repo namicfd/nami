@@ -72,9 +72,8 @@ pub fn from_json(text: &str) -> Result<State> {
 }
 
 /// The view that `value` describes. One without `rest`, `scroll` or `theme` has the first
-/// view's. One without `scope` shows every task, as each view did before there were scopes, so
-/// that it still renders to its picture; without the other later keys there is no search and
-/// nothing changed.
+/// view's. One without `scope` shows every task, as each view did before there were scopes; without
+/// the other later keys there is no search and nothing changed.
 fn view_from(value: &Value) -> Result<View> {
     let first = View::initial();
     Ok(View {

@@ -163,8 +163,11 @@ impl Chart {
     ///
     /// # Errors
     ///
-    /// As [`Chart::new`], for the tasks shown and that column.
+    /// As [`Chart::new`], for the tasks shown and that column, or when `board` has more than
+    /// [`LANES_MAX`] plans, with a card or without.
     pub fn of_shown(board: &model::Board, shown: &BTreeSet<String>) -> Result<Self> {
+        let count = board.plans().len();
+        ensure!(count <= usize::from(LANES_MAX), "{count} plans are more than {LANES_MAX} lanes");
         let is_bare = |plan: &Plan| !plan.tasks.iter().any(|task| shown.contains(&task.identifier));
         let mut plans: Vec<&Plan> = board.plans().iter().collect();
         plans.sort_by_key(|plan| (is_bare(plan), !plan.active, plan.name.as_str()));
@@ -172,8 +175,6 @@ impl Chart {
         carded.retain(|plan| !plan.tasks.is_empty());
         let mut chart = Self::new(&model::Board::new(carded)?)?;
         let bare: Vec<&Plan> = plans.iter().copied().skip(chart.lanes.len()).collect();
-        let count = bare.len();
-        ensure!(count <= usize::from(LANES_MAX), "{count} plans are more than {LANES_MAX} lanes");
         let column = u32::from(!bare.is_empty());
         let slots = chart.lanes.iter().map(|lane| lane.slots).sum::<u32>() + column;
         ensure!(slots <= CELLS_MAX, "{slots} cards side by side are more than {CELLS_MAX}");
@@ -290,7 +291,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::{CELLS_MAX, Cell, Chart, Corner, Frame, Hidden, route};
-    use crate::board::{self, Board};
+    use crate::board::{self, Board, LANES_MAX};
     use crate::model::{self, Plan, PlanTask, TaskState};
 
     /// An active plan named `name` whose tasks are given by their IDs and dependencies.
@@ -415,8 +416,9 @@ mod tests {
 
     // Goal: the lanes with a card shown come first, and the headings of the other plans stand below
     // each other after them, active plans first, each counting its tasks without a card. One slot
-    // too many for that column is an error. Method: four plans, of which only one has a task shown,
-    // with the places worked out by hand; then a plan that fills every slot.
+    // too many for that column is an error, and so is one plan too many, with a card or without.
+    // Method: four plans, of which only one has a task shown, with the places worked out by hand;
+    // then a plan that fills every slot, and 65 plans, half of them with a card.
     #[test]
     fn plans_without_a_card_share_a_column() {
         let one = |name: &str| plan(name, &[(format!("{name}-task"), Vec::new())]);
@@ -446,6 +448,11 @@ mod tests {
         let full = model::Board::new(vec![plan("full", &entries), one("bare")]).expect("a board");
         let wide = Chart::of_shown(&full, &every).expect_err("no slot is left for the column");
         assert_eq!(wide.to_string(), "257 cards side by side are more than 256");
+        let many = (0..=LANES_MAX).map(|index| one(&format!("p-{index}"))).collect();
+        let crowd = model::Board::new(many).expect("a board");
+        let half: BTreeSet<String> = (0..32).map(|index| format!("p-{index}-task")).collect();
+        let error = Chart::of_shown(&crowd, &half).expect_err("a plan too many");
+        assert_eq!(error.to_string(), "65 plans are more than 64 lanes");
     }
 
     // Goal: the headings of an active and a completed plan of one name each count their own tasks.

@@ -79,34 +79,51 @@ mod tests {
     use std::fs::Permissions;
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
-    use std::{env, fs, process};
+    use std::process::{self, Command};
+    use std::{env, fs};
 
     use super::{Source, step};
     use crate::app::{Action, State, View, WINDOW, testing};
     use crate::model::TaskState;
     use crate::snapshot;
 
-    /// A stand-in for git, written with the shell's builtins only, since these tests run with an
-    /// empty `PATH` under Bazel (`bazel/crate_test.sh`). Its remote is a directory laid out as a
-    /// bare repository: it lists the branches in `refs/heads`, each a file that holds the
-    /// branch's tip, and prints as the log of a commit the file `log/<commit>` there, which it
-    /// finds beside itself in `remote.git`.
-    const GIT: &str = r#"#!/bin/sh
-remote="${0%/*}/remote.git"
-case "$1" in
-ls-remote)
-    [ -f "$2/HEAD" ] || { printf 'fatal: %s is no repository\n' "$2" >&2; exit 128; }
-    for branch in "$2"/refs/heads/main "$2"/refs/heads/task/*; do
-        [ -f "$branch" ] || continue
-        read -r tip < "$branch"
-        printf '%s\trefs/heads/%s\n' "$tip" "${branch#"$2"/refs/heads/}"
-    done ;;
-fetch) ;;
-log)
-    while IFS= read -r line; do printf '%b\n' "$line"; done < "$remote/log/$4" ;;
-*) printf 'fatal: unknown command %s\n' "$1" >&2; exit 1 ;;
-esac
+    /// The start of the shell script that these tests run as git: no configuration of the host's,
+    /// an identity and a time of its own, by which a commit is two minutes old. git reads the
+    /// time from `GIT_TEST_DATE_NOW`, as its own tests set it.
+    const GIT: &str = r"#!/bin/sh
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+export LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+export GIT_COMMITTER_DATE='1798016400 +0000' GIT_TEST_DATE_NOW=1798016520
+";
+
+    /// The script's end where `$tree` holds the pinned git: Ubuntu's packages, or conda-forge's on
+    /// macOS, each with its own paths, as `bazel/hermetic.sh` names them.
+    const PINNED: &str = r#"
+if [ -d "$tree/usr" ]; then
+    export LD_LIBRARY_PATH="$tree/usr/lib/x86_64-linux-gnu"
+    export GIT_EXEC_PATH="$tree/usr/lib/git-core"
+    export GIT_TEMPLATE_DIR="$tree/usr/share/git-core/templates"
+    exec "$tree/usr/bin/git" "$@"
+fi
+export GIT_EXEC_PATH="$tree/libexec/git-core"
+export GIT_TEMPLATE_DIR="$tree/share/git-core/templates"
+exec "$tree/bin/git" "$@"
 "#;
+
+    /// The script that these tests run as git. Under Bazel, `NAMI_TEST_GIT` names the file beside
+    /// the pinned git's tree (`bazel/cargo_package.bzl`), and `PATH` is empty, so that no other git
+    /// can run; under cargo it is unset, and git is the one that `PATH` finds.
+    fn git_script() -> String {
+        let Some(marker) = env::var_os("NAMI_TEST_GIT") else {
+            return format!("{GIT}exec git \"$@\"\n");
+        };
+        let beside = env::current_dir().expect("a directory").join(marker);
+        let tree = beside.with_file_name("root");
+        assert!(tree.is_dir(), "the pinned git's tree: {}", tree.display());
+        format!("{GIT}tree='{}'{PINNED}", tree.display())
+    }
 
     /// Two tasks of one plan, of which the second waits for the first.
     const TASKS: &str = r#"{"tasks": [
@@ -122,39 +139,62 @@ esac
         fs::write(file, text).expect("writable");
     }
 
-    /// Claims `task` on the bare repository `remote` for `holder`, as another session's push does:
-    /// a branch `task/<task>` at a claim commit.
-    fn claim(remote: &Path, task: &str, holder: &str) {
-        let tip = format!("{task:0<40}");
-        let log = format!(
-            "\\00362026-12-23T09:00:00Z\\00372 minutes ago\\0037Claim {task}\n\n{holder}\n"
-        );
-        write(&remote.join("log").join(&tip), &log);
-        write(&remote.join("refs/heads/task").join(task), &format!("{tip}\n"));
+    /// Another session: its own repository, from which it pushes to the remote.
+    struct Session<'paths> {
+        /// The git program.
+        git: &'paths Path,
+        /// The session's repository.
+        root: &'paths Path,
+        /// The bare repository that it pushes to.
+        remote: &'paths Path,
+    }
+
+    impl Session<'_> {
+        /// Runs git with `arguments` in the session's repository.
+        fn run(&self, arguments: &[&str]) {
+            let ran = Command::new(self.git).args(arguments).current_dir(self.root).output();
+            let output = ran.expect("git starts");
+            let messages = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "git {arguments:?}: {messages}");
+        }
+
+        /// Pushes an empty commit with `message`, whose paragraphs are separate, to `branch`.
+        fn push(&self, message: [&str; 2], branch: &str) {
+            let [subject, body] = message;
+            self.run(&["commit", "--quiet", "--allow-empty", "-m", subject, "-m", body]);
+            let target = format!("HEAD:refs/heads/{branch}");
+            self.run(&["push", "--quiet", &self.remote.to_string_lossy(), &target]);
+        }
     }
 
     // Goal: a claim that another session pushes to the remote appears after a refresh, with its
     // holder, and the tasks it changes show as changed; a task that passes on disk appears so too;
     // a refresh without news changes nothing; and a remote that is gone fails the refresh.
-    // Method: the refresh action on a checkout's plans and a directory laid out as a bare
-    // repository, which a shell script reads in git's place, as these tests run without git.
+    // Method: the refresh action on a checkout whose remote is a local bare repository, to which
+    // another repository pushes, all with real git.
     #[test]
     fn a_new_claim_appears_after_a_refresh() {
         let scratch = env::temp_dir().join(format!("taskui-refresh-{}", process::id()));
         let (git, root) = (scratch.join("git"), scratch.join("checkout"));
-        let remote = scratch.join("remote.git");
+        let (remote, other) = (scratch.join("remote.git"), scratch.join("session"));
         let plan = root.join("docs/exec-plans/active/alpha");
-        write(&git, GIT);
+        write(&git, &git_script());
         fs::set_permissions(&git, Permissions::from_mode(0o755)).expect("its owner may");
-        write(&remote.join("HEAD"), "ref: refs/heads/main\n");
         write(&plan.join("tasks.json"), TASKS);
         write(&plan.join("plan.md"), "### one\nOne.\n### two\nTwo.\n");
-        let source = Source::Checkout { git, root, remote: remote.to_string_lossy().into_owned() };
+        fs::create_dir_all(&other).expect("writable");
+        let session = Session { git: &git, root: &other, remote: &remote };
+        session.run(&["init", "--quiet", "--bare", &remote.to_string_lossy()]);
+        session.run(&["init", "--quiet", &root.to_string_lossy()]);
+        session.run(&["init", "--quiet"]);
+        session.push(["The first commit", "It is on main."], "main");
+        let path = remote.to_string_lossy().into_owned();
+        let source = Source::Checkout { git: git.clone(), root, remote: path };
         let refresh = |state: &State| step(state, &Action::Refresh, &source);
         let first = source.read().expect("the plans are valid");
         let start = State::new(first, View::initial()).expect("a small board");
         let still = refresh(&start).expect("nothing new");
-        claim(&remote, "one", "agent: ada\nsession: s-1");
+        session.push(["Claim one", "agent: ada\nsession: s-1"], "task/one");
         let claimed = refresh(&still).expect("a claim");
         write(&plan.join("tasks.json"), &TASKS.replacen("false", "true", 1));
         let passed = refresh(&claimed).expect("a task that passes");
@@ -177,7 +217,7 @@ esac
         assert_eq!(passed.board().plans()[0].tasks[0].state, TaskState::Done, "it passes");
         assert_eq!(passed.board().plans()[0].tasks[1].state, TaskState::Ready, "so `two` is ready");
         let reason = gone.expect_err("no remote");
-        assert!(reason.contains("is no repository"), "{reason}");
+        assert!(reason.contains("does not appear to be a git repository"), "{reason}");
     }
 
     // Goal: a board from a file is read again too, and an action other than a refresh reads

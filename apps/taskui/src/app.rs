@@ -366,18 +366,26 @@ impl State {
             state: board::drawn_state(&task.identifier, &task.state),
             details: details::lines(plan, task),
         });
-        let highlights = Highlights { bright: self.bright(), focus, status: self.status() };
+        let path = self.is_path_bright().then(|| {
+            self.board.critical_path().into_iter().map(str::to_owned).collect::<Vec<String>>()
+        });
+        let highlights = Highlights { bright: self.bright(), path, focus, status: self.status() };
         Scene::new(&self.chart, &self.view, highlights, window)
+    }
+
+    /// True if the critical path is what stays bright: it is highlighted, and no search has a text.
+    fn is_path_bright(&self) -> bool {
+        self.view.critical && self.view.query.as_ref().is_none_or(String::is_empty)
     }
 
     /// The IDs of the tasks that stay bright while the others are dimmed: those that a search
     /// finds, or else those of the critical path while it is highlighted, or else the selected
     /// task's chain. `None` if nothing is dimmed.
     fn bright(&self) -> Option<BTreeSet<String>> {
-        let View { selected, query, critical, .. } = &self.view;
+        let View { selected, query, .. } = &self.view;
         let names: BTreeSet<&str> = if let Some(text) = query.as_ref().filter(|q| !q.is_empty()) {
             self.board.matching(text)
-        } else if *critical {
+        } else if self.is_path_bright() {
             self.board.critical_path().into_iter().collect()
         } else {
             self.board.chain(selected.as_ref()?)
@@ -726,15 +734,16 @@ mod tests {
     }
 
     // Goal: the critical path keeps its tasks bright, dims the rest, and in the now view brings
-    // the cards of its later tasks; toggled again, the view is as before. Method: a chain of three
-    // unfinished tasks, whose last one the now view leaves out, and a ready task beside it.
+    // the cards of its later tasks; toggled again, the view is as before. Of the edges, only the
+    // path's steps stay bright. Method: a chain of three unfinished tasks, whose last one the now
+    // view leaves out and also depends on the first, and a ready task beside it.
     #[test]
     fn the_critical_path_is_highlighted_on_demand() {
         let mut plans = state().board().plans().to_vec();
         let mut last = plans[0].tasks[2].clone();
         "a-last".clone_into(&mut last.identifier);
-        last.depends_on = vec!["a-wait".to_owned()];
-        let waiting = vec!["a-wait".to_owned()];
+        last.depends_on = vec!["a-held".to_owned(), "a-wait".to_owned()];
+        let waiting = last.depends_on.clone();
         last.state = TaskState::Blocked { waiting, can_stack_on: Vec::new() };
         plans[0].tasks.push(last);
         let start = State::new(Board::new(plans).expect("valid"), View::initial()).expect("valid");
@@ -755,6 +764,11 @@ mod tests {
         assert_eq!(cards(&path), expected, "the path, and the rest dimmed");
         let text = snapshot::text(&path.scene(super::WINDOW));
         assert!(text.contains("status status \"critical path: 3 unfinished\" at "), "{text}");
+        let edges = text.lines().filter(|line| line.starts_with("edge "));
+        let steps = edges.filter(|line| !line.ends_with(" dimmed"));
+        let names: Vec<_> = steps.filter_map(|line| line.split(' ').nth(1)).collect();
+        assert_eq!(names, ["a-held->a-wait", "a-wait->a-last"], "no shortcut: {text}");
+        assert!(text.contains("edge a-held->a-last "), "it is there, dimmed: {text}");
         assert_eq!(path.after(&Action::ToggleCriticalPath).expect("valid"), start, "as before");
     }
 

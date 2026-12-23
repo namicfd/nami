@@ -212,12 +212,7 @@ impl Board {
             }
             TaskState::Done | TaskState::Claimed(_) | TaskState::Ready => false,
         });
-        let current: BTreeSet<&str> =
-            open.iter().copied().chain(next.map(|task| task.identifier.as_str())).collect();
-        let mut done = tasks().filter(|task| task.state == TaskState::Done);
-        let finished = done.any(|task| current.contains(task.identifier.as_str()));
-        assert!(!finished, "a finished task is not current");
-        current
+        open.iter().copied().chain(next.map(|task| task.identifier.as_str())).collect()
     }
 
     /// The IDs along the longest chain of unfinished tasks, each a dependency of the next. Of

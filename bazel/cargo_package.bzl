@@ -136,6 +136,13 @@ TASKUI_TEST_ENV = {
 # at all. The check fails the test early instead, naming the variable.
 TASKUI_NEEDS = ["--needs", "FONTCONFIG_FILE", "--needs", "VK_DRIVER_FILES"]
 
+# The pinned git, with which taskui's tests refresh from a real remote: the same trees as xtask's
+# tests get (bazel/xtask.bzl). The variable names the MARKER file beside the tree, and the test
+# runs git by its path: its PATH stays empty.
+TEST_GIT = "NAMI_TEST_GIT"
+TEST_GIT_LINUX = "@test_tools"
+TEST_GIT_MACOS = "@test_tools_macos"
+
 def _runfiles_dir_impl(ctx):
     if not ctx.file.file:
         return [platform_common.TemplateVariableInfo({})]
@@ -376,7 +383,7 @@ def _pinned_test_tools(name):
     """What the unit and integration tests of package `name` load beyond their own files.
 
     Only the GUI apps' tests, taskui's and viewer's, load something: on Linux, the pinned
-    driver and fonts of their env.
+    driver and fonts of their env. taskui's get the pinned git too, on both systems.
 
     Args:
         name: the package's name.
@@ -394,12 +401,36 @@ def _pinned_test_tools(name):
         file = by_host(TASKUI_LIBRARY, None),
         variable = "TASKUI_LIBRARY_DIR",
     )
-    return struct(
+    tools = struct(
         env = by_host(TASKUI_TEST_ENV, {}),
         needs = by_host(TASKUI_NEEDS, []),
         # The files that env names, as $(rootpath) needs them, beside the whole tree.
         data = by_host([TASKUI_TREE, TASKUI_LVP_ICD, TASKUI_FONTS_CONF], []),
         toolchains = [":" + name + "_library_dir"],
+    )
+    return _with_git(tools) if name == "taskui" else tools
+
+def _with_git(tools):
+    """`tools`, as `_pinned_test_tools` returns them, and the pinned git.
+
+    Args:
+        tools: the struct.
+
+    Returns:
+        the struct with `TEST_GIT` in its `env` and git's tree in its `data`.
+    """
+    marker = "$(rootpath {}//:MARKER)"
+    return struct(
+        env = tools.env | by_host(
+            {TEST_GIT: marker.format(TEST_GIT_LINUX)},
+            {TEST_GIT: marker.format(TEST_GIT_MACOS)},
+        ),
+        needs = tools.needs,
+        data = tools.data + by_host(
+            [TEST_GIT_LINUX + "//:MARKER", TEST_GIT_LINUX + "//:tree"],
+            [TEST_GIT_MACOS + "//:MARKER", TEST_GIT_MACOS + "//:tree"],
+        ),
+        toolchains = tools.toolchains,
     )
 
 def wrapped_test(name, path, env = {}, needs = [], data = [], toolchains = [], tags = []):

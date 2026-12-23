@@ -90,8 +90,8 @@ struct Palette {
     /// The line of a dependency, the line below a heading, the left border of the details and the
     /// upper one of the status line.
     line: u32,
-    /// The line of a dependency between two highlighted tasks: of the selected task's chain, of
-    /// the critical path, or that a search finds.
+    /// The line of a highlighted dependency: a step of the critical path, or one between two tasks
+    /// of the selected task's chain or that a search finds.
     chain: u32,
     /// The background of the details and of the status line.
     panel: u32,

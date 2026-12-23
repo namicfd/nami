@@ -54,6 +54,9 @@ pub struct Highlights {
     /// The IDs of the tasks that stay bright while the other cards are dimmed; `None` if nothing
     /// is dimmed.
     pub bright: Option<BTreeSet<String>>,
+    /// The IDs along the critical path while that is what stays bright: of the edges, only its
+    /// steps then do. `None` if each edge between two bright tasks does.
+    pub path: Option<Vec<String>>,
     /// The selection, if any.
     pub focus: Option<Focus>,
     /// The text of the status line, if there is one.
@@ -175,7 +178,7 @@ impl Scene {
     /// of the view.
     #[must_use]
     pub fn new(chart: &Chart, view: &View, highlights: Highlights, window: WindowSize) -> Self {
-        let Highlights { bright, focus, status } = highlights;
+        let Highlights { bright, path, focus, status } = highlights;
         assert!(view.zoom > 0, "a zoom is positive");
         let longest = window.width.max(window.height);
         assert!(longest <= WINDOW_SIDE_MAX, "a window is not {longest} pixels long");
@@ -185,7 +188,13 @@ impl Scene {
         // The details cover the board, so what lies only behind them is not visible.
         let size = WindowSize { width: window.width - panel, ..window };
         let viewport = Viewport { size, pan: view.pan, zoom: view.zoom };
-        let mut elements = edges(chart, view, bright.as_ref(), viewport);
+        let chained = |edge: &Edge| {
+            emphasis(bright.as_ref(), |names| {
+                let both = names.contains(&edge.dependency) && names.contains(&edge.dependent);
+                both && path.as_ref().is_none_or(|tasks| is_step(tasks, edge))
+            })
+        };
+        let mut elements = edges(chart, view, viewport, chained);
         for lane in &chart.lanes {
             elements.extend(lane_elements(lane, view, bright.as_ref(), viewport));
         }
@@ -253,13 +262,20 @@ fn emphasis(
     }
 }
 
-/// The visible edges of `chart`, those between two tasks in `bright` after the others, so that they
-/// lie on top. An edge of a card in a folded lane is hidden with it.
+/// True if `edge` joins two tasks that follow each other in `path`.
+fn is_step(path: &[String], edge: &Edge) -> bool {
+    path.iter()
+        .zip(path.iter().skip(1))
+        .any(|(one, next)| *one == edge.dependency && *next == edge.dependent)
+}
+
+/// The visible edges of `chart`, which stand out as `chained` says, the highlighted ones after the
+/// others, so that they lie on top. An edge of a card in a folded lane is hidden with it.
 fn edges(
     chart: &Chart,
     view: &View,
-    bright: Option<&BTreeSet<String>>,
     viewport: Viewport,
+    chained: impl Fn(&Edge) -> Emphasis,
 ) -> Vec<Element> {
     let folded = chart.lanes.iter().filter(|lane| view.folded.contains(&lane.plan));
     let hidden: BTreeSet<&str> =
@@ -270,17 +286,15 @@ fn edges(
     let drawn = shown.filter_map(|edge| {
         let Edge { dependency, dependent, route } = edge;
         let area = viewport.edge_area(route)?;
-        let both =
-            |names: &BTreeSet<String>| names.contains(dependency) && names.contains(dependent);
         let corners = route.iter().map(|&corner| viewport.spot(corner)).collect();
-        let kind = Kind::Edge { route: corners, emphasis: emphasis(bright, both) };
+        let kind = Kind::Edge { route: corners, emphasis: chained(edge) };
         let identifier = format!("{dependency}->{dependent}");
         Some(Element { identifier, kind, text: String::new(), area })
     });
-    let (chained, mut others): (Vec<Element>, Vec<Element>) = drawn.partition(|element| {
+    let (on_top, mut others): (Vec<Element>, Vec<Element>) = drawn.partition(|element| {
         matches!(element.kind, Kind::Edge { emphasis: Emphasis::Chained, .. })
     });
-    others.extend(chained);
+    others.extend(on_top);
     others
 }
 

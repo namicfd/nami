@@ -546,8 +546,9 @@ fn a_needed_file_that_is_missing_fails_the_test() {
 // Goal: on Linux, the unit, binary unit and integration tests of the GUI apps, taskui and
 // viewer, and no other package's, get exactly the environment that loads the pinned lavapipe
 // driver and fonts (their doc tests cannot: rules_rust's runner clears the environment), every
-// path in it in the pinned tree or one that does not exist. It reads `bazel/cargo_package.bzl`
-// as text: under cargo, the tree itself does not exist.
+// path in it in the pinned tree or one that does not exist. taskui's also get the pinned git,
+// which this test does not check. It reads `bazel/cargo_package.bzl` as text: under cargo, the
+// tree itself does not exist.
 #[test]
 fn the_gui_apps_tests_get_only_the_pinned_driver_and_fonts() {
     let source = read(&xtask::workspace_root().join(CARGO_PACKAGE));
