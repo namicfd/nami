@@ -3,21 +3,35 @@
 - Date: 2026-12-22
 - Deciders: maintainer
 - Amends: ADR-20261217-0159 (point 3, "Forks are not an exception"; point 4, whose steps 4.2 and
-  4.3 land here for the gate, before the lints' UI tests, the ratchet with the canonical diffs,
-  and the test-integrity job have their Bazel forms), ADR-20261204-1907
-  (point 1, the two paths and `gate`'s choice between them; point 2, the job's `if:`; point 4, the
-  fallback to the cargo path; Enforcement, `ci_gate_recipes.rs`), ADR-20261205-0356 (points 1, 3
-  and 6, the two `if:`s, the fallback and `gate`'s own `if:`; Enforcement, the same test),
-  ADR-20261205-1214 (point 1, "Deleting it returns every job to cargo"; point 2, the forms of
-  the forks' gate and of check-pr, and the recipe for the lints' UI tests; point 11.1, the cargo
-  steps of the macOS jobs), ADR-20261204-1031 (point 5 and its Enforcement, `cargo xtask deny`
-  and `just deny`; point 6, the `just` jobs and the stop hook's `just check dylint`), ADR-20261205-1211 (points 1 and 3, and Enforcement: a checkout without
+  4.3 land here for the gate, before the lints' UI tests, the ratchet with the canonical diffs, and
+  the test-integrity job have their Bazel forms; Enforcement, `ci_gate_recipes.rs`),
+  ADR-20261203-0937 (Summary and points 1 and 2: of the seven jobs, `checks`, `tests` and
+  `release-checked` are gone, and so is the aggregator `gate` on GitHub's runners; Consequences,
+  "Two runner pools at once", the aggregator), ADR-20261204-1236 (Summary and point 1, the same
+  three of the seven jobs; point 2, the caches `gate-checks`, `gate-tests` and `gate-checked`,
+  which no job saves now; Consequences, "four jobs each": of the four, a push runs `lints`),
+  ADR-20261204-0829 (Summary and point 1, the same three jobs; point 2, the same three caches),
+  ADR-20261204-1907 (Summary and point 1, the two paths and `gate`'s choice between them; point 2,
+  the job's `if:`; point 3, the 45 minutes, which are 90 on GitHub's runners; point 4, the fallback
+  to the cargo path; Enforcement, `ci_gate_recipes.rs`; Consequences, the cargo path),
+  ADR-20261205-0356 (Summary and points 1, 3 and 6, the two `if:`s, the fallback and `gate`'s own
+  `if:`; point 2, the same three of the seven jobs; Enforcement, the same test; Consequences, the
+  forks' cargo path with its three caches, and "Unset, everything returns to cargo"),
+  ADR-20261205-1214 (point 1, "Deleting it returns every job to cargo"; point 2, the forms of the
+  forks' gate and of check-pr, and the recipe for the lints' UI tests; point 8, the aggregator
+  `gate`; point 11.1, the cargo steps of the macOS jobs; Enforcement, `ci_gate_recipes.rs`;
+  Consequences, cargo as "the path back"), ADR-20261209-2357 (Enforcement, the determinism hash in
+  `gate (tests)` and `gate (bazel)`: it is `//:determinism` in `gate`), ADR-20261217-0004
+  (Enforcement, point 7: the viewer's render tests run in `gate`), ADR-20261204-1031 (point 5 and
+  its Enforcement, `cargo xtask deny` and `just deny`; point 6, the `just` jobs and the stop hook's
+  `just check dylint`), ADR-20261205-1211 (points 1 and 3, and Enforcement: a checkout without
   `MODULE.bazel` has no gate and fails), ADR-20261217-0827 (points 1 to 3, Enforcement and
-  Consequences, the `bare metal` job), ADR-0003 (Enforcement, CI's `bare-metal` job and `just bare-metal`),
-  ADR-20261129-1827 (point 7, how the acceptance tests run), ADR-0009 (the
-  gate's commands, `just check`), ADR-0019 (the stop gate's command), ADR-0033 (points 6 and 8,
-  `just fmt`, `just fmt-check` and `just check`), ADR-20261222-1807 (point 2, the `just`
-  recipes)
+  Consequences, the `bare metal` job), ADR-0003 (Enforcement, CI's `bare-metal` job and `just
+  bare-metal`), ADR-20261129-1827 (point 7, how the acceptance tests run), ADR-0009 (the gate's
+  commands, `just check`), ADR-0019 (the stop gate's command), ADR-0033 (points 6 and 8, `just
+  fmt`, `just fmt-check` and `just check`), ADR-20261222-1807 (point 2, the `just` recipes;
+  Enforcement, `ci_gate_recipes.rs`, for whose test `ci_gate_runs_check_full` in
+  `xtask/tests/workflows.rs` now stands)
 - Summary: CI's gate is one job, `gate`, which runs `bazel/check-full.sh` for every pull request and
   merge group, forks included, and then check-pr, which runs a task's acceptance tests through
   Bazel. The determinism hash is the Bazel test `//:determinism`. The cargo gate jobs, the job
@@ -120,11 +134,15 @@ ratchet and the nightly's cargo-gamma on cargo for now.
   deleted.
 - **The rustdoc check keeps its Bazel form alone:** the `_rustdoc` targets, which `//...`
   builds. The recipe `just doc`, its cargo form, goes with the `justfile`.
-- **Other ADRs and the active plans still name a recipe or a job of the cargo path in
-  passing,** such as ADR-0006's `just check`. Those names are of their time: `bazel/README.md`, Commands, lists the command
-  of each check. Tidy's `cross-ref` lets every file below `docs/`, runbooks and playbooks
-  included, go on naming the deleted commands `deny`, `test` and `way-out` of `cargo xtask`, and
-  the deleted files `bazel/measure.sh`, `xtask/src/deny.rs` and `xtask/tests/ci_gate_recipes.rs`
+- **A crate's, an app's and a tool's tests keep a `TMPDIR` that is a symbolic link,** as
+  `cargo xtask test` gave them and their doctests: `bazel/crate_test.sh` gives it now
+  (ADR-20261217-0423).
+- **Other ADRs and the active plans still name a recipe or a job of the cargo path in passing,**
+  such as ADR-0006's `just check`. Where one says `gate (bazel)`, the job is now `gate`. Those
+  names are of their time: `bazel/README.md`, Commands, lists the command of each check. Tidy's
+  `cross-ref` lets every file below `docs/`, runbooks and playbooks included, go on naming the
+  deleted commands `deny`, `test` and `way-out` of `cargo xtask`, and the deleted files
+  `bazel/measure.sh`, `xtask/src/deny.rs` and `xtask/tests/ci_gate_recipes.rs`
   (`xtask/src/tidy/docs.rs`): the older ADRs cite them.
 - **The runner image** no longer needs `just`, cargo-nextest or cargo-deny for any job.
 
