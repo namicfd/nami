@@ -54,9 +54,9 @@ unused_qualifications = "warn"
 unreachable_pub = "warn"
 ambiguous_negative_literals = "warn"
 
-# Documentation (ADR-0033): the Bazel gate runs rustdoc on every crate, private items included,
-# with warnings denied. A crate root says what the crate is for, a backtick has its partner, and
-# no private item has a doctest.
+# Documentation (the strict-rust plan, task `rustdoc-gate`): the Bazel gate runs rustdoc on every
+# crate, private items included, with warnings denied. A crate root says what the crate is for, a
+# backtick has its partner, and no private item has a doctest.
 [workspace.lints.rustdoc]
 missing_crate_level_docs = "warn"
 unescaped_backticks = "warn"
