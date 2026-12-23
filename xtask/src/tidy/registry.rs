@@ -642,6 +642,49 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
+        identifier: "crate-header",
+        kind: RuleKind::Workspace,
+        summary: "The root of every crate under `crates/` starts, after its doc comment, with the \
+                  inner attributes fixed for its kind: `no_std` outside tests for `base` and \
+                  `kernels`, then the lints that only nami crates have, then \
+                  `#![doc(test(attr(deny(warnings))))]`.",
+        detail: "Reads `crates/<crate>/src/lib.rs` and `main.rs`, and compares the first inner \
+                 attributes that are no doc text with the fixed ones, spaces and line breaks \
+                 aside, in their order; other attributes may follow. The nami-only lints are \
+                 `print_stdout`, `print_stderr`, `std_instead_of_core` and \
+                 `std_instead_of_alloc`, which Cargo.toml's lint table cannot set for some crates \
+                 alone. The last attribute makes a doctest that compiles with a warning fail. \
+                 `extern crate alloc` in `base` or `kernels` is the ban `alloc-free-crate`'s to \
+                 report. A root that does not parse is reported by `parse` instead.",
+        reference: "ADR-0033, point 1",
+    },
+    Rule {
+        identifier: "cross-ref",
+        kind: RuleKind::Workspace,
+        summary: "Every repository path, section of `docs/TIGER_STYLE.md`, tidy rule and `cargo \
+                  xtask` command that a Rust comment, a message or a Markdown file cites exists.",
+        detail: "Reads the line comments and doc comments of Rust sources, their string literals \
+                 outside attributes, test modules and `tests` directories, and every Markdown \
+                 file, but nothing below `docs/research/`, `lints/ui/` or `xtask/fixtures/`. A \
+                 citation may wrap within a paragraph or a comment block. A path is a code span \
+                 without spaces, with a `/`, whose first part is a file or directory at the root, \
+                 read up to a placeholder such as `*` or `<id>`, without a line number or an \
+                 anchor; in Markdown also the target of a link. It is in the tree, or below an \
+                 `owner_paths` entry of a task that does not pass yet, for a file below `docs/`, \
+                 or below a row of `ABSENT_PATHS` in `xtask/src/tidy/docs.rs`, each with its \
+                 reason: paths that a tool makes or an example uses, and for files below `docs/` \
+                 paths that the tree once held or a decision names. A section is what follows the \
+                 guide's name and a comma, if it starts with a capital letter: a heading or the \
+                 bold lead of a paragraph. A rule is the code span after the words tidy rule, or \
+                 the id in the brackets of an error outside string literals, where a check of the \
+                 ratchet, an xtask command and a rustc error count too. A command is the word \
+                 after `cargo xtask`, wherever it stands. ADR ids are `adr-reference`'s. Not \
+                 seen: block comments, a path in a longer code span or outside one, a path \
+                 relative to another directory, a file name alone, an item after `::`, a link's \
+                 anchor and a link by reference.",
+        reference: "ADR-0033, point 10",
+    },
+    Rule {
         identifier: "debt-marker",
         kind: RuleKind::Source,
         summary: "No unfinished-work markers in Rust sources; unfinished work is a task.",
@@ -810,6 +853,18 @@ pub const RULES: &[Rule] = &[
                  foreign gate (`--policy`) reads the total from the policy directory, raised \
                  by the `gamma` rises that `expect-listed` accepts there.",
         reference: "ADR-0006, ADR-20261204-1926, ADR-20261217-1032",
+    },
+    Rule {
+        identifier: "expect-cites-record",
+        kind: RuleKind::Source,
+        summary: "The `reason` of every `#[expect]` cites an ADR or an issue (`#<n>`).",
+        detail: "Reads the `expect(...)`s that `expect-budget` counts, `cfg_attr` and macro bodies \
+                 included, and asks each for `reason = ` and a string that holds `ADR-` or `#` \
+                 before a digit; one without a reason cites nothing. `adr-reference` checks that \
+                 the ADR exists. Whether an issue exists, or the record allows the suppression, \
+                 is left to review. A cargo-gamma directive needs a reason (`gamma-reason`) but \
+                 no record.",
+        reference: "ADR-0033, point 9",
     },
     Rule {
         identifier: "expect-listed",
@@ -2019,7 +2074,7 @@ pub fn is_planned(rule_id: &str) -> bool {
     PLANNED.iter().any(|planned| planned.identifier == rule_id)
 }
 
-/// True if some table in this registry defines the tidy rule `rule_id`.
+/// True if some table in this registry defines `rule_id` as a tidy rule.
 #[must_use]
 pub fn is_registered(rule_id: &str) -> bool {
     rule_ids().any(|registered| registered == rule_id)

@@ -1,13 +1,15 @@
-//! Rules about documents: the ADRs (ADR-0000).
+//! Rules about documents: the ADRs (ADR-0000), and what every file cites (`cross-ref`).
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+use std::{fs, io};
 
 use super::Violation;
 // Which files are ADRs decides which files the ADR rules check, so it is core (ADR-0022).
 pub(crate) use super::is_adr_file_name;
 use crate::adr::identifier::AdrId;
 use crate::adr::index;
+use crate::task::plan;
 
 /// Sections every ADR must have (ADR-0000).
 const ADR_SECTIONS: [&str; 6] = [
@@ -203,15 +205,668 @@ pub(crate) fn check_adr_number(
     violations
 }
 
+/// A path that files may cite though the tree does not hold it (`cross-ref`).
+struct AbsentPath {
+    /// The path, relative to the root. What lies below it may be cited too.
+    path: &'static str,
+    /// Which files may cite it.
+    cited_in: CitedIn,
+    /// Why the tree does not hold it.
+    reason: &'static str,
+}
+
+/// The files that may cite an [`AbsentPath`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CitedIn {
+    /// Every file.
+    Everywhere,
+    /// The files below `docs/`: records of a decision or a plan, true when they were written.
+    Records,
+}
+
+/// The rows of [`AbsentPath`], sorted by path. A citation of a file that never was is wrong, so a
+/// row names a path that a tool makes, that another repository or an example holds, or that
+/// this tree once held or a record names as an idea.
+const ABSENT_PATHS: &[AbsentPath] = &[
+    AbsentPath {
+        path: ".cargo/config",
+        cited_in: CitedIn::Everywhere,
+        reason: "cargo's older name of `.cargo/config.toml`, which it still reads",
+    },
+    AbsentPath {
+        path: ".cargo/mutants.toml",
+        cited_in: CitedIn::Records,
+        reason: "removed with cargo-mutants (ADR-20261204-1926)",
+    },
+    AbsentPath {
+        path: ".claude/settings.local.json",
+        cited_in: CitedIn::Everywhere,
+        reason: "Claude Code's settings of one machine",
+    },
+    AbsentPath {
+        path: ".claude/worktrees",
+        cited_in: CitedIn::Everywhere,
+        reason: "Claude Code's worktrees, which git ignores",
+    },
+    AbsentPath {
+        path: ".github/workflows/mutants.yml",
+        cited_in: CitedIn::Records,
+        reason: "folded into the nightly (ADR-20261204-2002)",
+    },
+    AbsentPath {
+        path: ".github/workflows/passes.yml",
+        cited_in: CitedIn::Records,
+        reason: "removed (ADR-20261129-1827)",
+    },
+    AbsentPath {
+        path: "crates/a",
+        cited_in: CitedIn::Everywhere,
+        reason: "the made-up crate of examples and tests",
+    },
+    AbsentPath {
+        path: "crates/demo",
+        cited_in: CitedIn::Everywhere,
+        reason: "the made-up crate of tidy's fixtures",
+    },
+    AbsentPath {
+        path: "crates/fabric",
+        cited_in: CitedIn::Records,
+        reason: "built in M7 (ADR-0040)",
+    },
+    AbsentPath {
+        path: "crates/gpui",
+        cited_in: CitedIn::Records,
+        reason: "a crate of gpui's repository",
+    },
+    AbsentPath {
+        path: "docs/CMDLINE.md",
+        cited_in: CitedIn::Everywhere,
+        reason: "a document of cargo-gamma's repository",
+    },
+    AbsentPath {
+        path: "docs/CONFIG.md",
+        cited_in: CitedIn::Everywhere,
+        reason: "a document of cargo-gamma's repository",
+    },
+    AbsentPath {
+        path: "docs/DESIGN.md",
+        cited_in: CitedIn::Everywhere,
+        reason: "a document of cargo-gamma's repository",
+    },
+    AbsentPath {
+        path: "docs/RULES.md",
+        cited_in: CitedIn::Everywhere,
+        reason: "never committed (ADR-20261201-1517): `rules-doc` refuses it",
+    },
+    AbsentPath {
+        path: "docs/bazel.md",
+        cited_in: CitedIn::Records,
+        reason: "a document of the build host's repository",
+    },
+    AbsentPath {
+        path: "docs/design/index",
+        cited_in: CitedIn::Records,
+        reason: "an alternative that ADR-20261201-1517 turned down",
+    },
+    AbsentPath {
+        path: "docs/glossary.md",
+        cited_in: CitedIn::Everywhere,
+        reason: "planned: the row `glossary` of `registry::PLANNED`",
+    },
+    AbsentPath { path: "docs/learnings", cited_in: CitedIn::Records, reason: "retired (ADR-0021)" },
+    AbsentPath {
+        path: "docs/metrics",
+        cited_in: CitedIn::Records,
+        reason: "planned with the runner (ADR-0012)",
+    },
+    AbsentPath {
+        path: "lints/target",
+        cited_in: CitedIn::Everywhere,
+        reason: "the lint library's build output",
+    },
+    AbsentPath {
+        path: "xtask/agent-token.sh",
+        cited_in: CitedIn::Everywhere,
+        reason: "now the crate `xtask/agent-token` (ADR-20261206-1451)",
+    },
+    AbsentPath {
+        path: "xtask/src/json.rs",
+        cited_in: CitedIn::Records,
+        reason: "now `task-model/src/json.rs` (ADR-20261207-0532)",
+    },
+    AbsentPath {
+        path: "xtask/src/pr.rs",
+        cited_in: CitedIn::Records,
+        reason: "now `xtask/src/pull_request.rs`",
+    },
+    AbsentPath {
+        path: "xtask/src/queue/requeue.rs",
+        cited_in: CitedIn::Records,
+        reason: "removed (ADR-20261205-1116)",
+    },
+    AbsentPath {
+        path: "xtask/src/ratchet/carry.rs",
+        cited_in: CitedIn::Records,
+        reason: "removed since ADR-0022 named it",
+    },
+    AbsentPath {
+        path: "xtask/src/ratchet/mutants.rs",
+        cited_in: CitedIn::Records,
+        reason: "removed (ADR-20261204-2002)",
+    },
+];
+
+/// The names that a record below `docs/` may cite though no rule or command has them: tidy's rule
+/// for learnings, which ADR-0021 retired, and the command that ADR-20261206-1451 turned down.
+const RECORDED_NAMES: [&str; 2] = ["agent-token", "learning-format"];
+
+/// What a file may cite, read from the tree that is judged (`cross-ref`).
+pub(crate) struct Citable {
+    /// Every file and directory, relative to the root with `/` separators.
+    paths: BTreeSet<String>,
+    /// The paths that the unfinished tasks own, which they may still create.
+    planned: Vec<String>,
+    /// The style guide's headings, and the bold leads of its paragraphs, without the full stop.
+    sections: Vec<String>,
+    /// The ids of tidy's rules, from the snapshots in `xtask/fixtures/tidy/`, one per rule.
+    rules: BTreeSet<String>,
+    /// The commands that `xtask/src/main.rs` dispatches.
+    commands: BTreeSet<String>,
+}
+
+impl Citable {
+    /// Reads what the tree at `root`, whose files are `files`, holds.
+    ///
+    /// # Errors
+    ///
+    /// When the style guide, `xtask/src/main.rs` or a plan is there and cannot be read.
+    pub(crate) fn of_tree(root: &Path, files: &[PathBuf]) -> io::Result<Self> {
+        let read = |relative: &str| {
+            let path = root.join(relative);
+            if path.is_file() { fs::read_to_string(path) } else { Ok(String::new()) }
+        };
+        let mut paths = BTreeSet::new();
+        let mut rules = BTreeSet::new();
+        for file in files {
+            let above = file.ancestors().filter(|path| !path.as_os_str().is_empty());
+            paths.extend(above.map(|path| path.display().to_string()));
+            if file.parent() == Some(Path::new("xtask/fixtures/tidy"))
+                && file.extension().is_some_and(|extension| extension == "snapshot")
+            {
+                rules.extend(file.file_stem().map(|stem| stem.to_string_lossy().into_owned()));
+            }
+        }
+        // A tree without plans, such as a scratch one, plans nothing.
+        let has_plans = root.join("docs/exec-plans/active").is_dir();
+        let tasks = if has_plans { plan::load(root)?.0 } else { Vec::new() };
+        let open = tasks.into_iter().filter(|task| !task.passes);
+        let citable = Self {
+            paths,
+            planned: open.flat_map(|task| task.owner_paths).collect(),
+            sections: sections_of(&read(super::STYLE_GUIDE)?),
+            rules,
+            commands: commands_of(&read("xtask/src/main.rs")?),
+        };
+        assert!(citable.paths.len() >= files.len(), "every file is a path of its own");
+        Ok(citable)
+    }
+
+    /// True if `path`, which `relative` cites, is in the tree, is one that an open task may
+    /// create and a document names, or has a row in [`ABSENT_PATHS`] for that file.
+    fn holds_path(&self, relative: &Path, path: &str) -> bool {
+        assert!(!path.is_empty(), "a citation names a path");
+        let is_record = relative.starts_with("docs");
+        let cited = Path::new(path);
+        let is_planned = is_record && self.planned.iter().any(|owned| cited.starts_with(owned));
+        let is_listed = ABSENT_PATHS.iter().any(|row| {
+            assert!(!row.reason.is_empty(), "a row says why: {}", row.path);
+            cited.starts_with(row.path) && (row.cited_in == CitedIn::Everywhere || is_record)
+        });
+        self.paths.contains(path) || is_planned || is_listed
+    }
+
+    /// True if `text` starts with the name of a section of the style guide, as a whole.
+    fn starts_with_section(&self, text: &str) -> bool {
+        self.sections.iter().any(|section| {
+            let after = text.strip_prefix(section.as_str());
+            after.is_some_and(|rest| !rest.starts_with(|next: char| next.is_alphanumeric()))
+        })
+    }
+
+    /// True if `error[<identifier>]` is printed by a tool of this repository or by rustc: a tidy
+    /// rule, a check of the ratchet, an xtask command that prints its own name, or `E0308`.
+    fn prints_error(&self, identifier: &str) -> bool {
+        let digits = identifier.strip_prefix('E').unwrap_or_default();
+        let is_rustc = digits.len() == 4 && digits.bytes().all(|byte| byte.is_ascii_digit());
+        let is_ratchet = identifier.starts_with("ratchet-");
+        let is_known = self.rules.contains(identifier) || self.commands.contains(identifier);
+        is_rustc || is_ratchet || is_known
+    }
+}
+
+/// The section names of the style guide `text`: its headings, and the bold leads of its
+/// paragraphs, such as `**How rules are enforced.**`, without the full stop.
+fn sections_of(text: &str) -> Vec<String> {
+    let mut sections = Vec::new();
+    for line in text.lines() {
+        let lead = line.strip_prefix("**").and_then(|rest| rest.split_once("**"));
+        if line.starts_with('#') {
+            sections.push(line.trim_start_matches('#').trim().to_owned());
+        } else if let Some((name, _)) = lead {
+            sections.push(name.trim_end_matches(['.', ':']).to_owned());
+        } else {
+            // Prose names no section.
+        }
+    }
+    sections.retain(|section| !section.is_empty());
+    assert!(sections.len() <= text.lines().count(), "a line names one section at most");
+    sections
+}
+
+/// The commands that `main`, the text of `xtask/src/main.rs`, dispatches: the first word of each
+/// match arm that starts with `["<word>"`.
+fn commands_of(main: &str) -> BTreeSet<String> {
+    let commands: BTreeSet<String> = main
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("[\"")?.split_once('"'))
+        .map(|(command, _)| command.to_owned())
+        .collect();
+    assert!(commands.len() <= main.lines().count(), "a line dispatches one command at most");
+    commands
+}
+
+/// A run of prose that is read as one text: a paragraph of a document, a block of comments or
+/// a string literal. A citation may wrap from one of its lines to the next.
+struct Passage {
+    /// The lines, joined with spaces.
+    text: String,
+    /// The offset in `text` at which each line starts, with the line's number.
+    starts: Vec<(usize, u32)>,
+    /// True for a string literal, whose `error[..]` is output and cites nothing.
+    is_literal: bool,
+}
+
+impl Passage {
+    /// The passage of `lines`, each with its number.
+    fn of_lines<'text>(lines: impl IntoIterator<Item = (u32, &'text str)>) -> Self {
+        let mut passage = Self { text: String::new(), starts: Vec::new(), is_literal: false };
+        for (number, line) in lines {
+            assert!(number > 0, "lines count from 1");
+            passage.starts.push((passage.text.len(), number));
+            passage.text.push_str(line.trim());
+            passage.text.push(' ');
+        }
+        assert!(passage.starts.is_sorted(), "the lines are in order");
+        passage
+    }
+
+    /// The number of the line that holds the byte at `offset`.
+    fn line_at(&self, offset: usize) -> u32 {
+        assert!(offset <= self.text.len(), "the offset is in the passage");
+        let started = self.starts.partition_point(|&(start, _)| start <= offset);
+        let line = started.checked_sub(1).and_then(|index| self.starts.get(index));
+        line.map(|&(_, number)| number).expect("the first line starts at offset 0")
+    }
+
+    /// The code spans, each with its offset and its text: what lies between two runs of
+    /// backticks of one length, as `CommonMark` pairs them. An unpaired run opens nothing.
+    fn code_spans(&self) -> Vec<(usize, &str)> {
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for (offset, _) in self.text.match_indices('`') {
+            match runs.last_mut() {
+                Some((start, length)) if *start + *length == offset => *length += 1,
+                _ => runs.push((offset, 1)),
+            }
+        }
+        let mut spans = Vec::new();
+        let mut resume = 0;
+        for (index, &(start, length)) in runs.iter().enumerate() {
+            if index < resume {
+                continue;
+            }
+            let after = runs.iter().enumerate().skip(index + 1);
+            let mut closing = after.filter(|(_, run)| run.1 == length);
+            if let Some((closer, &(end, _))) = closing.next() {
+                spans.push((start + length, &self.text[start + length..end]));
+                resume = closer + 1;
+            }
+        }
+        assert!(spans.len() <= runs.len(), "each span has a run that opens it");
+        spans
+    }
+}
+
+/// The paragraphs of the Markdown document `text`, split at blank lines.
+fn paragraphs(text: &str) -> Vec<Passage> {
+    let numbered: Vec<(u32, &str)> = (1_u32..).zip(text.lines()).collect();
+    let passages: Vec<Passage> = numbered
+        .split(|(_, line)| line.trim().is_empty())
+        .filter(|lines| !lines.is_empty())
+        .map(|lines| Passage::of_lines(lines.iter().copied()))
+        .collect();
+    assert!(passages.len() <= numbered.len(), "a paragraph has a line");
+    passages
+}
+
+/// The passages of the Rust source `text` at `relative`: its blocks of line comments and, unless
+/// it is test code, its string literals outside attributes and test modules. A test's literals
+/// are its inputs, not citations.
+fn source_passages(relative: &Path, text: &str) -> Vec<Passage> {
+    let mut passages: Vec<Passage> =
+        super::text::comment_passages(text).into_iter().map(Passage::of_lines).collect();
+    let is_test =
+        |part: Component<'_>| part.as_os_str() == "tests" || part.as_os_str() == "tests.rs";
+    // Only a path, a section or a command is read in a literal, so a text with none is not lexed.
+    let may_cite = text.contains('`') || text.contains("TIGER_STYLE.md");
+    if !may_cite || relative.components().any(is_test) {
+        return passages;
+    }
+    for (line, value) in super::tokens::message_literals(text) {
+        let mut passage = Passage::of_lines([(line, value.as_str())]);
+        passage.is_literal = true;
+        passages.push(passage);
+    }
+    passages
+}
+
+/// The rule `cross-ref`: every repository path, section of the style guide, rule id and xtask
+/// command that `text`, the file at `relative`, cites is in `citable` (ADR-0033, point 10).
+/// Reads Rust sources and Markdown; any other file yields nothing.
+pub(crate) fn check_cross_refs(relative: &Path, text: &str, citable: &Citable) -> Vec<Violation> {
+    let extension = relative.extension().map_or_default(|extension| extension.to_string_lossy());
+    let passages = match extension.as_ref() {
+        "rs" => source_passages(relative, text),
+        "md" => paragraphs(text),
+        _ => return Vec::new(),
+    };
+    let mut violations = Vec::new();
+    for passage in &passages {
+        let mut problems = path_problems(relative, passage, citable);
+        problems.extend(name_problems(relative, passage, citable));
+        for (offset, problem) in problems {
+            let message = format!("{problem} (ADR-0033, point 10)");
+            violations.push(Violation::new(relative, passage.line_at(offset), CROSS_REF, message));
+        }
+    }
+    violations.sort_by_key(|violation| violation.line);
+    assert!(violations.iter().all(|violation| violation.line > 0), "each names its line");
+    violations
+}
+
+/// The rule that a citation names something that exists.
+const CROSS_REF: &str = "cross-ref";
+
+/// The paths that `passage` of the file at `relative` cites and `citable` does not hold, each
+/// with its offset: a code span without spaces whose first component is a directory at the
+/// root, and in a document the target of a link, relative to the document.
+fn path_problems(relative: &Path, passage: &Passage, citable: &Citable) -> Vec<(usize, String)> {
+    let mut problems = Vec::new();
+    for (offset, span) in passage.code_spans() {
+        let Some(path) = cited_path(span) else {
+            continue;
+        };
+        let (first, _) = path.split_once('/').unwrap_or((path.as_str(), ""));
+        let is_repository = span.contains('/') && citable.paths.contains(first);
+        if is_repository && !citable.holds_path(relative, &path) {
+            problems.push((offset, missing_path(&path)));
+        }
+    }
+    let is_document = relative.extension().is_some_and(|extension| extension == "md");
+    let links = passage.text.match_indices("](").filter(|_| is_document);
+    for (offset, opening) in links {
+        let rest = &passage.text[offset + opening.len()..];
+        let target = rest.split([')', ' ']).next().unwrap_or_default();
+        let file = target.split('#').next().unwrap_or_default();
+        if file.is_empty() || file.contains(':') || file.contains(['<', '`']) {
+            continue;
+        }
+        let directory = relative.parent().unwrap_or_else(|| Path::new(""));
+        let is_held = joined(directory, file)
+            .is_some_and(|path| path.is_empty() || citable.holds_path(relative, &path));
+        if !is_held {
+            problems.push((offset, missing_path(file)));
+        }
+    }
+    problems
+}
+
+/// What is wrong with a citation of `path`, which is not in the tree, and how to fix it.
+fn missing_path(path: &str) -> String {
+    format!(
+        "`{path}` is not in the tree; cite a file or directory that exists. A record may cite one \
+         that is gone, and any file one that a tool makes, with a row in `ABSENT_PATHS` in \
+         xtask/src/tidy/docs.rs"
+    )
+}
+
+/// The path that the code span `span` cites, without its line number, its anchor and what follows
+/// a placeholder: `crates/*/src` cites `crates`. `None` for a span that is no path.
+fn cited_path(span: &str) -> Option<String> {
+    if span.is_empty() || span.starts_with('/') || span.contains(char::is_whitespace) {
+        return None;
+    }
+    let path = span.split(['#', ':']).next().unwrap_or_default();
+    let is_placeholder = |part: &&str| {
+        let is_pattern = part.contains(['<', '>', '*', '{', '}', '$', '[', ']', '\\', '…']);
+        is_pattern || part.contains("..") || part.starts_with("NNNN") || part.starts_with("YYYY")
+    };
+    let known: Vec<&str> = path
+        .split('/')
+        .take_while(|part| !is_placeholder(part))
+        .filter(|part| !part.is_empty())
+        .collect();
+    assert!(known.len() <= path.len() + 1, "a part takes a byte or a separator");
+    (!known.is_empty()).then(|| known.join("/"))
+}
+
+/// The path of `target` from `directory`, relative to the root, with each `..` resolved, or `None`
+/// if it leaves the root.
+fn joined(directory: &Path, target: &str) -> Option<String> {
+    let mut parts: Vec<String> = directory
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                let _: String = parts.pop()?;
+            }
+            name => parts.push(name.to_owned()),
+        }
+    }
+    assert!(!parts.iter().any(|part| part == ".."), "every `..` is resolved");
+    Some(parts.join("/"))
+}
+
+/// The sections, rule ids and commands that `passage` cites and `citable` does not hold, each
+/// with its offset. A tree without rules or commands of its own has none to compare with.
+fn name_problems(relative: &Path, passage: &Passage, citable: &Citable) -> Vec<(usize, String)> {
+    let text = passage.text.as_str();
+    let mut problems = Vec::new();
+    let is_record = relative.starts_with("docs");
+    let is_recorded = |name: &str| is_record && RECORDED_NAMES.contains(&name);
+    for (offset, found) in text.match_indices("TIGER_STYLE.md") {
+        let after = text[offset + found.len()..].trim_start_matches('`');
+        let Some(section) = after.strip_prefix(", ") else {
+            continue;
+        };
+        let is_name = section.starts_with(char::is_uppercase) && !section.starts_with("ADR-");
+        if is_name && !citable.starts_with_section(section) {
+            let name = section.split(['.', ',', ';', ':', ')', '`']).next().unwrap_or_default();
+            problems.push((
+                offset,
+                format!("docs/TIGER_STYLE.md has no section `{name}`; name one of its headings"),
+            ));
+        }
+    }
+    if !citable.commands.is_empty() {
+        for (offset, found) in text.match_indices("cargo xtask ") {
+            let command = leading_word(&text[offset + found.len()..]);
+            if !command.is_empty() && !citable.commands.contains(command) && !is_recorded(command) {
+                problems.push((
+                    offset,
+                    format!(
+                        "xtask/src/main.rs dispatches no command `{command}`; cite one that \
+                         `cargo xtask` lists, or put `cargo xtask` alone in backticks"
+                    ),
+                ));
+            }
+        }
+    }
+    if citable.rules.is_empty() {
+        return problems;
+    }
+    for (offset, found) in text.match_indices("tidy rule `") {
+        let rule = leading_word(&text[offset + found.len()..]);
+        if !rule.is_empty() && !citable.rules.contains(rule) && !is_recorded(rule) {
+            problems.push((offset, missing_rule(rule)));
+        }
+    }
+    for (offset, found) in text.match_indices("error[").filter(|_| !passage.is_literal) {
+        let rule = text[offset + found.len()..].split(']').next().unwrap_or_default();
+        let is_name = rule.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+        if is_name && !rule.is_empty() && !citable.prints_error(rule) {
+            problems.push((offset, missing_rule(rule)));
+        }
+    }
+    problems
+}
+
+/// What is wrong with a citation of `rule`, which is no registered tidy rule.
+fn missing_rule(rule: &str) -> String {
+    format!("no tidy rule is called `{rule}`; `cargo xtask rules` lists them")
+}
+
+/// The lower-case letters, digits and dashes that `text` starts with.
+fn leading_word(text: &str) -> &str {
+    let is_word = |next: char| next.is_ascii_lowercase() || next.is_ascii_digit() || next == '-';
+    let end = text.find(|next: char| !is_word(next)).unwrap_or(text.len());
+    assert!(text.is_char_boundary(end), "the word ends at a character");
+    &text[..end]
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::{adr_file_names, check_adr, check_adr_number};
-    use crate::tidy::entries_of;
+    use super::{
+        ABSENT_PATHS, Citable, adr_file_names, check_adr, check_adr_number, check_cross_refs,
+    };
+    use crate::tidy::scratch::Scratch;
+    use crate::tidy::{entries_of, tree_files};
 
     fn rules(violations: &[super::Violation]) -> Vec<&'static str> {
         violations.iter().map(|violation| violation.rule).collect()
+    }
+
+    /// The lines of `cross-ref`'s reports on `text` at `relative`, in a tree with a file, a style
+    /// guide, one command, one rule and one open task.
+    fn cross_ref_lines(relative: &str, text: &str) -> Vec<u32> {
+        let tree = Scratch::new("cross-ref");
+        tree.write("docs/a.md", "# A\n");
+        tree.write(
+            "docs/TIGER_STYLE.md",
+            "## Safety\n\n**How it works.** Prose.\n### Off, by one\n",
+        );
+        tree.write("xtask/src/main.rs", "    match words {\n        [\"tidy\", rest @ ..] => {}\n");
+        tree.write("xtask/fixtures/tidy/usize.snapshot", "rule Source\n");
+        tree.write("docs/exec-plans/active/p/plan.md", "### next\n");
+        let task = "{\"tasks\": [{\"id\": \"next\", \"title\": \"T\", \"depends_on\": [], \
+                    \"owner_paths\": [\"xtask/new\"], \
+                    \"acceptance\": [\"a\"], \"passes\": false}]}";
+        tree.write("docs/exec-plans/active/p/tasks.json", task);
+        let files = tree_files(tree.root()).unwrap();
+        let citable = Citable::of_tree(tree.root(), &files).unwrap();
+        let violations = check_cross_refs(Path::new(relative), text, &citable);
+        assert!(violations.iter().all(|violation| violation.rule == "cross-ref"), "one rule");
+        violations.iter().map(|violation| violation.line).collect()
+    }
+
+    // Goal: a path, a link, a section, a rule and a command that the tree does not hold are each
+    // reported at their line, in a document, a comment and a message, wrapped ones too, and those
+    // that it holds are not. Method: one citation of each kind, first missing, then found.
+    #[test]
+    fn cross_ref_rule_fires() {
+        let none: Vec<u32> = Vec::new();
+        let document = |text: &str| cross_ref_lines("docs/b.md", text);
+        let missing = [
+            "`docs/gone.md`",
+            "``docs/gone.md``",
+            "`docs/gone.md:3`",
+            "`docs/gone/<id>.md`",
+            "[a](gone.md)",
+            "[a](../gone.md#b)",
+            "[a](../../a.md)",
+            "`TIGER_STYLE.md`, Gone",
+            "TIGER_STYLE.md, Safetynet",
+            "`cargo xtask gone`",
+            "the tidy rule `gone`",
+            "`error[gone]`",
+        ];
+        for text in missing {
+            assert_eq!(document(&format!("# B\n\nOne line, then\n{text}.\n")), [4], "{text}");
+        }
+        let found = [
+            "`docs/a.md`",
+            "`docs/`",
+            "`docs/*.md`",
+            "`docs/a.md:3`",
+            "`docs/a.md#top`",
+            "`a/gone.md`",
+            "`gone.md`",
+            "`docs/gone.md and more`",
+            "`docs/design/YYYYMMDD-HHMM-a.md`",
+            "[a](a.md)",
+            "[a](../docs/a.md#b)",
+            "[a](#b)",
+            "[a](https://a.org/gone.md)",
+            "`TIGER_STYLE.md`, Safety",
+            "TIGER_STYLE.md, How it works",
+            "TIGER_STYLE.md, Off, by one",
+            "`TIGER_STYLE.md`, which",
+            "`cargo xtask tidy`",
+            "`cargo xtask`",
+            "`cargo xtask <command>`",
+            "the tidy rule `usize`",
+            "`error[usize]`",
+            "`error[ratchet-class]`",
+            "`error[E0308]`",
+            "`error[<rule>]`",
+        ];
+        for text in found {
+            // `docs/design/` is not in the scratch tree, so the placeholder's row names `docs/`.
+            let cited = text.replace("docs/design/", "docs/");
+            assert_eq!(document(&format!("{cited}\n")), none, "{text}");
+        }
+        assert_eq!(document("TIGER_STYLE.md, Off,\nby one, `docs/a.md`\n"), none, "wrapped");
+        assert_eq!(document("Fine.\nTIGER_STYLE.md,\nGone.\n"), [2], "wrapped, at its start");
+        let source = |text: &str| cross_ref_lines("xtask/src/a.rs", text);
+        assert_eq!(source("/// See\n/// `docs/gone.md`.\nfn a() {}\n"), [2], "a doc comment");
+        assert_eq!(source("fn a() {} // `docs/gone.md`\n"), [1], "a trailing comment");
+        let message = "fn a() {\n    panic!(\"see `docs/gone.md`\");\n}\n";
+        assert_eq!(source(message), [2], "a message, in a macro's arguments");
+        assert_eq!(cross_ref_lines("xtask/tests/a.rs", message), none, "a test's input");
+        assert_eq!(source(&format!("#[cfg(test)]\nmod tests {{\n{message}}}\n")), none, "as well");
+        assert_eq!(source("fn a() { format!(\"error[gone]\") }\n"), none, "output, no citation");
+        assert_eq!(cross_ref_lines("docs/a.txt", "`docs/gone.md`\n"), none, "neither kind of file");
+    }
+
+    // Goal: a path that an open task may create is cited by documents only; a path of the table is
+    // cited by the files its row names; and the rows are sorted, each once, with a reason.
+    #[test]
+    fn cross_ref_knows_the_absent_paths() {
+        let none: Vec<u32> = Vec::new();
+        assert_eq!(cross_ref_lines("docs/b.md", "`xtask/new/a.rs`\n"), none, "an open task's");
+        assert_eq!(cross_ref_lines("xtask/src/a.rs", "// `xtask/new/a.rs`.\n"), [1], "in code");
+        assert_eq!(cross_ref_lines("docs/b.md", "`docs/learnings/a.md`\n"), none, "a record");
+        assert_eq!(cross_ref_lines("xtask/src/a.rs", "// `docs/learnings/`.\n"), [1], "in code");
+        assert_eq!(cross_ref_lines("xtask/src/a.rs", "// `docs/RULES.md`.\n"), none, "anywhere");
+        assert_eq!(cross_ref_lines("docs/b.md", "tidy rule `learning-format`\n"), none, "retired");
+        assert_eq!(cross_ref_lines("bazel/a.md", "tidy rule `learning-format`\n"), [1], "not here");
+        let is_ordered = ABSENT_PATHS.is_sorted_by(|left, right| left.path < right.path);
+        assert!(is_ordered, "the rows are sorted by path, each once");
+        assert!(ABSENT_PATHS.iter().all(|row| !row.reason.is_empty()), "each row says why");
     }
 
     // Goal: two ADR files with the same number, of either kind, are both reported, each naming

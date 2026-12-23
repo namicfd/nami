@@ -2934,6 +2934,55 @@ fn script_literals(all: &[Vec<TokenTree>]) -> Vec<(&Literal, String, bool)> {
     read
 }
 
+/// The string literals of the Rust source `text` that its code may print, each with its line and
+/// its value: those outside every attribute, doc comments included, and outside every item under
+/// `#[cfg(test)]` or `#[test]`, macro bodies read too. Empty if the source does not lex, which the
+/// `parse` rule reports.
+pub(crate) fn message_literals(text: &str) -> Vec<(u32, String)> {
+    let Ok(stream) = text.parse::<TokenStream>() else {
+        return Vec::new();
+    };
+    let mut pending = vec![stream];
+    let mut found = Vec::new();
+    for _ in 0..TOKEN_GROUPS_MAX {
+        let Some(sequence) = pending.pop() else {
+            found.sort();
+            return found;
+        };
+        let (mut after_hash, mut is_test) = (false, false);
+        for tree in sequence {
+            match &tree {
+                TokenTree::Group(group) if after_hash => {
+                    let attribute = group.stream().to_string().replace(' ', "");
+                    is_test |= attribute == "cfg(test)" || attribute == "test";
+                }
+                TokenTree::Group(group) => {
+                    let is_body = group.delimiter() == Delimiter::Brace;
+                    pending.extend((!is_test).then(|| group.stream()));
+                    is_test &= !is_body;
+                }
+                TokenTree::Literal(literal) => found.extend(string_value(literal)),
+                TokenTree::Punct(punct) if punct.as_char() == ';' => is_test = false,
+                TokenTree::Punct(_) | TokenTree::Ident(_) => {}
+            }
+            let is_hash = matches!(&tree, TokenTree::Punct(punct) if punct.as_char() == '#');
+            let is_bang = matches!(&tree, TokenTree::Punct(punct) if punct.as_char() == '!');
+            after_hash = is_hash || after_hash && is_bang;
+        }
+    }
+    panic!("{TOKEN_GROUPS_MAX} or more token groups in one source");
+}
+
+/// The line and the value of `literal` if it is a string, plain or raw.
+fn string_value(literal: &Literal) -> Option<(u32, String)> {
+    let Lit::Str(string) = Lit::new(literal.clone()) else {
+        return None;
+    };
+    let line = u32::try_from(literal.span().start().line).expect("fewer than 2^32 lines");
+    assert!(line > 0, "spans carry their lines, counted from 1");
+    Some((line, string.value()))
+}
+
 /// The directories where a program of the base may be named: where every machine and executor
 /// image keeps it. Homebrew's `/opt/homebrew/bin/bash` is not the image's.
 const BASE_DIRECTORIES: [&str; 4] = ["/bin", "/usr/bin", "/sbin", "/usr/sbin"];

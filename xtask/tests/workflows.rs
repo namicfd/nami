@@ -3578,7 +3578,7 @@ fn assert_no_expression_argument(key: &str, line: &str) {
 
 /// Fails if `line`, a step's command, a line of an action's command input or a script's line
 /// that runs the tests ([`test_lines`], [`script_runs_tests`]) in `place`, such as job `a` or
-/// script `bazel/test.sh`, holds a shell variable, a `$`, as in `cargo test $FLAGS` or
+/// script `test.sh`, holds a shell variable, a `$`, as in `cargo test $FLAGS` or
 /// `cargo test "$@"`: the reader cannot see its value, which could narrow the run or keep the
 /// tests from running, as an expression's could ([`assert_no_expression_argument`]). The whole line
 /// is read, so a `$` in another of its commands, or in a quoted argument, fails too, which errs on
