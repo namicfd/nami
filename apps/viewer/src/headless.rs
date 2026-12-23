@@ -186,18 +186,23 @@ pub(crate) fn render_clicked(state: State, clicks: &[(f32, f32)]) -> anyhow::Res
     render_after(state, &inputs)
 }
 
-/// Renders `state` as [`render_state`] does, after a drag along `path`: the left button goes down
-/// at its first place, is held over the others and goes up at the last; then the mouse moves back
-/// to the first with no button held.
+/// Renders `state` as [`render_state`] does, after a drag along each of `paths`, in order: the left
+/// button goes down at the path's first place, is held over the others and goes up at the last.
+/// Then the mouse moves to the first place of all with no button held.
 #[cfg(all(test, not(target_os = "macos")))]
-pub(crate) fn render_dragged(state: State, path: &[(f32, f32)]) -> anyhow::Result<Shot> {
-    let (Some(&first), Some(&last)) = (path.first(), path.last()) else {
-        anyhow::bail!("a drag needs a place to start");
-    };
-    let held = path.iter().skip(1).map(|&place| moved(place, Some(gpui::MouseButton::Left)));
-    let mut inputs = vec![press(first)];
-    inputs.extend(held);
-    inputs.extend([release(last), moved(first, None)]);
+pub(crate) fn render_dragged(state: State, paths: &[&[(f32, f32)]]) -> anyhow::Result<Shot> {
+    let mut inputs = Vec::new();
+    for path in paths {
+        let (Some(&first), Some(&last)) = (path.first(), path.last()) else {
+            anyhow::bail!("a drag needs a place to start");
+        };
+        inputs.push(press(first));
+        let held = path.iter().skip(1);
+        inputs.extend(held.map(|&place| moved(place, Some(gpui::MouseButton::Left))));
+        inputs.push(release(last));
+    }
+    let first = paths.first().and_then(|path| path.first());
+    inputs.extend(first.map(|&place| moved(place, None)));
     render_after(state, &inputs)
 }
 

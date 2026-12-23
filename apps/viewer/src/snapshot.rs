@@ -1,8 +1,12 @@
 //! The app's state written as JSON with a text snapshot (ADR-20261217-0004, point 7).
 //!
 //! The JSON holds the whole [`State`], so [`from_json`] restores it: of open runs it holds their
-//! directories and the slider's position, and reading it opens them again. The text says what the
-//! window shows, one line for each item of the scene, in the order they are drawn.
+//! directories and the slider's position, and reading it opens them again. So it restores the same
+//! view only while the runs hold the same output times, since a new one can move the later
+//! positions, and, where a directory's path is relative, only from the same current directory.
+//!
+//! The text says what the window shows, one line for each item of the scene, in the order they are
+//! drawn.
 
 use std::fmt::Write as _;
 

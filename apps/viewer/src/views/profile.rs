@@ -8,11 +8,16 @@
 //! Each run is asked for one sample per logical pixel of the window's width, and its steps lie on
 //! the edges that the answer gives, since samples may differ by a cell in width.
 //!
+//! Times are compared exactly. Two runs may write the same time with different rounding, such as
+//! 0.3 and 0.30000000000000004: the slider has a position for each, and at the earlier one the
+//! run that wrote the later still shows its output before that.
+//!
 //! The runs are listed when they are opened: a later output shows once they are opened again.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use viewer_core::request::{self, ProfileRequest};
 use viewer_core::run::{Run, RunTime};
 use viewer_core::scene::{AxisSettings, Cells, Colour, Curve, Font, Plot, Series, Size};
@@ -75,6 +80,17 @@ struct OpenRun {
     times: Box<[RunTime]>,
 }
 
+/// What [`OpenRun::open`] opens.
+#[derive(Debug, Clone, Copy)]
+struct RunChoice<'text> {
+    /// The run's directory.
+    directory: &'text str,
+    /// The run's name in the legend.
+    name: &'text str,
+    /// The output's name.
+    output: &'text str,
+}
+
 /// The slider's track in the window: where its knob lies for each position.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Track {
@@ -91,8 +107,8 @@ impl Profiles {
     ///
     /// # Errors
     ///
-    /// No run, a run named twice, more runs than there are colours, or a run that cannot be read
-    /// or holds no finished time of the output.
+    /// No run, a run named twice, also by two different paths, more runs than there are colours, or
+    /// a run that cannot be read or holds no finished time of the output.
     pub fn open(overlay: Overlay) -> Result<Self> {
         let named = &overlay.runs;
         ensure!(!named.is_empty(), "a profile needs a run: name at least one");
@@ -102,15 +118,14 @@ impl Profiles {
             named.len(),
             COLOURS.len()
         );
-        for (run, before) in named.iter().zip(0..) {
-            let twice = named.iter().take(before).any(|other| other == run);
-            ensure!(!twice, "the run {run} is named twice: name it once");
-        }
         let runs = legend_names(named)
             .iter()
             .zip(named)
-            .map(|(name, directory)| OpenRun::open(name, directory, &overlay.output))
+            .map(|(name, directory)| {
+                OpenRun::open(RunChoice { directory, name, output: &overlay.output })
+            })
             .collect::<Result<Box<[OpenRun]>>>()?;
+        refuse_twice(named)?;
         let every = runs.iter().flat_map(|run| &run.times);
         let mut times: Vec<f64> = every.map(|time| time.moment.time).collect();
         times.sort_by(f64::total_cmp);
@@ -219,9 +234,9 @@ impl Profiles {
 }
 
 impl OpenRun {
-    /// Opens the run in `directory`, called `name` in the legend, and lists the times of its
-    /// `output`.
-    fn open(name: &str, directory: &str, output: &str) -> Result<Self> {
+    /// Opens the run of `choice`, and lists the times of its output.
+    fn open(choice: RunChoice<'_>) -> Result<Self> {
+        let RunChoice { directory, name, output } = choice;
         let run = Run::open(Path::new(directory))
             .with_context(|| format!("cannot open the run {directory}"))?;
         let names: Vec<&str> = run.outputs().iter().map(|listed| &*listed.name).collect();
@@ -270,6 +285,22 @@ impl Track {
         assert!(position <= self.last, "it is one of the slider's positions");
         position
     }
+}
+
+/// Checks that no two of `directories`, which exist, are the same one, however their paths are
+/// written.
+fn refuse_twice(directories: &[Box<str>]) -> Result<()> {
+    let mut seen: Vec<(PathBuf, &str)> = Vec::new();
+    for directory in directories {
+        let place = fs::canonicalize(&**directory)
+            .with_context(|| format!("cannot find the run {directory}"))?;
+        if let Some((_, first)) = seen.iter().find(|(other, _)| *other == place) {
+            bail!("the run {first} is named twice, again as {directory}: name it once");
+        }
+        seen.push((place, directory));
+    }
+    assert_eq!(seen.len(), directories.len(), "every directory was compared");
+    Ok(())
 }
 
 /// The name of each of the runs in `directories` in the legend: the directory's own name, or
@@ -357,6 +388,15 @@ combination = "Advection"
 different_build = ""
 "#;
 
+    /// A change of an output's index: every `old` becomes `new`.
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct Change {
+        /// The text that is there.
+        pub(crate) old: &'static str,
+        /// The text in its place.
+        pub(crate) new: &'static str,
+    }
+
     /// A directory of runs, removed when the test ends.
     #[derive(Debug)]
     pub(crate) struct Scratch(PathBuf);
@@ -415,12 +455,11 @@ different_build = ""
             }
         }
 
-        /// Replaces each of `changes`, a text and its new one, in the index of the output time 0
-        /// of `run`.
-        pub(crate) fn reindex(&self, run: &str, changes: &[(&str, &str)]) {
+        /// Makes each of `changes` in the index of the output time 0 of `run`.
+        pub(crate) fn reindex(&self, run: &str, changes: &[Change]) {
             let index = Path::new(&*self.run(run)).join("field/000000.ndf/index.toml");
             let mut content = fs::read_to_string(&index).expect("the index is there");
-            for (old, new) in changes {
+            for Change { old, new } in changes {
                 assert!(content.contains(old), "the index holds {old:?}");
                 content = content.replace(old, new);
             }
@@ -433,7 +472,7 @@ different_build = ""
 mod tests {
     use viewer_core::scene::{Curve, Item, Scene, Series, Size};
 
-    use super::testing::Scratch;
+    use super::testing::{Change, Scratch};
     use super::{COLOURS, KNOB_WIDTH, Overlay, Profiles};
     use crate::app::testing::Monospace;
     use crate::app::{Action, State, ViewKind};
@@ -535,8 +574,9 @@ mod tests {
     }
 
     // Goal: runs whose directories have the same name are told apart in the legend by their
-    // paths, and what cannot be shown is an error that names it: no run, a run twice, more runs
-    // than colours, no such run, no such output, and a variable that is not stored.
+    // paths, and what cannot be shown is an error that names it: no run, a run twice, by the same
+    // path or by others to the same directory, more runs than colours, no such run, no such output,
+    // and a variable that is not stored.
     #[test]
     fn runs_are_told_apart_or_refused() {
         let scratch = Scratch::new("refused");
@@ -550,7 +590,10 @@ mod tests {
 
         let named = |runs: &[&str]| scratch.overlay(runs);
         assert!(refusal(named(&[])).contains("name at least one"), "no run");
-        assert!(refusal(named(&["one/run", "one/run"])).contains("named twice"), "one twice");
+        for again in ["one/run", "one/run/", "./one/run", "two/../one/run"] {
+            let error = refusal(named(&["one/run", "two/run", again]));
+            assert!(error.contains("one/run is named twice"), "again as {again}: {error}");
+        }
         let eight = ["1", "2", "3", "4", "5", "6", "7", "8"];
         assert!(refusal(named(&eight)).contains("name at most 7"), "eight runs");
         assert!(refusal(named(&["three"])).contains("cannot open the run"), "no such run");
@@ -571,12 +614,15 @@ mod tests {
             scratch.write(run, (0, 0.0), &[1.0, 2.0]);
         }
         // Each change is of the mesh's cells and of the block's.
-        let turned = [("cells.x = 2", "cells.x = 1"), ("cells.y = 1", "cells.y = 2")];
+        let turned = [
+            Change { old: "cells.x = 2", new: "cells.x = 1" },
+            Change { old: "cells.y = 1", new: "cells.y = 2" },
+        ];
         scratch.reindex("along_y", &turned);
         scratch.write("narrow", (0, 0.0), &[1.0, 2.0, 3.0, 4.0]);
         let bounds = [
-            ("lower.x = 0e0", "lower.x = 1e0"),
-            ("upper.x = 1e0", "upper.x = 1.0000000000000002e0"),
+            Change { old: "lower.x = 0e0", new: "lower.x = 1e0" },
+            Change { old: "upper.x = 1e0", new: "upper.x = 1.0000000000000002e0" },
         ];
         scratch.reindex("narrow", &bounds);
         let message = |runs: &[&str]| {

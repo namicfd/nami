@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gpui::{
-    AnyElement, App, AppContext as _, Application, Bounds, Context, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TextSystem, TitlebarOptions,
-    Window, WindowBounds, WindowHandle, WindowOptions, WindowTextSystem, div, px, rgb, size,
+    AnyElement, App, AppContext as _, Application, Bounds, Context, DispatchPhase,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TextSystem, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowOptions, WindowTextSystem, canvas, div, px, rgb, size,
 };
 
 use crate::app::{Action, BAR_HEIGHT, FONT_FAMILY, State, ViewKind};
@@ -47,13 +48,26 @@ const RAIL_HEIGHT: u16 = 2;
 pub struct AppView {
     /// The state it shows.
     state: State,
+    /// Whether the left button went down on the slider's track and has not gone up since.
+    sliding: bool,
+}
+
+/// One of the two buttons at the slider's ends.
+#[derive(Debug, Clone, Copy)]
+struct StepButton {
+    /// Its element's name.
+    name: &'static str,
+    /// The sign it shows.
+    sign: &'static str,
+    /// The position it moves the slider to, if there is one.
+    target: Option<u32>,
 }
 
 impl AppView {
     /// A view that shows `state`.
     #[must_use]
     pub const fn new(state: State) -> Self {
-        Self { state }
+        Self { state, sliding: false }
     }
 
     /// The state it shows.
@@ -89,6 +103,40 @@ impl AppView {
         }
     }
 
+    /// Follows the mouse to `event`'s place, if the drag began on `track`.
+    fn drag(&mut self, track: Track, event: &MouseMoveEvent, context: &mut Context<Self>) {
+        if self.sliding && event.dragging() {
+            self.slide(track, event.position.x, context);
+        }
+    }
+
+    /// An element that draws nothing and follows a drag that began on `track` wherever the mouse
+    /// goes, also outside the track, where the track's own listeners are not called.
+    fn drag_listener(track: Track, context: &Context<Self>) -> impl IntoElement + use<> {
+        let slide = context.listener(move |shown, event: &MouseMoveEvent, _, listener_cx| {
+            shown.drag(track, event, listener_cx);
+        });
+        let end = context.listener(|shown, _: &MouseUpEvent, _, _| shown.sliding = false);
+        let moves = move |event: &MouseMoveEvent, phase, window: &mut Window, app: &mut App| {
+            if phase == DispatchPhase::Capture {
+                slide(event, window, app);
+            }
+        };
+        let releases = move |event: &MouseUpEvent, phase, window: &mut Window, app: &mut App| {
+            if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                end(event, window, app);
+            }
+        };
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event(moves);
+                window.on_mouse_event(releases);
+            },
+        )
+        .absolute()
+    }
+
     /// The row of the slider of `profiles`: a button to the time before, the track with its knob,
     /// which is clicked or dragged, and a button to the time after. The row is empty in a window
     /// with no room for the track.
@@ -98,16 +146,17 @@ impl AppView {
             return row.into_any_element();
         };
         let position = profiles.position();
-        let button = |name: &'static str, sign: &'static str, target: Option<u32>| {
+        let button = |StepButton { name, sign, target }: StepButton| {
             let width = px(f32::from(BUTTON_WIDTH));
             let look = div().id(name).flex().flex_none().justify_center().w(width).child(sign);
             look.on_click(context.listener(move |shown, _, _, listener_cx| {
                 shown.step(target, listener_cx);
             }))
         };
-        let earlier = button("earlier", "<", position.checked_sub(1));
-        let later_position = Some(position + 1).filter(|&next| next <= profiles.last());
-        let later = button("later", ">", later_position);
+        let before = position.checked_sub(1);
+        let after = Some(position + 1).filter(|&next| next <= profiles.last());
+        let earlier = button(StepButton { name: "earlier", sign: "<", target: before });
+        let later = button(StepButton { name: "later", sign: ">", target: after });
         let middle = f32::from(SLIDER_HEIGHT - RAIL_HEIGHT) / 2.0;
         let rail = div().absolute().left_0().top(px(middle)).w_full();
         let knob = div().absolute().left(Pixels::from(track.knob(position)));
@@ -126,16 +175,11 @@ impl AppView {
             .on_mouse_down(
                 MouseButton::Left,
                 context.listener(move |shown, event: &MouseDownEvent, _, listener_cx| {
+                    shown.sliding = true;
                     shown.slide(track, event.position.x, listener_cx);
                 }),
             )
-            .on_mouse_move(context.listener(
-                move |shown, event: &MouseMoveEvent, _, listener_cx| {
-                    if event.dragging() {
-                        shown.slide(track, event.position.x, listener_cx);
-                    }
-                },
-            ));
+            .child(Self::drag_listener(track, context));
         row.child(earlier).child(slot).child(later).into_any_element()
     }
 }
@@ -374,9 +418,10 @@ mod tests {
     }
 
     // Goal: the slider's buttons step to the next time and the one before, and stop at the
-    // ends; a click on the track goes to the time there, and a drag along it follows the mouse
-    // until the button goes up. Method: click and drag in a window with a run of three times,
-    // and compare with the render of the state at the expected position.
+    // ends; a click on the track goes to the time there, and a drag that starts on it follows the
+    // mouse until the button goes up, also off the track and out of the window, while one that
+    // starts elsewhere moves nothing. Method: click and drag in a window with a run of three
+    // times, and compare with the render of the state at the expected position.
     #[test]
     fn clicking_or_dragging_the_slider_moves_it() {
         let renders = "it renders (see headless.rs's tests)";
@@ -408,9 +453,17 @@ mod tests {
             assert_eq!(clicked, shots[position], "{clicks:?} lead to position {position}");
         }
         let [left, middle, right] = [40.0, 320.0, 600.0].map(|place| (place, row));
-        for (path, position) in [(&[left, middle][..], 1), (&[left, middle, right], 2)] {
-            let dragged = render_dragged(first.clone(), path).expect(renders).image;
-            assert_eq!(dragged, shots[position], "a drag along {path:?} ends at {position}");
+        let (below, outside) = ((320.0, 300.0), (700.0, 300.0));
+        for (paths, position) in [
+            (&[&[left, middle][..]][..], 1),
+            (&[&[left, middle, right]], 2),
+            (&[&[left, below]], 1),
+            (&[&[left, outside]], 2),
+            (&[&[below, middle, right]], 0),
+            (&[&[left, middle], &[below, outside]], 1),
+        ] {
+            let dragged = render_dragged(first.clone(), paths).expect(renders).image;
+            assert_eq!(dragged, shots[position], "drags along {paths:?} end at {position}");
         }
     }
 
