@@ -281,7 +281,8 @@ The topic has three parts:
 
   It also found that a copy of `kernels::math::sqrt` as written today (libm's legacy-SSE `sqrtsd`,
   with an `assert!` on every call) drops nami to 0.1× of Athena++ (below the 0.8× failure line)
-  or 0.9× (below the 1.0× target), depending on inlining. That needs its own decision before M2.
+  or 0.9× (below the 1.0× target), depending on inlining. The decision on
+  `sqrt` is deferred to M4 (the M2 plan, open question 1).
 
 ### 4(b) Extension points and how they compose (agreed)
 

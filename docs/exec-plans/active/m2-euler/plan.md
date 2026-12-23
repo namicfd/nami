@@ -21,17 +21,17 @@ adds:
   checks against them (ADR-0007);
 - the combinations that the configuration can select, each run against its row, and an example
   problem whose canonical problems join the determinism hash;
-- the decision on `sqrt` that `docs/ARCHITECTURE.md` § 4(a) and ADR-0043 (Consequences) ask
-  for before M2 (open question 1, `m2-math`).
+- `pow` and `cos` in `kernels::math` (`m2-math`). The decision on `sqrt` that ADR-0043
+  (Consequences) asks for before M2 is deferred to M4 (open question 1).
 
 M2 reuses M0's donor cell and LLF and M0b's PLM with its three limiters, HLLE and SSP
 Runge–Kutta integrators, which are generic over the system (ADR-0037), and M1's signed range of
 signal speeds per state (`m1-signed-speeds`). It stays 1D along x, y or z, on one Cartesian
 block that covers the unit cube.
 
-"Open questions", at the end, asks the code owner six questions, each with options and a
-recommendation. The plan is written as if each recommendation is taken, and each question says
-what changes if it is not.
+"Open questions", at the end, holds the six questions that this plan asked the code owner, each
+with its options. All six are decided as the plan recommended, and the plan is written to those
+decisions.
 
 **Out of scope:**
 
@@ -50,8 +50,8 @@ what changes if it is not.
   (open question 1) leaves for M5;
 - the benchmark-regression tier for Shu–Osher, reference data from `PyClaw` (ADR-0007, point 3),
   and with it the Python toolchain in `tools/` (open question 5);
-- speed against Athena++, which `docs/ARCHITECTURE.md` § 2 puts in M4. Only the decision of
-  open question 1 is M2's.
+- speed against Athena++, which `docs/ARCHITECTURE.md` § 2 puts in M4. M4 also takes the
+  decision that open question 1 defers.
 
 Toro's *Riemann Solvers and Numerical Methods for Fluid Dynamics*, 3rd ed. (2009), is "Toro"
 below, and LeVeque's *Finite Volume Methods for Hyperbolic Problems* (2002) is FVM, as in the M1
@@ -84,9 +84,9 @@ each session checks the ones it uses against the source, as ADR-0007 asks for To
     the neighbouring averages up to an ulp (the M0b plan, Rules that bite), so they are
     positive where the cells are. A state that slipped through anyway with one of ρ and p
     negative gives c² < 0, which `math::sqrt` refuses: it asserts a non-negative argument on
-    every call, and so does `math::pow` a positive base. Under option (b) of open question 1,
-    whose domain checks are `debug_assert!`s, the square root is a NaN instead, which LLF's
-    and HLLE's flag (finite bounds) and the update's check of its flux rows catch. HLLC,
+    every call, and so does `math::pow` a positive base. If M4 makes those domain checks
+    `debug_assert!`s (open question 1), the square root is a NaN instead, which LLF's and
+    HLLE's flag (finite bounds) and the update's check of its flux rows catch. HLLC,
     written for Euler, checks its face states in its own flag (below).
   - So the solver can ask for it, admissibility is a small trait of its own beside
     `WaveSpeedBounds`, a part of the equation-system extension point as
@@ -410,7 +410,7 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 | `m2-reference-riemann` | `crates/reference/` | no |
 | `m2-reference-smooth` | `crates/reference/` | no |
 | `m2-reference-rows` | `crates/reference/` | no |
-| `m2-math` | none, under open question 1's recommendation | no: new functions only |
+| `m2-math` | none | no: new functions only |
 | `m2-euler` | none | no: advection and Burgers gain a trait, no flux changes |
 | `m2-hllc` | none | no |
 | `m2-boundaries` | none | no: periodic runs keep their bits, which the hash checks |
@@ -557,9 +557,7 @@ edits.
   finite base and a finite exponent), as `sqrt`'s is;
 - `cos`, over `libm::cos`, for the exact cell averages of Shu–Osher's sine in `m2-example`.
 
-Under open question 1's recommendation nothing else in `kernels::math` changes. Under option (b)
-the task also adds the hot-loop entry points that option names, and under (c) also the policy
-ADR and the backend; its owner paths then gain that ADR and whatever it changes.
+Nothing else in `kernels::math` changes: M4 decides the checks and the backends (open question 1).
 
 Tests compare bits: exact cases of `pow` and `cos`, and `pow` refusing a negative base.
 
@@ -701,7 +699,11 @@ solver has no boundary condition but the periodic one, which becomes false.
 
 ## Open questions for the code owner
 
-1. **`sqrt` and the speed target.** `docs/ARCHITECTURE.md` § 4(a) and ADR-0043 ask for a
+All six are decided, each as this plan recommended (recorded on 2026-12-23):
+<https://github.com/namicfd/nami/pull/1012#issuecomment-7977498911>. Each question keeps its
+options and their reasons, and ends with the option that holds.
+
+1. **`sqrt` and the speed target.** `docs/ARCHITECTURE.md` § 4(a) and ADR-0043 asked for a
    decision before M2: the layout prototype measured nami at 1.9× Athena++ with `f64::sqrt`
    behind `debug_assert!`s, and at 0.1× to 0.9× with a copy of today's `math::sqrt` (libm's
    inline-asm `sqrtsd` and an `assert!` per call), depending on inlining. A loop vectorises
@@ -735,7 +737,7 @@ solver has no boundary condition but the periodic one, which becomes false.
      `pow`. `core::f64::math::sqrt` is still unstable on 1.100. Pro: the speed question is
      settled early. Con: a policy change chosen without a 3D kernel to measure it on.
 
-   Recommendation: (a).
+   Decided: (a), as recommended.
 
 2. **The equation of state's interface.** ADR-0037, point 2, leaves it to M2's plan, and ADR-0035
    lists adiabatic and isothermal gas as core physics.
@@ -754,11 +756,11 @@ solver has no boundary condition but the periodic one, which becomes false.
      interface, and ADR-0035's core physics. Con: a fifth reference line (its exact solver and
      anchor), for a system M2's row does not name.
 
-   Recommendation: (a).
+   Decided: (a), as recommended.
 
 3. **Positivity mechanisms.** ADR-0036, point 2, and `docs/ARCHITECTURE.md` § 3.2 name first-order
    flux correction, the Zhang–Shu limiter and counted floors. The guardrails plan's
-   `floor-activation-count` and the M0 plan expect the first of them in M2, though M2's row
+   `floor-activation-count` and the M0 plan expected the first of them in M2, though M2's row
    names none.
    - (a) **None in M2.** Every state is asserted admissible, and a run that leaves the set stops
      with a message that names the cell. No row claims positivity preservation. If a
@@ -767,8 +769,7 @@ solver has no boundary condition but the periodic one, which becomes false.
      `m2-combinations`. Pro: no machinery for a failure that has not happened; PLM on primitive
      variables keeps its face states admissible, and Toro's book shows second-order schemes on
      his tests with no positivity fix (from memory: his Chapter 14). Con:
-     `floor-activation-count` keeps waiting, and the guardrails and M0 plans' "in M2" needs a
-     plan edit.
+     `floor-activation-count` keeps waiting for the first scheme with a mechanism.
    - (b) **First-order flux correction in M2,** as phase 6 of the step (ADR-0038): a face whose
      high-order update would leave the admissible set falls back to the first-order flux,
      counted per step in the scalars output, with `floor-activation-count`'s test as its check.
@@ -780,7 +781,7 @@ solver has no boundary condition but the periodic one, which becomes false.
      Pro: exercises ADR-0042's positivity property cheaply. Con: one more reference check, for a
      claim that only first-order rows make.
 
-   Recommendation: (a).
+   Decided: (a), as recommended.
 
 4. **The smooth waves.** ADR-0007's convergence tier needs smooth problems with exact solutions.
    - (a) **The entropy and shear waves only:** exact averages in closed form, derived order-1
@@ -796,7 +797,7 @@ solver has no boundary condition but the periodic one, which becomes false.
      linear-wave test does. Pro: simple to set up. Con: its exact solution is exact only to
      O(ε²), which must stay below the errors at N = 256.
 
-   Recommendation: (b).
+   Decided: (b), as recommended.
 
 5. **Shu–Osher's anchor.** It has no exact solution. ADR-0007 asks for reference data from
    `PyClaw`, committed with provenance, and ADR-20261215-2128 measures order-2 ceilings of
@@ -813,7 +814,7 @@ solver has no boundary condition but the periodic one, which becomes false.
      anchored by the other problems. Con: a bug that only the shock's interaction with the
      entropy waves shows goes unanchored until then.
 
-   Recommendation: (c).
+   Decided: (c), as recommended.
 
 6. **Thresholds on the Riemann problems.** ADR-0007's table gives Sod and Toro's tests an L1
    error ceiling and rate bounds. No derivation of a captured shock's L1 error is known, as M1's
@@ -828,4 +829,4 @@ solver has no boundary condition but the periodic one, which becomes false.
      ADR-0007's tier as written. Con: a policy change, and 21 rows times seven problems of
      pinned ceilings.
 
-   Recommendation: (a).
+   Decided: (a), as recommended.
