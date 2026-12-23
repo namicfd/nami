@@ -1,5 +1,5 @@
-//! Plot scenes: polylines, markers, rectangles, and text with an anchor and a font, the one
-//! description that both back ends draw (ADR-20261217-0004, point 5).
+//! Plot scenes: polylines, markers, rectangles, raster images, and text with an anchor and a font,
+//! the one description that both back ends draw (ADR-20261217-0004, point 5).
 //!
 //! A scene is in pixels, measured from its top-left corner. [`lay_out`] builds the scene of a
 //! [`Plot`]: its series inside a frame, the frame's axes with their ticks and labels
@@ -9,7 +9,10 @@
 //! come from a [`MeasureText`] that the back end supplies, so that the window and the SVG lay
 //! out alike.
 
+use std::sync::Arc;
+
 use anyhow::{Result, ensure};
+use image::RgbaImage;
 use kernels::math;
 
 use crate::axes::{Axis, Extent};
@@ -171,6 +174,16 @@ pub struct Rectangle {
     pub stroke: Option<Stroke>,
 }
 
+/// A raster image, stretched over a rectangle: each of its pixels, which holds one value of the
+/// data ([`crate::raster`]), is drawn as a block of one colour, with no smoothing between blocks.
+#[derive(Clone, Debug)]
+pub struct Raster {
+    /// Where it lies. The pixels divide its width and its height evenly.
+    pub area: Rect,
+    /// The pixels, at least one, all opaque. The first row lies at the top.
+    pub pixels: Arc<RgbaImage>,
+}
+
 /// A line of text.
 #[derive(Clone, Debug)]
 pub struct Text {
@@ -195,6 +208,8 @@ pub enum Item {
     Markers(Markers),
     /// A rectangle.
     Rectangle(Rectangle),
+    /// A raster image.
+    Raster(Raster),
     /// A line of text.
     Text(Text),
 }
@@ -713,7 +728,11 @@ mod tests {
     fn series_points(figure: &Figure) -> &[Point] {
         let mut red = figure.scene.items.iter().filter_map(|item| match item {
             Item::Polyline(polyline) if polyline.stroke.colour == RED => Some(&polyline.points),
-            Item::Polyline(_) | Item::Markers(_) | Item::Rectangle(_) | Item::Text(_) => None,
+            Item::Polyline(_)
+            | Item::Markers(_)
+            | Item::Raster(_)
+            | Item::Rectangle(_)
+            | Item::Text(_) => None,
         });
         let points = red.next().expect("the series' polyline");
         let legend = red.next().expect("the legend's sample of the series");
@@ -726,7 +745,7 @@ mod tests {
     fn texts(figure: &Figure) -> Vec<&Text> {
         let found = figure.scene.items.iter().filter_map(|item| match item {
             Item::Text(text) => Some(text),
-            Item::Polyline(_) | Item::Markers(_) | Item::Rectangle(_) => None,
+            Item::Polyline(_) | Item::Markers(_) | Item::Raster(_) | Item::Rectangle(_) => None,
         });
         found.collect()
     }
@@ -735,7 +754,11 @@ mod tests {
     fn ticks(figure: &Figure) -> Vec<&[Point]> {
         let found = figure.scene.items.iter().filter_map(|item| match item {
             Item::Polyline(polyline) if polyline.stroke.colour == INK => Some(&*polyline.points),
-            Item::Polyline(_) | Item::Markers(_) | Item::Rectangle(_) | Item::Text(_) => None,
+            Item::Polyline(_)
+            | Item::Markers(_)
+            | Item::Raster(_)
+            | Item::Rectangle(_)
+            | Item::Text(_) => None,
         });
         found.collect()
     }
@@ -896,7 +919,11 @@ mod tests {
             assert_eq!(area.width.to_bits(), width.to_bits(), "{measure:?}: half of `2.0`");
             let found = figure.scene.items.iter().find_map(|item| match item {
                 Item::Rectangle(rectangle) if rectangle.fill == Some(PAPER) => Some(rectangle.area),
-                Item::Polyline(_) | Item::Markers(_) | Item::Rectangle(_) | Item::Text(_) => None,
+                Item::Polyline(_)
+                | Item::Markers(_)
+                | Item::Raster(_)
+                | Item::Rectangle(_)
+                | Item::Text(_) => None,
             });
             let legend_width = GAP + LEGEND_SAMPLE + GAP + measure.width("run", &font) + GAP;
             let legend = found.expect("the legend's box");
@@ -921,7 +948,7 @@ mod tests {
         let items = &figure.scene.items;
         let position = items.iter().position(|item| match item {
             Item::Rectangle(rectangle) => rectangle.fill == Some(PAPER),
-            Item::Polyline(_) | Item::Markers(_) | Item::Text(_) => false,
+            Item::Polyline(_) | Item::Markers(_) | Item::Raster(_) | Item::Text(_) => false,
         });
         let boxed = position.expect("the legend's box");
         let Some(Item::Rectangle(legend)) = items.get(boxed) else { unreachable!("a rectangle") };

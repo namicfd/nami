@@ -3,21 +3,28 @@
 //!
 //! A polyline is a stroked path, mitred as SVG's are; a marker is a quad with round corners; a
 //! rectangle is a quad whose outline is centred on its edges, as SVG's is; a text is a line that
-//! gpui shapes, placed by its baseline. gpui rounds the edges of quads, though not of paths, to
-//! whole device pixels, so a marker or a rectangle can lie half a device pixel from its place in
-//! the SVG.
+//! gpui shapes, placed by its baseline; a raster is an image. gpui rounds the edges of quads,
+//! though not of paths, to whole device pixels, so a marker or a rectangle can lie half a device
+//! pixel from its place in the SVG. A raster is rounded as they are.
+//!
+//! gpui smooths an image that it scales, which would blur one value of a raster into the next. So
+//! [`element`] scales a raster itself, to one pixel per device pixel, each with the colour of the
+//! value that holds its centre. Where the values outnumber the device pixels, some are not drawn.
 
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use gpui::{
-    App, BorderStyle, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Point as Position,
-    ShapedLine, SharedString, Styled as _, TextAlign, TextRun, Window, WindowTextSystem, canvas,
-    font, point, px, quad, rgb, size, transparent_black,
+    App, BorderStyle, Bounds, Corners, DevicePixels, Hsla, IntoElement, PathBuilder, Pixels,
+    Point as Position, RenderImage, ScaledPixels, ShapedLine, SharedString, Styled as _, TextAlign,
+    TextRun, Window, WindowTextSystem, canvas, font, point, px, quad, rgb, size, transparent_black,
 };
+use image::{Frame, Rgba, RgbaImage};
 use viewer_core::scene::{
-    Anchor, Colour, Font, Item, Markers, MeasureText, Point, Polyline, Rect, Rectangle, Scene, Text,
+    Anchor, Colour, Font, Item, Markers, MeasureText, Point, Polyline, Raster, Rect, Rectangle,
+    Scene, Text,
 };
 
 /// Measures text with gpui's text system, which also sets the text that [`element`] paints.
@@ -83,6 +90,7 @@ fn paint(
             Item::Polyline(polyline) => paint_polyline(polyline, origin, window)?,
             Item::Markers(markers) => paint_markers(markers, origin, window),
             Item::Rectangle(rectangle) => paint_rectangle(rectangle, origin, window),
+            Item::Raster(raster) => paint_raster(raster, origin, window)?,
             Item::Text(text) => paint_text(text, origin, window, app)?,
         }
     }
@@ -161,6 +169,65 @@ fn paint_rectangle(rectangle: &Rectangle, origin: Position<Pixels>, window: &mut
     }
 }
 
+/// Paints the part of `raster` that lies in the window, each value a block of its colour. gpui
+/// drops the image from its atlas once a later frame does not paint it.
+fn paint_raster(raster: &Raster, origin: Position<Pixels>, window: &mut Window) -> Result<()> {
+    let Raster { area, pixels } = raster;
+    assert!(area.width >= 0.0, "a raster's width must not be negative, got {area:?}");
+    assert!(area.height >= 0.0, "a raster's height must not be negative, got {area:?}");
+    let scale = window.scale_factor();
+    let limit = window.viewport_size().to_device_pixels(scale);
+    let whole = bounds(*area, origin);
+    let across = [whole.left(), whole.right()].map(|edge| device_edge(edge, scale));
+    let down = [whole.top(), whole.bottom()].map(|edge| device_edge(edge, scale));
+    let columns = sources(across, limit.width.into(), pixels.width());
+    let rows = sources(down, limit.height.into(), pixels.height());
+    if columns.is_empty() || rows.is_empty() {
+        return Ok(());
+    }
+    let mut bytes = Vec::new();
+    for row in &rows {
+        for column in &columns {
+            let Rgba([red, green, blue, alpha]) = *pixels.get_pixel(*column, *row);
+            // The bytes of gpui's images are BGRA.
+            bytes.extend([blue, green, red, alpha]);
+        }
+    }
+    let [width, height] = [u32::try_from(columns.len())?, u32::try_from(rows.len())?];
+    let scaled = RgbaImage::from_raw(width, height, bytes).context("a pixel for each place")?;
+    let image = Arc::new(RenderImage::new(vec![Frame::new(scaled)]));
+    let corner = point(across[0].max(0).into(), down[0].max(0).into());
+    let sides = size(i32::try_from(width)?.into(), i32::try_from(height)?.into());
+    let shown = Bounds::<DevicePixels>::new(corner, sides).to_pixels(scale);
+    window.paint_image(shown, shown, Corners::default(), image, 0, false)
+}
+
+/// The edge between device pixels nearest to `edge`, at `scale` device pixels per logical pixel,
+/// and of two equally near the one towards zero, as gpui rounds the edges of a quad.
+fn device_edge(edge: Pixels, scale: f32) -> i32 {
+    let exact = f32::from(edge) * scale;
+    assert!(exact.is_finite(), "an edge is finite in device pixels, got {exact}");
+    // The conversion rounds up.
+    let magnitude = i32::from(DevicePixels::from(ScaledPixels::from(exact.abs() - 0.5)));
+    assert!(magnitude < i32::MAX, "an edge fits in an i32 of device pixels, got {exact}");
+    if exact < 0.0 { -magnitude } else { magnitude }
+}
+
+/// For each device pixel from 0 to `limit` between the edges `first` and `last`, the number of the
+/// value that holds its centre, when `count` values divide the space between the edges evenly.
+fn sources([first, last]: [i32; 2], limit: i32, count: u32) -> Box<[u32]> {
+    assert!(first <= last, "the edges are in order, got {first} and {last}");
+    assert!(count > 0, "a raster has at least one pixel");
+    let doubled = 2 * u64::from(last.abs_diff(first));
+    (first.max(0)..last.min(limit))
+        .map(|pixel| {
+            let centre = 2 * u64::from(pixel.abs_diff(first)) + 1;
+            let value = (centre * u64::from(count)).div_euclid(doubled);
+            u32::try_from(value).expect("a centre lies before the last edge")
+        })
+        .collect()
+}
+
 /// Paints `text` on its baseline, where its anchor and its measured width put it.
 fn paint_text(
     text: &Text,
@@ -217,14 +284,40 @@ fn colour(ink: Colour) -> Hsla {
     rgb(u32::from_be_bytes([0, ink.red, ink.green, ink.blue])).into()
 }
 
+/// The tests that render nothing, so they run on macOS too.
+#[cfg(test)]
+mod place_tests {
+    use gpui::px;
+
+    use super::{device_edge, sources};
+
+    // Goal: when blocks do not fall on whole device pixels, each device pixel shows the value that
+    // holds its centre, also right of a cut-off edge; and an edge is rounded as gpui rounds a
+    // quad's, halves towards zero. Method: cases worked out by hand.
+    #[test]
+    fn device_pixels_show_the_value_at_their_centre() {
+        assert_eq!(*sources([0, 5], 100, 2), [0, 0, 1, 1, 1], "2.5 pixels a value");
+        assert_eq!(*sources([-2, 3], 2, 5), [2, 3], "cut off on both sides");
+        assert_eq!(*sources([0, 2], 100, 6), [1, 4], "three values a pixel");
+        assert!(sources([5, 9], 5, 3).is_empty(), "right of the window");
+        assert!(sources([-9, 0], 5, 3).is_empty(), "left of the window");
+        for (edge, expected) in [(2.5, 2), (2.6, 3), (0.25, 0), (-2.5, -2), (-2.6, -3)] {
+            assert_eq!(device_edge(px(edge), 1.0), expected, "{edge} rounded");
+        }
+        assert_eq!(device_edge(px(3.0), 1.5), 4, "4.5 device pixels");
+    }
+}
+
 /// The tests that render; on macOS only the main thread renders, so they are not compiled there.
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
+    use std::sync::Arc;
+
     use gpui::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div, rgb};
     use image::{Rgba, RgbaImage};
     use viewer_core::scene::{
-        Anchor, Colour, Font, Item, Markers, MeasureText as _, Point, Polyline, Rect, Rectangle,
-        Scene, Size, Stroke, Text,
+        Anchor, Colour, Font, Item, Markers, MeasureText as _, Point, Polyline, Raster, Rect,
+        Rectangle, Scene, Size, Stroke, Text,
     };
 
     use super::element;
@@ -350,6 +443,46 @@ mod tests {
         let [corner, centre] = [(94, 54), (100, 60)]
             .map(|(column, row)| *painted.image.get_pixel(column * scale, row * scale));
         assert_ne!(corner, centre, "a disc does not fill its corners");
+    }
+
+    // Goal: a raster is painted from its pixels, each value a block of exactly its colour at its
+    // place, with no smoothing between blocks, and only the part of a raster that lies in the
+    // window is drawn. Method: paint a raster of 3 by 2 colours, all different and none its own
+    // mirror in red and blue, and one that starts left of the window; pin the edges of the pixels
+    // of each colour, and require that they fill them.
+    #[test]
+    fn a_painted_raster_draws_each_value_at_its_place() {
+        let raster = |colours: &[[u8; 3]], columns: u32, area: Rect| {
+            let bytes = colours.iter().flat_map(|&[red, green, blue]| [red, green, blue, 255]);
+            let rows = u32::try_from(colours.len()).expect("a few").div_euclid(columns);
+            let pixels = RgbaImage::from_raw(columns, rows, bytes.collect()).expect("each");
+            Item::Raster(Raster { area, pixels: Arc::new(pixels) })
+        };
+        let whole =
+            [[200, 10, 20], [20, 200, 40], [30, 20, 200], [90, 0, 0], [250, 200, 0], [0, 90, 120]];
+        let cut = [[10, 70, 160], [220, 120, 60]];
+        let painted = Painted::new(vec![
+            raster(&whole, 3, Rect { left: 20.0, top: 30.0, width: 90.0, height: 40.0 }),
+            raster(&cut, 2, Rect { left: -10.0, top: 100.0, width: 40.0, height: 10.0 }),
+        ]);
+        let places = [
+            (whole[0], [20, 30, 50, 50]),
+            (whole[1], [50, 30, 80, 50]),
+            (whole[2], [80, 30, 110, 50]),
+            (whole[3], [20, 50, 50, 70]),
+            (whole[4], [50, 50, 80, 70]),
+            (whole[5], [80, 50, 110, 70]),
+            (cut[0], [0, 100, 10, 110]),
+            (cut[1], [10, 100, 30, 110]),
+        ];
+        for ([red, green, blue], edges) in places {
+            painted.assert_edges(Colour { red, green, blue }, edges, "the block of a value");
+            let sought = Rgba([red, green, blue, 255]);
+            let count = painted.image.pixels().filter(|pixel| **pixel == sought).count();
+            let [left, top, right, bottom] = edges.map(|edge| edge * painted.scale);
+            let filled = u32::try_from(count).expect("the pixels of a small window");
+            assert_eq!(filled, (right - left) * (bottom - top), "the block {edges:?} is filled");
+        }
     }
 
     // Goal: a text is painted with the width that the measurer gives the layout, so that the
