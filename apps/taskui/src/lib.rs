@@ -1,26 +1,34 @@
 //! The `taskui` app: a gpui board of nami's plans and claims (ADR-20261201-2115).
 //!
 //! The plans and claims are read into the [`model`], and the state ([`app`]) says how the window
-//! shows them. It is plain Rust, as are its actions and the visible elements ([`scene`]); gpui
-//! only draws those ([`view`]). Every state also renders headlessly to an image ([`headless`]),
-//! runs a script of actions ([`script`]), and is written as JSON and text ([`snapshot`]), so that
-//! agents, who cannot see a window, can test it.
+//! shows them. It is plain Rust, as are its actions, what the mouse means ([`input`]) and the
+//! visible elements ([`scene`]); gpui only draws those and hands over the input ([`view`]). Every
+//! state also renders headlessly to an image ([`headless`]), runs a script of actions
+//! ([`script`]), and is written as JSON and text ([`snapshot`]), so that agents, who cannot see a
+//! window, can test it.
 //!
-//! The drawing puts each plan's tasks below its heading ([`board`]). [`layout`], which places them
-//! by their dependencies, is not drawn yet.
+//! The cards ([`board`]) stand in a lane per plan, in rows by their dependencies ([`layout`]), with
+//! an edge for each dependency ([`chart`]), and a panel shows the selected task ([`details`]).
+//! [`window`] opens the board on the desktop.
 
 pub mod app;
 pub mod board;
+pub mod chart;
+pub mod details;
 pub mod headless;
+pub mod input;
 pub mod layout;
 pub mod model;
 pub mod scene;
 pub mod script;
 pub mod snapshot;
 pub mod view;
+pub mod window;
 
 /// The usage of the commands other than `taskui <png>`.
-const USAGE: &str = "usage: taskui state: prints the board of the plans and claims as JSON\n\
+const USAGE: &str = "usage: taskui open [--board <state.json>]: opens a window on that state, or \
+                     on the board of the plans and claims\n\
+                     usage: taskui state: prints the board of the plans and claims as JSON\n\
                      usage: taskui shot [--board <state.json>] --out <file.png>: renders that \
                      state, or the board of the plans and claims, to that PNG file\n\
                      usage: taskui script <steps.json> [--board <state.json>] --out <dir>: runs a \
@@ -30,6 +38,8 @@ const USAGE: &str = "usage: taskui state: prints the board of the plans and clai
 /// What a run of the binary does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// `taskui open`: open a window on the state in this file, or on the board of the checkout.
+    Open(Option<String>),
     /// `taskui state`: print the board of the plans and claims as JSON.
     State,
     /// `taskui <png>`: render the fixed board to this path.
@@ -55,7 +65,7 @@ pub struct Options {
 }
 
 /// The command that the binary's arguments give, the program's path first. A PNG file named
-/// `state`, `shot` or `script` needs a path such as `./state`.
+/// `open`, `state`, `shot` or `script` needs a path such as `./state`.
 ///
 /// # Errors
 ///
@@ -67,13 +77,17 @@ where
     let given: Vec<String> = arguments.collect();
     let words: Vec<&str> = given.iter().skip(1).map(String::as_str).collect();
     let found = match words.as_slice() {
+        ["open"] => Some(Command::Open(None)),
+        ["open", "--board", path] if !path.is_empty() && !path.starts_with("--") => {
+            Some(Command::Open(Some((*path).to_owned())))
+        }
         ["state"] => Some(Command::State),
         ["shot", rest @ ..] => options(rest).map(Command::Shot),
         // A first word like an option is a forgotten script, not one of that name.
         ["script", steps, rest @ ..] if !steps.is_empty() && !steps.starts_with("--") => {
             options(rest).map(|options| Command::Script { steps: (*steps).to_owned(), options })
         }
-        ["script", ..] => None,
+        ["open" | "script", ..] => None,
         _ => return output_path(given.into_iter()).map(Command::Render).map_err(with_usage),
     };
     found.ok_or_else(|| USAGE.to_owned())
@@ -148,8 +162,8 @@ mod tests {
     }
 
     // Goal: `state` alone is the state command, any other single argument a PNG path unless it is
-    // empty, `shot` or `script`, and no argument, or one too many after `state`, gives an error
-    // that names `taskui <png>` and `taskui state`.
+    // empty, `open`, `shot` or `script`, and no argument, or one too many after `state`, gives an
+    // error that names `taskui <png>` and `taskui state`.
     #[test]
     fn the_command_is_state_or_a_png_path() {
         let given =
@@ -210,6 +224,27 @@ mod tests {
             &["taskui", "script", "", "--out", "out"],
             &["taskui", "script", "--out", "out"],
             &["taskui", "script", "s", "--out", "--board"],
+        ] {
+            assert_eq!(given(refused), Err(USAGE.to_owned()), "{refused:?}");
+        }
+    }
+
+    // Goal: `open` takes a state's file or none, and every other form is refused with the usage,
+    // so that it is never taken for a PNG path.
+    #[test]
+    fn the_open_command_takes_a_board() {
+        let given =
+            |arguments: &[&str]| command(arguments.iter().map(|&argument| argument.to_owned()));
+        assert_eq!(given(&["taskui", "open"]), Ok(Command::Open(None)), "the checkout's board");
+        let file = Ok(Command::Open(Some("b".to_owned())));
+        assert_eq!(given(&["taskui", "open", "--board", "b"]), file, "a state's file");
+        for refused in [
+            &["taskui", "open", "b"][..],
+            &["taskui", "open", "--board"],
+            &["taskui", "open", "--board", ""],
+            &["taskui", "open", "--board", "--out"],
+            &["taskui", "open", "--out", "b"],
+            &["taskui", "open", "--board", "b", "more"],
         ] {
             assert_eq!(given(refused), Err(USAGE.to_owned()), "{refused:?}");
         }

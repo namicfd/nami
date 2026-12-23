@@ -11,20 +11,22 @@ use std::str::FromStr;
 use anyhow::{Context as _, Result, anyhow};
 use task_model::json::{self, Value};
 
-use crate::app::{Pan, State, View};
+use crate::app::{Pan, Point, State, Theme, View};
 use crate::model::{self, list_json, object_json, string, strings};
-use crate::scene::{Area, Element, Kind, Scene};
+use crate::scene::{Area, Element, Emphasis, Kind, Scene};
 
 /// `state` as one line of JSON.
 #[must_use]
 pub fn to_json(state: &State) -> String {
-    let View { selected, pan, zoom, folded } = state.view();
+    let View { selected, pan, zoom, scroll, theme, folded } = state.view();
     let names: Vec<String> = folded.iter().cloned().collect();
     let distance = [("left", pan.left.to_string()), ("top", pan.top.to_string())];
     let view = object_json(&[
         ("selected", selected.as_deref().map_or_else(|| "null".to_owned(), json::quote)),
         ("pan", object_json(&distance)),
         ("zoom", zoom.to_string()),
+        ("scroll", scroll.to_string()),
+        ("theme", json::quote(theme.name())),
         ("folded", list_json(&names)),
     ]);
     let plans = model::plans_json(state.board());
@@ -47,8 +49,9 @@ pub fn from_json(text: &str) -> Result<State> {
     State::new(board, view.unwrap_or_else(View::initial))
 }
 
-/// The view that `value` describes.
+/// The view that `value` describes. One without `scroll` or `theme` has the first view's.
 fn view_from(value: &Value) -> Result<View> {
+    let first = View::initial();
     Ok(View {
         selected: match value.get("selected") {
             Some(Value::Null) => None,
@@ -56,8 +59,37 @@ fn view_from(value: &Value) -> Result<View> {
         },
         pan: pan_from(value.get("pan").context("there is no `pan`")?)?,
         zoom: integer(value, "zoom")?,
+        scroll: match value.get("scroll") {
+            None => first.scroll,
+            Some(_) => integer(value, "scroll")?,
+        },
+        theme: match value.get("theme") {
+            None => first.theme,
+            Some(_) => theme_from(value)?,
+        },
         folded: strings(value, "folded")?.into_iter().collect::<BTreeSet<String>>(),
     })
+}
+
+/// The theme that `value` names under `theme`.
+///
+/// # Errors
+///
+/// When it is missing, no string or no theme's name; the message says the names.
+pub(crate) fn theme_from(value: &Value) -> Result<Theme> {
+    let name = string(value, "theme")?;
+    let known = Theme::ALL.into_iter().find(|theme| theme.name() == name);
+    known.with_context(|| format!("`theme` is {name:?}; the themes are: dark, light"))
+}
+
+/// The point that `value` holds under `left` and `top`.
+///
+/// # Errors
+///
+/// As [`pan_from`].
+pub(crate) fn point_from(value: &Value) -> Result<Point> {
+    let Pan { left, top } = pan_from(value)?;
+    Ok(Point { left, top })
 }
 
 /// The distance that `value` holds under `left` and `top`.
@@ -83,9 +115,11 @@ pub(crate) fn integer<Integer: FromStr>(value: &Value, key: &str) -> Result<Inte
 
 /// `scene` as text, one line per visible element with its kind, ID, text and place.
 ///
-/// A line is such as `card a-held "claimed 5 hours ago" at 16,108 260x48`. The line of the selected
-/// card ends in ` selected`. Places are in logical pixels, of which each is two by two pixels of
-/// the PNG.
+/// Such a line is `card a-held "claimed 5 hours ago" at 16,108 260x48`. The line of the selected
+/// card ends in ` selected`, and that of a card or an edge outside its chain in ` dimmed`. An edge
+/// is named `<dependency>-><dependent>` and has no text; the details are named after their task,
+/// and their text is every line from the first one that the panel shows, with those below its end.
+/// Places are in logical pixels, of which each is two by two pixels of the PNG.
 #[must_use]
 pub fn text(scene: &Scene) -> String {
     let mut lines = String::new();
@@ -100,8 +134,12 @@ pub fn text(scene: &Scene) -> String {
 fn describe(element: &Element) -> String {
     let (kind, mark) = match &element.kind {
         Kind::Lane => ("lane", ""),
-        Kind::Card { selected: false, .. } => ("card", ""),
         Kind::Card { selected: true, .. } => ("card", " selected"),
+        Kind::Card { emphasis: Emphasis::Dimmed, .. } => ("card", " dimmed"),
+        Kind::Card { .. } => ("card", ""),
+        Kind::Edge { emphasis: Emphasis::Dimmed, .. } => ("edge", " dimmed"),
+        Kind::Edge { .. } => ("edge", ""),
+        Kind::Details(_) => ("details", ""),
     };
     let Area { left, top, width, height } = element.area;
     // An ID comes from a file, and one that holds a line break must not start a line.
@@ -113,7 +151,7 @@ fn describe(element: &Element) -> String {
 mod tests {
     use super::{from_json, text, to_json};
     use crate::app::testing::state;
-    use crate::app::{Action, Pan, State, WINDOW};
+    use crate::app::{Action, Pan, State, Theme, WINDOW};
     use crate::model;
 
     /// The state after `actions`.
@@ -128,7 +166,9 @@ mod tests {
     // cuts the first card, folds the second lane and selects a card.
     #[test]
     fn the_text_snapshot_names_every_visible_card() {
-        let whole = "lane alpha \"alpha\" at 16,16 260x28\n\
+        let whole = "edge a-done->a-held \"\" at 44,100 1x9\n\
+                     edge a-held->a-wait \"\" at 44,156 1x9\n\
+                     lane alpha \"alpha\" at 16,16 260x28\n\
                      card a-done \"done\" at 16,52 260x48\n\
                      card a-held \"claimed 5 hours ago\" at 16,108 260x48\n\
                      card a-wait \"blocked\" at 16,164 260x48\n\
@@ -140,16 +180,31 @@ mod tests {
             Action::ToggleLane("beta".to_owned()),
             Action::Pan(Pan { left: 0, top: -40 }),
         ]);
-        let cut = "lane alpha \"alpha\" at 16,-24 260x28\n\
+        let details = "details a-held \"a-held\\nThe task a-held\\nclaimed 5 hours ago\\n\
+                   held by ada\\nsession s-1\\nsince 2026-12-22T10:00:00Z\\nbranch tip \
+                   ffffffffffffffffffffffffffffffffffffffff\\nin plan alpha\\nDepends on\\n\
+                   a-done\" at 900,0 380x800\n";
+        let cut = "edge a-done->a-held \"\" at 44,60 1x9\n\
+                   edge a-held->a-wait \"\" at 44,116 1x9\n\
+                   lane alpha \"alpha\" at 16,-24 260x28\n\
                    card a-done \"done\" at 16,12 260x48\n\
                    card a-held \"claimed 5 hours ago\" at 16,68 260x48 selected\n\
                    card a-wait \"blocked\" at 16,124 260x48\n\
                    lane beta \"beta: 1 folded\" at 292,-24 260x28\n";
-        assert_eq!(text(&changed.scene(WINDOW)), cut, "one card selected, one lane folded");
+        assert_eq!(
+            text(&changed.scene(WINDOW)),
+            format!("{cut}{details}"),
+            "one card selected, one lane folded"
+        );
         let away = changed.after(&Action::Pan(Pan { left: 0, top: -80 })).expect("a pan");
-        let rest = "card a-held \"claimed 5 hours ago\" at 16,-12 260x48 selected\n\
+        let rest = "edge a-held->a-wait \"\" at 44,36 1x9\n\
+                    card a-held \"claimed 5 hours ago\" at 16,-12 260x48 selected\n\
                     card a-wait \"blocked\" at 16,44 260x48\n";
-        assert_eq!(text(&away.scene(WINDOW)), rest, "the cards above the window are gone");
+        assert_eq!(
+            text(&away.scene(WINDOW)),
+            format!("{rest}{details}"),
+            "the cards above the window are gone"
+        );
     }
 
     // Goal: the JSON holds the whole state, so that `taskui shot` renders any step of a script
@@ -190,6 +245,31 @@ mod tests {
             assert!(json.contains(from), "the state's JSON holds {from}");
             let error = from_json(&json.replacen(from, into, 1)).expect_err("it is spoiled");
             assert!(format!("{error:#}").contains(expected), "{from}: {error:#}");
+        }
+    }
+
+    // Goal: the scroll and the theme are in the state's JSON, a view without them has the first
+    // view's, and another value is refused.
+    #[test]
+    fn the_scroll_and_the_theme_round_trip() {
+        let changed = after(&[
+            Action::Select("a-held".to_owned()),
+            Action::ScrollDetails(2),
+            Action::SetTheme(Theme::Light),
+        ]);
+        let json = to_json(&changed);
+        assert_eq!(from_json(&json).expect("its own JSON"), changed, "{json}");
+        let (scroll, theme) = ("\"scroll\": 2, ", "\"theme\": \"light\", ");
+        assert!(json.contains(&format!("{scroll}{theme}")), "{json}");
+        let bare = from_json(&json.replace(scroll, "").replace(theme, "")).expect("a state");
+        assert_eq!((bare.view().scroll, bare.view().theme), (0, Theme::Dark), "the first view's");
+        for (from, into, expected) in [
+            (scroll, "\"scroll\": 10, ", "the details scroll by at most 9 lines, not 10"),
+            (scroll, "\"scroll\": -1, ", "`scroll` is -1, which is no integer in its range"),
+            (theme, "\"theme\": \"blue\", ", "`theme` is \"blue\"; the themes are: dark, light"),
+        ] {
+            let error = from_json(&json.replacen(from, into, 1)).expect_err("it is spoiled");
+            assert!(format!("{error:#}").ends_with(expected), "{error:#}");
         }
     }
 }

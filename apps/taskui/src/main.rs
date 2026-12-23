@@ -1,5 +1,7 @@
-//! The app's commands, all headless:
+//! The app's commands, all but `open` headless:
 //!
+//! - `taskui open [--board <state.json>]` opens a window on the desktop and runs until it is closed
+//!   ([`taskui::window`]);
 //! - `taskui <png>` renders the fixed board and writes it to the PNG path given;
 //! - `taskui state` prints the board of the plans in this checkout and the claims on the remote as
 //!   one line of JSON ([`taskui::model`]). The remote is `origin`, or `$NAMI_TASK_REMOTE`, as for
@@ -29,10 +31,11 @@ use task_model::claims::Checkout;
 use task_model::plan::PLANS_DIRECTORY;
 use taskui::app::{self, State, View};
 use taskui::headless::{SceneWindow, Shot, WINDOW, refuse_blank, render};
-use taskui::{Command, Options, board, model, script, snapshot};
+use taskui::{Command, Options, board, model, script, snapshot, window};
 
 fn main() -> ExitCode {
     let done = match taskui::command(env::args()) {
+        Ok(Command::Open(board)) => start(board.as_deref()).and_then(window::run),
         Ok(Command::State) => print_state(),
         Ok(Command::Render(output)) => write_render(&output),
         Ok(Command::Shot(options)) => write_shot(&options),
@@ -66,7 +69,7 @@ fn save(shot: &Shot, output: &Path) -> Result<()> {
 
 /// Renders the state that `options` name to their PNG file.
 fn write_shot(options: &Options) -> Result<()> {
-    let scene = start(options)?.scene(app::WINDOW);
+    let scene = start(options.board.as_deref())?.scene(app::WINDOW);
     let shot = SceneWindow::open(scene, app::WINDOW)?.shot().context("cannot render the state")?;
     save(&shot, Path::new(&options.output))
 }
@@ -76,11 +79,11 @@ fn write_shot(options: &Options) -> Result<()> {
 fn run_script(steps: &Path, options: &Options) -> Result<()> {
     let text = read(steps)?;
     let actions = script::parse(&text).with_context(|| steps.display().to_string())?;
-    let first = start(options)?;
+    let first = start(options.board.as_deref())?;
     let directory = Path::new(&options.output);
     fs::create_dir_all(directory)
         .with_context(|| format!("cannot create {}", directory.display()))?;
-    let mut window = SceneWindow::open(first.scene(app::WINDOW), app::WINDOW)?;
+    let mut shown = SceneWindow::open(first.scene(app::WINDOW), app::WINDOW)?;
     let _: State = script::run(first, &actions, |place, state| {
         let scene = state.scene(app::WINDOW);
         for (suffix, content) in
@@ -90,20 +93,19 @@ fn run_script(steps: &Path, options: &Options) -> Result<()> {
             fs::write(&file, content)
                 .with_context(|| format!("cannot write {}", file.display()))?;
         }
-        window.show(scene)?;
-        let shot = window.shot().context("cannot render the state")?;
+        shown.show(scene)?;
+        let shot = shown.shot().context("cannot render the state")?;
         save(&shot, &directory.join(format!("{place:02}.png")))
     })?;
     Ok(())
 }
 
-/// The state that `options` name: the one in their file, or else the board of the checkout as the
-/// app starts.
-fn start(options: &Options) -> Result<State> {
-    let Some(path) = &options.board else {
+/// The state in the file `board`, or else the board of the checkout as the app starts.
+fn start(board: Option<&str>) -> Result<State> {
+    let Some(path) = board else {
         return State::new(live_board()?, View::initial());
     };
-    snapshot::from_json(&read(Path::new(path))?).with_context(|| path.clone())
+    snapshot::from_json(&read(Path::new(path))?).with_context(|| path.to_owned())
 }
 
 /// The text of the file `path`.
