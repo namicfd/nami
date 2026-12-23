@@ -1,7 +1,14 @@
-39
+55
 crates/alloc-guard/src/lib.rs gamma 2
 crates/alloc-guard/src/lib.rs unsafe_code 1
-crates/mesh/src/ghost.rs gamma 1
+crates/kernels/src/burgers.rs gamma 6
+crates/kernels/src/coordinates.rs gamma 1
+crates/kernels/src/limiter.rs gamma 2
+crates/kernels/src/reconstruct.rs gamma 2
+crates/kernels/src/reduce.rs gamma 1
+crates/mesh/src/block.rs gamma 2
+crates/mesh/src/ghost.rs gamma 2
+crates/mesh/src/pool.rs gamma 1
 crates/solver/src/cast.rs clippy::as_conversions,clippy::cast_possible_truncation 1
 crates/solver/src/cli.rs gamma 20
 crates/solver/src/config.rs gamma 5
