@@ -38,9 +38,12 @@ clippy:
     cargo xtask ui-clippy --rustup lints/Cargo.toml clippy.toml lints/ui/*.rs || cargo xtask way-out
 
 # Rustdoc on every workspace crate, private items included, with warnings denied (the strict-rust
-# plan, task `rustdoc-gate`).
+# plan, task `rustdoc-gate`). The first command leaves out a binary named like its package's
+# library, such as xtask's, so the second documents the binaries; that both write to one directory
+# is a warning of cargo, which `--quiet` hides: nothing reads the pages.
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --locked --quiet || cargo xtask way-out
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --bins --no-deps --document-private-items --locked --quiet || cargo xtask way-out
 
 # Unit and property tests, then doctests (nextest skips doctests), with TMPDIR set to a link to a
 # fresh directory, so that a path below it resolves elsewhere, as on macOS

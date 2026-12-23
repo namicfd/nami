@@ -4468,12 +4468,17 @@ fn both_build_cache_steps_read_the_same_cache() {
 }
 
 /// Fails unless the recipe `doc` runs rustdoc on the workspace, private items included, with
-/// warnings denied, and both `just check` and the job `gate (checks)` run it.
+/// warnings denied, and again on its binaries, since cargo leaves out one that is named like its
+/// package's library, and both `just check` and the job `gate (checks)` run it.
 fn assert_just_runs_rustdoc() {
     let justfile = read("justfile");
-    let command = "RUSTDOCFLAGS=\"-D warnings\" cargo doc --workspace --no-deps \
-                   --document-private-items --locked --quiet || cargo xtask way-out";
-    assert_eq!(recipe_commands(&justfile, "doc"), [command], "`just doc`");
+    let commands = ["--workspace", "--workspace --bins"].map(|targets| {
+        format!(
+            "RUSTDOCFLAGS=\"-D warnings\" cargo doc {targets} --no-deps --document-private-items \
+             --locked --quiet || cargo xtask way-out"
+        )
+    });
+    assert_eq!(recipe_commands(&justfile, "doc"), commands, "`just doc`");
     let check = justfile.lines().find_map(|line| line.strip_prefix("check:")).unwrap_or_default();
     assert!(check.split_whitespace().any(|recipe| recipe == "doc"), "`just check` runs doc");
     let job = job_named(&read(".github/workflows/ci.yml"), "gate (checks)");
