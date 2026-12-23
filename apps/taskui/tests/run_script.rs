@@ -157,9 +157,9 @@ fn a_failure_shows_in_the_exit_code() {
 }
 
 // Goal: an agent sees the live board too: a search and a changed task show in the picture, and a
-// script's refresh reads the file of its board again. Method: search and end the search, refresh
-// from the unchanged file, and render the state after that once more with a task marked as changed;
-// compare the pictures, and the snapshot's status line.
+// script's refresh of an unchanged board changes nothing. Method: search and end the search,
+// refresh from the unchanged file, and render the state after that once more with a task marked as
+// changed; compare the pictures, and the snapshot's status line.
 #[test]
 fn a_script_searches_and_refreshes() {
     let steps = r#"[{"action": "search", "text": "TWO"},
@@ -192,4 +192,25 @@ fn a_script_searches_and_refreshes() {
     let pairs = pictures[2].enumerate_pixels().zip(pictures[3].pixels());
     let dots = pairs.filter(|((column, row, one), other)| within(*column, *row) && one != other);
     assert!(dots.count() > 0, "a dot in the upper right corner of its card, at twice the size");
+}
+
+// Goal: a script's refresh reads the file of its board again. Method: a board in the place where
+// the first step's snapshot goes, which is no board, so that the refresh after that step fails.
+#[test]
+fn a_scripts_refresh_reads_the_file_again() {
+    let steps = r#"[{"action": "end-search"}, {"action": "refresh"}]"#;
+    let scratch = directory(Fixture { name: "again", steps });
+    let out = scratch.join("out");
+    fs::create_dir(&out).expect("the temporary directory is writable");
+    fs::write(out.join("01.snapshot.txt"), BOARD).expect("writable");
+    let board = "out/01.snapshot.txt";
+    let ran = run(&scratch, &["script", "steps.json", "--board", board, "--out", "out"]);
+    let (first, second) = (out.join("01.png").exists(), out.join("02.png").exists());
+    fs::remove_dir_all(&scratch).expect("the test's directory is removed");
+
+    let messages = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(1), "the refresh fails: {messages}");
+    assert!(messages.contains(board), "it names the file: {messages}");
+    assert!(first, "the step before it ran");
+    assert!(!second, "the refresh leaves no picture");
 }

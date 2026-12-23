@@ -136,8 +136,8 @@ esac
     // Goal: a claim that another session pushes to the remote appears after a refresh, with its
     // holder, and the tasks it changes show as changed; a task that passes on disk appears so too;
     // a refresh without news changes nothing; and a remote that is gone fails the refresh.
-    // Method: a checkout's plans and a bare repository in a temporary directory, and the
-    // refresh action.
+    // Method: the refresh action on a checkout's plans and a directory laid out as a bare
+    // repository, which a shell script reads in git's place, as these tests run without git.
     #[test]
     fn a_new_claim_appears_after_a_refresh() {
         let scratch = env::temp_dir().join(format!("taskui-refresh-{}", process::id()));

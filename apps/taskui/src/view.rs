@@ -119,13 +119,16 @@ const LIGHT: Palette = Palette {
     panel: 0x00F8_FAFC,
 };
 
-/// The gpui view of one scene, or of a state that the mouse changes.
+/// What the window says when a refresh is due while the one before it still reads.
+const STILL_READING: &str = "the one before it is still reading";
+
+/// The gpui view of one scene, or of a state that the mouse, the keyboard and refreshes change.
 #[derive(Debug)]
 pub struct BoardView {
     /// The scene it draws.
     scene: Scene,
-    /// The state that the scene shows and the mouse changes; `None` for a scene that takes no
-    /// input.
+    /// The state that the scene shows, and that the mouse, the keyboard and refreshes change;
+    /// `None` for a scene that takes no input.
     state: Option<app::State>,
     /// The mouse.
     pointer: Pointer,
@@ -198,10 +201,18 @@ impl BoardView {
         self.act(Some(&Action::SetTheme(theme)), context);
     }
 
-    /// Starts to read the board again, unless it is being read or there is nothing to read it from.
-    /// The window goes on meanwhile: git asks the remote, which takes a while.
+    /// Starts to read the board again, if there is something to read it from. The window goes on
+    /// meanwhile: git asks the remote, which takes a while. While an earlier refresh still reads,
+    /// none starts, and the window says so: git has no time limit, so a stalled one would
+    /// otherwise leave an old board that looks live.
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
-        let Some(source) = self.source.clone().filter(|_| !self.reading) else { return };
+        let Some(source) = self.source.clone() else { return };
+        if self.reading {
+            let waiting = |state: &app::State| state.not_refreshed(STILL_READING.to_owned());
+            self.state = self.state.as_ref().map(waiting);
+            context.notify();
+            return;
+        }
         self.reading = true;
         let mut read =
             context.background_spawn(future::poll_fn(move |_| Poll::Ready(source.read())));
@@ -231,8 +242,8 @@ impl BoardView {
     }
 
     /// Does `action`, if there is one, and draws the state after it. The mouse can lead out of the
-    /// pan's range, and a key past a search's longest text, which the state refuses: it then stays
-    /// as it is.
+    /// pan's range, and a key past a search's longest text or to more cards than a chart holds,
+    /// which the state refuses: it then stays as it is.
     fn act(&mut self, action: Option<&Action>, context: &mut Context<'_, Self>) {
         if action == Some(&Action::Refresh) {
             self.refresh(context);
@@ -589,7 +600,7 @@ mod tests {
     };
     use image::Rgba;
 
-    use super::BoardView;
+    use super::{BoardView, STILL_READING};
     use crate::app::{self, Scope, testing};
     use crate::board::{self, Board, Rect};
     use crate::headless::{Shot, WINDOW, headless_app, render};
@@ -703,7 +714,7 @@ mod tests {
         }
     }
 
-    /// A headless window of a live view of the board in the file that [`write`] wrote for `name`,
+    /// A headless window of a live view of a board in a file that this writes for the test `name`,
     /// and that file.
     fn live(name: &str) -> (HeadlessAppContext, WindowHandle<BoardView>, PathBuf) {
         let start = testing::state();
@@ -761,8 +772,9 @@ mod tests {
     }
 
     // Goal: a live window reads its board again by itself after each period and at once for a key,
-    // and when it cannot be read, says so and keeps the board, until it can. Method: a file as the
-    // source, changed between the refreshes, and gpui's test clock.
+    // and when it cannot be read, says so and keeps the board, until it can. While a refresh reads,
+    // the next one says that it waits. Method: a file as the source, changed between the refreshes,
+    // and gpui's test clock, on which nothing is read before the test lets it.
     #[test]
     fn a_live_window_refreshes_by_itself_and_for_a_key() {
         let (mut headless, window, file) = live("refresh");
@@ -774,8 +786,13 @@ mod tests {
         assert!(ticked.changed.iter().eq(["a-wait"]), "after a period: {:?}", ticked.changed);
         fs::write(&file, first.replace("The task b-ready", "More")).expect("writable");
         press(&mut headless, window, "r");
+        press(&mut headless, window, "r");
+        let waiting = window.update(&mut headless, |view, _, _| view.state().cloned());
+        let stalled = waiting.expect("the window is open").expect("a state").view().problem.clone();
+        assert_eq!(stalled.as_deref(), Some(STILL_READING), "the first one still reads");
         let keyed = shown(&mut headless, window);
         assert!(keyed.changed.iter().eq(["a-wait", "b-ready"]), "for a key: {:?}", keyed.changed);
+        assert_eq!(keyed.problem, None, "it was read after all");
         fs::remove_file(&file).expect("the test's file is removed");
         headless.advance_clock(PERIOD);
         let failed = shown(&mut headless, window);

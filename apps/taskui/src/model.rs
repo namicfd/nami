@@ -214,7 +214,9 @@ impl Board {
         });
         let current: BTreeSet<&str> =
             open.iter().copied().chain(next.map(|task| task.identifier.as_str())).collect();
-        assert!(open.is_subset(&current), "the next layer adds tasks");
+        let mut done = tasks().filter(|task| task.state == TaskState::Done);
+        let finished = done.any(|task| current.contains(task.identifier.as_str()));
+        assert!(!finished, "a finished task is not current");
         current
     }
 
@@ -276,8 +278,8 @@ impl Board {
     }
 
     /// The IDs of the tasks that are new since the board `before` or differ from what they were
-    /// there. A claim's age, which grows by itself, and its branch's tip, which moves with each
-    /// push of its holder, do not count.
+    /// there. A claim's age, which grows by itself, and its time and its branch's tip, which a push
+    /// of its holder can move, do not count.
     #[must_use]
     pub fn changed_since(&self, before: &Self) -> BTreeSet<&str> {
         let tasks = before.plans.iter().flat_map(|plan| &plan.tasks);
@@ -410,11 +412,12 @@ fn section_of(document: &str, task_id: &str) -> Option<String> {
 }
 
 impl PlanTask {
-    /// The task without what changes though nobody changed the task: its claim's age and tip.
+    /// The task without what changes though its state does not: its claim's age, time and tip.
     fn lasting(&self) -> Self {
         let mut task = self.clone();
         if let TaskState::Claimed(holding) = &mut task.state {
             holding.age.clear();
+            holding.claimed_at.clear();
             holding.tip.clear();
         }
         task
