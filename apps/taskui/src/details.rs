@@ -87,8 +87,10 @@ fn standing(state: &TaskState) -> (String, Vec<String>) {
     }
 }
 
-/// The paragraphs of the Markdown text `section`, each on one line: a line goes on with the one
-/// before it, unless it is a list item, a heading, a table's row or in a fenced code block.
+/// The paragraphs of the Markdown text `section`, each on one line.
+///
+/// A line goes on with the one before it, unless it is a list item, a heading, a table's row or
+/// part of a fenced code block, or the one before it is blank, a heading or part of such a block.
 fn paragraphs(section: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let (mut fenced, mut open) = (false, false);
