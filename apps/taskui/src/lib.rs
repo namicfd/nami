@@ -1,16 +1,31 @@
 //! The `taskui` app: a gpui board of nami's plans and claims (ADR-20261201-2115).
 //!
-//! The state is plain Rust ([`board`]); gpui only draws it ([`view`]). Every board also renders
-//! headlessly to an image ([`headless`]), so that agents, who cannot see a window, can test it.
+//! The plans and claims are read into the [`model`], and the state ([`app`]) says how the window
+//! shows them. It is plain Rust, as are its actions and the visible elements ([`scene`]); gpui
+//! only draws those ([`view`]). Every state also renders headlessly to an image ([`headless`]),
+//! runs a script of actions ([`script`]), and is written as JSON and text ([`snapshot`]), so that
+//! agents, who cannot see a window, can test it.
 //!
-//! The plans and claims are read into the [`model`], which `taskui state` prints as JSON, and
-//! [`layout`] places its tasks by their dependencies. The drawing does not use them yet.
+//! The drawing puts each plan's tasks below its heading ([`board`]). [`layout`], which places them
+//! by their dependencies, is not drawn yet.
 
+pub mod app;
 pub mod board;
 pub mod headless;
 pub mod layout;
 pub mod model;
+pub mod scene;
+pub mod script;
+pub mod snapshot;
 pub mod view;
+
+/// The usage of the commands other than `taskui <png>`.
+const USAGE: &str = "usage: taskui state: prints the board of the plans and claims as JSON\n\
+                     usage: taskui shot [--board <state.json>] --out <file.png>: renders that \
+                     state, or the board of the plans and claims, to that PNG file\n\
+                     usage: taskui script <steps.json> [--board <state.json>] --out <dir>: runs a \
+                     script of actions on that state, or on the board of the plans and claims, and \
+                     writes each step's PNG, state and text to that directory";
 
 /// What a run of the binary does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,10 +34,28 @@ pub enum Command {
     State,
     /// `taskui <png>`: render the fixed board to this path.
     Render(String),
+    /// `taskui shot`: render a state to the PNG file `options.output`.
+    Shot(Options),
+    /// `taskui script`: run a script, and write its steps to the directory `options.output`.
+    Script {
+        /// The script's path.
+        steps: String,
+        /// The options after it.
+        options: Options,
+    },
+}
+
+/// The options of `taskui shot` and `taskui script`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    /// The path of the state to show, `--board`; without it, the board of the checkout.
+    pub board: Option<String>,
+    /// The path to write to, `--out`.
+    pub output: String,
 }
 
 /// The command that the binary's arguments give, the program's path first. A PNG file named
-/// `state` needs a path such as `./state`.
+/// `state`, `shot` or `script` needs a path such as `./state`.
 ///
 /// # Errors
 ///
@@ -31,13 +64,42 @@ pub fn command<Arguments>(arguments: Arguments) -> Result<Command, String>
 where
     Arguments: Iterator<Item = String>,
 {
-    match output_path(arguments) {
-        Ok(argument) if argument == "state" => Ok(Command::State),
-        Ok(output) => Ok(Command::Render(output)),
-        Err(usage) => Err(format!(
-            "{usage}\nusage: taskui state: prints the board of the plans and claims as JSON"
-        )),
+    let given: Vec<String> = arguments.collect();
+    let words: Vec<&str> = given.iter().skip(1).map(String::as_str).collect();
+    let found = match words.as_slice() {
+        ["state"] => Some(Command::State),
+        ["shot", rest @ ..] => options(rest).map(Command::Shot),
+        // A first word like an option is a forgotten script, not one of that name.
+        ["script", steps, rest @ ..] if !steps.is_empty() && !steps.starts_with("--") => {
+            options(rest).map(|options| Command::Script { steps: (*steps).to_owned(), options })
+        }
+        ["script", ..] => None,
+        _ => return output_path(given.into_iter()).map(Command::Render).map_err(with_usage),
+    };
+    found.ok_or_else(|| USAGE.to_owned())
+}
+
+/// `usage` with the usage of the other commands below it.
+fn with_usage(usage: String) -> String {
+    usage + "\n" + USAGE
+}
+
+/// The options that `words` give, each at most once and in any order; `None` for any other words,
+/// an empty path or no `--out`.
+fn options(words: &[&str]) -> Option<Options> {
+    let (mut board, mut output) = (None, None);
+    for pair in words.chunks(2) {
+        let (place, path) = match pair {
+            ["--board", path] => (&mut board, path),
+            ["--out", path] => (&mut output, path),
+            _ => return None,
+        };
+        if path.is_empty() || place.is_some() {
+            return None;
+        }
+        *place = Some((*path).to_owned());
     }
+    Some(Options { board, output: output? })
 }
 
 /// The PNG path that the binary writes to, read from its arguments, the program's path first.
@@ -63,7 +125,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, command, output_path};
+    use super::{Command, Options, USAGE, command, output_path};
 
     /// What `output_path` returns for the arguments of a run, the program's path first.
     fn run(arguments: &[&str]) -> Result<String, String> {
@@ -98,6 +160,53 @@ mod tests {
             let usage = given(arguments).expect_err("no command");
             assert!(usage.contains("usage: taskui <png>"), "{usage}");
             assert!(usage.contains("usage: taskui state"), "{usage}");
+        }
+    }
+
+    // Goal: `shot` and `script` take their paths from their options in any order, the board's
+    // being optional, and every other form is refused with the usage, so that a mistyped command
+    // writes nowhere.
+    #[test]
+    fn the_shot_and_script_commands_take_options() {
+        let given =
+            |arguments: &[&str]| command(arguments.iter().map(|&argument| argument.to_owned()));
+        let options = |board: Option<&str>| Options {
+            board: board.map(str::to_owned),
+            output: "out".to_owned(),
+        };
+        let script = |board: Option<&str>| Command::Script {
+            steps: "s".to_owned(),
+            options: options(board),
+        };
+        for (arguments, expected) in [
+            (&["taskui", "shot", "--out", "out"][..], Command::Shot(options(None))),
+            (
+                &["taskui", "shot", "--board", "b", "--out", "out"],
+                Command::Shot(options(Some("b"))),
+            ),
+            (
+                &["taskui", "shot", "--out", "out", "--board", "b"],
+                Command::Shot(options(Some("b"))),
+            ),
+            (&["taskui", "script", "s", "--out", "out"], script(None)),
+            (&["taskui", "script", "s", "--board", "b", "--out", "out"], script(Some("b"))),
+        ] {
+            assert_eq!(given(arguments), Ok(expected), "{arguments:?}");
+        }
+        for refused in [
+            &["taskui", "shot"][..],
+            &["taskui", "shot", "out"],
+            &["taskui", "shot", "--out"],
+            &["taskui", "shot", "--out", ""],
+            &["taskui", "shot", "--board", "b"],
+            &["taskui", "shot", "--out", "a", "--out", "b"],
+            &["taskui", "shot", "--out", "a", "--size", "b"],
+            &["taskui", "script"],
+            &["taskui", "script", "s"],
+            &["taskui", "script", "", "--out", "out"],
+            &["taskui", "script", "--out", "out"],
+        ] {
+            assert_eq!(given(refused), Err(USAGE.to_owned()), "{refused:?}");
         }
     }
 }

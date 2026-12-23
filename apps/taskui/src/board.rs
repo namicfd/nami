@@ -1,17 +1,23 @@
 //! The board that taskui draws: lanes of task cards, and where each label sits in the window.
 //!
-//! Plain data, so that tests check it without rendering. The binary draws a fixed board for
-//! now; the board of the real plans and claims comes later. A card's state is the state that
+//! Plain data, so that tests check it without rendering. [`Board::from_model`] gives the lanes of
+//! the plans and claims, and [`fixed`] a board that needs neither. A card's state is the state that
 //! `cargo xtask task status` reports, so the two cannot drift apart.
 
+use anyhow::{Result, ensure};
 use task_model::State;
 use task_model::claims::Claim;
+
+use crate::model::{self, TaskState};
 
 /// The most lanes a board holds, so that every coordinate fits in a `u16`.
 pub const LANES_MAX: u16 = 64;
 
 /// The most cards a lane holds, so that every coordinate fits in a `u16`.
 pub const CARDS_MAX: u16 = 256;
+
+/// The zoom, in percent, at which the lengths below are the drawn ones.
+pub const FULL_SIZE: u16 = 100;
 
 /// The space around the lanes and between them, in logical pixels.
 pub const GAP: u16 = 16;
@@ -67,6 +73,34 @@ pub struct Rect {
 }
 
 impl Board {
+    /// The lanes of `board`: one per plan, with a card per task, both in the board's order.
+    ///
+    /// # Errors
+    ///
+    /// When it has more than [`LANES_MAX`] plans, or a plan more than [`CARDS_MAX`] tasks.
+    pub fn from_model(board: &model::Board) -> Result<Self> {
+        let plans = board.plans();
+        let count = plans.len();
+        ensure!(count <= usize::from(LANES_MAX), "{count} plans are more than {LANES_MAX} lanes");
+        for plan in plans {
+            let tasks = plan.tasks.len();
+            let fits = tasks <= usize::from(CARDS_MAX);
+            ensure!(fits, "the {tasks} tasks of `{}` are more than {CARDS_MAX}", plan.name);
+        }
+        let lanes = plans.iter().map(|plan| Lane {
+            plan: plan.name.clone(),
+            cards: plan
+                .tasks
+                .iter()
+                .map(|task| Card {
+                    task: task.identifier.clone(),
+                    state: drawn_state(&task.identifier, &task.state),
+                })
+                .collect(),
+        });
+        Ok(Self { lanes: lanes.collect() })
+    }
+
     /// Where the heading of lane `lane`, counted from zero, sits.
     ///
     /// # Panics
@@ -134,6 +168,23 @@ impl Board {
     }
 }
 
+/// The state of the task `task` as a card has it: `state` without what a card does not show, the
+/// claim's session and the branches to stack on.
+fn drawn_state(task: &str, state: &TaskState) -> State {
+    match state {
+        TaskState::Done => State::Done,
+        TaskState::Claimed(holding) => State::Claimed(Claim {
+            task: task.to_owned(),
+            holder: holding.holder.clone(),
+            claimed_at: holding.claimed_at.clone(),
+            age: holding.age.clone(),
+            tip: holding.tip.clone(),
+        }),
+        TaskState::Ready => State::Ready,
+        TaskState::Blocked { waiting, .. } => State::Blocked(waiting.clone()),
+    }
+}
+
 /// The left edge of lane `lane`.
 fn lane_left(lane: u16) -> u16 {
     assert!(lane < LANES_MAX, "lane {lane} is below {LANES_MAX}");
@@ -175,7 +226,17 @@ pub fn fixed() -> Board {
     }
 }
 
-/// The word a card shows for its state.
+/// What a card shows for its state: its word, and since when a claimed task is held.
+#[must_use]
+pub fn state_text(state: &State) -> String {
+    let word = state_name(state);
+    match state {
+        State::Claimed(claim) => format!("{word} {}", claim.age),
+        State::Done | State::Ready | State::Blocked(_) => word.to_owned(),
+    }
+}
+
+/// The word for a state.
 #[must_use]
 pub fn state_name(state: &State) -> &'static str {
     match state {
@@ -191,7 +252,9 @@ mod tests {
     use task_model::State;
     use task_model::claims::Claim;
 
-    use super::{Board, Card, Rect, fixed};
+    use super::{Board, CARDS_MAX, Card, LANES_MAX, Rect, fixed, state_text};
+    use crate::app::testing;
+    use crate::model;
 
     // Goal: the fixed board, a fixture that the binary and the tests share, changes only on
     // purpose: its lanes in their order, and its claimed card with its claim, which the board
@@ -216,6 +279,69 @@ mod tests {
         };
         let card = Card { task: "taskui-scaffold".to_owned(), state: State::Claimed(claim) };
         assert_eq!(claimed, [&card], "one claimed card, with its claim");
+    }
+
+    // Goal: the lanes of a board hold each task once, in order, with its own state, and a card's
+    // text is that state's word, with a claim's age. Method: the test board's cards by hand.
+    #[test]
+    fn the_lanes_hold_the_boards_tasks() {
+        let drawn = Board::from_model(testing::state().board()).expect("a small board");
+        let lanes: Vec<(&str, Vec<(&str, String)>)> = drawn
+            .lanes
+            .iter()
+            .map(|lane| {
+                let cards = lane.cards.iter();
+                let texts = cards.map(|card| (card.task.as_str(), state_text(&card.state)));
+                (lane.plan.as_str(), texts.collect())
+            })
+            .collect();
+        let alpha = vec![
+            ("a-done", "done".to_owned()),
+            ("a-held", "claimed 5 hours ago".to_owned()),
+            ("a-wait", "blocked".to_owned()),
+        ];
+        let beta = vec![("b-ready", "ready".to_owned())];
+        assert_eq!(lanes, [("alpha", alpha), ("beta", beta)], "a lane per plan");
+        let held = Claim {
+            task: "a-held".to_owned(),
+            holder: "ada".to_owned(),
+            claimed_at: "2026-12-22T10:00:00Z".to_owned(),
+            age: "5 hours ago".to_owned(),
+            tip: "f".repeat(40),
+        };
+        assert_eq!(drawn.lanes[0].cards[1].state, State::Claimed(held), "the claim");
+        let waiting = State::Blocked(vec!["a-held".to_owned()]);
+        assert_eq!(drawn.lanes[0].cards[2].state, waiting, "what it waits for");
+    }
+
+    // Goal: the largest board is drawn, and one with a lane or a card more is an error, not a
+    // panic, since a board can come from a file.
+    #[test]
+    fn a_board_too_large_to_draw_is_refused() {
+        let board = |lanes: u16, cards: u16| {
+            let task = |lane: u16, row: u16| model::PlanTask {
+                identifier: format!("t-{lane}-{row}"),
+                title: String::new(),
+                depends_on: Vec::new(),
+                state: model::TaskState::Ready,
+                owner_paths: Vec::new(),
+                acceptance: Vec::new(),
+                section: String::new(),
+            };
+            let plan = |lane: u16| model::Plan {
+                name: format!("p-{lane}"),
+                active: true,
+                tasks: (0..cards).map(|row| task(lane, row)).collect(),
+            };
+            let plans = (0..lanes).map(plan).collect();
+            Board::from_model(&model::Board::new(plans).expect("a valid board"))
+        };
+        assert!(board(LANES_MAX, 1).is_ok(), "as many lanes as fit");
+        assert!(board(1, CARDS_MAX).is_ok(), "as many cards as fit");
+        let lanes = board(LANES_MAX + 1, 1).expect_err("a lane too many");
+        assert_eq!(lanes.to_string(), "65 plans are more than 64 lanes");
+        let cards = board(1, CARDS_MAX + 1).expect_err("a card too many");
+        assert_eq!(cards.to_string(), "the 257 tasks of `p-0` are more than 256");
     }
 
     // Goal: each label sits at its place. The lanes stand 16 pixels in from the window's left

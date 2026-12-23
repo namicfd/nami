@@ -1,12 +1,13 @@
-//! The gpui view of a board: it only draws the board, at the places that [`Board`] computes.
+//! The gpui view of a board: it only draws the elements of a [`Scene`], at their places.
 
 use gpui::{
-    AnyElement, Context, Div, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
-    px, rgb,
+    Context, Div, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px, rgb,
 };
 use task_model::State;
 
-use crate::board::{Board, Rect, state_name};
+use crate::app::{View, WINDOW};
+use crate::board::{Board, FULL_SIZE};
+use crate::scene::{Area, Element, Kind, Scene};
 
 /// The window's background colour.
 const BACKGROUND: u32 = 0x000D_1017;
@@ -14,68 +15,103 @@ const BACKGROUND: u32 = 0x000D_1017;
 /// A card's background colour.
 const CARD: u32 = 0x001F_2430;
 
+/// The selected card's background colour.
+const SELECTED: u32 = 0x003B_4660;
+
 /// The colour of a heading and a card's task ID.
 const LABEL: u32 = 0x00F7_FAFC;
 
 /// The colour of a card's state word.
 const NOTE: u32 = 0x00A0_AEC0;
 
-/// The gpui view of one board.
+/// The size of a heading's text, in logical pixels at full size.
+const HEADING_TEXT: f32 = 16.0;
+
+/// The size of a card's task ID, in logical pixels at full size.
+const LABEL_TEXT: f32 = 14.0;
+
+/// The size of the text for a card's state, in logical pixels at full size.
+const NOTE_TEXT: f32 = 12.0;
+
+/// The space at the left and right of a card's text, in logical pixels at full size.
+const PADDING: f32 = 8.0;
+
+/// The radius of a card's corners, in logical pixels at full size.
+const CORNER: f32 = 6.0;
+
+/// The width of a card's coloured edge, in logical pixels at full size.
+const EDGE: f32 = 4.0;
+
+/// The gpui view of one scene.
 #[derive(Debug)]
 pub struct BoardView {
-    /// The board it draws.
-    board: Board,
+    /// The scene it draws.
+    scene: Scene,
 }
 
 impl BoardView {
-    /// A view that draws `board`.
+    /// A view that draws `board` as the app starts: at full size, with nothing selected.
     #[must_use]
     pub fn new(board: Board) -> Self {
-        Self { board }
+        Self::showing(Scene::new(board, &View::initial(), WINDOW))
+    }
+
+    /// A view that draws `scene`.
+    #[must_use]
+    pub fn showing(scene: Scene) -> Self {
+        Self { scene }
+    }
+
+    /// Draws `scene` from the next frame on.
+    pub fn show(&mut self, scene: Scene, context: &mut Context<'_, Self>) {
+        self.scene = scene;
+        context.notify();
     }
 }
 
 impl Render for BoardView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let mut children: Vec<AnyElement> = Vec::new();
-        for (lane, index) in self.board.lanes.iter().zip(0_u16..) {
-            let heading =
-                placed(Board::heading(index)).text_color(rgb(LABEL)).child(lane.plan.clone());
-            children.push(heading.into_any_element());
-            for (card, row) in lane.cards.iter().zip(0_u16..) {
-                let drawn = placed(Board::card(index, row))
-                    .flex()
-                    .flex_col()
-                    .px_2()
-                    .rounded_md()
-                    .bg(rgb(CARD))
-                    .border_l_4()
-                    .border_color(rgb(state_colour(&card.state)))
-                    .child(div().text_sm().text_color(rgb(LABEL)).child(card.task.clone()))
-                    .child(div().text_xs().text_color(rgb(NOTE)).child(state_name(&card.state)));
-                children.push(drawn.into_any_element());
-            }
-        }
-        let cards: usize = self.board.lanes.iter().map(|lane| lane.cards.len()).sum();
-        assert_eq!(
-            children.len(),
-            self.board.lanes.len() + cards,
-            "a heading per lane, a card each"
-        );
-        div().relative().size_full().bg(rgb(BACKGROUND)).children(children)
+        let zoom = f32::from(self.scene.zoom) / f32::from(FULL_SIZE);
+        assert!(zoom > 0.0, "a zoom is positive, not {zoom}");
+        let elements = self.scene.elements.iter().map(|element| drawn(element, zoom));
+        div().relative().size_full().overflow_hidden().bg(rgb(BACKGROUND)).children(elements)
     }
 }
 
-/// A `div` at `rect`, positioned from the window's top left corner.
-fn placed(rect: Rect) -> Div {
-    assert!(rect.width > 0, "a label area is not empty: {rect:?}");
-    assert!(rect.height > 0, "a label area is not empty: {rect:?}");
+/// `element` with its text, drawn `zoom` times its full size.
+fn drawn(element: &Element, zoom: f32) -> Div {
+    let place = placed(element.area);
+    let text = element.text.clone();
+    match &element.kind {
+        Kind::Lane => place.text_size(px(HEADING_TEXT * zoom)).text_color(rgb(LABEL)).child(text),
+        Kind::Card { state, selected } => place
+            .flex()
+            .flex_col()
+            .px(px(PADDING * zoom))
+            .rounded(px(CORNER * zoom))
+            .bg(rgb(if *selected { SELECTED } else { CARD }))
+            .border_l(px(EDGE * zoom))
+            .border_color(rgb(state_colour(state)))
+            .child(line(LABEL_TEXT * zoom, LABEL).child(element.identifier.clone()))
+            .child(line(NOTE_TEXT * zoom, NOTE).child(text)),
+    }
+}
+
+/// An empty line for text of `size` logical pixels in `colour`.
+fn line(size: f32, colour: u32) -> Div {
+    div().text_size(px(size)).text_color(rgb(colour))
+}
+
+/// A `div` at `area`, positioned from the window's top left corner.
+fn placed(area: Area) -> Div {
+    assert!(area.width > 0, "an element is not empty: {area:?}");
+    assert!(area.height > 0, "an element is not empty: {area:?}");
     div()
         .absolute()
-        .left(px(f32::from(rect.left)))
-        .top(px(f32::from(rect.top)))
-        .w(px(f32::from(rect.width)))
-        .h(px(f32::from(rect.height)))
+        .left(px(f32::from(area.left)))
+        .top(px(f32::from(area.top)))
+        .w(px(f32::from(area.width)))
+        .h(px(f32::from(area.height)))
 }
 
 /// The colour of a card's edge for `state`.

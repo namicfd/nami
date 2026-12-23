@@ -1,0 +1,141 @@
+//! `taskui shot` and `taskui script` from outside: the binary renders a state from a file and runs
+//! a script on it, with no window on a screen. The binary renders on its main thread, so these
+//! tests run on macOS too.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::{env, fs, process};
+
+use image::RgbaImage;
+use taskui::snapshot;
+
+/// A board of one plan with two tasks, as `taskui state` prints one.
+const BOARD: &str = r#"{"plans": [{"name": "alpha", "active": true, "tasks": [
+    {"id": "a-one", "title": "One", "depends_on": [], "state": {"kind": "ready"},
+     "owner_paths": [], "acceptance": [], "section": ""},
+    {"id": "a-two", "title": "Two", "depends_on": ["a-one"],
+     "state": {"kind": "blocked", "waiting": ["a-one"], "can_stack_on": []},
+     "owner_paths": [], "acceptance": [], "section": ""}]}]}"#;
+
+/// The `taskui` binary built for these tests: cargo names it in `CARGO_BIN_EXE_taskui`, nextest
+/// and Bazel in `NEXTEST_BIN_EXE_taskui`.
+fn binary() -> PathBuf {
+    env::var_os("CARGO_BIN_EXE_taskui")
+        .or_else(|| env::var_os("NEXTEST_BIN_EXE_taskui"))
+        .expect("cargo, nextest and Bazel name the binary when they run a test")
+        .into()
+}
+
+/// A new directory for the test `name`, which removes it at its end. It holds [`BOARD`] as
+/// `board.json` and `steps` as `steps.json`.
+fn directory(name: &str, steps: &str) -> PathBuf {
+    let made = env::temp_dir().join(format!("taskui-{name}-{}", process::id()));
+    fs::create_dir_all(&made).expect("a directory for the test");
+    fs::write(made.join("board.json"), BOARD).expect("the board is written");
+    fs::write(made.join("steps.json"), steps).expect("the script is written");
+    made
+}
+
+/// What `taskui` gave for `arguments`, of which each that is no command or option names a file in
+/// `scratch`. It runs in the test's own directory, from which Bazel names the pinned Vulkan driver.
+fn run(scratch: &Path, arguments: &[&str]) -> Output {
+    let mut command = Command::new(binary());
+    for argument in arguments {
+        let word = argument.starts_with("--") || ["shot", "script"].contains(argument);
+        let given = if word { PathBuf::from(argument) } else { scratch.join(argument) };
+        let _: &mut Command = command.arg(given);
+    }
+    command.output().expect("the binary starts")
+}
+
+/// The PNG file `path`.
+fn picture(path: &Path) -> RgbaImage {
+    image::open(path).expect("a PNG file").into_rgba8()
+}
+
+/// How many pixels differ between two pictures of one size.
+fn differing(first: &RgbaImage, second: &RgbaImage) -> usize {
+    assert_eq!(first.dimensions(), second.dimensions(), "the same window");
+    first.pixels().zip(second.pixels()).filter(|(one, other)| one != other).count()
+}
+
+// Goal: an agent drives the app with no window: after each action of a script there is the state
+// as JSON, the text snapshot and a PNG, all of the state after that action, and `taskui shot`
+// renders such a state again to the same picture. A view moved off the board is empty and no
+// error. Method: select a card, fold the lane and pan the board away, and read every file back.
+#[test]
+fn each_step_leaves_its_png_state_and_snapshot() {
+    let steps = r#"[{"action": "select", "task": "a-two"},
+                    {"action": "toggle-lane", "plan": "alpha"},
+                    {"action": "pan", "left": -5000, "top": 0}]"#;
+    let scratch = directory("steps", steps);
+    let ran = run(&scratch, &["script", "steps.json", "--board", "board.json", "--out", "out"]);
+    let messages = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "the script runs: {messages}");
+    let read = |name: &str| fs::read_to_string(scratch.join("out").join(name)).expect("a file");
+    let texts = ["01", "02", "03"].map(|step| read(&format!("{step}.snapshot.txt")));
+    let pictures = ["01", "02", "03"].map(|step| picture(&scratch.join(format!("out/{step}.png"))));
+    let state = snapshot::from_json(&read("02.state.json")).expect("a state");
+    let shot = run(&scratch, &["shot", "--board", "out/02.state.json", "--out", "again.png"]);
+    let complaint = String::from_utf8_lossy(&shot.stderr);
+    assert!(shot.status.success(), "the state renders: {complaint}");
+    let again = picture(&scratch.join("again.png"));
+    let files = fs::read_dir(scratch.join("out")).expect("the output directory").count();
+    fs::remove_dir_all(&scratch).expect("the test's directory is removed");
+
+    let expected = [
+        "lane alpha \"alpha\" at 16,16 260x28\n\
+         card a-one \"ready\" at 16,52 260x48\n\
+         card a-two \"blocked\" at 16,108 260x48 selected\n",
+        "lane alpha \"alpha: 2 folded\" at 16,16 260x28\n",
+        "",
+    ];
+    assert_eq!(texts, expected, "the text after each step");
+    assert_eq!(state.view().selected.as_deref(), Some("a-two"), "still selected");
+    assert!(state.view().folded.contains("alpha"), "and folded");
+    assert_eq!(
+        differing(&pictures[1], &again),
+        0,
+        "the second step's state renders to its picture"
+    );
+    assert!(differing(&pictures[0], &pictures[1]) > 0, "folding the lane changes the picture");
+    let mut pixels = pictures[2].pixels();
+    let first = pixels.next().expect("a picture has a pixel");
+    assert!(pixels.all(|pixel| pixel == first), "nothing is left in the window");
+    assert_eq!(files, 9, "three files for each step");
+}
+
+// Goal: a run that fails says so in its exit code and its message: a script with an unknown action
+// runs no step, one whose second action does not fit the board keeps the files of the first, and
+// a state that cannot be read writes no picture.
+#[test]
+fn a_failure_shows_in_the_exit_code() {
+    let steps = r#"[{"action": "zoom", "percent": 50}, {"action": "select", "task": "x"}]"#;
+    let scratch = directory("failure", steps);
+    fs::write(scratch.join("fly.json"), r#"[{"action": "fly"}]"#).expect("writable");
+    let script = |file: &str, output: &str| {
+        run(&scratch, &["script", file, "--board", "board.json", "--out", output])
+    };
+    let unknown = script("fly.json", "unknown");
+    let refused = script("steps.json", "refused");
+    let shot = run(&scratch, &["shot", "--board", "missing.json", "--out", "shot.png"]);
+    let exists = |name: &str| scratch.join(name).exists();
+    let (ran, first, second) =
+        (exists("unknown"), exists("refused/01.png"), exists("refused/02.png"));
+    let drawn = exists("shot.png");
+    fs::remove_dir_all(&scratch).expect("the test's directory is removed");
+    for (output, expected) in [
+        (&unknown, "step 1 of the script: unknown action \"fly\""),
+        (&refused, "the board has no task `x`"),
+        (&shot, "missing.json"),
+    ] {
+        let messages = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "the run fails: {messages}");
+        assert!(messages.starts_with("taskui: "), "{messages}");
+        assert!(messages.contains(expected), "{messages}");
+    }
+    assert!(!ran, "no step of the unknown action's script ran");
+    assert!(first, "the first step's picture stays");
+    assert!(!second, "the second step has none");
+    assert!(!drawn, "no state, no picture");
+}
