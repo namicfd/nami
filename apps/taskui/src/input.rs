@@ -23,6 +23,9 @@ const TURN_LINE: i32 = 24 * 16;
 
 /// The turn of a pinch that doubles the distance between the fingers: 18 steps, which about double
 /// the zoom, as each adds a twenty-fifth to it.
+///
+/// A pinch that closes them to half the distance makes 9 steps, so it zooms out by less
+/// than the fingers move.
 pub const TURNS_PER_PINCH: u16 = 18 * 8 * 16;
 
 /// The most zoom steps in one turn of the wheel: more than lead from one end of the zoom to the

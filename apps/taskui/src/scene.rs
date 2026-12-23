@@ -493,7 +493,7 @@ mod tests {
     #[test]
     fn every_view_has_a_scene() {
         let selected = state().after(&Action::Select("a-held".to_owned())).expect("a task");
-        for (zoom, distance) in [(400, -PAN_MAX), (25, PAN_MAX), (400, 0), (100, 31_900)] {
+        for (zoom, distance) in [(400, -PAN_MAX), (25, PAN_MAX), (400, 0), (100, 31_500)] {
             let zoomed = selected.after(&Action::Zoom(zoom)).expect("a zoom");
             let shown = zoomed.after(&Action::Pan(Pan { left: distance, top: distance }));
             for side in [0, 1, 700, WINDOW_SIDE_MAX] {
@@ -501,6 +501,9 @@ mod tests {
                     shown.as_ref().expect("a pan").scene(WindowSize { width: side, height: side });
                 let details = scene.elements.iter().any(|one| matches!(one.kind, Kind::Details(_)));
                 assert_eq!(details, side >= 700, "the details at {side} pixels");
+                let card = scene.elements.iter().any(|one| matches!(one.kind, Kind::Card { .. }));
+                let far = distance == 31_500 && side == WINDOW_SIDE_MAX;
+                assert!(card || !far, "a card at the far end of the largest window");
             }
         }
     }
