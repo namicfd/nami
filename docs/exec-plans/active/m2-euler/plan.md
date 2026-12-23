@@ -632,6 +632,11 @@ cells that wrap. A time loop that still calls the periodic fill, or a `match` wi
 for either face, fails one of the four. In M2 one key sets every face (Numerics, Outflow), so
 the two boundaries run in turn, not on one block.
 
+Four existing test files change with it. `commands.rs` expects the message that refuses
+`outflow`, which changes; `restart.rs` defines a combination, which must now declare its
+boundaries; and in `advection_reference.rs` and `burgers_reference.rs` a comment says that the
+solver has no boundary condition but the periodic one, which becomes false.
+
 ### m2-combinations
 
 - `solver::problem`: `Variables for Euler`, and one named type per Euler row of
