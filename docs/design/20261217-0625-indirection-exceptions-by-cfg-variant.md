@@ -9,6 +9,8 @@
   predicate; in macro tokens, an `fn` followed by a `$` metavariable counts as a function
   pointer unless it starts a function item or a matcher's fragment. Of the rule's three known
   limits, only generated code stays, measured and tracked by #973.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the Context drops the freeze of ADRs, which
+  ADR-20261222-1352 ended
 
 ## Context
 
@@ -25,8 +27,7 @@ filed together as issue #422:
   added a new `text_system` with a `dyn`, in a module, an `impl` or a trait, kept the count, and
   the new function was excused.
 
-The last two are tidy-sized and closed here. Since ADR-20261129-1613, an ADR on `main` changes
-only through a new ADR.
+The last two are tidy-sized and closed here.
 
 ## Decision
 

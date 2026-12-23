@@ -6,6 +6,8 @@
 - Summary: A package's `BUILD.bazel` may also pass `workspace_dev_deps`, the labels of the
   workspace packages that its Cargo.toml lists under `[dev-dependencies]`; `cargo_package`
   gives them to the unit tests, the doctests and the integration tests only.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the alternative of an edit in place, which
+  ADR-20261222-1352 has since allowed
 
 ## Context
 
@@ -58,7 +60,7 @@ m0-diagnostics (`alloc-guard`) and m0-wire-references (`reference`).
 - **Derive the workspace dependencies from Cargo.toml.** crate_universe's `all_crate_deps`
   leaves path dependencies out, and a macro cannot read a file; it would take a repository
   rule, more machinery than one argument.
-- **Edit ADR-20261204-1031 in place.** ADR-20261129-1613 forbids it.
+- **Edit ADR-20261204-1031 in place.** ADR-20261129-1613 forbade it until ADR-20261222-1352.
 
 ## Evidence
 

@@ -6,6 +6,8 @@
 - Summary: Every tidy rule is registered and has a firing and a non-firing fixture. A tag in the style guide names a mechanism that exists. Planned mechanisms are listed and each is a task.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the known gaps of the recursion lint, the
   float-sum lint and clippy's fixtures
+- Changed: 2026-12-23, #1122, ruled by the maintainer: point 6, the rules document is printed and
+  not committed (ADR-20261201-1517)
 
 ## Context
 
@@ -61,9 +63,9 @@ This also stands in for the lint-table snapshot of ADR-0006: a lint that the sty
 
 The registry has a second table for mechanisms that a document promises and nobody has built. Each entry has a task with the same id in `docs/exec-plans/active/guardrails/tasks.json` (ADR-0011). When a mechanism is built, its entry moves to the rule table and its tags change from `planned:` to the real mechanism. Tidy fails until both are done.
 
-### 6. `docs/RULES.md` is generated
+### 6. The rules document is generated
 
-`cargo xtask rules --write` writes the list of tidy rules, ban tables, dylint lints and planned mechanisms, and counts the rules that are enforced by review alone. Tidy fails when the file is stale.
+`cargo xtask rules` prints the list of tidy rules, ban tables, dylint lints and planned mechanisms, and counts the rules that are enforced by review alone. It is not committed: tidy's `rules-doc` fails when anything exists at `docs/RULES.md` (ADR-20261201-1517).
 
 ### 7. Gaps closed
 

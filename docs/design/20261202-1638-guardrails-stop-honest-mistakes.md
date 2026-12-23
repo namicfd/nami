@@ -10,6 +10,8 @@
   non-blocking note, and its thread settles without a fix. A deliberate route present in the
   PR's own diff blocks as possible guardrail evasion, on every PR, and a code owner decides.
   An honest-mistake gap, a weakened check and a route for outsiders' input still block.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: point 3, why a known limit does not go into
+  an ADR on `main` (ADR-20261222-1352, point 7)
 
 ## Context
 
@@ -59,7 +61,7 @@ untrusted. This PR proposes it as policy, and the code owner's approval of the P
    issue. The author closes the
    obvious, cheap holes in the same PR, and writes the rest down as known limits in the check's
    module doc, or in its ADR when the same PR adds that ADR, or files an issue (ADR-0021). An
-   ADR on `main` is not edited for this (ADR-20261129-1613). Nobody loops on them. A thread
+   ADR on `main` is not edited for this (ADR-20261222-1352, point 7). Nobody loops on them. A thread
    that is open only for such a finding counts as settled once the reviewer confirms that the
    route is hypothetical. This holds on every PR, rule-path PRs included: there the reviewer
    app may then approve a rule-code edit, which also stands in for a changed hunk without a

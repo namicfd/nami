@@ -2,19 +2,16 @@
 
 - Date: 2026-12-22
 - Deciders: maintainer
-- Amends: ADR-0000 (point 4: the freeze), ADR-0020 ("When an ADR is needed": what a change that
-  reverses or narrows a decision needs), ADR-20261129-0742 (point 2's last sentence, the last item
-  of its Enforcement and the second known gap: no edits after acceptance), ADR-20261129-1613 (the
-  Summary's last sentence, points 3 and 7, and the last sentence of point 4), ADR-20261202-1638
-  (point 3: why a known limit does not go into an ADR on `main`), ADR-0021 (the freeze of its
-  point 6), and ADR-20261129-1613 again (point 2: the ADR that a withdrawn decision needs, waived
-  for one pull request by point 8)
+- Amends: ADR-20261129-1613 (point 2: the ADR that a withdrawn decision needs, waived for one pull
+  request by point 8)
 - Summary: An ADR on `main` is edited in place, so that its text says what binds. Each edit, but
   for the three kinds that point 3 exempts, adds the header line `- Changed: YYYY-MM-DD,
   #<pull request>, ruled by <who>: <what changed>`. A new ADR is only for a new decision. A
   policy ADR still waits for the code owner, and a technical ADR still never amends one.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: new point 8 and point 1's exception, one pull
   request deletes ADRs
+- Changed: 2026-12-23, #1122, ruled by the maintainer: Amends names only what the amended ADRs do
+  not say themselves; point 6 quotes ADR-0020 as it now stands; Consequences, ADR-0000 is edited
 
 ## Context
 
@@ -61,7 +58,7 @@ edited in place, and a new ADR is only for a new decision.
    `Superseded by` line or an edit of its own text that contradicts one. An edit that gives a
    technical ADR policy is as misfiled as a new technical ADR that decides policy.
 6. **Where a text asks for an ADR before a change, an edit in place answers it too.** That holds
-   for ADR-0020 ("A change that reverses or narrows an earlier decision needs an ADR"), for
+   for ADR-0020 ("A change that reverses or narrows an earlier decision needs a policy ADR"), for
    ADR-20261129-1613 point 7, and for every ADR, comment and message that asks for "a new ADR" or
    "a policy ADR": the change edits the policy ADR that holds the decision, or adds one if none
    does. Either way the pull request changes a file in `docs/design/`, so the code owner decides
@@ -101,8 +98,6 @@ edited in place, and a new ADR is only for a new decision.
 
 - What an ADR says is what binds. A correction is a small edit and one header line, not a new
   document.
-- ADR-0000 point 4 keeps its text for now, which still says that an ADR is frozen: it is a
-  candidate for an edit in place.
 - A reader who follows an old commit message or pull request to an ADR that #1103 deleted finds
   it in git, not in the tree.
 - ADRs that already amend older ones stay in force.

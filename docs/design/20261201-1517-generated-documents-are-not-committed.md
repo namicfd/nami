@@ -2,12 +2,11 @@
 
 - Date: 2026-12-01
 - Deciders: maintainer
-- Amends: ADR-0000 (Enforcement: the check that every ADR is listed in the index), ADR-0018
-  (point 6: `docs/RULES.md`), ADR-20261128-1856 (point 6 and the index rules of its
-  Enforcement), ADR-20261129-0742 (point 6: each directory's generated index)
 - Summary: The ADR index and the rules document are printed on demand by `cargo xtask adr index`
   and `cargo xtask rules`, never committed. Tidy's `rules-doc` fails when anything exists at
   `docs/RULES.md`, and `adr-index-doc` when the `README.md` of an ADR directory holds a table.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: Amends and the last paragraph of the
+  Decision are gone, since the ADRs that spoke of the committed files now say themselves what holds
 
 ## Context
 
@@ -48,9 +47,6 @@ running more agents in parallel (#162).
    `doc-tag` and `planned-task`.
 4. **`adr-index` is retired**, with its two fixtures: the printed index lists every ADR file by
    construction, so there is no index for an ADR to be missing from.
-
-The ADRs that name `docs/RULES.md` or `cargo xtask adr index --write` are history and stay as
-they are.
 
 ## Enforcement
 

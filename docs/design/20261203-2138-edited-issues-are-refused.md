@@ -7,6 +7,8 @@
 - Summary: `issue show`, `task ready` and `task claim` refuse an issue whose title or body was
   last changed by anyone but its author or a code owner, and leave out a comment edited that
   way; when the edits cannot be read, they refuse the issue.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the Context drops the freeze of ADRs, which
+  ADR-20261222-1352 ended
 
 ## Context
 
@@ -16,8 +18,7 @@ key, the CI app's token, a workflow token with that permission) can edit the tit
 any issue and any issue comment, and the author stays the same. It ends: "Nothing checks edits
 yet; issue #76 proposes refusing what anyone but the author or a code owner last edited."
 
-PR #353 builds that check. Since ADR-20261129-1613, an ADR on `main` changes only through a new
-ADR, so this one says what binds now.
+PR #353 builds that check, and this ADR says what binds now.
 
 ## Decision
 

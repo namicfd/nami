@@ -9,6 +9,8 @@
   `NAMI_BUILD_SYSTEM=bazel`. Under `--stamp`, the package's library gets the commit and dirty
   flag in `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY`; without it, the literal `unstamped`.
   Every crate may have a build script, and every `build.rs` is code-owned.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the alternative of an edit in place, which
+  ADR-20261222-1352 has since allowed
 
 ## Context
 
@@ -116,7 +118,7 @@ review. No manifest sets `build` today.
   cost of a `select` and two small env files.
 - **A `build_script` argument to `cargo_package`.** It would widen `build-file-form`'s
   allow-list, a rule change, for nothing the macro cannot find itself.
-- **Edit ADR-20261204-1031 in place.** ADR-20261129-1613 forbids it.
+- **Edit ADR-20261204-1031 in place.** ADR-20261129-1613 forbade it until ADR-20261222-1352.
 
 ## Evidence
 

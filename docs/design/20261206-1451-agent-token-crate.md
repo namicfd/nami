@@ -14,6 +14,8 @@
   and its tests need; curl stays.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: Amends and point 5 name the ADRs that still
   name the script
+- Changed: 2026-12-23, #1122, ruled by the maintainer: Enforcement of point 5, which no longer rests
+  on the freeze of ADRs that ADR-20261222-1352 ended
 
 ## Context
 
@@ -89,7 +91,7 @@ toolchain to the tools.
   crate to named dependents, apply only to a denied crate, and a crate may not be both allowed
   and denied.
 - Point 4: tidy's `expect-budget`, against `xtask/expect-budget.txt`.
-- Point 5: none; it says how to read text that is not edited (ADR-20261129-1613).
+- Point 5: none; it says how to read the older ADRs' text.
 
 ## Consequences
 

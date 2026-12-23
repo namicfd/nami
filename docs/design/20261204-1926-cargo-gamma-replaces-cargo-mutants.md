@@ -14,6 +14,7 @@
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary, points 2, 3, 5, 6, 8, 9 and 10,
   Enforcement and Consequences say what holds since ADR-20261205-1116, ADR-20261222-1311 and #464;
   point 13, the head job's time and the merge queue's 60 minutes; Amends and the Context
+- Changed: 2026-12-23, #1122, ruled by the maintainer: wording of the Consequence on survivors
 
 ## Context
 
@@ -179,8 +180,8 @@ proxy: "let's go with option 1 for now until we have the mutant under better con
   shard.
 - **More mutants, more survivors at first.** All of gamma's mutators made about 24,000 unsuppressed
   mutants in the root workspace (24,436 listed, 408 of them suppressed) and 697 in `lints/`, against
-  about 5,700 cargo-mutants mutants, and so many survivors that cargo-mutants never made. Each is a
-  gap to fix in the tests, or an equivalent mutant to answer with a directive.
+  about 5,700 cargo-mutants mutants, and many of their survivors are ones that cargo-mutants never
+  made. Each is a gap to fix in the tests, or an equivalent mutant to answer with a directive.
 - **The mutant set changes.** gamma does not make 66 of cargo-mutants' mutants on the trial's
   samples (integer `+=` to `*=`, `Default::default()` of types it cannot type-check,
   `Ok(Default::default())`, some `>=`/`<` swaps). That is lost evidence.

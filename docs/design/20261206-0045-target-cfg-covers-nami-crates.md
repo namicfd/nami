@@ -8,6 +8,8 @@
   `crates/kernels/src/math.rs`, except that `crates/solver/src/build_fields.rs` records the
   build's target features as `("name", cfg!(target_feature = ..))` entries of the array that
   initialises its `const FEATURES`. `apps/`, `xtask/` and `lints/` are not covered.
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the Context, point 4 and an alternative,
+  `cpu_flags` is in a checkpoint's index, since outputs have no header (ADR-20261217-0001)
 
 ## Context
 
@@ -25,11 +27,11 @@ and its reason part:
   - `xtask` has several `#[cfg(unix)]` items.
 
   A tool's output is not a nami result.
-- **The output records the build's CPU features.** `crates/solver/src/build_fields.rs` writes
-  them into every output and checkpoint header (ADR-0041, point 6). It reads each one with
+- **A checkpoint records the build's CPU features.** `crates/solver/src/build_fields.rs` gathers
+  them for every checkpoint's index (ADR-0041, point 6). It reads each one with
   `cfg!(target_feature = ..)` in its `FEATURES` table. The only use of the recorded values,
-  `BuildFields::current`, selects the names of the enabled features for the header's
-  `cpu_flags`: it writes metadata and changes no result.
+  `BuildFields::current`, selects the names of the enabled features for `cpu_flags` in that
+  index: it writes metadata and changes no result.
 - **`target_*` is not every platform condition.** `cfg(unix)` and `cfg(windows)` mean
   `target_family = ..`, and `cfg_select!` branches on the same conditions without a `cfg`
   attribute.
@@ -47,8 +49,8 @@ and its reason part:
    entry of its `FEATURES` table:** a `("name", cfg!(..))` element of the array `[..]` that
    initialises the `const FEATURES` at the top level of the file, as in
    `("sse2", cfg!(target_feature = "sse2"))`. The table records the build, and its values only
-   select what the header's `cpu_flags` lists. Any other platform condition in that file is
-   reported, and so is a `cfg!` anywhere else there, such as in another array, an `if` or a
+   select what `cpu_flags` in a checkpoint's index lists. Any other platform condition in that file
+   is reported, and so is a `cfg!` anywhere else there, such as in another array, an `if` or a
    call's argument.
 
 ## Enforcement
@@ -82,7 +84,7 @@ and snapshot in `xtask/fixtures/tidy/`. Its registry row lists what it does not 
   branch the tool relies on, for no gain in nami's results.
 - **`kernels::math` alone within `crates/`, with no exception.** `build_fields.rs` would have to
   move its feature table into `kernels::math`, a module of math functions, away from the other
-  fields of the header that the table belongs with.
+  build fields that the table belongs with.
 - **`target_*` only.** `cfg(unix)` and `cfg_select!` would branch on the platform unchecked, by an
   ordinary change.
 

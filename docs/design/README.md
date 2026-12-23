@@ -11,7 +11,7 @@ ADRs whose `- Amends: ADR-…` line names it. It is not committed, so that two p
 each add an ADR never conflict over it (ADR-20261201-1517). The files here are named after their
 IDs, so this directory lists them in order.
 
-The process is defined in ADR-0000, amended by ADR-20261128-1856, ADR-20261129-0742,
+The process is defined in ADR-0000, with the details in ADR-20261128-1856, ADR-20261129-0742,
 ADR-20261129-1613, ADR-20261201-1517 and ADR-20261222-1352. Every ADR on `main` is in force: its
 pull request was the proposal, and the merge was the decision.
 

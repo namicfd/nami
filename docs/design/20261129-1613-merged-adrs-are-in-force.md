@@ -2,10 +2,6 @@
 
 - Date: 2026-11-29
 - Deciders: maintainer
-- Amends: ADR-0000 (points 3, 4 and 5, and its enforcement), ADR-0015 (point 4: an ADR "with
-  status `Proposed`"), ADR-0020 ("When an ADR is needed" and the pull-request tables: the
-  `Proposed` ADR), ADR-20261128-1856 (point 6: the index columns), ADR-20261129-0742 (point 2:
-  how each kind is accepted)
 - Summary: An ADR on `main` is in force: its pull request was the proposal, and the merge was the
   decision. A rejected ADR's pull request is closed. No ADR has a `Proposed` or `Accepted` status;
   the only status is `Superseded by ADR-<id>`. An ADR on `main` is edited in place when what it
@@ -13,6 +9,9 @@
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary and points 1, 3, 4, 5 and 7
   follow ADR-20261222-1352 and name the ADR that changed ADR-0008; Enforcement and the known gaps
   say which status lines the two rules read
+- Changed: 2026-12-23, #1122, ruled by the maintainer: Amends is gone, and points 1, 2, 6 and 7 no
+  longer say what they replace, since the ADRs that they changed now say it themselves; Enforcement,
+  the index is printed and not written (ADR-20261201-1517)
 
 ## Context
 
@@ -33,12 +32,11 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
    decision. Rejecting it means closing the pull request. For a policy ADR, the code owner's
    approval of the merge is the maintainer's decision (ADR-0008, CODEOWNERS on `docs/design/`); a
    technical ADR is decided by the approval that merges it (ADR-20261129-0742, which amends
-   ADR-0008's "Decisions" line for it). This replaces ADR-0000 point 5's "Only a human may accept
-   one" and ADR-20261129-0742 point 2's acceptance by status.
+   ADR-0008's "Decisions" line for it).
 2. **No ADR has a `Proposed`, `Accepted` or `Deprecated` status.** An ADR has no status line,
    with one exception: when a new ADR supersedes it, the pull request that merges the new ADR
    adds `- Status: Superseded by ADR-<id>` to the old one. A decision that is withdrawn with
-   nothing in its place is superseded by an ADR that says so. This replaces ADR-0000 point 3.
+   nothing in its place is superseded by an ADR that says so.
 3. **An ADR on `main` is edited in place** when what it says no longer holds or its decision
    changes, with a `- Changed:` line in its header. ADR-20261222-1352 says how, and which edits
    need no line.
@@ -51,18 +49,15 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
 5. **This pull request deletes every ADR's status line.** It is a mechanical change applied to
    every ADR and recorded here, like ADR-0015's rename. The lines it deletes are listed under
    Evidence.
-6. **The index shows no status.** The Status column of ADR-20261128-1856 point 6 becomes a
-   Superseded by column, which shows what the `Superseded by` line names. In the Amended by
-   column, an amending ADR is marked only when it is superseded.
+6. **The index shows no status.** It has a Superseded by column, which shows what the
+   `Superseded by` line names. In the Amended by column, an amending ADR is marked only when it
+   is superseded.
 7. **A change that reverses or narrows an earlier decision needs a policy ADR, not a `Proposed`
    one** (ADR-0020, "When an ADR is needed"): an edit in place of the ADR that holds the decision,
    or a new ADR if none does (ADR-20261222-1352, point 6). A check for a rule that an ADR or
    `TIGER_STYLE.md` already states needs no ADR. An agent whose change needs a new ADR writes it
    with `cargo xtask adr new --policy <slug>`. Its pull request is the proposal; the maintainer
-   decides by approving it, or rejects it by closing it. This replaces the ADR "with status
-   `Proposed`" of ADR-0015 point 4 and of ADR-0020 ("When an ADR is needed", and the `Proposed`
-   ADR in the tables of its points 3 and 5): read each as the policy ADR that the pull request
-   adds or edits.
+   decides by approving it, or rejects it by closing it.
 
 ## Enforcement
 
@@ -79,8 +74,8 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
   `Accepted`, `Deprecated`), and a status line in any other form, is reported as the file is
   saved. Whether the line names an ADR is `adr-in-force`'s check. An ADR no longer needs one.
 - **`cargo xtask adr new`** writes no status line.
-- **`cargo xtask adr index --write`** writes the Superseded by column (point 6), and
-  `adr-index-doc` keeps the indexes current.
+- **`cargo xtask adr index`** prints the Superseded by column (point 6). `adr-index-doc` keeps a
+  copy of the index out of the tree (ADR-20261201-1517).
 - **`adr-kind`** still reads a policy ADR's `Superseded by` line, so a technical ADR cannot
   supersede a policy ADR.
 - **CODEOWNERS** on `docs/design/` makes the code owner's approval the decision on a policy ADR

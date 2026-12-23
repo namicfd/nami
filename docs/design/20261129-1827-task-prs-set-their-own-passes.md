@@ -4,8 +4,7 @@
 - Deciders: maintainer
 - Amends: ADR-0011 (point 2, "Only CI may set `passes`"; point 3, claims on the `claims`
   branch; point 4, the CLI; its enforcement), ADR-0021 (its table's "Claimed by" and "Done
-  when" rows, and "The claim is the mutex"), ADR-0023 (`nami-ci`'s role and permissions: the
-  `bot/passes` PR), ADR-20261129-0635 (point 3, the `bot/passes` PR's approval)
+  when" rows, and "The claim is the mutex")
 - Summary: A task's own PR, from `task/<id>`, sets its `passes` from false to true, and `check-pr`
   lets it through only with that task's acceptance tests passing in the PR and in the merge queue.
   No PR sets `passes` back to false. A claim is the branch `task/<id>` with a claim commit; the
@@ -13,6 +12,9 @@
   branches. `bot/passes`, its workflow and the `claims` branch go away.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: point 3, the session's ID in a claim; point
   5, how plans size tasks; point 7 states the form of an acceptance name itself
+- Changed: 2026-12-23, #1122, ruled by the maintainer: Amends no longer names ADR-0023 and
+  ADR-20261129-0635, which say themselves that the `bot/passes` PR is gone; point 5, the exception
+  has a sentence of its own
 
 ## Context
 
@@ -75,11 +77,11 @@ a way to set `passes` back to false in a PR.
    after the one below it has merged, and then sets its own `passes`.
 5. **One task, one branch, one PR.** No PR bundles tasks, and plans size tasks to one approval.
    Tasks that wait for the code owner anyway and share files are one task, as long as a reviewer can
-   read its PR in one sitting. Every other task stays on its own, as small as before, except for a
-   chain of small tasks that ADR-20261203-1940, point 6, lets a plan merge: one that merges on the
-   ratchet's proof (ADR-0022), so that it never waits for the owner, and one that edits existing
-   rule code, which waits for the reviewer app's or a code owner's approval (ADR-0022) and is
-   reviewed on its own. The maintainer decided the sizing on 2026-11-29.
+   read its PR in one sitting. Every other task stays on its own, as small as before. That holds for
+   a task that merges on the ratchet's proof (ADR-0022), so that it never waits for the owner, and
+   for one that edits existing rule code, which waits for the reviewer app's or a code owner's
+   approval (ADR-0022) and is reviewed on its own. The exception is a chain of small tasks that
+   ADR-20261203-1940, point 6, lets a plan merge. The maintainer decided the sizing on 2026-11-29.
 6. **Issues are claimed the same way,** as `task/issue-<n>` (ADR-0021). A queue-failure
    issue's branch is only a lock, because its fix goes to the failed PR's branch: it holds the
    claim commit alone, and is released once the issue closes.
