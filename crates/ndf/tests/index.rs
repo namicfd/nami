@@ -428,7 +428,7 @@ fn an_unknown_value_or_size_is_refused_on_its_line() {
 }
 
 // Goal: another major version and a required feature are refused as such, on their lines, so
-// that the reader's error can say to use a newer build.
+// that the reader's error can say to read it with a build that reads it.
 #[test]
 fn another_version_and_a_required_feature_are_refused_as_such() {
     let (other_major, major_line) = edited(INDEX, "major = 1", "major = 2");
