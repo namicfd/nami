@@ -146,7 +146,7 @@ fn the_roots_fail_their_assertion_with_too_few_iterations() {
         let message = payload.downcast_ref::<String>().expect("the assertion formats its message");
         assert!(message.contains("converges within 3 iterations"), "it says why: {message}");
     }
-    for root in [0.031_25, 0.125, 0.5, 1.0, 2.0, 8.0, 32.0_f64] {
+    for root in [0.031_25, 0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0_f64] {
         assert_eq!(seventh_root(seventh_power(root)).to_bits(), root.to_bits(), "of {root}⁷");
     }
     for end in [SEVENTH_ROOT_ARGUMENT_MIN, SEVENTH_ROOT_ARGUMENT_MAX] {

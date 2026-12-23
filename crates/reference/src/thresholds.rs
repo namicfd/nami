@@ -779,8 +779,9 @@ pub const EULER_SHOCK_POSITION_TOLERANCE: f64 = 1.0;
 ///
 /// A wall at the other face alone, which only the rarefaction reaches, measures as little as 0.051
 /// and passes: the mirrored run catches it. Ghost cells that are filled once and never again pass
-/// both runs, at most at 0.086: they keep the far state, which is what lies beyond the face on the
-/// whole line. So the check does not show that a scheme fills them before every stage.
+/// both runs, measured once at 0.086 at most and held by no test. They keep the far state, and the
+/// wave that joins the gas inside the face to it is the one that has left, which runs outwards, so
+/// nothing is reflected. So the check does not show that a scheme fills them before every stage.
 pub const EULER_OUTFLOW_RATIO: f64 = 0.15;
 
 /// The rounding bound of the exact cell averages of Burgers' equation (`crate::burgers`).
