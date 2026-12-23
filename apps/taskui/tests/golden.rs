@@ -39,11 +39,11 @@ const GOLDEN_CARGO: &str = "tests/golden";
 /// `data` lies at its path in the tree.
 const GOLDEN_BAZEL: &str = "apps/taskui/tests/golden";
 
-/// The window that the image shows, in logical pixels.
-const WINDOW: WindowSize = WindowSize { width: 844, height: 228 };
+/// The window that the image shows, in logical pixels: the board, and the details beside it.
+const WINDOW: WindowSize = WindowSize { width: 1224, height: 228 };
 
 /// The board that the image shows: a card in each of the four states, one of them selected, and a
-/// folded lane between two others.
+/// folded lane beside two others.
 const BOARD: &str = r#"{"plans": [
     {"name": "strict-rust", "active": true, "tasks": [
         {"id": "rustfmt-nightly", "title": "Format with the nightly", "depends_on": [],
@@ -171,9 +171,9 @@ fn leave_images(directory: &Path, comparison: Comparison<'_>) -> [PathBuf; 3] {
 }
 
 // Goal: the board looks as the image that a person approved: the lanes' headings, a card in each
-// state with its colour, its ID and its state's text, a selected card, and a folded lane. Method:
-// render the state in `BOARD` and compare it with the image, which `UPDATE_GOLDEN=1` rewrites
-// first.
+// state with its colour, its ID and its state's text, a selected card with its chain and its
+// details, and a folded lane. Method: render the state in `BOARD` and compare it with the image,
+// which `UPDATE_GOLDEN=1` rewrites first.
 #[test]
 fn the_board_matches_its_golden_image() {
     let state = snapshot::from_json(BOARD).expect("a valid state");

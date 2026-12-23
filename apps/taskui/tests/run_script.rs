@@ -71,19 +71,22 @@ fn differing(first: &RgbaImage, second: &RgbaImage) -> usize {
 // Goal: an agent drives the app with no window: after each action of a script there is the state
 // as JSON, the text snapshot and a PNG, all of the state after that action, and `taskui shot`
 // renders such a state again to the same picture. A view moved off the board is empty and no
-// error. Method: select a card, fold the lane and pan the board away, and read every file back.
+// error. Method: select a card, fold the lane, deselect, pan the board away, and read every file
+// back.
 #[test]
 fn each_step_leaves_its_png_state_and_snapshot() {
     let steps = r#"[{"action": "select", "task": "a-two"},
                     {"action": "toggle-lane", "plan": "alpha"},
+                    {"action": "deselect"},
                     {"action": "pan", "left": -5000, "top": 0}]"#;
     let scratch = directory(Fixture { name: "steps", steps });
     let ran = run(&scratch, &["script", "steps.json", "--board", "board.json", "--out", "out"]);
     let messages = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "the script runs: {messages}");
     let read = |name: &str| fs::read_to_string(scratch.join("out").join(name)).expect("a file");
-    let texts = ["01", "02", "03"].map(|step| read(&format!("{step}.snapshot.txt")));
-    let pictures = ["01", "02", "03"].map(|step| picture(&scratch.join(format!("out/{step}.png"))));
+    let texts = ["01", "02", "03", "04"].map(|step| read(&format!("{step}.snapshot.txt")));
+    let pictures =
+        ["01", "02", "03", "04"].map(|step| picture(&scratch.join(format!("out/{step}.png"))));
     let state = snapshot::from_json(&read("02.state.json")).expect("a state");
     let shot = run(&scratch, &["shot", "--board", "out/02.state.json", "--out", "again.png"]);
     let complaint = String::from_utf8_lossy(&shot.stderr);
@@ -92,13 +95,17 @@ fn each_step_leaves_its_png_state_and_snapshot() {
     let files = fs::read_dir(scratch.join("out")).expect("the output directory").count();
     fs::remove_dir_all(&scratch).expect("the test's directory is removed");
 
-    let expected = [
-        "lane alpha \"alpha\" at 16,16 260x28\n\
+    let details = "details a-two \"a-two\\nTwo\\nblocked\\nwaits for a-one\\nin plan alpha\\n\
+                   Depends on\\na-one\" at 900,0 380x800\n";
+    let selected = format!(
+        "edge a-one->a-two \"\" at 44,100 1x9\n\
+         lane alpha \"alpha\" at 16,16 260x28\n\
          card a-one \"ready\" at 16,52 260x48\n\
-         card a-two \"blocked\" at 16,108 260x48 selected\n",
-        "lane alpha \"alpha: 2 folded\" at 16,16 260x28\n",
-        "",
-    ];
+         card a-two \"blocked\" at 16,108 260x48 selected\n{details}"
+    );
+    let heading = "lane alpha \"alpha: 2 folded\" at 16,16 260x28\n";
+    let folded = format!("{heading}{details}");
+    let expected = [selected.as_str(), &folded, heading, ""];
     assert_eq!(texts, expected, "the text after each step");
     assert_eq!(state.view().selected.as_deref(), Some("a-two"), "still selected");
     assert!(state.view().folded.contains("alpha"), "and folded");
@@ -108,10 +115,10 @@ fn each_step_leaves_its_png_state_and_snapshot() {
         "the second step's state renders to its picture"
     );
     assert!(differing(&pictures[0], &pictures[1]) > 0, "folding the lane changes the picture");
-    let mut pixels = pictures[2].pixels();
+    let mut pixels = pictures[3].pixels();
     let first = pixels.next().expect("a picture has a pixel");
     assert!(pixels.all(|pixel| pixel == first), "nothing is left in the window");
-    assert_eq!(files, 9, "three files for each step");
+    assert_eq!(files, 12, "three files for each step");
 }
 
 // Goal: a run that fails says so in its exit code and its message: a script with an unknown action

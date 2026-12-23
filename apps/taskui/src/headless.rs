@@ -18,6 +18,7 @@ use image::RgbaImage;
 
 use crate::app::View;
 use crate::board::Board;
+use crate::chart::Chart;
 use crate::scene::Scene;
 use crate::view::BoardView;
 
@@ -157,7 +158,7 @@ fn draw(
     board: &Board,
     window: WindowSize,
 ) -> anyhow::Result<Shot> {
-    let scene = Scene::new(board.clone(), &View::initial(), window);
+    let scene = Scene::new(&Chart::of_columns(board.clone()), &View::initial(), None, window);
     let (handle, bounds) = open(headless, BoardView::showing(scene), window)?;
     capture(headless, handle.into(), bounds)
 }
@@ -235,12 +236,16 @@ mod tests {
     use std::sync::Arc;
 
     #[cfg(not(target_os = "macos"))]
-    use gpui::{AppContext as _, Bounds, HeadlessAppContext, point, px, size};
+    use gpui::{
+        AppContext as _, Bounds, HeadlessAppContext, InputEvent as _, MouseButton, MouseDownEvent,
+        MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, ScrollDelta, ScrollEvent,
+        WindowHandle, point, px, size,
+    };
     use image::{Rgba, RgbaImage};
 
     use super::{Shot, WINDOW, is_one_colour, refuse_blank};
     #[cfg(not(target_os = "macos"))]
-    use super::{app, capture, draw, render, text_system};
+    use super::{app, capture, draw, open, render, text_system};
     use crate::board;
     #[cfg(not(target_os = "macos"))]
     use crate::board::{Board, Rect};
@@ -427,5 +432,93 @@ mod tests {
                 first.image.get_pixel(column, row) != second.image.get_pixel(column, row)
             })
             .count()
+    }
+
+    /// Hands `event` to `window`, as the desktop does.
+    #[cfg(not(target_os = "macos"))]
+    fn send(
+        headless: &mut HeadlessAppContext,
+        window: WindowHandle<BoardView>,
+        event: PlatformInput,
+    ) {
+        let sent = headless
+            .update_window(window.into(), |_, target, app| target.dispatch_event(event, app));
+        assert!(sent.is_ok(), "the window is open");
+    }
+
+    // Goal: the mouse drives a window: a click selects the card under it, a drag moves the board, a
+    // wheel turn and a pinch zoom around the cursor, and a click on the background deselects.
+    // Method: hand gpui the events that a desktop sends, with a frame drawn between them, and read
+    // the view's state after each.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_mouse_drives_the_window() {
+        let mut headless = app();
+        let size = state::WINDOW;
+        let view = BoardView::interactive(state::testing::state());
+        let (handle, bounds) = open(&mut headless, view, size).expect(RENDERS);
+        let position = point(px(100.0), px(120.0));
+        let away = point(px(130.0), px(110.0));
+        let button = MouseButton::Left;
+        let down = MouseDownEvent { button, position, ..MouseDownEvent::default() };
+        let click = MouseUpEvent { button, position, ..MouseUpEvent::default() };
+        let drag = MouseMoveEvent {
+            position: away,
+            pressed_button: Some(button),
+            ..MouseMoveEvent::default()
+        };
+        let release = MouseUpEvent { position: away, ..click.clone() };
+        let wheel = ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0.0, 2.0)),
+            ..ScrollEvent::default()
+        };
+        let pinch = PinchEvent { position, delta: -0.28, ..PinchEvent::default() };
+        let empty = point(px(700.0), px(600.0));
+        let mut views = Vec::new();
+        for events in [
+            vec![down.clone().to_platform_input(), click.clone().to_platform_input()],
+            vec![
+                down.clone().to_platform_input(),
+                drag.to_platform_input(),
+                release.to_platform_input(),
+            ],
+            vec![wheel.to_platform_input()],
+            vec![pinch.to_platform_input()],
+            vec![
+                MouseDownEvent { position: empty, ..down }.to_platform_input(),
+                MouseUpEvent { position: empty, ..click }.to_platform_input(),
+            ],
+        ] {
+            let _: Shot = capture(&mut headless, handle.into(), bounds).expect(RENDERS);
+            for event in events {
+                send(&mut headless, handle, event);
+            }
+            let shown = handle.update(&mut headless, |board, _, _| board.state().cloned());
+            views.push(shown.expect("the window is open").expect("a state").view().clone());
+        }
+        let selected: Vec<bool> = views.iter().map(|shown| shown.selected.is_some()).collect();
+        assert_eq!(selected, [true, true, true, true, false], "selected until the last click");
+        assert_eq!(views[0].selected.as_deref(), Some("a-held"), "the card under the click");
+        assert_eq!(views[1].pan, state::Pan { left: 30, top: -10 }, "the drag's way");
+        let zooms: Vec<u16> = views.iter().map(|shown| shown.zoom).collect();
+        assert_eq!(zooms, [100, 100, 120, 100, 100], "in by five steps and out by five");
+        let first = &views[2].pan;
+        assert_eq!((first.left, first.top), (16, -36), "around the cursor");
+    }
+
+    // Goal: the two themes draw one board in other colours.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_themes_have_their_backgrounds() {
+        let dark = state::testing::state();
+        let light = dark.after(&state::Action::SetTheme(state::Theme::Light)).expect("a theme");
+        for (shown, expected) in
+            [(dark, [0x0D, 0x10, 0x17, 0xFF]), (light, [0xEC, 0xEF, 0xF4, 0xFF])]
+        {
+            let mut window = SceneWindow::open(shown.scene(WINDOW), WINDOW).expect(RENDERS);
+            let picture = window.shot().expect(RENDERS).image;
+            assert_eq!(picture.get_pixel(2, 2).0, expected, "{:?}", shown.view().theme);
+        }
     }
 }

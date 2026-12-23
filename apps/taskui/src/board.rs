@@ -1,4 +1,7 @@
-//! The board that taskui draws: lanes of task cards, and where each label sits in the window.
+//! The lanes of task cards that taskui draws, and where each label of the fixed board sits.
+//!
+//! [`Chart::new`](crate::chart::Chart::new) places the lanes and cards of the plans by their
+//! dependencies instead.
 //!
 //! Plain data, so that tests check it without rendering. [`Board::from_model`] gives the lanes of
 //! the plans and claims, and [`fixed`] a board that needs neither. A card's state is the state that
@@ -22,7 +25,7 @@ pub const FULL_SIZE: u16 = 100;
 /// The space around the lanes and between them, in logical pixels.
 pub const GAP: u16 = 16;
 
-/// The width of a lane and of its cards, in logical pixels.
+/// The width of a card, of a heading and of a lane with one card in each row, in logical pixels.
 pub const LANE_WIDTH: u16 = 260;
 
 /// The height of a lane's heading, in logical pixels.
@@ -34,10 +37,10 @@ pub const CARD_HEIGHT: u16 = 48;
 /// The space between two cards, in logical pixels.
 pub const CARD_GAP: u16 = 8;
 
-/// A board: one lane per plan, left to right.
+/// A board: one lane per plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
-    /// The lanes, left to right.
+    /// The lanes: those of the fixed board from left to right, others in the plans' order.
     pub lanes: Vec<Lane>,
 }
 
@@ -46,7 +49,7 @@ pub struct Board {
 pub struct Lane {
     /// The lane's heading: the plan's name.
     pub plan: String,
-    /// The plan's tasks, top to bottom.
+    /// The plan's tasks: those of the fixed board from top to bottom, others in the plan's order.
     pub cards: Vec<Card>,
 }
 
@@ -253,8 +256,14 @@ mod tests {
     use task_model::claims::Claim;
 
     use super::{Board, CARDS_MAX, Card, LANES_MAX, Rect, fixed, state_text};
-    use crate::app::testing;
+    #[cfg(not(target_os = "macos"))]
+    use crate::app::View;
+    use crate::app::{Action, Pan, Point, State as Shown, WINDOW, ZOOM_MAX, ZOOM_MIN, testing};
+    #[cfg(not(target_os = "macos"))]
+    use crate::headless::{SceneWindow, Shot};
     use crate::model;
+    #[cfg(not(target_os = "macos"))]
+    use crate::snapshot;
 
     // Goal: the fixed board, a fixture that the binary and the tests share, changes only on
     // purpose: its lanes in their order, and its claimed card with its claim, of which the
@@ -358,6 +367,151 @@ mod tests {
                 let card = Rect { left, top, width: 260, height: 48 };
                 assert_eq!(Board::card(lane, row), card, "lane {lane}'s card {row}");
             }
+        }
+    }
+
+    /// The state after `action` on `before`, as `window` then shows it: its text snapshot, and its
+    /// picture.
+    #[cfg(not(target_os = "macos"))]
+    fn act(window: &mut SceneWindow, before: &Shown, action: &Action) -> (Shown, String, Shot) {
+        let after = before.after(action).expect("the action fits the board");
+        let scene = after.scene(WINDOW);
+        let text = snapshot::text(&scene);
+        window.show(scene).expect("the window is open");
+        (after, text, window.shot().expect("it renders (see headless.rs's tests)"))
+    }
+
+    /// The pixels of `shot` in the place `rect`.
+    #[cfg(not(target_os = "macos"))]
+    fn part(shot: &Shot, rect: Rect) -> Vec<image::Rgba<u8>> {
+        assert!(shot.scale.total_cmp(&2.0).is_eq(), "a headless window has two pixels per point");
+        let across = u32::from(rect.left) * 2..u32::from(rect.left + rect.width) * 2;
+        let down = u32::from(rect.top) * 2..u32::from(rect.top + rect.height) * 2;
+        down.flat_map(|row| across.clone().map(move |column| (column, row)))
+            .map(|(column, row)| *shot.image.get_pixel(column, row))
+            .collect()
+    }
+
+    // Goal: selecting a card keeps its dependencies and dependants, direct and through others and
+    // in other plans, as they are, and dims every other card and edge; deselecting restores the
+    // board. Method: run the actions on a headless window. The test board gains a task that shares
+    // only a dependency with the selected one, and one in the other plan that waits for it. The
+    // state, the snapshot written out by hand, and the pixels of a card of each kind are checked.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn selecting_a_card_focuses_its_chain() {
+        let mut plans = testing::state().board().plans().to_vec();
+        for (plan, name, dependency) in [(0, "a-side", "a-done"), (1, "b-last", "a-wait")] {
+            let mut task = plans[1].tasks[0].clone();
+            name.clone_into(&mut task.identifier);
+            task.depends_on = vec![dependency.to_owned()];
+            plans[plan].tasks.push(task);
+        }
+        let board = model::Board::new(plans).expect("a valid board");
+        let start = Shown::new(board, View::initial()).expect("a valid state");
+        let mut window = SceneWindow::open(start.scene(WINDOW), WINDOW).expect("a window");
+        let plain = window.shot().expect("it renders");
+        let select = Action::Select("a-held".to_owned());
+        let (selected, text, focused) = act(&mut window, &start, &select);
+        assert_eq!(selected.view().selected.as_deref(), Some("a-held"), "the state");
+        let (board_lines, details) = text.split_at(text.find("details ").expect("the details"));
+        let expected = "edge a-done->a-side \"\" at 44,100 277x9 dimmed\n\
+                        edge a-done->a-held \"\" at 44,100 1x9\n\
+                        edge a-held->a-wait \"\" at 44,156 1x9\n\
+                        edge a-wait->b-last \"\" at 44,212 553x9\n\
+                        lane alpha \"alpha\" at 16,16 260x28\n\
+                        card a-done \"done\" at 16,52 260x48\n\
+                        card a-held \"claimed 5 hours ago\" at 16,108 260x48 selected\n\
+                        card a-side \"ready\" at 292,108 260x48 dimmed\n\
+                        card a-wait \"blocked\" at 16,164 260x48\n\
+                        lane beta \"beta\" at 568,16 260x28\n\
+                        card b-ready \"ready\" at 568,52 260x48 dimmed\n\
+                        card b-last \"ready\" at 568,220 260x48\n";
+        assert_eq!(board_lines, expected, "the chain is not dimmed, the rest is");
+        assert!(details.starts_with("details a-held "), "{details}");
+        for (chained, lane, row) in [(true, 0, 0), (true, 0, 2), (false, 1, 1), (true, 2, 3)] {
+            let place = Board::card(lane, row);
+            let same = part(&plain, place) == part(&focused, place);
+            assert_eq!(same, chained, "the card in row {row} of column {lane}");
+        }
+        let (restored, _, again) = act(&mut window, &selected, &Action::Deselect);
+        assert_eq!(restored, start, "nothing is selected");
+        let pixels = again.image.pixels().zip(plain.image.pixels());
+        assert_eq!(pixels.filter(|(one, other)| one != other).count(), 0, "the board as it was");
+    }
+
+    // Goal: the panel shows the selected task's title, state, claim, owner paths, acceptance tests
+    // and section of `plan.md`, scrolls, and is gone without a selection. Method: run the actions
+    // on a headless window and compare the panel's line of the snapshot with one written out by
+    // hand; the panel's place holds the background before, and more colours after.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_details_show_the_plan_section_and_the_claim() {
+        let mut plans = testing::state().board().plans().to_vec();
+        let task = &mut plans[0].tasks[1];
+        task.owner_paths = vec!["apps/one".to_owned(), "apps/two".to_owned()];
+        task.acceptance = vec!["one::tests::it_holds".to_owned()];
+        "Draw it\nwell.\n\n- And test it.".clone_into(&mut task.section);
+        let board = model::Board::new(plans).expect("a valid board");
+        let start = Shown::new(board, View::initial()).expect("a valid state");
+        let mut window = SceneWindow::open(start.scene(WINDOW), WINDOW).expect("a window");
+        let panel = Rect { left: 900, top: 0, width: 380, height: 800 };
+        let colours = |shot: &Shot| {
+            let mut pixels = part(shot, panel);
+            pixels.sort_unstable_by_key(|pixel| pixel.0);
+            pixels.dedup();
+            pixels.len()
+        };
+        assert_eq!(colours(&window.shot().expect("it renders")), 1, "no panel yet");
+        let select = Action::Select("a-held".to_owned());
+        let (selected, text, shot) = act(&mut window, &start, &select);
+        let tip = "f".repeat(40);
+        let last = "Plan\\nDraw it well.\\n- And test it.\" at 900,0 380x800\n";
+        let expected = format!(
+            "details a-held \"a-held\\nThe task a-held\\nclaimed 5 hours ago\\nheld by ada\\n\
+             session s-1\\nsince 2026-12-22T10:00:00Z\\nbranch tip {tip}\\nin plan alpha\\n\
+             Depends on\\na-done\\nOwner paths\\napps/one\\napps/two\\n\
+             Acceptance tests\\none::tests::it_holds\\n{last}"
+        );
+        assert!(text.ends_with(&expected), "{text}");
+        assert!(colours(&shot) > 2, "the panel and its text are drawn");
+        let (scrolled, rest, moved) = act(&mut window, &selected, &Action::ScrollDetails(15));
+        assert_eq!(scrolled.view().scroll, 15, "the state");
+        assert!(rest.ends_with(&format!("details a-held \"{last}")), "{rest}");
+        let same = part(&moved, panel) == part(&shot, panel);
+        assert!(!same, "the text moved");
+        let (_, without, closed) = act(&mut window, &scrolled, &Action::Deselect);
+        assert!(!without.contains("details "), "{without}");
+        assert_eq!(colours(&closed), 1, "the panel is gone");
+    }
+
+    // Goal: a zoom around the cursor leaves what is under it there, to the pixel that rounding to
+    // whole pixels costs, in and out and with the board moved. Method: put the cursor on the lower
+    // right corner of a card, zoom, and read where that corner is then; with the plain zoom, which
+    // grows from the board's corner, it moves.
+    #[test]
+    fn zoom_keeps_the_point_under_the_cursor() {
+        let corner = |shown: &Shown| {
+            let scene = shown.scene(WINDOW);
+            let card = scene.elements.iter().find(|element| element.identifier == "a-wait");
+            let area = card.expect("the card is visible").area;
+            let end = |start: i16, length: u16| i32::from(start) + i32::from(length);
+            Point { left: end(area.left, area.width), top: end(area.top, area.height) }
+        };
+        let moved = Action::Pan(Pan { left: 213, top: 87 });
+        let start = testing::state().after(&moved).expect("a pan");
+        for (first, percent) in
+            [(100, 104), (100, 57), (100, ZOOM_MAX), (ZOOM_MIN, ZOOM_MAX), (333, ZOOM_MIN)]
+        {
+            let before = start.after(&Action::Zoom(first)).expect("a zoom");
+            let place = corner(&before);
+            let after = before.after(&Action::ZoomAt { percent, place }).expect("a zoom");
+            assert_eq!(after.view().zoom, percent, "the zoom is set");
+            let now = corner(&after);
+            let off = now.left.abs_diff(place.left).max(now.top.abs_diff(place.top));
+            assert!(off <= 1, "from {first} to {percent}: {place:?} went to {now:?}");
+            let plain = corner(&before.after(&Action::Zoom(percent)).expect("a zoom"));
+            assert!(plain.left.abs_diff(place.left) > 1, "the plain zoom moves it");
         }
     }
 }

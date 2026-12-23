@@ -6,6 +6,10 @@
 //! - `select`, with the ID of a task as `task`, and `deselect`;
 //! - `pan`, which moves the board `left` pixels to the right and `top` pixels down;
 //! - `zoom`, with the zoom to set as `percent`;
+//! - `zoom-at`, which also keeps in its place what lies `left` pixels right and `top` pixels down
+//!   from the window's corner;
+//! - `scroll-details`, which scrolls the selected task's details down by `lines`, or up;
+//! - `theme`, with `dark` or `light` as `theme`;
 //! - `toggle-lane`, with the name of a plan as `plan`, which folds its lane or unfolds it. An
 //!   active and a completed plan of one name fold together.
 
@@ -14,13 +18,17 @@ use task_model::json::{self, Value};
 
 use crate::app::{Action, State};
 use crate::model::string;
-use crate::snapshot::{integer, pan_from};
+use crate::snapshot::{integer, pan_from, point_from, theme_from};
 
 /// The actions' forms, for the message that refuses another.
 const FORMS: &str = "{\"action\": \"select\", \"task\": \"<id>\"}, \
                      {\"action\": \"deselect\"}, \
                      {\"action\": \"pan\", \"left\": <pixels>, \"top\": <pixels>}, \
                      {\"action\": \"zoom\", \"percent\": <percent>}, \
+                     {\"action\": \"zoom-at\", \"percent\": <percent>, \"left\": <pixels>, \
+                     \"top\": <pixels>}, \
+                     {\"action\": \"scroll-details\", \"lines\": <lines>}, \
+                     {\"action\": \"theme\", \"theme\": \"dark\" or \"light\"}, \
                      {\"action\": \"toggle-lane\", \"plan\": \"<name>\"}";
 
 /// The actions of `script`, in order.
@@ -56,6 +64,12 @@ fn action(value: &Value) -> Result<Action> {
         "deselect" => Ok(Action::Deselect),
         "pan" => Ok(Action::Pan(pan_from(value)?)),
         "zoom" => Ok(Action::Zoom(integer(value, "percent")?)),
+        "zoom-at" => {
+            let percent = integer(value, "percent")?;
+            Ok(Action::ZoomAt { percent, place: point_from(value)? })
+        }
+        "scroll-details" => Ok(Action::ScrollDetails(integer(value, "lines")?)),
+        "theme" => Ok(Action::SetTheme(theme_from(value)?)),
         "toggle-lane" => Ok(Action::ToggleLane(string(value, "plan")?)),
         _ => bail!("unknown action {name:?}; the actions are: {FORMS}"),
     }
@@ -88,10 +102,10 @@ mod tests {
 
     use super::{FORMS, parse, run};
     use crate::app::testing::state;
-    use crate::app::{Action, Pan, State};
+    use crate::app::{Action, Pan, Point, State, Theme};
 
-    /// A script with every action, in an order that matters: the zoom and the selection are set
-    /// twice, and a lane folded and unfolded.
+    /// A script of actions in an order that matters: the zoom and the selection are set twice, and
+    /// a lane folded and unfolded.
     const SCRIPT: &str = r#"[
         {"action": "select", "task": "a-held"},
         {"action": "zoom", "percent": 50},
@@ -105,7 +119,7 @@ mod tests {
 
     // Goal: a script's objects become its actions in their order, and running them applies each
     // to the state that the one before left, and hands over the state after it before the next
-    // one runs. Method: the actions of a script that holds each kind, and what is selected, the
+    // one runs. Method: the actions of a script that changes each, and what is selected, the
     // zoom and the number of folded lanes after each, written out by hand.
     #[test]
     fn a_script_runs_its_actions_in_order() {
@@ -190,5 +204,32 @@ mod tests {
         let reason = format!("{:#}", unwritten.expect_err("no step can be written"));
         assert!(reason.starts_with("step 1 of the script"), "{reason}");
         assert!(reason.ends_with("the disk is full"), "{reason}");
+    }
+
+    // Goal: the zoom around a point, the details' scroll and the theme parse from their objects,
+    // and the message for an unknown action names them. A theme of another name is refused with
+    // the names of the themes.
+    #[test]
+    fn the_boards_actions_parse() {
+        let script = r#"[
+            {"action": "zoom-at", "percent": 80, "left": 300, "top": -2},
+            {"action": "scroll-details", "lines": -3},
+            {"action": "theme", "theme": "light"},
+            {"action": "theme", "theme": "dark"}
+        ]"#;
+        let expected = [
+            Action::ZoomAt { percent: 80, place: Point { left: 300, top: -2 } },
+            Action::ScrollDetails(-3),
+            Action::SetTheme(Theme::Light),
+            Action::SetTheme(Theme::Dark),
+        ];
+        assert_eq!(parse(script).expect("a valid script"), expected, "every action, in order");
+        for name in ["zoom-at", "scroll-details", "theme"] {
+            assert!(FORMS.contains(&format!("{{\"action\": \"{name}\"")), "the forms name {name}");
+        }
+        let blue = parse(r#"[{"action": "theme", "theme": "blue"}]"#).expect_err("no theme");
+        let expected_message =
+            "step 1 of the script: `theme` is \"blue\"; the themes are: dark, light";
+        assert_eq!(format!("{blue:#}"), expected_message);
     }
 }
