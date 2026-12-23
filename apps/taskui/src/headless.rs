@@ -86,7 +86,7 @@ impl SceneWindow {
         Ok(Self { headless, handle, size: window, card })
     }
 
-    /// Shows `scene` instead of the one before, as an action in the app would.
+    /// Shows `scene` instead of the one before.
     ///
     /// # Errors
     ///

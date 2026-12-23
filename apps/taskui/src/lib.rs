@@ -147,7 +147,8 @@ mod tests {
     }
 
     // Goal: `state` alone is the state command, any other single argument a PNG path unless it is
-    // empty, `shot` or `script`, and an error names `taskui <png>` and `taskui state`.
+    // empty, `shot` or `script`, and no argument, or one too many after `state`, gives an error
+    // that names `taskui <png>` and `taskui state`.
     #[test]
     fn the_command_is_state_or_a_png_path() {
         let given =

@@ -168,8 +168,8 @@ impl Board {
     }
 }
 
-/// The state of the task `task` as a card has it: `state` without what a card does not show, the
-/// claim's session and the branches to stack on.
+/// The state of the task `task` as a card has it: `state` without what [`State`] has no place
+/// for, the claim's session and the branches to stack on.
 fn drawn_state(task: &str, state: &TaskState) -> State {
     match state {
         TaskState::Done => State::Done,

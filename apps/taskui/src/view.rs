@@ -50,8 +50,8 @@ pub struct BoardView {
 }
 
 impl BoardView {
-    /// A view that draws `board` as the window of the app starts, of [`WINDOW`]'s size: at full
-    /// size, with nothing selected.
+    /// A view that draws `board` in the view that the app starts with, for a window of [`WINDOW`]'s
+    /// size.
     #[must_use]
     pub fn new(board: Board) -> Self {
         Self::showing(Scene::new(board, &View::initial(), WINDOW))

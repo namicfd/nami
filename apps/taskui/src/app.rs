@@ -1,7 +1,8 @@
 //! The app's state, the board and how the window shows it, and the actions that change it.
 //!
-//! Plain Rust, so that a script runs an [`Action`] exactly as a click does (ADR-20261201-2115,
-//! point 5). [`State::scene`] gives what the window draws and what the text snapshot names.
+//! Plain Rust, so that a script runs an [`Action`] exactly as a click in a window will, once
+//! the app opens one. [`State::scene`] gives what the window draws and what the text snapshot
+//! names.
 
 use std::collections::BTreeSet;
 

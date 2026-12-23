@@ -110,7 +110,8 @@ impl Scene {
 /// Where `place`, a rectangle of the board, sits in a window of `window`'s size; `None` if the
 /// window shows no part of it.
 fn visible(place: Rect, view: &View, window: WindowSize) -> Option<Area> {
-    // The edges are scaled, not the lengths, so that the gaps between elements stay even.
+    // The edges are scaled, not the lengths, so that rounding moves each edge by less
+    // than a pixel and never adds up.
     let scaled = |length: u32| {
         let grown = length * u32::from(view.zoom);
         i32::try_from(grown.div_euclid(u32::from(board::FULL_SIZE))).expect("a board fits an i32")
