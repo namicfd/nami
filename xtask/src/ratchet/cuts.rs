@@ -7,7 +7,7 @@
 //! [`FENCE`], one cut a line; blank lines and lines that start with `#` are left out. The
 //! summary prints the lines of the cuts that no list names, ready to copy.
 //!
-//! The list and the cuts found must be the same, in both directions ([`judge`]). A cut that is
+//! The list and the cuts found must be the same, in both directions (`judge`). A cut that is
 //! not listed stays the finding it is, and a listed line that nothing in the head cuts is a
 //! finding of its own; no approval lifts either. The cuts that are listed are then unproven until
 //! a code owner approves the head commit: the reviewer app's approval does not count for them,

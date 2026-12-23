@@ -27,7 +27,7 @@
 //!
 //! - At stop, the gate is the checkout's `bazel/check.sh`, which runs `just check dylint`'s checks
 //!   with Bazel, or `just check dylint` where the checkout has no Bazel build (`MODULE.bazel`) at
-//!   all ([`GateRun`]). A checkout with a Bazel build but no bazelisk with the pinned sha256 fails
+//!   all (`GateRun`). A checkout with a Bazel build but no bazelisk with the pinned sha256 fails
 //!   the gate, with a message that says how to install it; it never falls back to `just`
 //!   (ADR-20261205-1211). Either gate runs the checkout's own code, wherever it came from. A gate
 //!   that fails, cannot start or runs out of time is a failed gate, never a pass.
@@ -176,7 +176,7 @@ pub const TOOLCHAIN_VARIABLES: [&str; 2] = ["RUSTUP_TOOLCHAIN", "RUSTUP_TOOLCHAI
 pub enum Event {
     /// `PostToolUse` for `Edit`, `Write` and `MultiEdit`.
     PostEdit,
-    /// `Stop` and `SubagentStop`: gates an agent's or subagent's finish on the gate ([`GateRun`]).
+    /// `Stop` and `SubagentStop`: gates an agent's or subagent's finish on the gate (`GateRun`).
     Stop,
     /// `SessionStart`: sets up the session's environment and reports wrong tool versions.
     SessionStart,

@@ -9,7 +9,7 @@
 //! The axes are filled in the order x, y, z, each over the rows the earlier axes completed: x
 //! within the interior rows, y over the interior planes in k, and z over every row of a plane.
 //! So the edge and corner ghost cells are copies too, and every ghost cell is written before the
-//! step reads it (`TIGER_STYLE.md`, Ghost cells).
+//! step reads it (`TIGER_STYLE.md`, Ghost cells and buffer bleeds).
 //!
 //! Every position here is at most n + 2g along its axis. `BlockLayout::new` asserts that a
 //! block's values fit in `u32`, and n + 2g is a factor of them, so the sums of interior and

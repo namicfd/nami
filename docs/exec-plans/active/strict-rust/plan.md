@@ -432,7 +432,7 @@ Make each of these true:
 - The `GitHub` trait in `xtask/src/issue/github.rs`: "Every error says what failed and how to fix
   it", which "GitHub sent no string at …" does not.
 - `Stamp::new` in `xtask/src/adr/identifier.rs`: leaves out the upper bound, year 9999.
-- "`TIGER_STYLE.md`, Limits" in `xtask/src/tidy.rs` and `xtask/src/ratchet/tree.rs`: the
+- The style guide's section "Limits", cited in `xtask/src/tidy.rs` and `xtask/src/ratchet/tree.rs`: the
   section is "Put a limit on everything". `citations-exist` would report both later.
 - The crate doc of `crates/solver/src/lib.rs`: describes `Solver::init` and a time loop, which do
   not exist yet. Describe what exists; what is planned lives in the M0 plan.
@@ -542,7 +542,7 @@ files of `xtask/src` and `xtask/tests`.
 
 Tidy rule `comment-sentence`, in `text.rs`: a `//` comment on a line of its own, and every
 comment block, starts with a capital letter or a code span and ends with `.`, `:`, `?` or a code
-block (`TIGER_STYLE.md`, Comments). End-of-line comments are exempt, as the style guide says, and
+block (`TIGER_STYLE.md`, Comments, docs and commits). End-of-line comments are exempt, as the style guide says, and
 so are `lints/ui/` and the `// path:` line of fixtures. Today it fires on 2 comments, in
 `xtask/src/ratchet/mutants.rs` and `xtask/src/task/passes.rs`.
 

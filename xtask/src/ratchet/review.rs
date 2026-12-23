@@ -609,7 +609,7 @@ pub fn dismissed_from(text: &str) -> Result<BTreeMap<u64, String>, String> {
     Ok(found)
 }
 
-/// Reads one page of threads from the GraphQL answer of [`THREADS_QUERY`].
+/// Reads one page of threads from the GraphQL answer of `THREADS_QUERY`.
 ///
 /// # Errors
 ///

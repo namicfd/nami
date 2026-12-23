@@ -67,8 +67,8 @@ the chain sit inside that line instead, before `rustdoc-gate`: M0's `m0-style-gu
   The reason the hermetic-bazel plan gave for putting `taskui-task-model` before `rustdoc-gate`
   (the gate waits for M0's code anyway) went stale when `m0-restart` and `m0-wire-references`
   merged, so these three now fill that wait instead of trailing eight tasks behind it.
-  `floor-activation-count`, which waits for M2 anyway, moved from after `m0-style-guide` to
-  after `tier-tag`, so it stays at the end of the chain.
+  `floor-activation-count`, which waits for a later scheme anyway, moved from after
+  `m0-style-guide` to after `tier-tag`, so it stays at the end of the chain.
 - **One tracking-view task runs inside that line,** `taskui-scaffold`, right after
   `lints-signatures-division`. On 2026-12-02 the maintainer put `lints-nightly-port` and then
   the scaffold there (#288), with a fallback: if either stalls, it is taken out again. The port
@@ -91,7 +91,7 @@ the chain sit inside that line instead, before `rustdoc-gate`: M0's `m0-style-gu
 | 7 | `recursion-cross-crate` | dylint lint | nothing |
 | 8 | `glossary` | document and tidy rule | nothing |
 | 9 | `tier-tag` | tidy rule | M0's reference tasks |
-| 10 | `floor-activation-count` | test | a scheme with a floor or positivity limiter (M2) |
+| 10 | `floor-activation-count` | test | a scheme with a floor or positivity limiter (none planned yet) |
 
 `thresholds-file` and `reference-suite` moved to the plan `m0-advection`, narrowed to code in
 `crates/reference/`, so that M0's references do not wait for this chain. The tags they promise are
@@ -172,8 +172,9 @@ that exist by then.
 
 ### floor-activation-count
 
-Not before the first scheme with a floor or a positivity limiter: the first-order flux correction
-of M2 (ADR-0036). M0 and M0b have none. It waits at the end of the chain until then.
+Not before the first scheme with a floor or a positivity limiter, such as first-order flux
+correction (ADR-0036). M0 and M0b have none, and M2 plans none (the M2 plan, open question 3). It
+waits at the end of the chain until then.
 
 A floor or limiter that is part of a scheme counts each activation and reports the count per
 step (`TIGER_STYLE.md`, Physical admissibility). Add the counter to the first scheme that has

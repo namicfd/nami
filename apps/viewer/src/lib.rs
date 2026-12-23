@@ -6,8 +6,8 @@
 //! test it; any view exports as SVG ([`export`]). On a desktop, [`window::open`] shows the view
 //! in a window.
 //!
-//! The only view so far is the test scene in [`app`]. The modules of [`views`] hold only their
-//! docs until a task of the plan `viewer` fills each with its view.
+//! The views so far are the test scene in [`app`] and [`views::profile`]. The other modules of
+//! [`views`] hold only their docs until a task of the plan `viewer` fills each with its view.
 
 pub mod app;
 #[cfg(target_os = "linux")]

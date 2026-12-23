@@ -27,8 +27,8 @@
 //! threads may be open. An edit changes existing rule code; every check still runs, and the
 //! review gate also needs the reviewer app's approval of the head commit, or, until the app
 //! exists, a code owner's. The reason: every honest loosening that review found while the ratchet
-//! was built (ADR-0022, Context) edited existing rule code together with its tests, which mutation
-//! testing cannot see, and the independent review caught each one.
+//! was built (ADR-0022, Context) edited existing rule code, mostly together with its tests, and
+//! the independent review caught each one.
 //!
 //! **Threat model.** The ratchet is sound against honest mistakes, within what it checks. Its
 //! `syn` checks are sound for files in the dialect of [`dialect`], and a rule-path file outside
@@ -49,9 +49,9 @@
 //! no authoring session holds its key.
 //!
 //! **One tree.** The observer and the judge read the same head: the observer records the head's
-//! fingerprint, which the judge checks, and both leave symbolic links out of what they plant and
-//! mutate, since the observer's scratch copy holds regular files only. The judge refuses a head
-//! with a link, a form it cannot vouch for, and still judges what was observed of it.
+//! fingerprint, which the judge checks, and both leave symbolic links out of the files they draw
+//! placements from, since the observer's scratch copy holds regular files only. The judge refuses a
+//! head with a link, a form it cannot vouch for, and still judges what was observed of it.
 //!
 //! **Settling.** A code owner's approval of the head settles a no verdict only when each reason
 //! is unprovable though the evidence is complete ([`Reason::settleable`]); missing or broken
@@ -286,8 +286,8 @@ impl Step {
 /// Faults that the fault-injection test plants; the command line never sets any.
 ///
 /// They act at the steps' real points: each step of `find` records a finding where it reaches its
-/// body ([`Verdict::reach`]); `fail` makes a read of its step fail where the step reads its input
-/// ([`Verdict::inject`]), the first read after that finding if the step also finds, so that the
+/// body (`Verdict::reach`); `fail` makes a read of its step fail where the step reads its input
+/// (`Verdict::inject`), the first read after that finding if the step also finds, so that the
 /// step finds and then fails; and `fail_observing` makes that phase of `observe` fail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Faults<'a> {
@@ -514,7 +514,7 @@ pub struct Verdict {
     pub failed: Vec<String>,
     /// Every step that the judge entered, in order.
     pub visited: Vec<Step>,
-    /// Every step that reached its body with its inputs ([`Verdict::reach`]).
+    /// Every step that reached its body with its inputs (`Verdict::reach`).
     pub reached: Vec<Step>,
     /// Every step that returned before its body, with why: its inputs are missing, which a
     /// failure of another step says, or it does not apply to this diff.

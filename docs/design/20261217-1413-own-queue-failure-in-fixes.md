@@ -6,7 +6,7 @@
 - Amends: ADR-20261203-1940 (Enforcement for point 7: `fixes.md` calls "a merge-queue failure"
   "not described")
 - Summary: `fixes.md` describes an issue that `nami-ci[bot]` filed about the merge-queue failure
-  of the PR under review, in `cargo xtask queue failed`'s checked form, so the review accepts
+  of the PR under review, in `queue failed`'s checked form, so the review accepts
   the `Fixes #<m>` that ADR-0021 point 6 requires. Every other queue failure stays undescribed.
 
 ## Context
@@ -14,7 +14,7 @@
 ADR-0021 point 6 has a PR that failed in the merge queue add `Fixes #<m>` to its own
 description, for the issue `PR #<n> failed in the merge queue (run <id>)` that CI files.
 ADR-0023 has agents trust that issue from `nami-ci[bot]` in exactly the form that
-`cargo xtask queue failed` writes. ADR-20261203-1940's Enforcement for point 7 says that
+`queue failed` writes. ADR-20261203-1940's Enforcement for point 7 says that
 `fixes.md` leaves every merge-queue failure "not described", and the reviewer blocks a closed
 issue that `fixes.md` does not describe. So the CI review blocked each PR that followed point
 6, as a decision for a code owner. It did so first on 2026-12-17, on the PR of task m0b-select
@@ -24,7 +24,7 @@ for its own queue failure (issue #996).
 
 1. **A PR's own queue failure is described.** `fixes.md` describes an issue when all of these
    hold: `nami-ci[bot]` opened it; its title names the PR under review; and `trust::unworkable`
-   accepts it, so `trust::refused` finds its title and body in `cargo xtask queue failed`'s form,
+   accepts it, so `trust::refused` finds its title and body in `queue failed`'s form,
    as `cargo xtask issue show` and `task ready` do. The reviewer then takes that PR's
    `Fixes #<m>` as in scope, with no Summary entry and no code owner. This amends only the
    "merge-queue failure" of ADR-20261203-1940's Enforcement for point 7.

@@ -26,7 +26,7 @@ earlier runs or its carried evidence, and no ADR plans to bring them back.
 
 What still ran was the merge group's step "The pull request's mutation evidence": it downloaded
 the PR's own observation, which the judge, run with `--no-mutants`, never reads. It stayed only
-because `cargo xtask queue failed` re-queued a PR when that step printed that GitHub's egress
+because `queue failed` re-queued a PR when that step printed that GitHub's egress
 limit refused every download. The step was the only source of that line, and the only reason for
 the re-queue's `contents: write`. Issues #448 and #465 ask for this dead code to go.
 ADR-20261204-1959: less machinery, delete rather than disable.
@@ -45,7 +45,7 @@ ADR-20261204-1959: less machinery, delete rather than disable.
    other checks of the ratchet are unchanged.
 3. **No merge-group download.** `guardrails.yml`'s `ratchet` job no longer downloads the PR's
    own observation in a merge group, and no longer has `actions: read`.
-4. **No automatic re-queue.** `cargo xtask queue failed` files every merge-queue failure
+4. **No automatic re-queue.** `queue failed` files every merge-queue failure
    (ADR-0021, point 6), and the job needs only `main`'s tip. The CI app's token in `queue.yml`
    is back to `issues: write` alone. That took two steps, because CI checks a PR with `main`'s tidy
    and `main`'s cases: first tidy's `workflow-key-job` also allowed `queue failed` with `issues:

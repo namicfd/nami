@@ -46,7 +46,7 @@ pub const COMPARED: [(&str, &[&str]); 5] = [
 ///
 /// Both are read, so that a pull request can rename the field of `RULES`, `PATH_BANS`,
 /// `MACRO_BANS` and `NAME_BANS` while the base's ratchet still reads the head's rows.
-/// `PLANNED`'s rows name theirs `id` ([`PLANNED_FIELDS`]).
+/// `PLANNED`'s rows name theirs `id` (`PLANNED_FIELDS`).
 pub const IDENTIFIER_FIELDS: [&str; 2] = ["id", "identifier"];
 
 /// The one identifier field of a row's `fields`, by name ([`IDENTIFIER_FIELDS`]).
@@ -248,8 +248,8 @@ struct Row {
 /// Every changed field of a registry row that no check proves, as an unproven item.
 ///
 /// Those are the fields that the rule-set check does not compare ([`COMPARED`]) and that are
-/// not documentation only ([`DOCUMENTATION`]): no data check proves them, and a table makes no
-/// mutant. Rows are matched by table and id; a new or removed row changes every field it has.
+/// not documentation only ([`DOCUMENTATION`]): no data check proves them. Rows are matched by table
+/// and id; a new or removed row changes every field it has.
 ///
 /// # Errors
 ///

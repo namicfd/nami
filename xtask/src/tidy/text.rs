@@ -30,7 +30,8 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
         }
         if line.trim() == TEST_ATTRIBUTE && !has_goal_comment(&lines, line_index) {
             let message = "test without a goal comment; start it with `// Goal: ...` saying \
-                           what it checks and how (TIGER_STYLE.md, Comments)";
+                           what it checks and how (TIGER_STYLE.md, Comments, docs and \
+                           commits)";
             violations.push(Violation::new(path, line_number, "test-goal", message));
         }
     }
@@ -308,6 +309,19 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
     }
     assert!(violations.len() <= blocks.len() * 2, "at most two reports per comment block");
     violations
+}
+
+/// The blocks of line comments of the Rust source `text`, doc comments included: each line with its
+/// number and its text after the marker. `cross-ref` reads citations in them, which may wrap.
+pub(crate) fn comment_passages(text: &str) -> Vec<Vec<(u32, &str)>> {
+    let comments = line_comments(text);
+    let blocks = comment_blocks(&comments);
+    let passages: Vec<Vec<(u32, &str)>> = blocks
+        .iter()
+        .map(|block| block.iter().map(|comment| (comment.line, comment.content)).collect())
+        .collect();
+    assert!(passages.iter().all(|passage| !passage.is_empty()), "a block holds a comment");
+    passages
 }
 
 /// The start of cargo-gamma's markers, which it reads from `//` comments (ADR-20261204-1926).

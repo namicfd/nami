@@ -58,8 +58,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: gate-checks
-      - name: just fmt-check tidy clippy deny dylint
-        run: just fmt-check tidy clippy deny dylint
+      - name: just fmt-check tidy clippy doc deny dylint
+        run: just fmt-check tidy clippy doc deny dylint
 
   tests:
     name: gate (tests)

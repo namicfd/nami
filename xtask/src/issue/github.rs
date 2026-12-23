@@ -298,7 +298,7 @@ const EDITS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!)
      editor { __typename login } \
      userContentEdits(first: 1) { nodes { editor { __typename login } } } } } } } }";
 
-/// Reads [`Edits`] from GitHub's answer to [`EDITS_QUERY`].
+/// Reads [`Edits`] from GitHub's answer to `EDITS_QUERY`.
 ///
 /// They vouch for the issue `read` and the comments `comments` as they were read: an edited
 /// text that the answer holds otherwise changed after it was read, and is [`Editor::Changed`].

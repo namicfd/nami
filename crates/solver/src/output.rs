@@ -34,8 +34,8 @@
 //! unless it fails (ADR-0003). [`read`] reads a checkpoint back, and allocates: only a restart uses
 //! it, at init.
 
+use core::error::Error as StdError;
 use core::fmt;
-use std::error::Error as StdError;
 use std::path::Path;
 
 use base::index::CellCount;

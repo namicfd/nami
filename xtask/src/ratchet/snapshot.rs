@@ -2,19 +2,19 @@
 //!
 //! For every rule id, `xtask/fixtures/tidy/<id>.snapshot` holds, as plain data, the id's rows in
 //! tidy's tables and what this tree's tidy reports on the id's two fixtures: at the fixture's
-//! virtual path, and for a firing fixture at a fixed path in each of [`CLASS_DIRECTORIES`] where
+//! virtual path, and for a firing fixture at a fixed path in each of `CLASS_DIRECTORIES` where
 //! it reports anything. A fixture whose check reads the tree (an ADR, the style guide, a crate's
 //! manifest) is written `tree`: only the ratchet judges it, on a real tree (ADR-0022). One file
 //! per id, so that two rule pull requests share a snapshot file only when they change what one
 //! rule reports (ADR-20261201-1517).
 //!
 //! `cargo xtask ratchet snapshot` checks the committed files, and `--update` writes them. The
-//! update refuses a change that loosens them ([`loosenings`]) unless `--loosen` is given; a
+//! update refuses a change that loosens them (`loosenings`) unless `--loosen` is given; a
 //! loosening still needs a policy ADR that lists it and the code owner's approval
 //! ([`super::cuts`]). The unit test `the_committed_snapshots_are_current` runs the check, so
 //! `just check` catches a stale snapshot, and `bazel test //xtask:unit_test` from cache. The
 //! ratchet's judge reads the base's and the head's committed snapshots as data, and fails each
-//! loosening ([`judge`], the step [`Step::Snapshot`]): so a snapshot written with `--loosen`
+//! loosening (`judge`, the step [`Step::Snapshot`]): so a snapshot written with `--loosen`
 //! fails in CI unless its cuts are listed.
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -416,7 +416,7 @@ fn is_authored(comment: &Comment, edits: &Edits, trust: &Trust) -> bool {
 }
 
 /// `comments` as the decision rules read them: each keeps its place, author and times, but one
-/// that is not [`is_authored`] loses its text, so it is nobody's record.
+/// that is not `is_authored` loses its text, so it is nobody's record.
 ///
 /// Dropping such a comment instead would let an older record by the bot answer in its place:
 /// [`answering_record`] takes the bot's latest comment before the removal, and refuses it when
@@ -431,7 +431,7 @@ pub fn authored_texts(comments: &[Comment], edits: &Edits, trust: &Trust) -> Vec
 
 /// The comments that agents read, and how many others were left out.
 ///
-/// Agents read a comment by the bot or a code owner that [`is_authored`]: nobody edited it, or
+/// Agents read a comment by the bot or a code owner that `is_authored`: nobody edited it, or
 /// its author or a code owner edited it last, as `edits` say.
 #[must_use]
 pub fn trusted_comments(

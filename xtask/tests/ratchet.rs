@@ -5,7 +5,7 @@
 //! and one fake lint. Its tidy is the code under test, as in CI. A head's xtask is the real one
 //! behind a filter that drops some of what it reports, which is what a loosened rule looks like
 //! from outside. cargo is a script whose "lint library" is a list of `line:column` places in
-//! `lints/src/fake-lint.txt`.
+//! `fake-lint.txt` in `lints/src/`.
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
@@ -73,21 +73,21 @@ exit "$code"
 ///   runs in, in color while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them. As `cargo
 ///   check --all-targets` compiles an example without `--test`, it reports nothing in an example
 ///   from its first `#[test]` line on; a benchmark and an integration test are compiled with
-///   `--test`. While `lints/src/no-tests` exists, it skips the integration tests, as a head whose
-///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does. Without
-///   `--keep-going`, or while `lints/src/no-keep-going` exists, as for a head whose `xtask dylint`
-///   drops the flag, it stops after the first file it reports on, as cargo starts no new target
-///   once one has failed, so a shared run lints every planting of its directory only with the flag
-///   (ADR-20261216-0922, point 5). Before that it runs the build script of each crate that has a
-///   `build.rs`, as `crates/solver`'s does: it asks git for the top level and the commit of the
-///   crate's checkout, and fails as cargo does on a failed build script unless the top level is the
-///   tree it runs in.
+///   `--test`. While `no-tests` exists in `lints/src/`, it skips the integration tests, as a head
+///   whose `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does.
+///   Without `--keep-going`, or while `no-keep-going` exists there, as for a head whose `xtask
+///   dylint` drops the flag, it stops after the first file it reports on, as cargo starts no new
+///   target once one has failed, so a shared run lints every planting of its directory only with
+///   the flag (ADR-20261216-0922, point 5). Before that it runs the build script of each crate that
+///   has a `build.rs`, as `crates/solver`'s does: it asks git for the top level and the commit of
+///   the crate's checkout, and fails as cargo does on a failed build script unless the top level is
+///   the tree it runs in.
 /// - Both report nothing in a file that holds the line `// fake lint: nothing`, as the lints report
 ///   nothing on a UI case that passes.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
-///   `lints/src/exit-zero` exists. While `lints/src/tests-exit-zero` exists, the second exits as if
-///   it had reported nothing in the integration tests, as a head whose `xtask dylint` checks them
-///   in a cargo call of their own and drops that call's status does.
+///   `exit-zero` exists there. While `tests-exit-zero` exists there, the second exits as if it had
+///   reported nothing in the integration tests, as a head whose `xtask dylint` checks them in a
+///   cargo call of their own and drops that call's status does.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 pinned=""
 directory="$PWD"
@@ -1117,7 +1117,7 @@ fn the_judge_checks_the_plantings_each_dylint_run_covers() {
 }
 
 /// Asserts that the judge refuses `xtask dylint` runs that do not hold what the seed draws, in
-/// observations whose first such run holds `lints/ui/again.rs` first, and whose probe has a run
+/// observations whose first such run holds the UI case `again.rs` first, and whose probe has a run
 /// of its own: a planting that no run holds, a run that holds plantings of two directories, a
 /// planting that two runs hold, a run on which no drawn planting is judged, a planting nobody
 /// drew, and two plantings at one path.
@@ -1759,7 +1759,7 @@ fn a_clash_against_the_base_is_refused() {
     }
 }
 
-// Goal: the base holds the UI case `lints/ui/café.rs` with its `.stderr`, a rule path whose
+// Goal: the base holds the UI case `café.rs` with its `.stderr`, a rule path whose
 // name the ratchet refuses, which a code owner's approval let in, and the head deletes both.
 // The deletion is no changed path, yet it is judged: without the code owner's approval
 // it is no verdict that names the base's path, and the approval settles it into a pass that

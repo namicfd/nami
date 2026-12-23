@@ -30,9 +30,9 @@
 //! [`Config::to_toml`] writes the resolved configuration back in the same subset, for an output's
 //! `configuration.toml`, and reading that text again gives the same values, bit for bit.
 
+use core::error::Error;
 use core::fmt;
 use core::fmt::Write as _;
-use std::error::Error;
 
 use base::index::CellCount;
 use ndf::index::Parameter;

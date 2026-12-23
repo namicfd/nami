@@ -4,15 +4,14 @@
 //! modules, and the lint declarations and registrations. Each file is first held to the dialect of
 //! [`super::dialect`], in which these readings are what the compiler builds.
 //!
-//! Mutation testing makes no mutant for a changed table row. These checks cover the registry's
-//! tables as data: every base row must be in the head unchanged or narrowed in what it permits,
-//! and every base `check_*` call site must still be there. That is a statement about the
-//! tables and the call sites, not about what tidy enforces. How the rule modules apply a row is
-//! code: an additive diff leaves that code as it is ([`super::class`]), and a diff that edits it
-//! needs the reviewer app's approval, or a code owner's. Only the fields these checks compare,
-//! and those that only document, are covered: a change to any other field of a row makes the
-//! diff an edit ([`super::dialect::registry::unproven_rows`]). A table in a form this module
-//! does not read is no verdict, never a pass.
+//! These checks cover the registry's tables as data: every base row must be in the head unchanged
+//! or narrowed in what it permits, and every base `check_*` call site must still be there. That is
+//! a statement about the tables and the call sites, not about what tidy enforces. How the rule
+//! modules apply a row is code: an additive diff leaves that code as it is ([`super::class`]), and
+//! a diff that edits it needs the reviewer app's approval, or a code owner's. Only the fields these
+//! checks compare, and those that only document, are covered: a change to any other field of a row
+//! makes the diff an edit ([`super::dialect::registry::unproven_rows`]). A table in a form this
+//! module does not read is no verdict, never a pass.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -137,7 +136,7 @@ pub fn parse_registry(text: &str) -> Result<Registry, String> {
 ///
 /// `syn::parse_file` strips a leading byte order mark or shebang line before it lexes, so its
 /// spans count from after it. So it only finds the shebang line, which rustc ignores, and
-/// [`nesting::parse_spanned`] parses the blanked text: it skips a byte order mark but counts
+/// `nesting::parse_spanned` parses the blanked text: it skips a byte order mark but counts
 /// from the start of the text.
 ///
 /// # Errors

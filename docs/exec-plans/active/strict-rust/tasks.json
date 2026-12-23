@@ -433,7 +433,7 @@
         "xtask::tidy::rust_source::tests::crate_header_requires_the_doctest_attribute",
         "xtask::workflows::ci_gate_runs_rustdoc_with_warnings_denied"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "markdown-title",

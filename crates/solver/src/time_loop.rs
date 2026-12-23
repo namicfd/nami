@@ -51,9 +51,9 @@
 //! M0 runs 1D problems (the M0 plan, Problem): init refuses a mesh with more than one active
 //! axis. The domain is the unit cube, in one block with periodic boundaries.
 
+use core::error::Error;
 use core::fmt;
 use core::ops::Range;
-use std::error::Error;
 
 use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, Rows, RowsMut, VariableIndex};

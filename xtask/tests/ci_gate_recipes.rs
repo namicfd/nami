@@ -745,12 +745,13 @@ fn ci_gate_runs_every_check_full_recipe_once() {
 }
 
 /// The part of `bazel/check-full.sh` that covers each recipe of `just check-full`, sorted by
-/// recipe: `check` (`--config=check`) runs the formatting, tidy, clippy, deny and the tests,
-/// `dylint` the dylint lints, `test-checked` the tests of `crates/` and `apps/` in the
+/// recipe: `check` (`--config=check`) runs the formatting, tidy, clippy, rustdoc, deny and the
+/// tests, `dylint` the dylint lints, `test-checked` the tests of `crates/` and `apps/` in the
 /// `release-checked` profile, and `test-release` the same tests in the `release` profile.
-const BAZEL_PARTS: [(&str, &str); 8] = [
+const BAZEL_PARTS: [(&str, &str); 9] = [
     ("clippy", "check"),
     ("deny", "check"),
+    ("doc", "check"),
     ("dylint", "dylint"),
     ("fmt-check", "check"),
     ("test", "check"),

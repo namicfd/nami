@@ -173,7 +173,11 @@
         "crates/mesh/src/lib.rs",
         "crates/solver/src/time_loop.rs",
         "crates/solver/src/problem.rs",
-        "crates/solver/tests/boundaries.rs"
+        "crates/solver/tests/boundaries.rs",
+        "crates/solver/tests/commands.rs",
+        "crates/solver/tests/restart.rs",
+        "crates/solver/tests/advection_reference.rs",
+        "crates/solver/tests/burgers_reference.rs"
       ],
       "acceptance": [
         "mesh::ghost::tests::outflow_copies_the_interior_cell_next_to_each_face",

@@ -73,14 +73,14 @@ pub(crate) struct Fixture {
     pub text: String,
 }
 
-/// One violation that a tidy run printed, as `path:line: error[rule]: message`.
+/// One violation that a tidy run printed, as `path:line: error[<rule>]: message`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Report {
     /// The path, relative to the tree's root.
     pub path: String,
     /// The line, or 0 for the whole file.
     pub line: u32,
-    /// The id of the rule that fired, as printed in `error[rule]`.
+    /// The id of the rule that fired, as printed in `error[<rule>]`.
     pub rule: String,
 }
 

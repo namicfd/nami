@@ -10,7 +10,7 @@
   Enforcement, `queue failed` and the queue-failure holds), ADR-0023 (the `nami-ci` row, what
   agents trust `nami-ci[bot]` for, and the Enforcement items on `queue failed`, its issues and
   `queue.yml`), ADR-0032 (Consequences: the heredoc rule "enforced by #74"), ADR-20261128-1856
-  (point 4, `cargo xtask queue clashes`; Enforcement and Known gaps, the `adr clashes` job),
+  (point 4, `queue clashes`; Enforcement and Known gaps, the `adr clashes` job),
   ADR-20261129-0742 (point 5 and Enforcement, the same job), ADR-20261129-1827 (point 6, a
   queue-failure issue's branch; point 8, what `nami-ci` keeps doing), ADR-20261201-2013
   (Consequences, the issue for an entry that GitHub cannot answer for), ADR-20261201-2148
@@ -22,7 +22,7 @@
   ADR-20261204-1631 (point 1, its last sentence), ADR-20261205-1116 (point 4), ADR-20261205-1214
   (the jobs of `queue.yml`), ADR-20261217-0159 (the same jobs, and the command `queue`;
   point 3, the hook's check before each Bash command),
-  ADR-20261222-1353 (Consequences, `cargo xtask queue failed`), ADR-20261222-1448
+  ADR-20261222-1353 (Consequences, `queue failed`), ADR-20261222-1448
   (Consequences, the issue for a pull request that is queued too early)
 - Summary: Supersedes ADR-20261217-1413. CI files no issue when a PR fails in the merge queue, and
   no job warns of ADR IDs that clash before the queue: the PR is fixed on its own branch and queued
@@ -50,10 +50,10 @@ PR section with its check. Keep `Fixes #n`." Each of the three cost more than it
 ## Decision
 
 1. **A PR that fails in the merge queue is fixed on its own branch and queued again. No issue is
-   filed.** `queue.yml`, `cargo xtask queue` and the queue-failure holds are deleted. This replaces
-   ADR-0021, point 6, of which three rules stay: a new PR does not repeat the change; no agent
-   pushes to a PR while it is in the queue; and agents do this only for a PR that
-   `nami-agent[bot]` opened with its branch in this repository. A human fixes any other.
+   filed.** `queue.yml`, the `queue` commands of `cargo xtask` and the queue-failure holds are
+   deleted. This replaces ADR-0021, point 6, of which three rules stay: a new PR does not repeat
+   the change; no agent pushes to a PR while it is in the queue; and agents do this only for a PR
+   that `nami-agent[bot]` opened with its branch in this repository. A human fixes any other.
 2. **Agents trust nothing that `nami-ci[bot]` writes.** This ends the exception of ADR-0023 for the
    queue-failure issues, so ADR-0021, point 2, holds without it: agents act on issues by
    `nami-agent[bot]` and the code owners only. An issue by either whose title reads like a queue
@@ -110,8 +110,8 @@ Also:
   ready`, and a person closes them on GitHub.
 - An issue by the bot with a queue failure's title, from before `nami-ci` filed them, is no longer
   held for the PR it names.
-- Tidy's `workflow-key-job` still allows a job with the CI app's key to run `cargo xtask queue
-  failed`, a command that no longer exists. Such a job would fail. The rule's allow-list, and
+- Tidy's `workflow-key-job` still allows a job with the CI app's key to run
+  `queue failed`, a command that no longer exists. Such a job would fail. The rule's allow-list, and
   its fixture that describes the job of `queue.yml`, can go with the app.
 - To bring one of the three back, revert its part of this ADR's pull request, under a new ADR.
 

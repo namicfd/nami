@@ -1,14 +1,12 @@
 //! The headless renderer: any state of the app to PNG, without a window, for agents and tests
 //! (ADR-20261217-0004, point 7; ADR-20261201-2115, point 5).
 //!
-//! [`render_state`] renders a state of the app, and [`render`] any gpui view, such as a
-//! [`Label`], one line of text on the background, whose render shows that the text system draws
-//! glyphs. On Linux the renderer is gpui's wgpu renderer, which in CI runs on Mesa's software
-//! Vulkan. The generic headless platform there lays text out but draws no glyphs, so the text
-//! system is gpui's cosmic-text system, with the system's fonts, as for taskui. On macOS the
-//! renderer is Metal, which renders headlessly only on the main thread: a test runs on a worker
-//! thread there, so the tests that render are compiled only off macOS, and the binary renders
-//! instead.
+//! [`render_state`] renders a state of the app, and [`render`] any gpui view. On Linux the renderer
+//! is gpui's wgpu renderer, which in CI runs on Mesa's software Vulkan. The generic headless
+//! platform there lays text out but draws no glyphs, so the text system is gpui's cosmic-text
+//! system, with the system's fonts, as for taskui. On macOS the renderer is Metal, which renders
+//! headlessly only on the main thread: a test runs on a worker thread there, so the tests that
+//! render are compiled only off macOS, and the binary renders instead.
 //!
 //! gpui takes the text system as an `Arc<dyn PlatformTextSystem>`. tidy's `kernel-indirection`
 //! excuses that `dyn` only in this file's two variants of `text_system`
@@ -19,9 +17,8 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use gpui::{
-    AnyWindowHandle, AppContext as _, Context, HeadlessAppContext, IntoElement, ParentElement as _,
-    Pixels, PlatformTextSystem, Render, Size, Styled as _, TextSystem, Window, WindowTextSystem,
-    div, px, rgb, size,
+    AnyWindowHandle, AppContext as _, HeadlessAppContext, Pixels, PlatformTextSystem, Render, Size,
+    TextSystem, WindowTextSystem, px, size,
 };
 use image::RgbaImage;
 
@@ -32,21 +29,6 @@ use crate::window::AppView;
 /// The font that the Linux text system falls back to when a style names none it has.
 #[cfg(target_os = "linux")]
 const FALLBACK_FONT: &str = "DejaVu Sans";
-
-/// The background colour of a label's window.
-const BACKGROUND: u32 = 0x000D_1017;
-
-/// The colour of a label's text.
-const FOREGROUND: u32 = 0x00F7_FAFC;
-
-/// The space between the window's edges and a label's text, in logical pixels.
-const MARGIN: f32 = 16.0;
-
-/// The text of the fixed label.
-pub const FIXED_LABEL: &str = "nami viewer";
-
-/// The size of the fixed label's window, in logical pixels.
-pub const WINDOW: WindowSize = WindowSize { width: 320, height: 80 };
 
 /// The reason that [`refuse_blank`] gives for a render of one colour.
 pub const BLANK: &str = "the window rendered as one colour: nothing was drawn";
@@ -69,34 +51,6 @@ pub struct Shot {
     pub scale: f32,
 }
 
-/// One line of text on the background.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Label {
-    /// The text it draws, which may be empty.
-    text: String,
-}
-
-impl Label {
-    /// A view that draws `text`.
-    #[must_use]
-    pub fn new(text: &str) -> Self {
-        let label = Self { text: text.to_owned() };
-        assert_eq!(label.text, text, "the label draws the text it was given");
-        label
-    }
-}
-
-impl Render for Label {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .p(px(MARGIN))
-            .bg(rgb(BACKGROUND))
-            .text_color(rgb(FOREGROUND))
-            .child(self.text.clone())
-    }
-}
-
 /// Renders `state`, as the app's window shows it, in a headless window of the state's size.
 ///
 /// On macOS, call it on the main thread only.
@@ -105,7 +59,8 @@ impl Render for Label {
 ///
 /// As [`render`].
 pub fn render_state(state: State) -> anyhow::Result<Shot> {
-    render(AppView::new(state), state.window)
+    let window = state.window;
+    render(AppView::new(state), window)
 }
 
 /// A measurer that uses the text system of the headless renders, so that an SVG exported with
@@ -177,6 +132,90 @@ fn draw<View: Render>(
     capture(headless, handle.into(), bounds)
 }
 
+/// Renders `state` as [`render_state`] does, after a left click at each of `clicks`, in order: a
+/// place in the window in logical pixels, from its top-left corner.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn render_clicked(state: State, clicks: &[(f32, f32)]) -> anyhow::Result<Shot> {
+    let inputs: Vec<_> = clicks.iter().flat_map(|&place| [press(place), release(place)]).collect();
+    render_after(state, &inputs)
+}
+
+/// Renders `state` as [`render_state`] does, after a drag along each of `paths`, in order: the left
+/// button goes down at the path's first place, is held over the others and goes up at the last.
+/// Then the mouse moves to the first place of all with no button held.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn render_dragged(state: State, paths: &[&[(f32, f32)]]) -> anyhow::Result<Shot> {
+    let mut inputs = Vec::new();
+    for path in paths {
+        let (Some(&first), Some(&last)) = (path.first(), path.last()) else {
+            anyhow::bail!("a drag needs a place to start");
+        };
+        inputs.push(press(first));
+        let held = path.iter().skip(1);
+        inputs.extend(held.map(|&place| moved(place, Some(gpui::MouseButton::Left))));
+        inputs.push(release(last));
+    }
+    let first = paths.first().and_then(|path| path.first());
+    inputs.extend(first.map(|&place| moved(place, None)));
+    render_after(state, &inputs)
+}
+
+/// The left button going down at `place`.
+#[cfg(all(test, not(target_os = "macos")))]
+fn press((left, top): (f32, f32)) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: gpui::point(px(left), px(top)),
+        modifiers: gpui::Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    })
+}
+
+/// The left button going up at `place`.
+#[cfg(all(test, not(target_os = "macos")))]
+fn release((left, top): (f32, f32)) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+        button: gpui::MouseButton::Left,
+        position: gpui::point(px(left), px(top)),
+        modifiers: gpui::Modifiers::default(),
+        click_count: 1,
+    })
+}
+
+/// The mouse arriving at `place` with `pressed_button` held.
+#[cfg(all(test, not(target_os = "macos")))]
+fn moved(
+    (left, top): (f32, f32),
+    pressed_button: Option<gpui::MouseButton>,
+) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: gpui::point(px(left), px(top)),
+        pressed_button,
+        modifiers: gpui::Modifiers::default(),
+    })
+}
+
+/// Renders `state` as [`render_state`] does, after the mouse's `inputs`, in order.
+#[cfg(all(test, not(target_os = "macos")))]
+fn render_after(state: State, inputs: &[gpui::PlatformInput]) -> anyhow::Result<Shot> {
+    let WindowSize { width, height } = state.window;
+    let bounds = size(px(f32::from(width)), px(f32::from(height)));
+    let mut headless = app();
+    let view = AppView::new(state);
+    let handle =
+        headless.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?.into();
+    for input in inputs {
+        // An input lands on what the last frame drew.
+        let frame = capture(&mut headless, handle, bounds)?;
+        assert!(!is_one_colour(&frame.image), "there is something under the mouse");
+        headless.update_window(handle, |_, window, app| {
+            let _: gpui::DispatchEventResult = window.dispatch_event(input.clone(), app);
+        })?;
+    }
+    capture(&mut headless, handle, bounds)
+}
+
 /// The frame of `window`, which `headless` opened with the logical size `bounds`.
 ///
 /// # Errors
@@ -243,15 +282,35 @@ mod tests {
     // Goal: the fixed label renders at the window's size in device pixels, its logical size
     // times its scale factor as gpui rounds it, and its glyphs are drawn: the render is not one
     // colour, while the same window with an empty label is, so a text system that lays text out
-    // but draws no glyphs fails here. It renders, so it is compiled off macOS only, and names
-    // what it needs in full rather than through imports that macOS would not use.
+    // but draws no glyphs fails here. It renders, so it is compiled off macOS only, and what
+    // only it needs is named in full or imported inside it, since macOS would not use the imports.
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_fixed_label_renders_at_the_window_size() {
+        use gpui::{ParentElement as _, Styled as _};
+
+        /// One line of text, which may be empty, on the background.
+        struct Label(&'static str);
+
+        impl gpui::Render for Label {
+            fn render(
+                &mut self,
+                _window: &mut gpui::Window,
+                _cx: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                gpui::div()
+                    .size_full()
+                    .p(gpui::px(16.0))
+                    .bg(gpui::rgb(0x000D_1017))
+                    .text_color(gpui::rgb(0x00F7_FAFC))
+                    .child(self.0)
+            }
+        }
+
         let renders = "the label renders; on Linux that needs a Vulkan driver (Mesa's lavapipe: \
                        mesa-vulkan-drivers and libvulkan1) and DejaVu Sans (fonts-dejavu-core)";
-        let window = super::WINDOW;
-        let labelled = super::render(super::Label::new(super::FIXED_LABEL), window).expect(renders);
+        let window = super::WindowSize { width: 320, height: 80 };
+        let labelled = super::render(Label("nami viewer"), window).expect(renders);
         let logical =
             gpui::size(gpui::px(f32::from(window.width)), gpui::px(f32::from(window.height)));
         let device = logical.to_device_pixels(labelled.scale);
@@ -259,7 +318,7 @@ mod tests {
         let height = u32::try_from(device.height.0).expect("a height is not negative");
         assert_eq!(labelled.image.dimensions(), (width, height), "scale {}", labelled.scale);
         assert!(width >= u32::from(window.width), "a scale factor of at least one");
-        let blank = super::render(super::Label::new(""), window).expect(renders);
+        let blank = super::render(Label(""), window).expect(renders);
         assert_eq!(blank.image.dimensions(), (width, height), "the same window");
         assert!(is_one_colour(&blank.image), "an empty label leaves the background alone");
         assert!(!is_one_colour(&labelled.image), "the label's glyphs are drawn");

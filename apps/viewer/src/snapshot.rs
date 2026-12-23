@@ -1,7 +1,12 @@
 //! The app's state written as JSON with a text snapshot (ADR-20261217-0004, point 7).
 //!
-//! The JSON holds the whole [`State`], so [`from_json`] restores it. The text says what the
-//! window shows, one line for each item of the scene, in the order they are drawn.
+//! The JSON holds the whole [`State`], so [`from_json`] restores it: of open runs it holds their
+//! directories and the slider's position, and reading it opens them again. So it restores the same
+//! view only while the runs hold the same output times, since a new one can move the later
+//! positions, and, where a directory's path is relative, only from the same current directory.
+//!
+//! The text says what the window shows, one line for each item of the scene, in the order they are
+//! drawn.
 
 use std::fmt::Write as _;
 
@@ -11,24 +16,42 @@ use viewer_core::scene::{Anchor, Colour, Item, Point, Scene};
 
 use crate::app::{State, ViewKind};
 use crate::headless::WindowSize;
+use crate::views::profile::{Overlay, Profiles};
 
-/// `state` as one line of JSON.
+/// `state` as one line of JSON, with a key `profile` only if runs are open.
 #[must_use]
-pub fn to_json(state: State) -> String {
+pub fn to_json(state: &State) -> String {
     let view = json::quote(state.view.name());
     let WindowSize { width, height } = state.window;
-    let text =
-        format!(r#"{{"view": {view}, "window": {{"width": {width}, "height": {height}}}}}"#) + "\n";
+    let profile = state.profile.as_ref().map_or_else(String::new, profile_json);
+    let sides = format!(r#"{{"width": {width}, "height": {height}}}"#);
+    let text = format!(r#"{{"view": {view}, "window": {sides}{profile}}}"#) + "\n";
     assert_eq!(text.lines().count(), 1, "the state is one line: {text}");
     text
 }
 
-/// The state that `text`, as [`to_json`] writes it, holds.
+/// The key `profile` of the state's JSON, after a comma: what `profiles` shows, and the slider's
+/// position.
+fn profile_json(profiles: &Profiles) -> String {
+    let Overlay { output, variable, runs } = profiles.overlay();
+    assert!(!runs.is_empty(), "an open overlay has a run");
+    let quoted: Vec<String> = runs.iter().map(|run| json::quote(run)).collect();
+    format!(
+        r#", "profile": {{"output": {}, "variable": {}, "runs": [{}], "position": {}}}"#,
+        json::quote(output),
+        json::quote(variable),
+        quoted.join(", "),
+        profiles.position()
+    )
+}
+
+/// The state that `text`, as [`to_json`] writes it, holds, with its runs opened.
 ///
 /// # Errors
 ///
 /// Text that is not JSON, a key that is missing or holds another kind of value, a name that no
-/// view has, or a side that is not a whole number from 0 to 65535.
+/// view has, a side that is not a whole number from 0 to 65535, runs that [`Profiles::open`]
+/// refuses, or a position past the slider's last.
 pub fn from_json(text: &str) -> Result<State> {
     let document = json::parse(text)
         .map_err(|error| anyhow!("the state's line {}: {}", error.line, error.message))?;
@@ -36,7 +59,30 @@ pub fn from_json(text: &str) -> Result<State> {
     let view = ViewKind::from_name(name.context("the state's `view` is not a string")?)?;
     let window = document.get("window").context("the state has no `window`")?;
     let window_size = WindowSize { width: side(window, "width")?, height: side(window, "height")? };
-    Ok(State { view, window: window_size })
+    let profile = document.get("profile").map(profiles).transpose()?;
+    Ok(State { view, window: window_size, profile })
+}
+
+/// The open runs that `value`, the state's `profile`, describes.
+fn profiles(value: &Value) -> Result<Profiles> {
+    let text = |key: &str| {
+        let found = value.get(key).and_then(Value::as_str);
+        found.with_context(|| format!("the profile's `{key}` is not a string"))
+    };
+    let listed = value.get("runs").and_then(Value::as_array);
+    let runs = listed
+        .context("the profile's `runs` is not an array")?
+        .iter()
+        .map(|run| run.as_str().map(Box::from).context("a run of the profile is not a string"))
+        .collect::<Result<Box<[Box<str>]>>>()?;
+    let overlay =
+        Overlay { output: text("output")?.into(), variable: text("variable")?.into(), runs };
+    let Some(Value::Number(digits)) = value.get("position") else {
+        return Err(anyhow!("the profile's `position` is not a number"));
+    };
+    let position =
+        digits.parse().with_context(|| format!("the profile's `position` is {digits}"))?;
+    Profiles::open(overlay)?.moved_to(position)
 }
 
 /// The side of the window that `window` holds under `key`.
@@ -47,16 +93,24 @@ fn side(window: &Value, key: &str) -> Result<u16> {
     digits.parse().with_context(|| format!("the window's `{key}` is {digits}"))
 }
 
-/// What `state` shows, as text: the view and the window, then `scene`, a line for each item.
+/// What `state` shows, as text: the view and the window, the slider's time if the view has one,
+/// then `scene`, a line for each item.
+///
 /// Coordinates are in pixels from the scene's top-left corner, with one decimal.
 #[must_use]
-pub fn text(state: State, scene: &Scene) -> String {
+pub fn text(state: &State, scene: &Scene) -> String {
     let WindowSize { width, height } = state.window;
     let mut lines = format!("view {} in a window {width}x{height}\n", state.view.name());
+    let shown = state.profile.as_ref().filter(|_| state.view == ViewKind::Profile);
+    if let Some(profiles) = shown {
+        writeln!(lines, "slider at {}", profiles.caption()).expect("a String takes any text");
+    }
+    let heading = lines.lines().count();
     for item in &scene.items {
         writeln!(lines, "{}", describe(item)).expect("a String takes any text");
     }
-    assert_eq!(lines.lines().count(), scene.items.len() + 1, "a line for each item: {lines}");
+    let count = lines.lines().count();
+    assert_eq!(count, scene.items.len() + heading, "a line for each item: {lines}");
     lines
 }
 
@@ -110,8 +164,9 @@ mod tests {
     };
 
     use super::{from_json, text, to_json};
-    use crate::app::{State, ViewKind};
+    use crate::app::{Action, State, ViewKind};
     use crate::headless::WindowSize;
+    use crate::views::profile::testing::Scratch;
 
     // Goal: the JSON holds the whole state: reading back what was written gives the same state,
     // for every view and for sizes whose width and height differ, so that swapped or dropped
@@ -121,12 +176,13 @@ mod tests {
     fn the_state_round_trips_through_json() {
         for view in ViewKind::ALL {
             for (width, height) in [(640, 480), (1, u16::MAX)] {
-                let state = State { view, window: WindowSize { width, height } };
-                let json = to_json(state);
+                let window = WindowSize { width, height };
+                let state = State { view, window, ..State::initial() };
+                let json = to_json(&state);
                 assert_eq!(from_json(&json).expect("its own JSON"), state, "{json}");
             }
         }
-        let written = to_json(State::initial());
+        let written = to_json(&State::initial());
         let expected = "{\"view\": \"test\", \"window\": {\"width\": 640, \"height\": 480}}\n";
         assert_eq!(written, expected, "the initial state");
         for wrong in [
@@ -139,6 +195,35 @@ mod tests {
             r#"{"view": "test", "window": {"width": 1, "height": 65536}}"#,
         ] {
             assert!(from_json(wrong).is_err(), "{wrong} is no state");
+        }
+    }
+
+    // Goal: the JSON also holds the open runs and the slider's position, so that reading it back
+    // opens the same runs at the same time. A document whose runs, names or position are
+    // missing or of another kind is an error, and so is a position past the last.
+    #[test]
+    fn open_runs_round_trip_through_json() {
+        let scratch = Scratch::new("json");
+        for (number, time) in [(0, 0.0), (1, 0.5)] {
+            scratch.write("one", (number, time), &[1.0, 2.0]);
+            scratch.write("two", (number, time), &[3.0, 4.0]);
+        }
+        let open = Action::Profile(scratch.overlay(&["one", "two"]));
+        let opened = State::initial().after(&open).expect("both runs open");
+        let state = opened.after(&Action::Time(1)).expect("the second time");
+        let json = to_json(&state);
+        assert_eq!(from_json(&json).expect("its own JSON"), state, "{json}");
+        for (right, wrong) in [
+            (r#""output": "field""#, r#""output": 1"#),
+            (r#""variable": "u""#, r#""name": "u""#),
+            (r#""runs": ["#, r#""runs": [1, "#),
+            (r#""runs""#, r#""run""#),
+            (r#""position": 1"#, r#""position": 2"#),
+            (r#""position": 1"#, r#""position": "1""#),
+            (r#""position""#, r#""place""#),
+        ] {
+            assert!(json.contains(right), "{json} has {right}");
+            assert!(from_json(&json.replace(right, wrong)).is_err(), "{wrong} is refused");
         }
     }
 
@@ -172,6 +257,6 @@ mod tests {
                         rectangle unfilled at 5.0,6.0, 7.0x8.0\n\
                         rectangle #ff000a at 5.0,6.0, 7.0x8.0\n\
                         text \"u \\\"mean\\\"\" is centred at 30.2,4.0\n";
-        assert_eq!(text(State::initial(), &scene), expected, "a line for each item");
+        assert_eq!(text(&State::initial(), &scene), expected, "a line for each item");
     }
 }

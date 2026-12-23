@@ -93,12 +93,9 @@ fn report<F: Flaw>() -> Report {
     run_checks::<Upwind<F>>(&select(&properties), &cases())
 }
 
-/// Asserts that exactly `expected` failed, printing the `ERROR` lines if not.
+/// Asserts that exactly `expected` failed, naming the `ERROR` lines if not.
 fn assert_failed(report: &Report, expected: &[Check]) {
-    for failure in report.failures() {
-        eprintln!("{failure}");
-    }
-    assert_eq!(&*report.failed_checks(), expected, "the checks that fail");
+    assert_eq!(&*report.failed_checks(), expected, "the checks that fail:\n{report}");
 }
 
 // Goal: the positive control, upwind in its LLF form at ν = 0.45, the M0 scheme itself, passes

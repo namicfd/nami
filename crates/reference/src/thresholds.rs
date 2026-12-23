@@ -853,8 +853,8 @@ const _: () = assert!(ERROR_RATIO_FIRST_ORDER > 1.0, "2^(1 − δ) must be above
 
 #[cfg(test)]
 mod tests {
+    use core::cmp::Ordering;
     use core::f64::consts::LN_2;
-    use std::cmp::Ordering;
 
     use super::{
         BURGERS_COURANT_NUMBER, BURGERS_EXACT_AVERAGE_ROUNDING,
