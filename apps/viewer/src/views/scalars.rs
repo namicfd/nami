@@ -2,10 +2,12 @@
 //! time (ADR-20261217-0004, point 10).
 //!
 //! A [`ScalarsChoice`] names a scalars file and what to plot of it, and [`OpenScalars`] is that
-//! with the file read. Each total or mechanism is a line through its value at every record, or, in
-//! a file with more than about two records per logical pixel of the window's width, through the
-//! lowest and the highest value in each pixel column ([`scalars::envelope`]). The file is read when
-//! it is opened: later records show once it is opened again.
+//! with the file read. Each total or mechanism is a line through its value at every record. A long
+//! file is thinned ([`scalars::envelope`]): the plot is divided into a column for each logical
+//! pixel of the window's width, or into `COLUMNS_MAX` wider ones if the window has more pixels, and
+//! with more than about four records a column each line goes through each column's first, lowest,
+//! highest and last value only. The file is read when it is opened: later records show once it is
+//! opened again.
 
 use std::path::Path;
 
@@ -18,8 +20,9 @@ use crate::views::profile::COLOURS;
 
 /// The most columns that a series is thinned to, also in a wider window. gpui does not draw a scene
 /// whose paths take too much memory: on Linux it refused one series of 200 000 noisy points, 259 MB
-/// where its limit was 134 MB. Seven series of two points a column stay well below that.
-const COLUMNS_MAX: u32 = 4096;
+/// where its limit was 134 MB. With this cap it drew seven noisy series of 60 000 steps, thinned,
+/// in windows of 5000x1500 and 2048x3000 logical pixels.
+const COLUMNS_MAX: u32 = 2048;
 
 /// What a scalars view shows: a quantity of one file, against the step or the time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,8 +73,8 @@ impl OpenScalars {
         &self.choice
     }
 
-    /// The plot of the quantity in a scene of `size`, each series thinned to its extremes in
-    /// `columns` columns, or in `COLUMNS_MAX` if that is fewer.
+    /// The plot of the quantity in a scene of `size`, each series thinned by
+    /// [`scalars::envelope`] to `columns` columns, or to `COLUMNS_MAX` if that is fewer.
     #[must_use]
     pub fn plot(&self, size: Size, columns: u32) -> Plot {
         assert!(columns > 0, "a plot has a column");
@@ -243,7 +246,7 @@ mod tests {
         let state = State::initial().after(&Action::Scalars(file.drift())).expect("it opens");
         let open = state.scalars.as_ref().expect("the file is open");
         let size = Size { width: 640.0, height: 400.0 };
-        for (columns, most) in [(640, 1282), (u32::MAX, 2 * (COLUMNS_MAX + 1))] {
+        for (columns, most) in [(640, 2564), (u32::MAX, 4 * (COLUMNS_MAX + 1))] {
             let drawn = samples(&open.plot(size, columns).series[0]);
             let count = u32::try_from(drawn.len()).expect("a bounded number");
             assert!(count <= most, "{columns} columns give {count} points, more than {most}");
@@ -255,7 +258,7 @@ mod tests {
             Item::Markers(_) | Item::Rectangle(_) | Item::Text(_) => 0,
         });
         assert!(
-            longest.max().expect("the scene has items") <= 1282,
+            longest.max().expect("the scene has items") <= 2564,
             "the window's columns bound it"
         );
     }

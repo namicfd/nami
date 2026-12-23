@@ -332,19 +332,20 @@ impl Scalars {
     }
 }
 
-/// The line through `samples`, whose abscissae do not decrease, in at most `2 * (columns + 1)`
+/// The line through `samples`, whose abscissae do not decrease, in at most `4 * (columns + 1)`
 /// points.
 ///
 /// No more samples than that are all kept. Of more, the range of the abscissae is divided into
-/// `columns` equal columns, its upper end counting as one more, and each column keeps its samples
-/// of the lowest and the highest ordinate, in their order. So where a column is at most a pixel
-/// wide, the line covers the heights that the full one does, and a spike of one sample still shows.
+/// `columns` equal columns, its upper end counting as one more, and each column keeps its first and
+/// its last sample and those of the lowest and the highest ordinate, in their order. So in each
+/// column the line reaches the heights that the full one's samples there do, and a spike of one
+/// sample still shows. From one column to the next, also across a gap, it is the full line itself.
 #[must_use]
 pub fn envelope(samples: &[Sample], columns: u32) -> Box<[Sample]> {
     assert!(columns > 0, "an envelope has a column");
     let ordered = samples.is_sorted_by(|one, next| one.abscissa <= next.abscissa);
     assert!(ordered, "a run's records are in order");
-    let limit = 2 * (u64::from(columns) + 1);
+    let limit = 4 * (u64::from(columns) + 1);
     let count = |held: &[Sample]| u64::try_from(held.len()).expect("a length fits in 64 bits");
     if count(samples) <= limit {
         return samples.into();
@@ -359,19 +360,21 @@ pub fn envelope(samples: &[Sample], columns: u32) -> Box<[Sample]> {
         .chunk_by(|one, next| column(one).total_cmp(&column(next)).is_eq())
         .flat_map(extremes)
         .collect();
-    assert!(count(&kept) <= limit, "two samples a column");
+    assert!(count(&kept) <= limit, "at most four samples a column");
     kept
 }
 
-/// The samples of `column`, at least one, with the lowest and the highest ordinate, in their order;
-/// one alone if it is both.
+/// The first and the last sample of `column`, which has at least one, and those with the lowest and
+/// the highest ordinate, each once and in their order.
 fn extremes(column: &[Sample]) -> impl Iterator<Item = Sample> {
     let by_ordinate =
         |one: &(u64, &Sample), other: &(u64, &Sample)| one.1.ordinate.total_cmp(&other.1.ordinate);
-    let (lowest, _) = (0_u64..).zip(column).min_by(by_ordinate).expect("a column has a sample");
-    let (highest, _) = (0_u64..).zip(column).max_by(by_ordinate).expect("a column has a sample");
-    let numbered = (0_u64..).zip(column);
-    numbered.filter(move |&(place, _)| place == lowest || place == highest).map(|(_, kept)| *kept)
+    let numbered = || (0_u64..).zip(column);
+    let (last, _) = numbered().last().expect("a column has a sample");
+    let (lowest, _) = numbered().min_by(by_ordinate).expect("a column has a sample");
+    let (highest, _) = numbered().max_by(by_ordinate).expect("a column has a sample");
+    let kept = [0, lowest, highest, last];
+    numbered().filter(move |(place, _)| kept.contains(place)).map(|(_, sample)| *sample)
 }
 
 /// The `f64` nearest to `count`: `count` itself up to 2⁵³.
@@ -531,9 +534,9 @@ mod tests {
         assert!(refusal(&TEXT.replacen('\n', "\n\n", 1)).starts_with("line 2 "), "a blank line");
     }
 
-    // Goal: a long line is thinned to a bounded number of points that keep every column's extremes,
-    // in order, so that a spike of one sample still shows; a line within the bound stays whole.
-    // Method: 10 columns, so at most 22 points, for 22 samples and for 1000 that alternate
+    // Goal: a long line is thinned to a bounded number of points that keep every column's extremes
+    // and ends, in order, so that a spike of one sample still shows; a line within the bound stays
+    // whole. Method: 10 columns, so at most 44 points, for 44 samples and for 1000 that alternate
     // between 1 and 2, with one spike each way; then 1000 at one abscissa, which are one column.
     #[test]
     fn a_long_line_keeps_the_extremes_of_every_column() {
@@ -549,10 +552,12 @@ mod tests {
         let pairs = |samples: &[Sample]| -> Vec<(f64, f64)> {
             samples.iter().map(|sample| (sample.abscissa, sample.ordinate)).collect()
         };
-        assert_eq!(pairs(&envelope(&line(22), 10)), pairs(&line(22)), "within the bound");
+        assert_eq!(pairs(&envelope(&line(44), 10)), pairs(&line(44)), "within the bound");
         let kept = pairs(&envelope(&line(1000), 10));
-        // Ten columns of about 100 samples keep two each; the last sample is its own column.
-        assert_eq!(kept.len(), 21, "two a column, and the last: {kept:?}");
+        // The lowest is the first sample and the highest the last in seven of the ten columns. The
+        // two with a spike keep three, as does the tenth, which ends in a low sample. The last
+        // sample is a column of its own.
+        assert_eq!(kept.len(), 24, "7 x 2 + 3 x 3 + 1: {kept:?}");
         assert!(kept.is_sorted_by(|one, next| one.0 < next.0), "in order: {kept:?}");
         for spike in [(333.0, 50.0), (777.0, -50.0), (999.0, 2.0)] {
             assert!(kept.contains(&spike), "{spike:?} is kept: {kept:?}");
@@ -561,8 +566,24 @@ mod tests {
         for sample in &mut still {
             sample.abscissa = 3.0;
         }
-        let expected = [(3.0, 50.0), (3.0, -50.0)];
+        let expected = [(3.0, 1.0), (3.0, 50.0), (3.0, -50.0), (3.0, 2.0)];
         assert_eq!(pairs(&envelope(&still, 10)), expected, "one column");
+    }
+
+    // Goal: thinning gives a gap wider than a column no slope that the samples do not have. Method:
+    // 100 samples at 0 but for a spike of 10, all in the first of 10 columns, then two far beyond
+    // it: the line leaves the first column from its last sample, at 0, not from the spike.
+    #[test]
+    fn a_gap_after_a_spike_stays_flat() {
+        let sample = |abscissa, ordinate| Sample { abscissa, ordinate };
+        let mut samples: Vec<Sample> = (0..100_u32)
+            .map(|place| sample(f64::from(place) / 1000.0, if place == 1 { 10.0 } else { 0.0 }))
+            .collect();
+        samples.extend([sample(5.0, 0.0), sample(10.0, 0.0)]);
+        let thinned = envelope(&samples, 10);
+        let kept: Vec<_> = thinned.iter().map(|held| (held.abscissa, held.ordinate)).collect();
+        let expected = [(0.0, 0.0), (0.001, 10.0), (0.099, 0.0), (5.0, 0.0), (10.0, 0.0)];
+        assert_eq!(kept, expected, "the spike falls back before the gap");
     }
 
     // Goal: a count becomes the nearest f64, also where its halves carry into each other.
