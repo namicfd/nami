@@ -1,4 +1,5 @@
-//! The board model: every plan and task, with the state that `cargo xtask task status` gives it.
+//! The board model: every plan and task, completed plans included, with the state that
+//! `task_model` computes, as `cargo xtask task status` shows it for the active plans.
 //!
 //! [`Board::read`] lists the claims on the remote and loads the plans, both through `task_model`,
 //! so that done, claimed, ready and blocked are what `status` computes. Which branches a blocked
@@ -17,7 +18,9 @@ use task_model::json::{self, Value};
 use task_model::plan::{self, Task};
 use task_model::{State, states};
 
-/// Every plan with its tasks. The plans of one stage, active or completed, have different names,
+/// Every plan with its tasks.
+///
+/// The plans of one stage, active or completed, have different names,
 /// task IDs are unique, every dependency is a task of the board, and the dependencies form no
 /// cycle: [`Board::new`] refuses any other.
 #[derive(Debug, Clone, PartialEq, Eq)]
