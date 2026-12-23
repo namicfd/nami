@@ -47,17 +47,20 @@ fn assert_value_refused(text: &str, problem: &str, fix: &str) {
     assert_eq!(error.fix, fix, "{text}");
 }
 
-/// A writer that accepts a number of writes and then fails.
+/// A writer that fails one write and accepts every other one, before and after it.
 struct FailingWriter {
-    /// The writes it still accepts.
-    writes_left: u32,
+    /// The writes made so far.
+    writes: u32,
+    /// The number of the write that fails, counted from zero.
+    failing: u32,
 }
 
 impl fmt::Write for FailingWriter {
-    /// Accepts the text, or fails once no write is left.
+    /// Counts the write, and fails if it is the failing one.
     fn write_str(&mut self, _text: &str) -> fmt::Result {
-        self.writes_left = self.writes_left.checked_sub(1).ok_or(fmt::Error)?;
-        Ok(())
+        let fails = self.writes == self.failing;
+        self.writes += 1;
+        if fails { Err(fmt::Error) } else { Ok(()) }
     }
 }
 
@@ -250,15 +253,18 @@ fn values_of_two_types_differ() {
 }
 
 // Goal: a string's display passes on the error of the writer at each of its writes: the opening
-// quote, each character and the closing quote.
+// quote, each character and the closing quote. Method: fail one write at a time and accept the
+// later ones, so that a dropped error would show as a success.
 #[test]
 fn a_string_display_reports_a_failed_write() {
     let value = Value::Text("a".into());
-    for writes_left in 0..3 {
-        let result = write!(FailingWriter { writes_left }, "{value}");
-        assert_eq!(result, Err(fmt::Error), "the display fails after {writes_left} writes");
+    for failing in 0..3 {
+        let result = write!(FailingWriter { writes: 0, failing }, "{value}");
+        assert_eq!(result, Err(fmt::Error), "the display passes on the error of write {failing}");
     }
-    assert_eq!(write!(FailingWriter { writes_left: 3 }, "{value}"), Ok(()));
+    let mut accepting = FailingWriter { writes: 0, failing: 3 };
+    assert_eq!(write!(accepting, "{value}"), Ok(()), "no write fails");
+    assert_eq!(accepting.writes, 3, "the display makes three writes");
 }
 
 // Goal: a NaN that a program puts in a value is never written (ADR-0005).
