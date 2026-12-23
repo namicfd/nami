@@ -509,3 +509,50 @@ fn a_restart_goes_on_with_a_cast_and_may_change_its_precision() {
     let after = doubles(&opened(&directory, "restart", 2), 0);
     assert_eq!(after, state, "and the state is the uninterrupted run's");
 }
+
+// Goal: a cast has output times and numbers of its own, apart from the checkpoints', and a restart
+// goes on with them: from the checkpoint at 0.125, the uninterrupted run's next cast is number 3
+// and its next checkpoint number 2, so numbers that were mixed up would show. Method: a cast every
+// 0.06 beside the checkpoint every 0.125, which share only the times 0 and 0.25, the end; the
+// outputs after the checkpoint are removed before the restart, which must write them again with the
+// same numbers, times, steps and bits.
+#[test]
+fn a_cast_keeps_its_own_times_and_numbers_through_a_restart() {
+    let directory = scratch("own-times");
+    let more = cast("f32").replacen("time_interval = 0.125", "time_interval = 0.06", 1);
+    assert!(more.contains("time_interval = 0.06\n"), "the cast has its own interval: {more}");
+    let path = configuration(&directory, &more);
+    assert_eq!(command(Cells(FRACTIONS), &["run", &path]), "", "the run succeeds");
+    let casts = || {
+        [0, 1, 2, 3, 4, 5].map(|number| {
+            let small = opened(&directory, "small", number);
+            (small.index.moment, singles(&small))
+        })
+    };
+    let checkpoints = || {
+        [0, 1, 2].map(|number| {
+            let whole = opened(&directory, "restart", number);
+            (whole.index.moment, doubles(&whole, 0))
+        })
+    };
+    let (casts_before, checkpoints_before) = (casts(), checkpoints());
+    let cast_times = casts_before.each_ref().map(|(moment, _)| moment.time.to_bits());
+    let expected = [0.0_f64, 0.06, 0.12, 0.18, 0.24, 0.25].map(f64::to_bits);
+    assert_eq!(cast_times, expected, "every multiple of 0.06, and the end time");
+    let checkpoint_times = checkpoints_before.each_ref().map(|(moment, _)| moment.time.to_bits());
+    assert_eq!(checkpoint_times, [0.0_f64, 0.125, 0.25].map(f64::to_bits), "its own multiples");
+
+    let run = directory.join("run");
+    for later in ["small/000003.ndf", "small/000004.ndf", "small/000005.ndf", "restart/000002.ndf"]
+    {
+        fs::remove_dir_all(run.join(later)).expect("a later output is removed");
+    }
+    let checkpoint = run.join("restart/000001.ndf");
+    let from = checkpoint.to_str().expect("the path is UTF-8");
+    assert_eq!(command(Cells(FRACTIONS), &["restart", from]), "", "the restart succeeds");
+    assert_eq!(casts(), casts_before, "the uninterrupted run's casts");
+    assert_eq!(checkpoints(), checkpoints_before, "and its checkpoints");
+    for past in ["small/000006.ndf", "restart/000003.ndf"] {
+        assert!(!run.join(past).exists(), "no output follows the end time's: {past}");
+    }
+}
