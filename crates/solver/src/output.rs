@@ -599,12 +599,16 @@ mod tests {
     use std::{env, fs, process};
 
     use ndf::blocks::{BlockNumber, Key};
-    use ndf::index::{MAJOR, MINOR, Mesh, Moment, Parameter, ProblemSection, VariableNumber};
+    use ndf::index::{
+        Axis, Centring, Coordinates, MAJOR, MINOR, Mesh, Moment, Parameter, ProblemSection,
+        ValueType, Variable, VariableNumber,
+    };
     use ndf::toml::Value;
 
     use super::{
-        Checkpoint, Contents, FieldWriter, Initialised, Output, Provenance, RESULTS_VERSION,
-        Reason, WriteError, read, unit_mesh, variables,
+        Checkpoint, Contents, Error, FieldOutput, FieldWriter, Fields, Initialised, Output, Place,
+        Provenance, RESULTS_VERSION, Reason, Request, Slot, ValuesMut, WriteError, read, unit_mesh,
+        variables,
     };
     use crate::build_fields::{BuildFields, TreeState};
     use crate::config::KIND_CHECKPOINT;
@@ -1078,6 +1082,155 @@ mod tests {
     fn a_path_of_384_bytes_is_rejected() {
         let directory = PathBuf::from("p".repeat(384));
         drop(writer(&directory, &made_up_build()));
+    }
+
+    /// A kind that writes variables of both types and of two sizes, and leaves the last one unset.
+    #[derive(Debug)]
+    struct Forgetful;
+
+    impl Forgetful {
+        /// A cell-centred and a face-centred variable in `f64`, then two cell-centred ones in
+        /// `f32`.
+        fn fields() -> Fields {
+            let variable = |name: &str, centring: Centring, value_type: ValueType| Variable {
+                name: name.into(),
+                centring,
+                value_type,
+                component: None,
+            };
+            let listed = [
+                variable("density", Centring::Centre, ValueType::F64),
+                variable("flux", Centring::Face(Axis::AlongX), ValueType::F64),
+                variable("filled", Centring::Centre, ValueType::F32),
+                variable("unset", Centring::Centre, ValueType::F32),
+            ];
+            Fields { parameters: Box::default(), variables: Box::new(listed) }
+        }
+
+        /// The writer of the kind's output in the directory `output`, with one block.
+        fn writer(output: &Path) -> FieldWriter<Self> {
+            let build = made_up_build();
+            let contents = Contents {
+                output: "forgetful",
+                initialised: Initialised { kind: "forgetful", field: Self, fields: Self::fields() },
+                problem: problem(),
+                mesh: unit_mesh(CELLS),
+                provenance: Provenance {
+                    build: &build,
+                    combination: "Combination",
+                    different_build: "",
+                },
+            };
+            FieldWriter::new(output, contents, &[Key::new(0, [0, 0, 0])], CONFIGURATION)
+        }
+    }
+
+    impl FieldOutput for Forgetful {
+        fn init(_: Request<'_>) -> Result<(Self, Fields), String> {
+            Ok((Self, Self::fields()))
+        }
+
+        fn fill<Gather>(&mut self, slot: Slot<'_>, _: &Gather) -> Result<(), String>
+        where
+            Gather: Fn(BlockNumber, VariableNumber, &mut [f64]),
+        {
+            assert_eq!(slot.block, BlockNumber::new(0), "the output holds one block");
+            match slot.values {
+                ValuesMut::F64(cells) => cells.fill(0.5),
+                ValuesMut::F32(cells) if slot.variable == VariableNumber::new(2) => cells.fill(0.5),
+                ValuesMut::F32(_) => {}
+            }
+            Ok(())
+        }
+    }
+
+    // Goal: a writer holds one buffer for each type, as long as the largest variable of that type,
+    // and none for a type that no variable has.
+    #[test]
+    fn a_buffer_holds_the_largest_variable_of_its_type() {
+        let mixed = Forgetful::writer(Path::new("never-written")).buffers;
+        assert_eq!(mixed.doubles.len(), 15, "the 5 by 3 faces along x");
+        assert_eq!(mixed.singles.len(), 12, "the 4 by 3 cells");
+        let doubles = made("Combination", CONFIGURATION, &keys()).buffers;
+        assert_eq!((doubles.doubles.len(), doubles.singles.len()), (12, 0), "no f32 variable");
+    }
+
+    // Goal: a variable in f64 that is left unset stops the run, rather than being written with the
+    // values of the variable before it.
+    #[test]
+    #[should_panic(expected = "a value to write is not finite")]
+    fn an_unset_variable_in_f64_is_not_written() {
+        let scratch = Scratch::new("unset-f64");
+        let mut writer = writer(&scratch.output(), &made_up_build());
+        drop(writer.write(0, MOMENT, |_, variable, cells| {
+            if variable == VariableNumber::new(0) {
+                cells.fill(0.5);
+            }
+        }));
+    }
+
+    // Goal: the same of a variable in f32.
+    #[test]
+    #[should_panic(expected = "a value to write is not finite")]
+    fn an_unset_variable_in_f32_is_not_written() {
+        let scratch = Scratch::new("unset-f32");
+        drop(Forgetful::writer(&scratch.output()).write(0, MOMENT, gather));
+    }
+
+    // Goal: an output time that cannot be finished is refused with the container's error, not a
+    // panic. Method: the directory being written is removed while its values are gathered.
+    #[test]
+    fn an_output_time_that_cannot_be_finished_is_refused() {
+        let scratch = Scratch::new("unfinished");
+        let partial = scratch.output().join("000000.ndf.partial");
+        let removing = |block: BlockNumber, variable: VariableNumber, cells: &mut [f64]| {
+            gather(block, variable, cells);
+            if (block, variable) == (BlockNumber::new(1), VariableNumber::new(1)) {
+                fs::remove_dir_all(&partial).expect("the directory is being written");
+            }
+        };
+        let written = writer(&scratch.output(), &made_up_build()).write(0, MOMENT, removing);
+        let refused = written.expect_err("its directory is gone");
+        let WriteError::Container(error) = refused else {
+            panic!("the container refuses the output time, not the kind: {refused}");
+        };
+        assert_eq!(error.reason, Reason::System, "{error}");
+        assert!(error.message.starts_with(&partial.display().to_string()), "{error}");
+    }
+
+    // Goal: an output time that was not written is shown as the message of what refused it.
+    #[test]
+    fn a_write_error_is_shown_as_its_message() {
+        let place = Place { path: Path::new("out/restart"), line: None };
+        let container = Error::new(Reason::System, place, "no space is left", "free some");
+        let shown = WriteError::from(container).to_string();
+        assert_eq!(shown, "out/restart: no space is left: free some");
+        let refused = WriteError::Refused("output.small.precision: too small".into());
+        assert_eq!(refused.to_string(), "output.small.precision: too small");
+    }
+
+    // Goal: the mesh of a run covers the unit cube with one block of one level.
+    #[test]
+    fn the_unit_mesh_is_one_block_over_the_unit_cube() {
+        let expected = Mesh {
+            coordinates: Coordinates::Cartesian,
+            lower: [0.0, 0.0, 0.0],
+            upper: [1.0, 1.0, 1.0],
+            cells: [4, 3, 1],
+            block_cells: [4, 3, 1],
+            levels: 1,
+        };
+        assert_eq!(unit_mesh(CELLS), expected);
+    }
+
+    // Goal: a checkpoint of a state with a variable that is not cell-centred is a programmer
+    // error, even beside one that is.
+    #[test]
+    #[should_panic(expected = "a checkpoint holds cell-centred variables in f64")]
+    fn a_checkpoint_of_a_face_centred_variable_is_rejected() {
+        let mut listed = variables(&["density", "flux"]);
+        listed[1].centring = Centring::Face(Axis::AlongX);
+        drop(Checkpoint::fields(&listed));
     }
 
     /// Cuts the records of the output time in `directory` to those of blocks whose first
