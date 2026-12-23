@@ -134,7 +134,7 @@
         "taskui::board::tests::search_dims_the_cards_that_do_not_match",
         "taskui::model::tests::the_critical_path_is_the_longest_unfinished_chain"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }
