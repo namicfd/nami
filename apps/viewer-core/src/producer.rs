@@ -64,7 +64,8 @@ pub enum Times {
 /// How near a producer's averages are to the solution's own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Accuracy {
-    /// They come from a closed formula for the averages: only rounding separates them.
+    /// They come from a closed formula for the averages: only rounding separates them. It may grow
+    /// with the time, as that of the shift of [`Advection`] does.
     Exact,
     /// They come from quadrature.
     Quadrature {
