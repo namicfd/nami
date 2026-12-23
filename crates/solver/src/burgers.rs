@@ -514,12 +514,16 @@ mod tests {
     fn two_cells_along_any_axis_take_the_two_states() {
         let profile = Profile::Riemann { state_a: -1.0, state_b: 3.0 };
         for cells in [[2, 1, 1], [1, 2, 1], [1, 1, 2]] {
-            let [row, along_y, along_z] = cells.map(CellCount::new);
-            let interior = InteriorCells { row, along_y, along_z };
+            let interior = {
+                let [row, along_y, along_z] = cells.map(CellCount::new);
+                InteriorCells { row, along_y, along_z }
+            };
             let layout = BlockLayout::new(interior, CellCount::new(1), VariableCount::new(1));
-            let [row, along_y, along_z] =
-                cells.map(|count| AxisGeometry { origin: 0.0, spacing: 1.0 / f64::from(count) });
-            let geometry = Geometry { row, along_y, along_z };
+            let geometry = {
+                let axis = |count| AxisGeometry { origin: 0.0, spacing: 1.0 / f64::from(count) };
+                let [row, along_y, along_z] = cells.map(axis);
+                Geometry { row, along_y, along_z }
+            };
             let mut values = [7.0_f64; 4];
             let mut block = BlockMut::new(layout, geometry, &mut values);
             let problem = Chosen::<BurgersDonorCellExact>(PhantomData);
