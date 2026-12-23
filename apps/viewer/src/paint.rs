@@ -169,8 +169,9 @@ fn paint_rectangle(rectangle: &Rectangle, origin: Position<Pixels>, window: &mut
     }
 }
 
-/// Paints the part of `raster` that lies in the window, each value a block of its colour. gpui
-/// drops the image from its atlas once a later frame does not paint it.
+/// Paints the part of `raster` that lies in the window, each value a block of its colour, but for
+/// the values that hold no device pixel's centre, which are not drawn. gpui drops the image from
+/// its atlas once a later frame does not paint it.
 fn paint_raster(raster: &Raster, origin: Position<Pixels>, window: &mut Window) -> Result<()> {
     let Raster { area, pixels } = raster;
     assert!(area.width >= 0.0, "a raster's width must not be negative, got {area:?}");
@@ -189,7 +190,7 @@ fn paint_raster(raster: &Raster, origin: Position<Pixels>, window: &mut Window) 
     for row in &rows {
         for column in &columns {
             let Rgba([red, green, blue, alpha]) = *pixels.get_pixel(*column, *row);
-            assert!(alpha == u8::MAX, "a raster's pixels are opaque, got alpha {alpha}");
+            assert_eq!(alpha, u8::MAX, "a raster's pixels are opaque");
             // The bytes of gpui's images are BGRA.
             bytes.extend([blue, green, red, alpha]);
         }

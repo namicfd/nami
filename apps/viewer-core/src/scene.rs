@@ -174,8 +174,11 @@ pub struct Rectangle {
     pub stroke: Option<Stroke>,
 }
 
-/// A raster image, stretched over a rectangle: each of its pixels, which holds one value of the
-/// data ([`crate::raster`]), is drawn as a block of one colour, with no smoothing between blocks.
+/// A raster image, stretched over a rectangle.
+///
+/// Each of its pixels, which holds one value of the data ([`crate::raster`]), is a block of one
+/// colour, with no smoothing between blocks. A back end need not draw every block where they are
+/// smaller than its own pixels.
 #[derive(Clone, Debug)]
 pub struct Raster {
     /// Where it lies. The pixels divide its width and its height evenly.
