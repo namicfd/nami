@@ -2,10 +2,8 @@
 
 - Date: 2026-12-05
 - Deciders: maintainer
-- Amends: ADR-0022 (point 3, the Mutants row, the null mutant and what an approval settles;
-  point 5, the merge queue's carried evidence; Enforcement), ADR-0023 and ADR-0021 (point 6: the
-  queue-failure job's token goes back to `issues: write` only), ADR-0009 (an infrastructure
-  failure in the merge queue is re-queued by hand)
+- Amends: ADR-0023 and ADR-0021 (point 6: the queue-failure job's token goes back to `issues:
+  write` only), ADR-0009 (an infrastructure failure in the merge queue is re-queued by hand)
 - Summary: The ratchet has no mutation code: no mutation or null-mutant runs, no reuse of earlier
   runs, no carried evidence and no `rule-paths` subcommand, and since #503 no `--no-mutants` option.
   The merge group's step that downloaded the carried evidence is gone, with the `ratchet` job's
@@ -16,6 +14,8 @@
   what the automatic re-queue was; the quotes that ADR-20261204-2002 no longer has are gone
 - Changed: 2026-12-23, #1122, ruled by the maintainer: Amends no longer names ADR-20261204-2002,
   which says so itself
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Amends no longer names ADR-0022, and point 2
+  stands on its own, since ADR-0022 now says it
 
 ## Context
 
@@ -40,10 +40,9 @@ ADR-20261204-1959: less machinery, delete rather than disable.
    went in a second step (#479, done in #503), because CI runs the base's ratchet with the PR's
    workflows: a workflow that stopped passing it at once would have made the base's ratchet run
    its mutation step, which CI could not run, since its setup installs no cargo-mutants.
-2. **ADR-0022's mutation parts are void.** Point 3's Mutants row and null mutant, the
-   settleable "hunk without a mutant", the never-settled "merge group whose rule-path diff
-   differs from the carried one" and the failed null-mutant run, and point 5's carried
-   evidence no longer apply. The other checks of the ratchet are unchanged.
+2. **The verdict has no mutation part** (ADR-0022, points 3 and 5). No hunk is unproven for want of
+   a mutant, no null-mutant run can fail, and a merge group is judged on its own observations. The
+   other checks of the ratchet are unchanged.
 3. **No merge-group download.** `guardrails.yml`'s `ratchet` job no longer downloads the PR's
    own observation in a merge group, and no longer has `actions: read`.
 4. **No automatic re-queue.** `cargo xtask queue failed` files every merge-queue failure

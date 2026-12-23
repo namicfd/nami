@@ -3,9 +3,7 @@
 - Date: 2026-12-04
 - Deciders: maintainer, recorded on PR #449
   (https://github.com/namicfd/nami/pull/449#discussion_r4806177484)
-- Amends: ADR-0009 (the advisory `cargo mutants --in-diff` check on a pull request's changes),
-  ADR-0022 (point 3, the Mutants row and the null mutant; point 4, what an additive diff rests
-  on; point 5, the merge queue's carried evidence; Enforcement; Consequences, the jobs' time)
+- Amends: ADR-0009 (the advisory `cargo mutants --in-diff` check on a pull request's changes)
 - Summary: No mutation testing runs on a pull request or in the merge queue: it is no part of the
   ratchet's verdict, and the advisory `mutants (diff)` workflow is gone. Every other check of the
   ratchet is unchanged. The nightly `mutants (full)` run reports missed mutants of `crates/` and
@@ -14,6 +12,8 @@
   Enforcement and Consequences say what holds since ADR-20261204-1926, ADR-20261205-1116 and
   ADR-20261222-1311; Amends and the Context stand without the ADRs on per-PR mutation runs that are
   gone
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Amends no longer names ADR-0022, which now
+  says it itself; Consequences and Evidence cite ADR-0022 as it now stands
 
 ## Context
 
@@ -74,7 +74,7 @@ in the ratchet and in the advisory `mutants (diff)` job, and the nightly run is 
   - a changed hunk without a mutant of its own is no longer unproven, since nothing places mutants
     on a PR;
   - the null mutant runs nowhere, so a test that pins the source text of the file it tests
-    (ADR-0022, point 3) through an existing helper is left to review (the class still refuses one
+    (ADR-0022, point 4) through an existing helper is left to review (the class still refuses one
     that names `include_str!`, `file!`, `env!` or `fs`);
   - the merge queue no longer compares the queued rule-path diff with an observed one, which guarded
     the window of a push just before `ratchet (pull request head)` reads the head. The rest of the
@@ -101,5 +101,5 @@ in the ratchet and in the advisory `mutants (diff)` job, and the nightly run is 
 
 - The maintainer's words of 2026-12-04, relayed by their supervisor session, quoted in Context,
   and the code owner's decision on PR #449, linked in Decision.
-- ADR-0022, Consequences: "On a pull request, the head job has 120 minutes". Mutation testing was
-  640 s of 662 s of a local rule-path ratchet run on #375's diff.
+- ADR-0022, Consequences, then said: "On a pull request, the head job has 120 minutes". Mutation
+  testing was 640 s of 662 s of a local rule-path ratchet run on #375's diff.

@@ -2,11 +2,13 @@
 
 - Date: 2026-11-26
 - Deciders: maintainer
-- Amends, once accepted: ADR-0005 point 4 (conservation totals across blocks and ranks use an
+- Amends: ADR-0005 point 4 (conservation totals across blocks and ranks use an
   exact accumulator instead of `sum_compensated`)
 - Summary: Auto-vectorisation only; one process per NUMA domain with static threads; own
   `Transport` (in-process, TCP, InfiniBand), launched by Slurm. Results are bitwise identical for
   any decomposition.
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Amends is not conditional, since the ADR is
+  in force (ADR-20261129-1613, point 4)
 
 ## Context
 

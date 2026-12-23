@@ -12,6 +12,8 @@
 - Changed: 2026-12-23, #1122, ruled by the maintainer: Amends is gone, and points 1, 2, 6 and 7 no
   longer say what they replace, since the ADRs that they changed now say it themselves; Enforcement,
   the index is printed and not written (ADR-20261201-1517)
+- Changed: 2026-12-23, #1123, ruled by the maintainer: point 4 and the known gap, since no other
+  ADR's text still waits for acceptance
 
 ## Context
 
@@ -40,12 +42,9 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
 3. **An ADR on `main` is edited in place** when what it says no longer holds or its decision
    changes, with a `- Changed:` line in its header. ADR-20261222-1352 says how, and which edits
    need no line.
-4. **Every ADR on `main` when this ADR merges is in force from that merge, in full.** Text in it
-   that waits for acceptance ("once accepted", "the rest of this ADR is still Proposed", "this ADR
-   is accepted before then") reads as met. That includes each ADR listed under Evidence as
-   `Proposed`, ADR-0021's points 1 to 5 and 7, and the amendments that ADRs 0034, 0039, 0040,
-   0041, 0042 and 0043 make "once accepted". This holds until an edit in place says it in the ADR
-   itself (point 3).
+4. **Every ADR on `main` when this ADR merges is in force from that merge, in full.** That includes
+   each ADR listed under Evidence as `Proposed`, ADR-0021's points 1 to 5 and 7, and each amendment
+   that such an ADR makes.
 5. **This pull request deletes every ADR's status line.** It is a mechanical change applied to
    every ADR and recorded here, like ADR-0015's rename. The lines it deletes are listed under
    Evidence.
@@ -99,8 +98,8 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
 
 ### Known gaps
 
-- **Prose is not parsed.** The bodies of existing ADRs still say "Proposed" or "once accepted" in
-  places, and `docs/ARCHITECTURE.md`'s table keeps its own states. Point 4 says how to read them.
+- **Prose is not parsed.** No check sees an ADR whose text waits for acceptance, and
+  `docs/ARCHITECTURE.md`'s table keeps its own states. Point 4 holds whatever they say.
 
 ## Alternatives considered
 

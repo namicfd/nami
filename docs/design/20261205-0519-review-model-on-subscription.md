@@ -2,15 +2,13 @@
 
 - Date: 2026-12-05
 - Deciders: maintainer
-- Amends: ADR-0023 (the `nami-reviewer` row of the app table, rule 1's one environment per
-  app's key, rules 2 and 3 for the subscription's token, and the Consequences item on the
-  CI-hosted reviewer), ADR-20261129-0635 (point 5, the Enforcement item on the federation
-  rule, and the Consequences item on the cost of a run)
 - Summary: `review.yml`'s model job signs in through workload identity federation while the
   repository variable `ANTHROPIC_FEDERATION_RULE_ID` is set, and otherwise with the
   maintainer's Claude subscription token, the secret `CLAUDE_CODE_OAUTH_TOKEN` of
   `nami-reviewer`; a person switches, a run never falls back. The model job now names
   `nami-reviewer` too.
+- Changed: 2026-12-23, #1123, ruled by the maintainer: Amends and the last paragraph of the Decision
+  are gone, since ADR-0023 and ADR-20261129-0635 now say it
 
 ## Context
 
@@ -75,16 +73,6 @@ parked and is superseded: ADR-20261204-1959 asks for the least machinery.
    the subscription it still stops a run, but at Claude Code's own estimate of the run's cost
    at API prices: it bounds a run's size, not money. The subscription bills no run; its 5-hour
    and weekly limits, shared with the maintainer's own sessions, bound it.
-
-ADR-0023's `nami-reviewer` row thus reads: the environment `nami-reviewer` holds the app's key
-and, for the model job's subscription sign-in, `CLAUDE_CODE_OAUTH_TOKEN`; the model job signs
-in through federation, whose rule accepts only the OIDC token of `review.yml`'s model job on
-`main` in that environment, or with that token. Its Consequences item on the CI-hosted reviewer
-reads the same way. ADR-20261129-0635's point 5 reads: "No stored key reaches a PR's code or
-an authoring machine. The app's key and the subscription's token are secrets of the
-environment `nami-reviewer`, which only `main` may use; the model job names only the token,
-the post job only the key, and neither runs PR code." Its Consequences' "capped at about 2
-USD" holds on federation; on the subscription, point 6 above applies.
 
 ## Enforcement
 
