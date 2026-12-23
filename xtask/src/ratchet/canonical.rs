@@ -109,22 +109,23 @@ fn to_line_number(",
 /// The lint library, which the new lint's edits change.
 const LIB: &str = "lints/src/lib.rs";
 
-/// The base's first lint registration, before which the new lint's two statements go, since
-/// `nami_empty_loop` sorts first by name (tidy's `lint-library-order`).
+/// The frozen copy's first lint registration, before which the new lint's two statements go, since
+/// `nami_empty_loop` sorts before it by name (tidy's `lint-library-order`).
 const FIRST_REGISTRATION: &str = "    lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);\n";
 
 /// A new lint, `nami_empty_loop`, at `Deny`, with a UI case and the output it expects.
 ///
-/// It reports what no code of the workspace can hold, since clippy's `empty_loop` denies it in
-/// every crate, tests included. A lint that fires on live code stops that crate from
-/// compiling, and then no case planted in the crate is reported. Tidy's `unbounded-loop` reports
-/// the UI case's loops too. The verdict does not depend on that: the end-to-end check compares
-/// what tidy reports at the paths of the planted cases only.
+/// It reports what no crate of the workspace holds: clippy's `empty_loop` denies it, in tests
+/// too, everywhere but in a panic handler, and no crate has one. A lint that fires on a crate's
+/// library stops it from compiling, and then no case planted in the crate is reported. Tidy's
+/// `unbounded-loop` reports the UI case's loops too. The verdict does not depend on that: the
+/// end-to-end check compares what tidy reports at the paths of the planted cases only.
 ///
-/// It is in the layout that tidy's `lint-library-order` keeps, each line at its place by name:
-/// its module, its line in the docs' lint list, its declaration, pass and `impl` as one block
-/// before the base's first, and its own `register_lints(&[NAMI_EMPTY_LOOP]);` and its pass's
-/// registration between two of the base's statements.
+/// On the frozen copy, it is in the layout that tidy's `lint-library-order` keeps, each line at
+/// its place by name: its module, its line in the docs' lint list, its declaration, pass and
+/// `impl` as one block before the base's first, and its own
+/// `register_lints(&[NAMI_EMPTY_LOOP]);` and its pass's registration between two of the base's
+/// statements.
 pub const LINT: Diff = Diff {
     name: "lint",
     edits: &[

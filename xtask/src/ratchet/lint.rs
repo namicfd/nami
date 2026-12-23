@@ -1199,6 +1199,8 @@ fn quoted_output(printed: &str, parsed: &[Located], covers: &[Covered]) -> Strin
             heading = text;
         } else if text.trim() == arrow && heading.starts_with("error") {
             break;
+        } else {
+            // Any other line of the output, or a warning at the same place.
         }
     }
     format!(
