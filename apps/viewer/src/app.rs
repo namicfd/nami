@@ -180,7 +180,7 @@ impl State {
         let plot = match self.view {
             ViewKind::Profile => self.open_profiles()?.plot(size, u32::from(width))?,
             ViewKind::Test => test_plot(size),
-            ViewKind::Scalars => self.open_scalars()?.plot(size),
+            ViewKind::Scalars => self.open_scalars()?.plot(size, u32::from(width)),
         };
         let scene = lay_out(&plot, measure)?.scene;
         assert!(!scene.items.is_empty(), "a view draws something");

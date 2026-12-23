@@ -4,13 +4,16 @@
 //! [`read`] takes any file in the format of a `scalars` output (ADR-20261217-0003, point 8): JSON
 //! Lines, where each line holds one step's number, time, time step, totals and activation counts.
 //! It ignores keys that it does not know. [`Scalars::columns`] then gives the numbers that the
-//! view plots, against the step or the time.
+//! view plots, against the step or the time, and [`envelope`] bounds the points of a long file's
+//! line without hiding an extreme.
 
 use std::fs;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use task_model::json::{self, Value};
+
+use crate::scene::Sample;
 
 /// What a scalars view can plot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,8 +106,10 @@ pub fn read(path: &Path) -> Result<Scalars> {
 ///
 /// - no line;
 /// - a line that is not one JSON object, that lacks a key, or that holds another kind of value
-///   there or a number out of range, named by its number;
-/// - a line without a total, or with other totals or mechanisms than the first line.
+///   there, a number out of range, or a name that is empty or has a control character, named by its
+///   number;
+/// - a line without a total, or with other totals or mechanisms than the first line;
+/// - a line whose step is not after the line before's, or whose time is before it.
 pub fn parse(text: &str) -> Result<Scalars> {
     let mut lines = text.lines().zip(1_u64..).map(|(content, number)| {
         line(content).with_context(|| format!("line {number} is no record of scalars"))
@@ -120,6 +125,16 @@ pub fn parse(text: &str) -> Result<Scalars> {
              not {total_names:?} and {mechanism_names:?}",
             found.total_names,
             found.mechanism_names
+        );
+        let before = records.last().expect("the first record is there");
+        ensure!(
+            found.record.step > before.step && found.record.time >= before.time,
+            "line {number} goes back, to step {} at {:?} from step {} at {:?}: a run's records \
+             are in order",
+            found.record.step,
+            found.record.time,
+            before.step,
+            before.time
         );
         records.push(found.record);
     }
@@ -261,9 +276,10 @@ impl Scalars {
     /// The numbers of `quantity`: a column for each total or each mechanism, or the one of the
     /// time step.
     ///
-    /// The drift of a total is its difference from its first value over that value's magnitude,
-    /// so it is positive where the total grew. A total that starts at zero has no such ratio: its
-    /// column is the difference itself, and its name ends in ` (absolute)`.
+    /// The drift of a total is its difference from its value in the file's first record over that
+    /// value's magnitude, so it is positive where the total grew. A total that starts at zero
+    /// has no such ratio: its column is the difference itself, and its name ends in `
+    /// (absolute)`.
     ///
     /// # Errors
     ///
@@ -316,6 +332,48 @@ impl Scalars {
     }
 }
 
+/// The line through `samples`, whose abscissae do not decrease, in at most `2 * (columns + 1)`
+/// points.
+///
+/// No more samples than that are all kept. Of more, the range of the abscissae is divided into
+/// `columns` equal columns, its upper end counting as one more, and each column keeps its samples
+/// of the lowest and the highest ordinate, in their order. So where a column is at most a pixel
+/// wide, the line covers the heights that the full one does, and a spike of one sample still shows.
+#[must_use]
+pub fn envelope(samples: &[Sample], columns: u32) -> Box<[Sample]> {
+    assert!(columns > 0, "an envelope has a column");
+    let ordered = samples.is_sorted_by(|one, next| one.abscissa <= next.abscissa);
+    assert!(ordered, "a run's records are in order");
+    let limit = 2 * (u64::from(columns) + 1);
+    let count = |held: &[Sample]| u64::try_from(held.len()).expect("a length fits in 64 bits");
+    if count(samples) <= limit {
+        return samples.into();
+    }
+    let (first, last) = (samples.first(), samples.last());
+    let low = first.expect("more samples than the limit").abscissa;
+    let span = last.expect("more samples than the limit").abscissa - low;
+    let column = |sample: &Sample| {
+        if span > 0.0 { ((sample.abscissa - low) / span * f64::from(columns)).floor() } else { 0.0 }
+    };
+    let kept: Box<[Sample]> = samples
+        .chunk_by(|one, next| column(one).total_cmp(&column(next)).is_eq())
+        .flat_map(extremes)
+        .collect();
+    assert!(count(&kept) <= limit, "two samples a column");
+    kept
+}
+
+/// The samples of `column`, at least one, with the lowest and the highest ordinate, in their order;
+/// one alone if it is both.
+fn extremes(column: &[Sample]) -> impl Iterator<Item = Sample> {
+    let by_ordinate =
+        |one: &(u64, &Sample), other: &(u64, &Sample)| one.1.ordinate.total_cmp(&other.1.ordinate);
+    let (lowest, _) = (0_u64..).zip(column).min_by(by_ordinate).expect("a column has a sample");
+    let (highest, _) = (0_u64..).zip(column).max_by(by_ordinate).expect("a column has a sample");
+    let numbered = (0_u64..).zip(column);
+    numbered.filter(move |&(place, _)| place == lowest || place == highest).map(|(_, kept)| *kept)
+}
+
 /// The `f64` nearest to `count`: `count` itself up to 2⁵³.
 fn nearest(count: u64) -> f64 {
     /// 2³², the weight of a `u64`'s upper half.
@@ -333,7 +391,8 @@ fn nearest(count: u64) -> f64 {
 mod tests {
     use std::{env, fs, process};
 
-    use super::{Against, Column, Quantity, Record, Scalars, nearest, parse, read};
+    use super::{Against, Column, Quantity, Record, Scalars, envelope, nearest, parse, read};
+    use crate::scene::Sample;
 
     /// Three records as the solver's `StepWriter` writes them, with two totals and one mechanism.
     const TEXT: &str = concat!(
@@ -458,6 +517,8 @@ mod tests {
             (r#""v":5e-1"#, r#""":5e-1"#, "cannot be shown"),
             (r#"{"floor":3}"#, r#"{"floor":3e0}"#, "`floor` of `activations`: is 3e0"),
             (r#"{"floor":3}"#, "{}", "other totals or activations"),
+            (r#""step":2"#, r#""step":1"#, "goes back"),
+            (r#""time":3.5e-1"#, r#""time":2e-1"#, "goes back"),
         ] {
             assert_eq!(TEXT.matches(right).count(), 1, "{right} is on the second line");
             let message = refusal(&TEXT.replace(right, wrong));
@@ -468,6 +529,40 @@ mod tests {
         assert!(refusal(cut).starts_with("line 3 "), "{}", refusal(cut));
         assert!(refusal("[]\n").starts_with("line 1 "), "{}", refusal("[]\n"));
         assert!(refusal(&TEXT.replacen('\n', "\n\n", 1)).starts_with("line 2 "), "a blank line");
+    }
+
+    // Goal: a long line is thinned to a bounded number of points that keep every column's extremes,
+    // in order, so that a spike of one sample still shows; a line within the bound stays whole.
+    // Method: 10 columns, so at most 22 points, for 22 samples and for 1000 that alternate
+    // between 1 and 2, with one spike each way; then 1000 at one abscissa, which are one column.
+    #[test]
+    fn a_long_line_keeps_the_extremes_of_every_column() {
+        let line = |count: u32| -> Vec<Sample> {
+            let ordinate = |place: u32| match place {
+                333 => 50.0,
+                777 => -50.0,
+                _ => f64::from((place & 1) + 1),
+            };
+            let sample = |place| Sample { abscissa: f64::from(place), ordinate: ordinate(place) };
+            (0..count).map(sample).collect()
+        };
+        let pairs = |samples: &[Sample]| -> Vec<(f64, f64)> {
+            samples.iter().map(|sample| (sample.abscissa, sample.ordinate)).collect()
+        };
+        assert_eq!(pairs(&envelope(&line(22), 10)), pairs(&line(22)), "within the bound");
+        let kept = pairs(&envelope(&line(1000), 10));
+        // Ten columns of about 100 samples keep two each; the last sample is its own column.
+        assert_eq!(kept.len(), 21, "two a column, and the last: {kept:?}");
+        assert!(kept.is_sorted_by(|one, next| one.0 < next.0), "in order: {kept:?}");
+        for spike in [(333.0, 50.0), (777.0, -50.0), (999.0, 2.0)] {
+            assert!(kept.contains(&spike), "{spike:?} is kept: {kept:?}");
+        }
+        let mut still = line(1000);
+        for sample in &mut still {
+            sample.abscissa = 3.0;
+        }
+        let expected = [(3.0, 50.0), (3.0, -50.0)];
+        assert_eq!(pairs(&envelope(&still, 10)), expected, "one column");
     }
 
     // Goal: a count becomes the nearest f64, also where its halves carry into each other.
