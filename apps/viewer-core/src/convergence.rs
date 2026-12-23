@@ -5,6 +5,10 @@
 //! its producer ([`crate::compare`]) at one time that all of them have, bit for bit. The order is
 //! the p of the power law C · N⁻ᵖ that fits the errors best: minus the slope of the least-squares
 //! line through log error against log N.
+//!
+//! An order is that of one scheme. The runs' schemes are not compared, so runs of one problem with
+//! different schemes are not refused, and the order fitted to them is that of neither: name runs of
+//! one scheme.
 
 use std::path::{Path, PathBuf};
 
@@ -212,7 +216,8 @@ fn cells_of(mesh: &Mesh) -> CellCount {
 }
 
 /// Checks that `one` and `other` are runs of one problem: the same name, equation system,
-/// parameters, domain and active axes. Their cells and blocks may differ.
+/// parameters, domain and active axes. Their cells and blocks may differ. Their schemes are not
+/// compared.
 fn refuse_other_problem(one: &Found<'_>, other: &Found<'_>) -> anyhow::Result<()> {
     let (problem, second) = (&one.description.problem, &other.description.problem);
     let (mesh, second_mesh) = (&one.description.mesh, &other.description.mesh);
@@ -467,7 +472,8 @@ mod tests {
     }
 
     // Goal: runs of different problems have no order, and the refusal names the two runs and what
-    // differs: a parameter's value, a parameter that one lacks, the name, or the domain.
+    // differs: a parameter's value, a parameter that one lacks, the name, the equation system, the
+    // domain, or the axis.
     #[test]
     fn runs_of_different_problems_are_refused() {
         let scratch = scratch("runs_of_different");
@@ -475,7 +481,13 @@ mod tests {
             ("advection.speed = 1e0", "advection.speed = 2e0", "`advection.speed`"),
             ("advection.speed = 1e0\n", "", "`advection.speed`"),
             ("[problem]\nname = \"advection\"", "[problem]\nname = \"other\"", "`problem.name`"),
+            ("\nsystem = \"advection\"\n", "\nsystem = \"other\"\n", "`problem.system`"),
             ("\nupper.x = 1e0\n", "\nupper.x = 2e0\n", "the domain"),
+            (
+                "\ncells.x = 16\ncells.y = 1\ncells.z = 1\nblock_cells.x = 16\nblock_cells.y = 1\n",
+                "\ncells.x = 1\ncells.y = 16\ncells.z = 1\nblock_cells.x = 1\nblock_cells.y = 16\n",
+                "the axis that the cells lie along",
+            ),
         ] {
             write_run(&scratch, (8, 0), 0.5);
             write_run(&scratch, (16, 0), 0.25);

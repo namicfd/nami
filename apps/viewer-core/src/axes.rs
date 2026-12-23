@@ -17,8 +17,9 @@
 //! narrower than 10⁻¹² of its magnitude counts as one value, its midpoint.
 //!
 //! A logarithmic axis covers positive values and ticks at powers of ten, a whole number of decades
-//! apart: the fewest decades that divide it into at most the intervals asked for. A tick stands at
-//! each of its ends too. [`Axis::fraction`] says where a value lies along either kind of axis.
+//! apart: the fewest that divide it into at most the intervals asked for and keep its ends from
+//! 10⁻³⁰⁰ to 10³⁰⁰. A tick stands at each of its ends too. [`Axis::fraction`] says where a value
+//! lies along either kind of axis.
 
 use anyhow::{Result, ensure};
 use kernels::math;
@@ -258,7 +259,7 @@ struct Decades {
 
 impl Decades {
     /// The ticks with the smallest stride that cover `extent`, whose ends lie from 10⁻²⁹⁹ to
-    /// 10²⁹⁹, in at most `intervals` intervals.
+    /// 10²⁹⁹, in at most `intervals` intervals, and that lie from 10⁻³⁰⁰ to 10³⁰⁰ themselves.
     fn fitting(extent: Extent, intervals: u32) -> Self {
         assert!(extent.low > 0.0, "a logarithm needs positive values, got {extent:?}");
         let mut decades = DECADE_LOWEST..=DECADE_HIGHEST;

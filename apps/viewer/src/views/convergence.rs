@@ -4,7 +4,7 @@
 //! solution ([`viewer_core::convergence`]) is a point of a line on logarithmic axes, one line for
 //! each of the norms L1, L2 and L∞, and the legend gives the order p of the power law C · N⁻ᵖ
 //! fitted to it. On these axes such a law is a straight line, so a line that bends has no one
-//! order.
+//! order. The runs have to be of one scheme too, which the view does not check.
 //!
 //! The runs are read each time the view is drawn.
 
