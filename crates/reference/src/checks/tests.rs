@@ -394,7 +394,8 @@ fn each_declared_boundary_has_a_check() {
     for boundary in every {
         let declared: &'static [Boundary] = match boundary {
             Boundary::Periodic => &[Boundary::Periodic],
-            // Refused until its check lands (`a_declared_outflow_boundary_is_refused`).
+            // Euler's own check, which `crate::euler::exact_checks` selects and `crate::euler`
+            // tests; the scalar laws refuse it (`a_declared_outflow_boundary_is_refused`).
             Boundary::Outflow => &[Boundary::Outflow],
         };
         let properties = Properties { boundaries: declared, ..TABLE[0].properties };
@@ -1005,13 +1006,13 @@ fn a_system_of_several_variables_claiming_monotone_is_refused() {
     assert!(selected.is_empty(), "unreachable: the claim must be refused");
 }
 
-// Goal: a combination cannot declare an outflow boundary while no check of it exists, so none
+// Goal: a combination cannot declare an outflow boundary where no check of it exists, so none
 // goes unchecked (ADR-0007: each boundary type gets its own reference). Method: the donor-cell
-// Euler row with an outflow boundary; the selection panics.
+// Burgers row with an outflow boundary; the selection panics.
 #[test]
-#[should_panic(expected = "no check of an outflow boundary for Euler")]
+#[should_panic(expected = "no check of an outflow boundary for Burgers")]
 fn a_declared_outflow_boundary_is_refused() {
-    let declared = Properties { boundaries: &[Boundary::Outflow], ..DONOR_CELL_EULER };
+    let declared = Properties { boundaries: &[Boundary::Outflow], ..MONOTONE_BURGERS };
     let selected = boundary_checks(&declared);
     assert!(selected.is_empty(), "unreachable: the boundary must be refused");
 }

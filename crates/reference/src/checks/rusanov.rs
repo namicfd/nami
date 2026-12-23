@@ -1,5 +1,6 @@
 //! Rusanov's scheme for the Euler equations, the positive control of the Euler checks, and bad
-//! variants that each break one thing (the M2 plan, `m2-reference-contract`, Controls).
+//! variants that each break one thing (the M2 plan, `m2-reference-contract`, Controls, and
+//! `m2-reference-riemann`).
 //!
 //! [`Rusanov`] is donor cell with forward Euler and the flux
 //! ½ (F(`U_L`) + F(`U_R`)) − ½ s (`U_R` − `U_L`) at the speed s = max(|`u_L`| + `c_L`,
@@ -49,6 +50,11 @@ pub(crate) enum Defect {
     NegativePressure,
     /// Writes a NaN into the density of the first cell after each step.
     ProducesNan,
+    /// Takes the gas for one of γ = 5/3, whatever the problem's. It reads the same averages as a
+    /// 5/3 gas and gives that gas's flux and step, so it is a sound scheme of another gas.
+    WrongGas,
+    /// Counts its steps and moves its clock, and leaves the averages as they are.
+    KeepsAverages,
 }
 
 /// Chooses the defect of a [`Rusanov`] scheme at compile time, since [`EulerScheme::new`] takes
@@ -120,6 +126,22 @@ pub(crate) struct ProducesNan;
 
 impl Flaw for ProducesNan {
     const DEFECT: Defect = Defect::ProducesNan;
+}
+
+/// Marks [`Defect::WrongGas`].
+#[derive(Debug)]
+pub(crate) struct WrongGas;
+
+impl Flaw for WrongGas {
+    const DEFECT: Defect = Defect::WrongGas;
+}
+
+/// Marks [`Defect::KeepsAverages`].
+#[derive(Debug)]
+pub(crate) struct KeepsAverages;
+
+impl Flaw for KeepsAverages {
+    const DEFECT: Defect = Defect::KeepsAverages;
 }
 
 /// One cell's state in the face frame.
@@ -209,7 +231,7 @@ impl<F: Flaw> EulerScheme for Rusanov<F> {
             padded,
             frame,
             boundary: problem.boundary(),
-            gamma: problem.gamma(),
+            gamma: if F::DEFECT == Defect::WrongGas { 5.0 / 3.0 } else { problem.gamma() },
             courant,
             axis: problem.axis(),
             time: 0.0,
@@ -256,7 +278,9 @@ impl<F: Flaw> EulerScheme for Rusanov<F> {
             | Defect::IgnoresFrame
             | Defect::SpeedWithoutSound
             | Defect::LargeStep
-            | Defect::PrimitiveUpdate => {}
+            | Defect::PrimitiveUpdate
+            | Defect::WrongGas
+            | Defect::KeepsAverages => {}
         }
     }
 
@@ -287,9 +311,12 @@ impl<F: Flaw> EulerScheme for Rusanov<F> {
 
 impl<F: Flaw> Rusanov<F> {
     /// One forward-Euler step in flux-difference form from `states`, the ghost cells included,
-    /// with `ratio` = Δt / Δx.
+    /// with `ratio` = Δt / Δx, or none for [`Defect::KeepsAverages`].
     fn update(&mut self, states: &[State], ratio: f64) {
         assert!(ratio > 0.0, "a step moves time forward");
+        if F::DEFECT == Defect::KeepsAverages {
+            return;
+        }
         let fluxes: Box<[[f64; 5]]> = states
             .windows(2)
             .map(|pair| {

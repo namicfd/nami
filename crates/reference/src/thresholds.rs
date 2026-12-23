@@ -20,7 +20,8 @@
 //! margins serve M2's runs of the Euler equations on [0, 1], periodic or with outflow boundaries,
 //! at advection's Courant number, with the time step ν Δx / max(|ū| + c) (the M2 plan, Checks).
 //! The conservation margins bound the size of each of the fluxes LLF, HLLE and HLLC and keep the
-//! largest, so neither depends on the flux a row uses.
+//! largest, so neither depends on the flux a row uses. Of the `EULER_*` constants, all but the
+//! rounding of the speed serve the checks against the exact Riemann solutions (`crate::euler`).
 //!
 //! Notation: ε is `f64::EPSILON` (2⁻⁵²) and u = ε/2 is the unit round-off, the largest relative
 //! error of one rounding. ν is the Courant number, t the end time. FVM is R. J. `LeVeque`'s
@@ -697,6 +698,86 @@ pub const CONSERVATION_CONSTANT_EULER_PLM_STAGE: f64 = 50.0;
 /// long, is off by a share of S of order 1, more than 10¹³ times further for a W of up to 10 S.
 pub const EULER_SPEED_ROUNDING: f64 = 6.0 * f64::EPSILON;
 
+/// The rounding bound of the exact cell averages of the Euler equations' Riemann problems
+/// (`crate::euler`).
+///
+/// Each is within this · N · ε · `M_k` of the exact average on N cells, N a power of two and at
+/// least 32, and their mean within this · ε · `M_k`, with the scales `M_k` of
+/// [`CONSERVATION_CONSTANT_EULER`] over the solution's states.
+///
+/// In units of u, for the seven problems of `crate::euler` and the outflow runs, whose p* the test
+/// recomputes the conditioning of:
+///
+/// - **the star state.** A sound speed errs by 3.5, and a seventh root by 4, or 5.2 for a value
+///   above 1. So `f_K`(p) errs by at most 30 `c_K` across a rarefaction, a difference of values of
+///   size 5 `c_K`, and by 6 |`f_K`| across a shock. The residual f(p) errs by those and by twice
+///   the size of its terms, δ in all. Newton's method stops where the residual's sign is lost, so
+///   p* errs by a relative κ = δ/(p* f′(p*)) + 1, at most 125 on the 123 problem and 45 on those
+///   with a shock, and u* by 1.2 δ, at most 32 S;
+/// - **the states.** The star densities err by 5 (κ/7 + 4.2) + 4 ≤ 115 behind a rarefaction, and by
+///   ¾ κ + 5 behind a shock, so the star momenta by 115 + 32 + 1 and the star energies by κ + 4 of
+///   their scales. Inside a fan the depth s errs by 7, u by 41 S and a product of n linear factors
+///   by 6n more, so ρu by at most 5 · 7 + 41 + 36 + 4 and p by 7 · 7 + 42 + 4. All are at most 150;
+/// - **the places.** The average is continuous at the ends of a fan, so only the contact and the
+///   shocks count, at most three of them. The contact lies within 33 t S + 1 of its place. A
+///   shock's speed errs by ½ (κ + 1) + 7 of its speed relative to the gas ahead, so it lies within
+///   30 t S and 1 of its place. With t S ≤ 1.1 on every run each is at most 37.3 off, and moves the
+///   average of its cell by that times N times a jump of at most 2 `M_k`: 3 · 37.3 · 2 N = 224 N;
+/// - **the sum** of the at most six parts of a cell adds 8.
+///
+/// So an average errs by at most 224 N + 158, below 115 N ε at N ≥ 32. In the mean each place
+/// counts once and each state at most once, 224 + 158, and the mean that it is compared with adds
+/// 20, which makes 201 ε. 256 covers both. The checks compare L1 distances of order 10⁻² `M_k` and
+/// more, so this bound matters only to the tests of the averages themselves.
+pub const EULER_EXACT_AVERAGE_ROUNDING: f64 = 256.0;
+
+/// The largest ratio of a scheme's L1 distance to the exact averages over the initial averages'
+/// that the moved-correctly check of an Euler Riemann problem admits (`crate::euler`).
+///
+/// Both distances are summed over the five conserved variables.
+///
+/// A no-op has ratio 1. A consistent scheme smears each wave over some cells, so its distance falls
+/// as N grows. `reference`'s donor-cell controls measure at most 0.215 (LLF on sheared
+/// Sod at N = 32). ½ separates the two by a factor of 2 on each side, as [`MOVED_CORRECTLY_RATIO`]
+/// does for advection.
+///
+/// The variables count in the problem's units, so on Toro's tests 3 to 5 the energy decides, and an
+/// error in the density alone may pass there: LLF's own density is at 0.753 of its initial
+/// distance on test 3 at N = 32, since the dense gas between contact and shock is 1.5 cells wide.
+pub const EULER_MOVED_CORRECTLY_RATIO: f64 = 0.5;
+
+/// The largest distance, in cells, between an isolated shock's position as the integrals of ρ, ρu
+/// and E each place it and the exact one (`crate::euler`).
+///
+/// A conservative, consistent scheme converges to a solution with the right shock speed (the
+/// Lax–Wendroff theorem, FVM §12.10), and what is in the window differs from the exact solution by
+/// what the smeared contact and the start of the run leave there, which is a share of a cell.
+/// `reference`'s donor-cell controls place the shock at most 0.739 cells off on the runs, N = 32
+/// to 128 (LLF on sonic Sod at N = 32). The error is not bounded in cells on sheared Sod, whose
+/// smeared shear heats the gas at the contact: LLF's grows from 0.721 at N = 128 to 0.916 at 256
+/// and 1.171 at 512, so the tolerance serves the resolutions of the runs alone.
+///
+/// The worst of the three is at least 1.216 cells for the non-conservative update, on Sod at
+/// N = 32, and at least 1.713 for a gas of γ = 5/3 on Sod, and both grow with N. One cell separates
+/// them from the controls. A flaw that moves the shock by less than a cell at N = 128 passes.
+pub const EULER_SHOCK_POSITION_TOLERANCE: f64 = 1.0;
+
+/// The largest ratio of a scheme's L1 distance to the exact averages over the initial averages'
+/// that the outflow check admits (`crate::euler`).
+///
+/// Both distances are summed over the five conserved variables.
+///
+/// At t = ½ the shock and the rarefaction's head of Sod's problem have left. `reference`'s
+/// donor-cell controls, whose ghost cells copy the cell beside the face, measure at most 0.089 (LLF
+/// at N = 32), falling as N grows. Reflecting ghost cells at the face that the shock leaves through
+/// measure at least 0.233 (Godunov at N = 128) and tend to a positive limit as N grows, since the
+/// reflected shock is part of their limit; periodic ones at either face at least 0.365. 0.15, near
+/// the geometric mean of 0.089 and 0.233, separates them by a factor of 1.5 or more on each side.
+///
+/// A wall at the other face alone, which only the rarefaction reaches, measures as little as 0.051
+/// and passes: the mirrored run catches it.
+pub const EULER_OUTFLOW_RATIO: f64 = 0.15;
+
 /// The rounding bound of the exact cell averages of Burgers' equation (`crate::burgers`).
 ///
 /// Each is within this · N · ε of the exact average on N cells, N a power of two and at least 4,
@@ -983,6 +1064,8 @@ mod tests {
     use core::cmp::Ordering;
     use core::f64::consts::LN_2;
 
+    use base::index::CellCount;
+
     use super::{
         BURGERS_COURANT_NUMBER, BURGERS_EXACT_AVERAGE_ROUNDING,
         BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK2, BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3,
@@ -1010,13 +1093,14 @@ mod tests {
         ERROR_CEILING_PLM_VAN_LEER_SSP_RK2, ERROR_CEILING_PLM_VAN_LEER_SSP_RK3,
         ERROR_RATIO_FIRST_ORDER, ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE,
         ERROR_RATIO_RESIDUAL_TOLERANCE, ERROR_RATIO_SECOND_ORDER, ERROR_RATIO_SECOND_ORDER_MINMOD,
-        ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE, EULER_SPEED_ROUNDING, EXACT_AVERAGE_ROUNDING,
-        FROMM_ERROR_COEFFICIENT_SSP_RK2, FROMM_ERROR_COEFFICIENT_SSP_RK3,
-        MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO, ORDER_SHORTFALL,
-        ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_BURGERS,
-        OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE, OVERSHOOT_CONSTANT_PLM_STAGE,
-        SMOOTH_CURVATURE_L1_NORM, SMOOTH_THIRD_DERIVATIVE_L1_NORM, STEP_COUNT_ROUNDING,
-        STEP_RULE_ROUNDING,
+        ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE, EULER_EXACT_AVERAGE_ROUNDING,
+        EULER_MOVED_CORRECTLY_RATIO, EULER_OUTFLOW_RATIO, EULER_SHOCK_POSITION_TOLERANCE,
+        EULER_SPEED_ROUNDING, EXACT_AVERAGE_ROUNDING, FROMM_ERROR_COEFFICIENT_SSP_RK2,
+        FROMM_ERROR_COEFFICIENT_SSP_RK3, MOVED_CORRECTLY_CEILING_COEFFICIENT,
+        MOVED_CORRECTLY_RATIO, ORDER_SHORTFALL, ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT,
+        OVERSHOOT_CONSTANT_BURGERS, OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE,
+        OVERSHOOT_CONSTANT_PLM_STAGE, SMOOTH_CURVATURE_L1_NORM, SMOOTH_THIRD_DERIVATIVE_L1_NORM,
+        STEP_COUNT_ROUNDING, STEP_RULE_ROUNDING,
     };
     use crate::advection::{RESOLUTIONS_ORDER_TWO, smooth_errors};
     use crate::burgers::controls::{
@@ -1025,13 +1109,24 @@ mod tests {
     use crate::burgers::{Sign, measured_coefficient, smooth_errors as burgers_smooth_errors};
     use crate::checks::euler::square_root;
     use crate::checks::plm::{Central, Fromm, Minmod, Plm, Rk2, Rk3, Slope, Stages, VanLeer};
+    use crate::checks::rusanov::{KeepsAverages, PrimitiveUpdate, Rusanov, WrongGas};
     use crate::checks::steps::STEP_LIMIT;
     use crate::checks::{Check, SPEEDS};
-    use crate::contract::BurgersScheme;
+    use crate::contract::{
+        BurgersScheme, EulerScheme, EulerVariable, euler_row, largest_magnitude,
+    };
+    use crate::euler::controls::{
+        DonorCell as EulerCell, Godunov as EulerGodunov, Hllc, Hlle as EulerHlle, Llf as EulerLlf,
+        PeriodicLow, ReflectingHigh, ReflectingLow,
+    };
+    use crate::euler::exact::{Riemann, Side, Solution, smaller};
+    use crate::euler::{
+        Flow, ISOLATED_SHOCKS, OUTFLOW_END_TIME, RESOLUTIONS, RiemannProblem, shock_errors,
+    };
 
     /// Every threshold with its name, for the checks that apply to all of them. Every `pub const`
     /// of this file belongs in this list.
-    const THRESHOLDS: [(&str, f64); 63] = [
+    const THRESHOLDS: [(&str, f64); 67] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("BURGERS_COURANT_NUMBER", BURGERS_COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
@@ -1072,6 +1167,10 @@ mod tests {
         ("CONSERVATION_CONSTANT_EULER", CONSERVATION_CONSTANT_EULER),
         ("CONSERVATION_CONSTANT_EULER_PLM_STAGE", CONSERVATION_CONSTANT_EULER_PLM_STAGE),
         ("EULER_SPEED_ROUNDING", EULER_SPEED_ROUNDING),
+        ("EULER_EXACT_AVERAGE_ROUNDING", EULER_EXACT_AVERAGE_ROUNDING),
+        ("EULER_MOVED_CORRECTLY_RATIO", EULER_MOVED_CORRECTLY_RATIO),
+        ("EULER_SHOCK_POSITION_TOLERANCE", EULER_SHOCK_POSITION_TOLERANCE),
+        ("EULER_OUTFLOW_RATIO", EULER_OUTFLOW_RATIO),
         ("BURGERS_EXACT_AVERAGE_ROUNDING", BURGERS_EXACT_AVERAGE_ROUNDING),
         ("BURGERS_ORDER_ONE_ERROR_COEFFICIENT", BURGERS_ORDER_ONE_ERROR_COEFFICIENT),
         ("BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3", BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3),
@@ -1545,6 +1644,196 @@ mod tests {
         let speed = larger(u_left.abs() + c_left, u_right.abs() + c_right);
         assert!(speed > 0.0, "a gas has a sound speed");
         larger(low, high) / speed
+    }
+
+    // Goal: the constants of the checks against the exact Riemann solutions have the values that
+    // their doc comments derive, so an edited value fails. Method: recompute the conditioning κ of
+    // each problem's star pressure, the error of its u* and the largest t S, add up the roundings
+    // that they enter and compare with the bound; and re-measure the donor-cell controls and the
+    // negative ones, whose extremes each separating value must part by the factors claimed.
+    #[test]
+    fn m2_riemann_constants_match_their_derivations() {
+        m2_riemann_rounding();
+        m2_riemann_moved_correctly();
+        m2_riemann_shock_position();
+        m2_riemann_outflow();
+    }
+
+    /// The conditioning of the star state of `riemann`, in units of u: κ, the relative error of p*,
+    /// and the error of u* over S, with S itself, the largest |u| + c of its states.
+    fn m2_star_errors(riemann: Riemann) -> [f64; 3] {
+        let Riemann { left, right, .. } = riemann;
+        let [star_left, star_right] = Solution::new(riemann).stars();
+        let pressure = star_left.pressure;
+        let step = (right.velocity[0] - left.velocity[0]).abs();
+        let (mut residual, mut slope) = (2.0 * step, 0.0);
+        for state in [left, right.mirrored()] {
+            let jump = Side::new(state).jump(pressure);
+            let size = jump.change.abs();
+            let wave = if pressure > state.pressure { 6.0 * size } else { 30.0 * state.sound() };
+            residual += wave + 2.0 * size;
+            slope += jump.slope;
+        }
+        let speed = [left, star_left, star_right, right]
+            .iter()
+            .fold(0.0, |most, state| larger(most, state.velocity[0].abs() + state.sound()));
+        assert!(speed > 0.0, "a gas has a sound speed");
+        [residual / (pressure * slope) + 1.0, 1.2 * residual / speed, speed]
+    }
+
+    /// The terms of `EULER_EXACT_AVERAGE_ROUNDING` add up as its doc comment derives.
+    fn m2_riemann_rounding() {
+        let mut reach = 0.0;
+        for problem in RiemannProblem::ALL {
+            let [pressure, normal, speed] = m2_star_errors(problem.riemann());
+            let fans = problem == RiemannProblem::ToroTwo;
+            let most = if fans { 125.0 } else { 45.0 };
+            assert!(pressure <= most, "{problem:?}: κ = {pressure} is at most {most}");
+            assert!(normal <= 32.0, "{problem:?}: u* errs by {normal} S");
+            reach = larger(reach, speed * problem.end_time());
+        }
+        let [_, _, speed] = m2_star_errors(RiemannProblem::ToroOne.riemann());
+        reach = larger(reach, speed * OUTFLOW_END_TIME);
+        assert!(reach <= 1.1, "t S is at most 1.1, not {reach}");
+        // The states: the star's density, momentum and energy, and a fan's momentum and pressure.
+        let density = 5.0 * (125.0 / 7.0 + 4.2) + 4.0;
+        assert!(density <= 115.0, "behind a rarefaction, {density}");
+        for state in [115.0 + 32.0 + 1.0, 125.0 + 4.0, 35.0 + 41.0 + 36.0 + 4.0, 49.0 + 42.0 + 4.0]
+        {
+            assert!(state <= 150.0, "a state errs by {state}");
+        }
+        let place = larger(33.0 * reach, (0.5 * 46.0 + 7.0) * reach) + 1.0;
+        assert!(place <= 37.3, "a jump is at most {place} off");
+        let places = 3.0 * 2.0 * 37.3;
+        assert!(places <= 224.0, "three jumps of at most 2 M_k");
+        let average = f64::midpoint(224.0, 158.0 / 32.0);
+        let mean = 0.5 * (224.0 + 158.0 + 20.0);
+        assert!(average <= 115.0, "an average errs by {average} N ε");
+        assert!(mean <= 201.0, "the mean errs by {mean} ε");
+        assert!(mean < EULER_EXACT_AVERAGE_ROUNDING, "the bound covers both");
+        assert_eq!(EULER_EXACT_AVERAGE_ROUNDING.to_bits(), 256.0_f64.to_bits(), "256");
+    }
+
+    /// The averages of the scheme `S` at the end of `flow` on `cells` cells.
+    fn m2_averages<S: EulerScheme>(flow: &Flow, cells: CellCount) -> Box<[f64]> {
+        let averages = flow
+            .evolve::<S>(cells)
+            .unwrap_or_else(|message| panic!("the controls stay admissible: {message}"));
+        assert_eq!(averages.len(), 5 * cells.to_usize(), "five averages per cell");
+        averages
+    }
+
+    /// The least and the largest ratio of the distances of `S` over the initial ones, over `flows`
+    /// at every resolution.
+    fn m2_ratios<S: EulerScheme>(flows: &[Flow]) -> (f64, f64) {
+        assert!(!flows.is_empty(), "at least one flow");
+        let (mut least, mut most) = (f64::INFINITY, 0.0);
+        for flow in flows {
+            for cells in RESOLUTIONS.map(CellCount::new) {
+                let averages = m2_averages::<S>(flow, cells);
+                let rows = EulerVariable::ALL.map(|variable| euler_row(&averages, variable));
+                let [distance, start] = flow.distances(cells, rows);
+                least = smaller(least, distance / start);
+                most = larger(most, distance / start);
+            }
+        }
+        assert!(least <= most, "the ratios are ordered");
+        (least, most)
+    }
+
+    /// Whether `value` rounds to `printed`, a number of three decimals in a doc comment.
+    fn m2_rounds_to(value: f64, printed: &str) -> bool {
+        assert!(value.is_finite(), "a measured value is finite");
+        assert_eq!(printed.len(), 5, "three decimals, such as 0.215");
+        format!("{value:.3}") == printed
+    }
+
+    /// The largest of the four donor-cell controls' largest ratios over `flows`, and that of LLF.
+    fn m2_controls_most(flows: &[Flow]) -> [f64; 2] {
+        let (_, llf) = m2_ratios::<EulerCell<EulerLlf>>(flows);
+        let (_, hlle) = m2_ratios::<EulerCell<EulerHlle>>(flows);
+        let (_, hllc) = m2_ratios::<EulerCell<Hllc>>(flows);
+        let (_, godunov) = m2_ratios::<EulerCell<EulerGodunov>>(flows);
+        assert!(godunov > 0.0, "a donor-cell scheme errs");
+        [larger(larger(llf, hlle), larger(hllc, godunov)), llf]
+    }
+
+    /// ½ parts the controls from the no-op, at ratio 1, by a factor of 2 on each side.
+    fn m2_riemann_moved_correctly() {
+        let flows = RiemannProblem::ALL.map(RiemannProblem::flow);
+        let [most, _] = m2_controls_most(&flows);
+        assert!(m2_rounds_to(most, "0.215"), "the controls' largest ratio is {most}");
+        assert_eq!(EULER_MOVED_CORRECTLY_RATIO.to_bits(), 0.5_f64.to_bits(), "½");
+        assert!(2.0 * most <= EULER_MOVED_CORRECTLY_RATIO, "twice the controls' ratio passes");
+        let (still, _) = m2_ratios::<Rusanov<KeepsAverages>>(&flows);
+        assert_eq!(still.to_bits(), 1.0_f64.to_bits(), "a no-op has ratio 1");
+    }
+
+    /// The largest of the three shock errors of `S` over `problems`: the least and the largest over
+    /// the runs.
+    fn m2_shock<S: EulerScheme>(problems: &[RiemannProblem]) -> (f64, f64) {
+        assert!(!problems.is_empty(), "at least one problem");
+        let (mut least, mut most) = (f64::INFINITY, 0.0);
+        for problem in problems {
+            for cells in RESOLUTIONS.map(CellCount::new) {
+                let averages = m2_averages::<S>(&problem.flow(), cells);
+                let rows = EulerVariable::ALL.map(|variable| euler_row(&averages, variable));
+                let worst = largest_magnitude(&shock_errors(*problem, rows));
+                least = smaller(least, worst);
+                most = larger(most, worst);
+            }
+        }
+        assert!(least <= most, "the errors are ordered");
+        (least, most)
+    }
+
+    /// One cell parts the controls from the non-conservative update and the wrong gas.
+    fn m2_riemann_shock_position() {
+        let (_, llf) = m2_shock::<EulerCell<EulerLlf>>(&ISOLATED_SHOCKS);
+        let (_, hlle) = m2_shock::<EulerCell<EulerHlle>>(&ISOLATED_SHOCKS);
+        let (_, hllc) = m2_shock::<EulerCell<Hllc>>(&ISOLATED_SHOCKS);
+        let (_, godunov) = m2_shock::<EulerCell<EulerGodunov>>(&ISOLATED_SHOCKS);
+        let most = larger(larger(llf, hlle), larger(hllc, godunov));
+        assert!(m2_rounds_to(most, "0.739"), "the controls' largest error is {most}");
+        assert_eq!(most.to_bits(), llf.to_bits(), "it is LLF's");
+        let (update, _) = m2_shock::<Rusanov<PrimitiveUpdate>>(&ISOLATED_SHOCKS);
+        assert!(m2_rounds_to(update, "1.216"), "the non-conservative update's least is {update}");
+        let (gas, _) = m2_shock::<Rusanov<WrongGas>>(&[RiemannProblem::ToroOne]);
+        assert!(m2_rounds_to(gas, "1.713"), "the wrong gas's least is {gas}");
+        assert_eq!(EULER_SHOCK_POSITION_TOLERANCE.to_bits(), 1.0_f64.to_bits(), "one cell");
+        assert!(most < EULER_SHOCK_POSITION_TOLERANCE, "the controls pass");
+        assert!(EULER_SHOCK_POSITION_TOLERANCE < smaller(update, gas), "the flaws fail");
+    }
+
+    /// 0.15 parts outflow from a wall at the face that the shock leaves through, and from a wrap at
+    /// either.
+    fn m2_riemann_outflow() {
+        let flows = Flow::past_the_ends();
+        let [sod, _] = flows;
+        let [most, llf] = m2_controls_most(&flows);
+        assert!(m2_rounds_to(most, "0.089"), "the controls' largest ratio is {most}");
+        assert_eq!(most.to_bits(), llf.to_bits(), "it is LLF's");
+        let walls = [
+            m2_ratios::<EulerCell<EulerLlf, ReflectingHigh>>(&[sod]).0,
+            m2_ratios::<EulerCell<EulerHlle, ReflectingHigh>>(&[sod]).0,
+            m2_ratios::<EulerCell<Hllc, ReflectingHigh>>(&[sod]).0,
+            m2_ratios::<EulerCell<EulerGodunov, ReflectingHigh>>(&[sod]).0,
+        ];
+        let wall = walls.into_iter().fold(f64::INFINITY, smaller);
+        assert!(m2_rounds_to(wall, "0.233"), "a wall's least ratio is {wall}");
+        let wraps = [
+            m2_ratios::<EulerCell<EulerLlf, PeriodicLow>>(&flows).0,
+            m2_ratios::<EulerCell<EulerHlle, PeriodicLow>>(&flows).0,
+            m2_ratios::<EulerCell<Hllc, PeriodicLow>>(&flows).0,
+            m2_ratios::<EulerCell<EulerGodunov, PeriodicLow>>(&flows).0,
+        ];
+        let wrap = wraps.into_iter().fold(f64::INFINITY, smaller);
+        assert!(m2_rounds_to(wrap, "0.365"), "a wrap's least ratio is {wrap}");
+        let (weak, _) = m2_ratios::<EulerCell<EulerGodunov, ReflectingLow>>(&[sod]);
+        assert!(m2_rounds_to(weak, "0.051"), "a wall at the other face, {weak}");
+        assert_eq!(EULER_OUTFLOW_RATIO.to_bits(), 0.15_f64.to_bits(), "0.15");
+        assert!(1.5 * most <= EULER_OUTFLOW_RATIO, "1.5 times the controls' ratio passes");
+        assert!(1.5 * EULER_OUTFLOW_RATIO <= smaller(wall, wrap), "the flaws are 1.5 above");
     }
 
     /// The seventh power of `value`.

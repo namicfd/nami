@@ -4,8 +4,8 @@
 //! before the feature it tests, and is written by a different agent session from the one
 //! implementing that feature. The modules hold the references of milestone M0
 //! (`docs/exec-plans/active/m0-advection/plan.md`), for Burgers' equation of M1
-//! (`docs/exec-plans/active/m1-burgers/plan.md`) and, for the Euler equations so far the contract
-//! and the generic checks, of M2 (`docs/exec-plans/active/m2-euler/plan.md`):
+//! (`docs/exec-plans/active/m1-burgers/plan.md`) and for the Euler equations of M2
+//! (`docs/exec-plans/active/m2-euler/plan.md`):
 //!
 //! - [`thresholds`]: every test tolerance, as a documented constant;
 //! - [`contract`]: one contract per equation system (ADR-0042): the [`contract::Scheme`] trait that
@@ -25,13 +25,15 @@
 //! - [`burgers`]: the exact cell averages of inviscid Burgers' equation, a smooth profile and three
 //!   Riemann problems, and the checks against them of milestone M1
 //!   (`docs/exec-plans/active/m1-burgers/plan.md`): moved correctly, the shock position, the
-//!   transonic rarefaction, the observed order and the error ceiling.
+//!   transonic rarefaction, the observed order and the error ceiling;
+//! - [`euler`]: the exact solution of the Riemann problem of the Euler equations and its cell
+//!   averages for seven problems, five of them Toro's tests, and the checks against them of
+//!   milestone M2: moved correctly, the shock position and the outflow boundary.
 //!
-//! Exact Riemann solvers, manufactured solutions and reference data are planned to live here
-//! too. Every reference is to be anchored to something outside the agent swarm, such as
-//! published tables (Toro), generated source terms (from a planned generator,
-//! `tools/reference-gen/`, with `SymPy`), or independent reference data (`PyClaw`) with a
-//! provenance file.
+//! Manufactured solutions and reference data are planned to live here too. Every reference is to be
+//! anchored to something outside the agent swarm, such as published tables (Toro), generated source
+//! terms (from a planned generator, `tools/reference-gen/`, with `SymPy`), or independent reference
+//! data (`PyClaw`) with a provenance file.
 //!
 //! It depends on nothing but `base`, so that it shares no code with what it checks beyond `base`
 //! (`xtask/tests/crate_graph.rs` checks it).
@@ -48,4 +50,5 @@ pub mod burgers;
 pub mod checks;
 pub mod combinations;
 pub mod contract;
+pub mod euler;
 pub mod thresholds;
