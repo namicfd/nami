@@ -22,7 +22,7 @@ adds:
 - the combinations that the configuration can select, each run against its row, and an example
   problem whose canonical problems join the determinism hash;
 - `pow` and `cos` in `kernels::math` (`m2-math`). The decision on `sqrt` that ADR-0043
-  (Consequences) asks for before M2 is deferred to M4 (open question 1).
+  (Consequences) leaves open is deferred to M4 (open question 1).
 
 M2 reuses M0's donor cell and LLF and M0b's PLM with its three limiters, HLLE and SSP
 Runge–Kutta integrators, which are generic over the system (ADR-0037), and M1's signed range of
