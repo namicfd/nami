@@ -288,8 +288,8 @@ jobs:
         id: mesa-cache
         uses: ./.github/actions/mesa-cache
         with:
-          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
-      - name: Mesa's software Vulkan and a font, if the runner lacks them
+          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core-libxkbcommon-dev
+      - name: Mesa's software Vulkan, a font and libxkbcommon, if the runner lacks them
         id: mesa
         timeout-minutes: 10
         run: |
@@ -298,6 +298,7 @@ jobs:
             || missing+=(mesa-vulkan-drivers)
           /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          [[ -e /usr/lib/x86_64-linux-gnu/libxkbcommon.so ]] || missing+=(libxkbcommon-dev)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
             # From the cache when it was restored. Else, or when that install fails, from the

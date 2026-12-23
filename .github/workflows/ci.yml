@@ -83,6 +83,7 @@ jobs:
       # taskui's tests render headlessly through gpui's wgpu renderer, which needs a Vulkan
       # driver, and draw text with a system font. A GitHub runner has no GPU: Mesa's software
       # driver, lavapipe, renders instead (ADR-20261201-2115, point 5).
+      # The two apps link libxkbcommon, through gpui's Wayland backend.
       # Ubuntu's mirror sometimes takes over ten minutes for `apt-get`, so on GitHub's runners
       # the downloaded packages are cached, keyed on the runner's image and the names the step
       # may install (`.github/actions/mesa-cache`), and on `main` the job's last step saves them
@@ -94,8 +95,8 @@ jobs:
         id: mesa-cache
         uses: ./.github/actions/mesa-cache
         with:
-          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
-      - name: Mesa's software Vulkan and a font, if the runner lacks them
+          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core-libxkbcommon-dev
+      - name: Mesa's software Vulkan, a font and libxkbcommon, if the runner lacks them
         id: mesa
         timeout-minutes: 10
         run: |
@@ -104,6 +105,7 @@ jobs:
             || missing+=(mesa-vulkan-drivers)
           /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          [[ -e /usr/lib/x86_64-linux-gnu/libxkbcommon.so ]] || missing+=(libxkbcommon-dev)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
             # From the cache when it was restored. Else, or when that install fails, from the
@@ -234,8 +236,8 @@ jobs:
         id: mesa-cache
         uses: ./.github/actions/mesa-cache
         with:
-          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
-      - name: Mesa's software Vulkan and a font, if the runner lacks them
+          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core-libxkbcommon-dev
+      - name: Mesa's software Vulkan, a font and libxkbcommon, if the runner lacks them
         id: mesa
         timeout-minutes: 10
         run: |
@@ -244,6 +246,7 @@ jobs:
             || missing+=(mesa-vulkan-drivers)
           /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          [[ -e /usr/lib/x86_64-linux-gnu/libxkbcommon.so ]] || missing+=(libxkbcommon-dev)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
             # From the cache when it was restored. Else, or when that install fails, from the

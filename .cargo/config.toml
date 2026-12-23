@@ -5,3 +5,12 @@ xtask = "run --quiet --locked --package xtask --"
 # The target CPU changes speed, not results: rustc never contracts a*b+c on its own.
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+# Two C libraries that the apps get through gpui's Wayland backend (apps/viewer/Cargo.toml).
+# MODULE.bazel sets the same variables for Bazel.
+[env]
+# yeslogic-fontconfig-sys links nothing, so the build needs no development files of fontconfig.
+RUST_FONTCONFIG_DLOPEN = "1"
+# freetype-sys compiles its own sources, whether or not the machine has a freetype2. That needs a
+# C++ compiler.
+FREETYPE2_NO_PKG_CONFIG = "1"

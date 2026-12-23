@@ -1,7 +1,8 @@
 name: mesa-cache
 description: >-
   On GitHub's runners, restore the cached packages of Mesa's software Vulkan driver, the Vulkan
-  loader and a font into `$RUNNER_TEMP/mesa-debs`, where the job's install step looks for them.
+  loader, a font and libxkbcommon, which the apps link, into `$RUNNER_TEMP/mesa-debs`, where the
+  job's install step looks for them.
 
 inputs:
   packages:

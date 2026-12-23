@@ -1,14 +1,16 @@
-//! Scripts of actions that the app runs headlessly, for agents and tests
-//! (ADR-20261217-0004, point 7).
+//! Scripts of actions that the app runs, headlessly for agents and tests
+//! (ADR-20261217-0004, point 7), or before it opens a window.
 //!
 //! A script is text with one action a line, its words separated by spaces. Empty lines, and
 //! lines that start with `#`, are skipped. The actions are:
 //!
 //! - `view <name>`: shows the view of that name;
 //! - `resize <width> <height>`: gives the window that size, in logical pixels;
-//! - `export <file>`: writes the current scene as SVG. A relative path is taken from the script's
-//!   output directory, and holds no spaces.
+//! - `export <file>`: writes the current scene as SVG. The path holds no spaces, and a relative one
+//!   is taken from the output directory of `viewer run`, or from the directory that `viewer open`
+//!   was started in.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -30,6 +32,16 @@ pub struct Step {
     pub state: State,
     /// The text snapshot of what that state shows.
     pub text: String,
+}
+
+/// The actions of the script in the file `path`, in order.
+///
+/// # Errors
+///
+/// A file that cannot be read, or text that [`parse`] refuses.
+pub fn read(path: &Path) -> Result<Vec<Action>> {
+    let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+    parse(&text)
 }
 
 /// The actions of `script`, in order.

@@ -25,9 +25,10 @@ a package of the list; `include` keeps out programs that load any other.
 
 `deb_c_toolchain`: the C toolchain of the build and of a test that links, from such packages.
 gcc and binutils, with every library they load beyond glibc, go into `root/`; the C library
-that a link reads, glibc's own shared objects included, into `sysroot/`, apart, so that the
-programs' LD_LIBRARY_PATH (bazel/c_tool.sh) never holds a glibc that differs from the host's
-loader. `bin/<tool>` are copies of bazel/c_tool.sh, the tool paths of `:cc_toolchain`.
+that a link reads, glibc's own shared objects included, and any other library that a crate links,
+into `sysroot/`, apart, so that the programs' LD_LIBRARY_PATH (bazel/c_tool.sh) never holds a glibc
+that differs from the host's loader. `bin/<tool>` are copies of bazel/c_tool.sh, the tool paths of
+`:cc_toolchain`.
 """
 
 def _unpack(rctx, packages, output):
@@ -303,8 +304,9 @@ deb_c_toolchain = repository_rule(
             mandatory = True,
         ),
         "sysroot_packages": attr.string_list_dict(
-            doc = "The C library's packages that a link reads, glibc's own included, " +
-                  "unpacked into sysroot/: each package's pool path and sha256.",
+            doc = "The packages that a link reads, unpacked into sysroot/: the C library's, " +
+                  "glibc's own included, and those of the other libraries that crates link: " +
+                  "each package's pool path and sha256.",
             mandatory = True,
         ),
         "_tool": attr.label(default = Label("//bazel:c_tool.sh")),

@@ -157,7 +157,7 @@
         "viewer::window::tests::a_script_sets_the_state_the_window_opens_with",
         "viewer::open_window::open_without_a_wayland_display_exits_with_the_error"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "scalars-view",
