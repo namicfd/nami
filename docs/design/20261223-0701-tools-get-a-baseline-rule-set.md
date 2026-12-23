@@ -4,16 +4,18 @@
 - Deciders: maintainer
 - Amends: ADR-0001 and ADR-0013 (Context and Alternatives, `extern-crate-std`), ADR-0020
   (Consequences, "The doc-tag check (ADR-0018) covers part of this"), ADR-20261201-1517 (point 3,
-  what a foreign gate skips), ADR-20261202-0710 (Enforcement, the planned `file-kind`),
-  ADR-20261217-1026 (Known gaps) and ADR-20261209-2357 (Context; the registry's `determinism-hash`
-  row, whose gaps are now in the module doc of `xtask/src/determinism.rs`), ADR-0033 (point 1, one
-  lint level for every crate; point 2, for the tools; point 3, the forbidden abbreviations; point
-  10, `float-literal-form`, `file-kind`, `text-bytes`, `file-size`, `orphan-module` and the two
-  dylint lints; Enforcement, "a planted violation for every lint"), ADR-0018 (point 4, tidy checks
-  the tags; point 5, tidy ties a planned mechanism to its task; point 8, the rules that a foreign
-  tree skips; Enforcement; Known gaps, clippy's fixtures), ADR-0006 (Decision: tidy's 70 physical
-  lines, 100 columns, bounded loops outside the product and `#[ignore]` without a reason; the
-  fixture crate for clippy; Known gaps, `float-eq-in-eq-fn`), ADR-0003 (Enforcement:
+  what a foreign gate skips), ADR-20261202-0710 (Enforcement, the planned `file-kind`), ADR-0004
+  (Enforcement, a function of more than 10 lines without an assertion), ADR-0019 (point 5, the edit
+  hook reads `TIGER_STYLE.md`), ADR-20261203-0900 (point 1, the members that dylint leaves out),
+  ADR-20261201-2115 (point 1, an app has the rules of `xtask`), ADR-20261217-1026 (Known gaps) and
+  ADR-20261209-2357 (Context; the registry's `determinism-hash` row, whose gaps are now in the
+  module doc of `xtask/src/determinism.rs`), ADR-0033 (point 1, one lint level for every crate;
+  point 2, for the tools; point 3, the forbidden abbreviations; point 10, `float-literal-form`,
+  `file-kind`, `text-bytes`, `file-size`, `orphan-module` and the two dylint lints), ADR-0018 (point
+  4, tidy checks the tags; point 5, tidy ties a planned mechanism to its task; point 8, the rules
+  that a foreign tree skips; Enforcement; Known gaps, the registry row of clippy's fixture test),
+  ADR-0006 (Decision: tidy's 70 physical lines, 100 columns, bounded loops outside the product and
+  `#[ignore]` without a reason; Known gaps, `float-eq-in-eq-fn`), ADR-0003 (Enforcement:
   `extern-crate-std`), ADR-20261204-1501 (point 3, "`clippy.toml` configures no `disallowed-names`";
   point 4), ADR-20261202-2241 (Known gap, the rule `abbreviation`), ADR-20261202-1021 (point 5:
   clippy's `ignore_without_reason` in place of tidy's `ignore-reason`, and no reason asked of an
@@ -71,7 +73,7 @@ compute no result, and their mistakes show as a failing check.
    | Rule or lint | What holds the rule now |
    |---|---|
    | `line-length` | rustfmt's `error_on_line_overflow` and `error_on_unformatted` |
-   | `function-length` | `clippy::too_many_lines`, 60 lines of code, in the product |
+   | `function-length` | `clippy::too_many_lines`, 60 lines of code |
    | `ignore-reason` | `clippy::ignore_without_reason`, in the pedantic group, for a bare `#[ignore]`; `test-integrity` for `cfg_attr(miri, ignore)`; review for the reason of an `ignore` under another predicate; in the product, adding one to an existing test still needs the `changes-tests` label, and on a new test only review sees it |
    | `extern-crate-std` | the build of `base` and `kernels` for a target without `std` |
    | `abbreviation` | `clippy::disallowed_names`, for the whole names of local bindings and parameters outside `#[test]` functions and `#[cfg(test)]` modules, but `buf`, `dst` and `ptr`, which traits choose; review for the rest |
@@ -85,13 +87,16 @@ compute no result, and their mistakes show as a failing check.
    | `lint-library-order`, `workflow-event` | review |
    | `nami_constant_eq`, `nami_test_gate_in_body`, `nami_generated_indirection` | review |
 
-   Gone with them are the tests that planted a violation for each clippy lint
-   (`xtask/tests/clippy_fixtures.rs`), that held the style guide's examples to the gate
-   (`xtask/tests/style_guide_examples.rs`) and that ran clippy on the lints' UI cases
-   (`cargo xtask ui-clippy`), and the registry's table `BUILT`.
+   Gone with them are the test that held the style guide's examples to the gate
+   (`xtask/tests/style_guide_examples.rs`), the step that ran clippy on the lints' UI cases (`cargo
+   xtask ui-clippy`), and the registry's table `BUILT`.
 6. **Kept, although the report would drop or replace them:**
    - `workflow-key-job`, `expect-budget`, `expect-listed`, `gamma-reason`, `gamma-variable` and
      `document-suppression`: the maintainer's ruling;
+   - `xtask/tests/clippy_fixtures.rs`, which plants a violation for each lint of the workspace table
+     and each ban of `clippy.toml`: clippy's own warning does not replace it. For a path that does
+     not resolve, or a lint it does not know, clippy warns, `-D warnings` does not turn that into an
+     error, and the gate passes with the ban off, `f64::max` for example;
    - `assertion-shape`: its replacement, `clippy::manual_assert_eq`, is silent when the assertion
      has a message, and every nami assertion has one;
    - the part of `unbounded-loop` that reads `for`: `nami_unbounded_for` does not run on `taskui`
@@ -280,8 +285,9 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
   say `workspace = true`, and each tool's manifest holds its own table. Only the code owner's review
   of every manifest keeps them so. `xtask/src/dylint.rs`, `bazel/check.sh` and `bazel/check-full.sh`
   name what dylint runs on.
-- Points 1 and 3: `tidy::is_product`, which the rules of point 3 ask, with a test for each rule on a
-  path of the product and of a tool, and the rules' snapshots.
+- Points 1 and 3: `tidy::is_product`, which the rules of point 3 ask. `unbounded-loop` and
+  `test-goal` have a test on a path of the product and of a tool, and the snapshots of all three
+  hold their scope.
 - Points 4 to 6: tidy's registry and `lints/src/lib.rs`. The ratchet fails a later change that
   removes or narrows a rule that is left.
 - Point 7: the ratchet compares the list with its findings.
@@ -290,9 +296,10 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
 ## Consequences
 
 - A change to a tool passes the gate with fewer rounds. The code of the rules and lints, with their
-  cases, is about 45% shorter: about 30,700 lines, from about 56,000.
-- **The style guide's tags are prose.** Nothing checks that a tag names a mechanism that exists. A
-  pull request that removes a check removes its tags.
+  cases, is about 43% shorter: about 31,900 lines, from about 56,000.
+- **The style guide's tags are prose,** but for `[clippy:..]` and `[rustc:..]`, which
+  `clippy_fixtures.rs` holds to the lint table. Nothing checks that another tag names a mechanism
+  that exists. A pull request that removes a check removes its tags.
 - **A test file that no `mod` reaches runs no test, and no check says so.** Rust ignores the file
   without a word. `cargo xtask test-integrity` still counts its tests, so it does not see that
   `mod tests;` was removed.
@@ -302,12 +309,10 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
 - **A skip under a predicate other than Miri's needs no reason,** as in
   `#[cfg_attr(target_os = "macos", ignore)]`.
 - **A `dyn` or function pointer that a macro writes** is not reported. `nami_recursion` does not
-  follow a call through one, so a cycle there is a gap again. On 2026-12-17 the crates held six, all
-  from core's `#[derive(Debug)]`.
+  follow a call through one, so a cycle there is a gap again. On 2026-12-17 the libraries of the
+  crates and of `task-model` held six, all from core's `#[derive(Debug)]`.
 - **The tools may recurse,** and only review sees it. Tidy still bounds how deep a file nests before
   a parser recurses over it.
-- **A clippy lint that stops firing is not noticed.** clippy itself warns when a path in
-  `clippy.toml` does not resolve, and that fails the gate.
 
 ## Alternatives considered
 
@@ -357,6 +362,6 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
   (`crates/mesh/src/pool.rs`), and the second turned `total_variation`, the term of the literature,
   into `variation_total`.
 - **Trials on 2026-12-23,** with the pinned tools: `ignore_without_reason` fires on a bare
-  `#[ignore]`; `disallowed_names` fires on `tmp`; a ban whose path does not resolve gives a warning;
-  `manual_assert_eq` fires without a message and not with one; rustfmt reports a comment and a
-  string over 100 columns.
+  `#[ignore]`; `disallowed_names` fires on `tmp`; a ban whose path does not resolve, and an unknown
+  lint in a lint table, give a warning and exit 0 under `-D warnings`; `manual_assert_eq` fires
+  without a message and not with one; rustfmt reports a comment and a string over 100 columns.

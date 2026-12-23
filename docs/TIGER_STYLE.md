@@ -16,9 +16,10 @@ behind them are in `docs/design/` (ADRs).
 formatting, compiler warnings, a short lint table in their own manifests, and the rules of
 `cargo xtask tidy` that apply everywhere (ADR-20261223-0701).
 
-**How rules are enforced.** Each rule ends with tags naming the mechanisms that enforce it. No
-check compares the tags with the tooling, so a PR that adds or removes a check updates them here.
-`cargo xtask rules` prints what is behind the tags.
+**How rules are enforced.** Each rule ends with tags naming the mechanisms that enforce it. A test
+holds the `clippy` and `rustc` tags to the workspace lint table. No check compares the others with
+the tooling, so a PR that adds or removes a check updates them here. `cargo xtask rules` prints what
+is behind the tags.
 
 A rule here states the rule, its reason and its tags, with an example where one helps. What a
 mechanism sees and misses, its exemptions and its known gaps, is in what `cargo xtask rules`

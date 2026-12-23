@@ -28,7 +28,8 @@ min-ident-chars-threshold = 2
 allowed-idents-below-min-chars = ["u", "p", "e", "c", "q", "f"]
 
 # The abbreviations that `TIGER_STYLE.md`, Naming, forbids, as whole names of local bindings and
-# parameters outside test code, which is all that the lint reads (ADR-20261223-0701).
+# parameters outside `#[test]` functions and `#[cfg(test)]` modules, which is all that the lint
+# reads (ADR-20261223-0701).
 # Not `buf`, `ptr` and `dst`: `io::Write`, `GlobalAlloc` and rand's traits choose them, and an
 # implementation keeps the trait's parameter names. The names of fields, functions, constants,
 # types, variants and modules, and a part of a longer name (`cell_idx`), are left to review.
