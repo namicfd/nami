@@ -5,8 +5,8 @@
 //! Each scheme's test runs the M0 row's selection ([`select`]) on the square pulse on
 //! [0.3, 0.45), advanced by t = 0.3 at N = 32, 64 and 128, with both signs of a, and asserts the
 //! exact set of checks that fail. The other tests check the selection, the `ERROR` line, the run
-//! conditions, and that every boundary type has a check of its own; advection's boundary checks
-//! themselves are proved in `crate::advection`, and Burgers' below.
+//! conditions, and that every boundary type has a check of its own or is refused; advection's
+//! boundary checks themselves are proved in `crate::advection`, and Burgers' below.
 //!
 //! The Burgers tests do the same for Burgers' contract: Godunov's method (`super::godunov`)
 //! passes every check that a monotone donor-cell row selects, and each of its bad variants fails
@@ -864,10 +864,11 @@ fn rusanov_euler_passes_every_generic_check_of_its_properties() {
 
 // Goal: a scheme that reflects without negating the normal velocity fails Euler's mirror check,
 // which reverses the cells and negates that velocity (symmetry tier; the M2 plan, Controls).
-// Method: the scheme with an antisymmetric flux runs the smooth data reversed, its velocity kept,
-// to its forward run reversed, bit for bit, so a check that only reversed would pass it; it fails
-// mirror symmetry and nothing else on the periodic cases. And Rusanov's run from the reversed data
-// is not its forward run reversed, so a check that only reversed would fail the correct scheme.
+// Method: the scheme with an antisymmetric flux runs sheared Sod's states, set moving and
+// reversed, their velocity kept, to its forward run reversed, bit for bit, so a check that only
+// reversed would pass it; it fails mirror symmetry and nothing else on the periodic cases. And
+// Rusanov's run from the reversed data is not its forward run reversed, so a check that only
+// reversed would fail the correct scheme.
 #[test]
 fn an_euler_mirror_without_negating_the_normal_velocity_fails() {
     let reflects = euler_reflects_bitwise::<rusanov::ReflectsWithoutNegating>();

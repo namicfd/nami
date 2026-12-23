@@ -548,9 +548,10 @@ mod tests {
     /// The bits of the fraction of an `f64`.
     const FRACTION_BITS: u64 = (1 << 52) - 1;
 
-    // Goal: the root that the sound speed takes is within two ulps, the 1.5u that the threshold
-    // of the speed's rounding counts. Method: for x in [1, 4) with a 53-bit integer m, x = m 2⁻⁵²
-    // or m 2⁻⁵¹, and its root y = n 2⁻⁵² in [1, 2), compare squares exactly in `u128`:
+    // Goal: the root that the sound speed takes is within two ulps, so that no error far above
+    // the 1.5u that the threshold of the speed's rounding counts goes unseen; the 1.5u itself is
+    // derived in the root's doc, not tested. Method: for x in [1, 4) with a 53-bit integer m, x = m
+    // 2⁻⁵² or m 2⁻⁵¹, and its root y = n 2⁻⁵² in [1, 2), compare squares exactly in `u128`:
     // (n − 2)² < x 2¹⁰⁴ < (n + 2)². Perfect squares must be exact.
     #[test]
     fn the_square_root_is_within_two_ulps() {

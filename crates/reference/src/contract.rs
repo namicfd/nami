@@ -46,7 +46,8 @@ impl fmt::Display for Axis {
     }
 }
 
-/// A boundary type that a combination can declare.
+/// A boundary type that a combination can declare, once a check of it exists: until then
+/// `crate::checks::boundary_checks` refuses it, as it does [`Boundary::Outflow`].
 ///
 /// Each type gets its own reference (ADR-0007, Rules for writing references): the declared types
 /// select the boundary checks through an exhaustive `match` (`crate::checks::boundary_checks`).
@@ -795,8 +796,9 @@ impl<'initial> EulerProblem<'initial> {
 /// With the γ-law, U = (ρ, ρv, E) and p = (γ − 1)(E − ½ρ|v|²); the signal speed of a state is
 /// |u| + c, with u the velocity along the problem's axis and c = √(γp/ρ), so the time step
 /// ν Δx / max(|ū| + c) changes from step to step. The checks drive the scheme one step at a time,
-/// as they do a [`BurgersScheme`]: they read the averages before each step, and the averages, the
-/// wave-speed bound, the steps and the time after it.
+/// as they do a [`BurgersScheme`], and read the averages, the wave-speed bound, the steps and the
+/// time after it. They judge each step by the averages read after the one before it, and the first
+/// by the initial averages of the problem.
 pub trait EulerScheme {
     /// Sets up the run `problem`, at time 0 with no step taken.
     fn new(problem: &EulerProblem<'_>) -> Self;

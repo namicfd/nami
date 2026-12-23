@@ -672,8 +672,7 @@ pub const CONSERVATION_CONSTANT_EULER: f64 = 25.0;
 ///
 /// β and the factors 5/4 and 3/2 are assumptions, as there: a model of the plan's 18 PLM schemes on
 /// its Riemann problems but the sheared one, at the runs' ν, written for this derivation and not
-/// committed, stayed
-/// within β = 2.6 and factors of 1.06 and 1.43, the last in Sod's first step.
+/// committed, stayed within β = 2.6 and factors of 1.06 and 1.43, the last in Sod's first step.
 pub const CONSERVATION_CONSTANT_EULER_PLM_STAGE: f64 = 50.0;
 
 /// The round-off factor of the largest signal speed max(|ū| + c) of a state of the Euler
