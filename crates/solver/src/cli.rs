@@ -1671,9 +1671,9 @@ impl Timer {
     }
 }
 
-/// The most passes of the loop in [`Run::complete`] before its last one, for a run with `outputs`
-/// checkpoint outputs and reductions: each of these passes writes an output numbered below
-/// [`NUMBER_MAX`].
+/// An upper bound on the passes of the loop in [`Run::complete`] before its last one, for a run
+/// with `outputs` checkpoint outputs and reductions: each of these passes writes an output numbered
+/// below [`NUMBER_MAX`].
 fn passes_max(outputs: u64) -> u64 {
     outputs * u64::from(NUMBER_MAX)
 }
@@ -2802,7 +2802,8 @@ mod tests {
     }
 
     // Goal: the bound of a run's loop grows by the 999999 numbers below `NUMBER_MAX` with each
-    // output. A run that reaches the bound with two outputs takes too long for a test.
+    // output. Only a run with two or more outputs and more than about a million stops would tell
+    // this bound from the sum of the two numbers, which is too slow for a test.
     #[test]
     fn the_pass_bound_is_a_multiple_of_the_outputs() {
         let bounds = [0, 1, 2, 3].map(passes_max);
