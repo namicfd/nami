@@ -26,8 +26,8 @@
 //!   periodic shift, by the same ratio and ceiling.
 //!
 //! The periodic boundary's other check, translation invariance, compares two runs of the scheme
-//! and catches a wrong wrap too small for the periodic check. It is written once for both
-//! systems (`crate::checks::boundary_checks`) and runs on [`cases`], whose pulse across x = 0
+//! and catches a wrong wrap too small for the periodic check. It is written once for every
+//! system (`crate::checks::boundary_checks`) and runs on [`cases`], whose pulse across x = 0
 //! the periodic check also runs. [`check_advection`] runs the checks above, the boundary checks
 //! and every generic check that a combination's properties imply (`crate::checks`).
 
@@ -597,6 +597,7 @@ pub(crate) fn run_advection_check<S: Scheme>(check: Check) -> Result<(), Failure
         Check::ErrorCeiling { formal_order, method } => error_ceiling::<S>(formal_order, method),
         Check::Periodic => moved::<S>(PULSE_ACROSS, check),
         Check::Finite
+        | Check::Admissible
         | Check::Conservation { .. }
         | Check::StepCount
         | Check::Determinism

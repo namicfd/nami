@@ -182,6 +182,7 @@ impl Pool {
         let pool = Self { layout, slots, taken: BlockCount::new(0) };
         assert_eq!(pool.capacity(), BlockCount::new(capacity), "every slot is allocated");
         assert!(u64::from(capacity) * block_bytes <= budget.bytes, "the pool fits the budget");
+        // #[gamma::skip(literal.int_increment, reason = "two blocks more pass the budget too")]
         let next_bytes = (u64::from(capacity) + 1) * block_bytes;
         assert!(next_bytes > budget.bytes, "the pool holds as many blocks as the budget does");
         assert_eq!(pool.taken(), BlockCount::new(0), "every slot starts free");
@@ -449,5 +450,16 @@ mod tests {
         let wrong = PoolError::Exhausted { capacity: BlockCount::new(2), needed_bytes: 0 };
         let text = wrong.to_string();
         unreachable!("formatting must panic, not return {text}");
+    }
+
+    // Goal: a block at an inadmissible geometry is refused before it takes a slot. Method: a
+    // spacing of zero along x.
+    #[test]
+    #[should_panic(expected = "the spacing is positive")]
+    fn a_zero_spacing_is_rejected() {
+        let mut pool = Pool::new(layout(), MemoryBudget { bytes: BLOCK_BYTES }).unwrap();
+        let flat = Geometry { row: AxisGeometry { origin: 0.0, spacing: 0.0 }, ..geometry() };
+        let index = pool.take(flat);
+        unreachable!("Pool::take must panic, not return {index:?}");
     }
 }

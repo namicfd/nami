@@ -259,6 +259,7 @@ pub fn diagnostics_kept(text: &str, steps: StepCount, interval: u32) -> Result<&
     let checkpoint = u64::from(steps.value());
     let mut kept = 0;
     for (line, number) in text.split_inclusive('\n').zip(1_u32..) {
+        // #[gamma::skip(loop.break_to_continue, reason = "only the last line can lack its break")]
         let Some(body) = line.strip_suffix('\n') else {
             break;
         };
@@ -358,12 +359,17 @@ pub fn recorded(previous: &str, differences: &[Difference]) -> Result<String, St
 #[cfg(test)]
 mod tests {
     use core::slice;
+    use std::path::Path;
 
+    use ndf::blocks::{RECORD_BYTES, TableShape};
     use ndf::index;
 
-    use super::{COMPARED, Difference, Running, diagnostics_kept, differences, recorded, refusal};
+    use super::{
+        COMPARED, Difference, DifferentBuild, Reason, Running, checked, diagnostics_kept,
+        differences, recorded, refusal,
+    };
     use crate::build_fields::BuildFields;
-    use crate::output::RESULTS_VERSION;
+    use crate::output::{Output, RESULTS_VERSION, unit_mesh, variables};
     use crate::time_loop::StepCount;
 
     /// The combination that the tests' running build compiled.
@@ -493,5 +499,75 @@ mod tests {
             diagnostics_kept("{\"step\":3,\"time\":1e-1}\nnot a line\n", StepCount::new(6), 3)
                 .expect_err("a line without its step");
         assert!(error.starts_with("line 2 is not a line of diagnostics"), "{error}");
+    }
+
+    // Goal: a restart reads no line after the first one it cuts, so a line there without its step
+    // refuses nothing.
+    #[test]
+    fn a_line_after_the_first_cut_one_is_not_read() {
+        let text = "{\"step\":3,\"time\":1e-1}\n{\"step\":9,\"time\":3e-1}\nnot a line\n";
+        let first = text.split_inclusive('\n').next().expect("three lines");
+        assert_eq!(diagnostics_kept(text, StepCount::new(6), 3), Ok(first));
+    }
+
+    /// A checkpoint of one cell after `steps` steps, whose build records `different_build`.
+    fn checkpoint(steps: u64, different_build: &str) -> Output {
+        let description = index::Description {
+            output: index::OutputSection {
+                name: "restart".into(),
+                kind: "checkpoint".into(),
+                parameters: Box::default(),
+            },
+            problem: index::ProblemSection {
+                name: "test".into(),
+                system: "advection".into(),
+                parameters: Box::default(),
+            },
+            mesh: unit_mesh([1, 1, 1]),
+            variables: variables(&["u"]),
+            build: index::BuildFields {
+                different_build: different_build.into(),
+                ..recorded_build()
+            },
+        };
+        assert_eq!(description.variables.len(), 1, "one variable");
+        let index = index::Index {
+            minor: index::MINOR,
+            moment: index::Moment { time: 0.5, steps },
+            description,
+            table: TableShape { count: 1, record_bytes: RECORD_BYTES },
+            file_count: 1,
+        };
+        Output { index, configuration: "".into(), blocks: Box::new([Box::new([1.0])]) }
+    }
+
+    // Goal: a checkpoint whose index holds what no run writes is refused with one line that names
+    // the checkpoint, what is wrong and the fix, and the error is shown as that line.
+    #[test]
+    fn a_damaged_checkpoint_is_refused_with_the_fix() {
+        let build = BuildFields::current();
+        let running =
+            Running { results_version: RESULTS_VERSION, build: &build, combination: COMBINATION };
+        let read = |output: Output| {
+            checked(Path::new("restart/000001.ndf"), output, running, DifferentBuild::Refused)
+        };
+        let sound = read(checkpoint(u64::from(u32::MAX), "rustc")).expect("a run writes it");
+        assert_eq!(sound.steps, StepCount::new(u32::MAX), "the largest count of steps");
+        for (output, problem) in [
+            (
+                checkpoint(u64::from(u32::MAX) + 1, ""),
+                "the checkpoint's 4294967296 steps do not fit in u32",
+            ),
+            (
+                checkpoint(1, "commit"),
+                "the checkpoint's different_build names `commit`, not one of results_version, \
+                 rustc, cargo_lock, combination",
+            ),
+        ] {
+            let error = read(output).expect_err("no run writes it");
+            assert_eq!(error.reason, Reason::Read, "{error}");
+            let line = format!("restart/000001.ndf: {problem}; it is damaged; write it again");
+            assert_eq!(error.to_string(), line);
+        }
     }
 }

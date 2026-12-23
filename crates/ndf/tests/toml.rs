@@ -14,6 +14,10 @@ const FIX_LEFT_OVER: &str = "write one `key = value` per line, and start a comme
 /// The fix of a table that both a header and keys define.
 const FIX_TABLE_TWICE: &str = "write a table's keys below one header or as dotted keys, not both";
 
+/// The fix of a name that is both a value and a table.
+const FIX_VALUE_OR_TABLE: &str =
+    "rename or remove one of the two, since a name is either a value or a table";
+
 /// The fix of a text that is no value of the subset.
 const FIX_VALUE: &str = "write a string in quotes, a decimal integer, a float with a decimal \
                          point or an exponent, `true` or `false`; underscores, other bases and \
@@ -134,6 +138,81 @@ fn a_second_definition_is_refused_at_its_line() {
         assert_eq!(&*error.problem, problem, "{text}");
         assert_eq!(error.fix, fix, "{text}");
     }
+}
+
+// Goal: a name that has a value and is a table too is refused at the line that makes it both,
+// in either order. Method: dotted keys, outside any table with another key between, and below a
+// header; then a value and a header of its name or below it, in both orders.
+#[test]
+fn a_name_is_a_value_or_a_table() {
+    let cases = [
+        (
+            "time = 1\nmesh = 2\ntime.step = 3\n",
+            3,
+            "`time.step` lies below `time`, which has a value at run.toml:1",
+            FIX_VALUE_OR_TABLE,
+        ),
+        (
+            "time.step.end = 1\nmesh = 2\ntime = 3\n",
+            3,
+            "`time` is already a table, defined by `time.step.end` at run.toml:1",
+            FIX_VALUE_OR_TABLE,
+        ),
+        (
+            "[output]\ntime = 1.25e-1\ntime.step = 1\n",
+            3,
+            "`output.time.step` lies below `output.time`, which has a value at run.toml:2",
+            FIX_VALUE_OR_TABLE,
+        ),
+        (
+            "[output]\ntime.step = 1\ntime = 1.25e-1\n",
+            3,
+            "`output.time` is already a table, defined by `output.time.step` at run.toml:2",
+            FIX_VALUE_OR_TABLE,
+        ),
+        (
+            "time = 1\n[time]\n",
+            2,
+            "table `[time]` is already defined by `time` at run.toml:1",
+            FIX_TABLE_TWICE,
+        ),
+        (
+            "[output]\ntime = 1\n[output.time.step]\n",
+            3,
+            "table `[output.time.step]` is already defined by `output.time` at run.toml:2",
+            FIX_TABLE_TWICE,
+        ),
+        (
+            "[output.time]\n[output]\ntime = 1\n",
+            3,
+            "`output.time` redefines a table that the header `[output.time]` on line 1 already \
+             created",
+            FIX_TABLE_TWICE,
+        ),
+        (
+            "[output.time.step]\n[output]\ntime = 1\n",
+            3,
+            "`output.time` redefines a table that the header `[output.time.step]` on line 1 \
+             already created",
+            FIX_TABLE_TWICE,
+        ),
+    ];
+    for (text, line, problem, fix) in cases {
+        let error = refused(text);
+        assert_eq!(error.kind, ErrorKind::Duplicate, "{text}");
+        assert_eq!(error.line, Some(line), "{text}");
+        assert_eq!(&*error.problem, problem, "{text}");
+        assert_eq!(error.fix, fix, "{text}");
+    }
+}
+
+// Goal: keys of one table, and names that only start alike, are neither a value and a table nor
+// written twice. Method: names that share a segment or its first letters, in both orders.
+#[test]
+fn names_that_start_alike_are_not_a_value_and_a_table() {
+    let text = "time = 1\ntimer.end = 2\ntime-step = 3\nmesh.x = 4\nmesh.xy.z = 5\nmes = 6\n";
+    let document = parse(Source { file: "run.toml", text }).expect("no name is written twice");
+    assert_eq!(document.entries.len(), 6, "every key is read");
 }
 
 // Goal: a text may hold as many lines as the limit, and one more is refused with its fix.

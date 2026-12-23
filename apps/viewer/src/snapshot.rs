@@ -166,6 +166,13 @@ fn describe(item: &Item) -> String {
             let fill = rectangle.fill.map_or_else(|| "unfilled".to_owned(), hex);
             format!("rectangle {fill} at {corner}, {:.1}x{:.1}", area.width, area.height)
         }
+        Item::Raster(raster) => {
+            let area = raster.area;
+            let corner = place(Point { left: area.left, top: area.top });
+            let (columns, rows) = raster.pixels.dimensions();
+            let size = format!("{:.1}x{:.1}", area.width, area.height);
+            format!("raster of {columns}x{rows} values at {corner}, {size}")
+        }
         Item::Text(text) => {
             let anchor = match text.anchor {
                 Anchor::Start => "starts",
@@ -191,9 +198,12 @@ fn hex(colour: Colour) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use image::RgbaImage;
     use viewer_core::scene::{
-        Anchor, Colour, Font, Item, Markers, Point, Polyline, Rect, Rectangle, Scene, Size, Stroke,
-        Text,
+        Anchor, Colour, Font, Item, Markers, Point, Polyline, Raster, Rect, Rectangle, Scene, Size,
+        Stroke, Text,
     };
 
     use super::{from_json, text, to_json};
@@ -282,7 +292,7 @@ mod tests {
 
     // Goal: the text snapshot says what every kind of item is and what it says, in the order
     // drawn, and where it lies, but for markers, of which it gives the number. Method: a scene with
-    // one of each kind, against the text written out.
+    // one of each kind but a raster, which has a test of its own, against the text written out.
     #[test]
     fn the_text_has_a_line_for_each_item() {
         let red = Colour { red: 255, green: 0, blue: 10 };
@@ -311,5 +321,19 @@ mod tests {
                         rectangle #ff000a at 5.0,6.0, 7.0x8.0\n\
                         text \"u \\\"mean\\\"\" is centred at 30.2,4.0\n";
         assert_eq!(text(&State::initial(), &scene), expected, "a line for each item");
+    }
+
+    // Goal: the text snapshot describes a raster in one line: its size in values, not in pixels of
+    // the scene, and its place. Method: a scene with one raster of unequal sides, against the text
+    // written out.
+    #[test]
+    fn a_raster_is_described_by_its_size_and_place() {
+        let area = Rect { left: 5.0, top: 6.25, width: 90.0, height: 40.5 };
+        let raster = Raster { area, pixels: Arc::new(RgbaImage::new(3, 2)) };
+        let items = Box::new([Item::Raster(raster)]);
+        let scene = Scene { size: Size { width: 640.0, height: 452.0 }, items };
+        let expected = "view test in a window 640x480\n\
+                        raster of 3x2 values at 5.0,6.2, 90.0x40.5\n";
+        assert_eq!(text(&State::initial(), &scene), expected, "one line for the raster");
     }
 }

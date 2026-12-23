@@ -468,13 +468,16 @@ fn integer_value(integer: u64) -> Value {
 }
 
 /// Writes `parameters` as lines, asserting that each is a dotted key that no other line of
-/// `reserved` uses.
+/// `reserved` uses, and that none lies below another, which the parser would refuse.
 fn parameters_write(text: &mut String, parameters: &[Parameter], reserved: &[&str]) {
     for parameter in parameters {
         let first = parameter.name.split('.').next().expect("a split yields a segment");
         assert!(!reserved.contains(&first), "`{}` is a key of its section", parameter.name);
         let named = parameters.iter().filter(|other| other.name == parameter.name).count();
         assert_eq!(named, 1, "the parameter `{}` is named once", parameter.name);
+        let table = toml::Table(&parameter.name);
+        let outer = parameters.iter().any(|other| table.holds(&other.name));
+        assert!(!outer, "the parameter `{}` has a value and is no table", parameter.name);
         // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         line_write(text, &parameter.name, &parameter.value);
     }

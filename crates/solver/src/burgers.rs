@@ -202,6 +202,7 @@ impl Profile {
             state_read(config, KEY_STATE_A)?,
             state_read(config, KEY_STATE_B)?,
         ];
+        // #[gamma::skip(iter.all_to_any, collection.reverse_array, reason = "each is bounded")]
         let bounded = [offset, bump, state_a, state_b].iter().all(|value| value.abs() <= STATE_MAX);
         assert!(bounded, "`state_read` refuses a value above STATE_MAX");
         match config.text(KEY_PROFILE.name) {
@@ -292,6 +293,7 @@ fn interior(extent: AxisExtent) -> impl Iterator<Item = CellIndex> + Clone {
 /// The interior cells of a 1D block with `extents`, each as its row and its position along the
 /// row, in order along the block's active axis.
 fn interior_cells(extents: Extents) -> impl Iterator<Item = (RowPosition, CellIndex)> {
+    // #[gamma::skip(collection.reverse_array, reason = "a count ignores the order")]
     let axes = [extents.row, extents.along_y, extents.along_z];
     let active = axes.iter().filter(|extent| extent.interior.value() > 1).count();
     assert_eq!(active, 1, "the solver checked that one axis is active");
@@ -323,6 +325,7 @@ impl<C: Combination<System = Burgers>> Problem for Chosen<C> {
         assert_eq!(block.layout().variables().value(), 1, "Burgers' equation has one variable");
         let extents = block.layout().shape().extents();
         let geometry = block.geometry();
+        // #[gamma::skip(collection.reverse_array, reason = "only one axis is active")]
         let axes = [
             (extents.row, geometry.row),
             (extents.along_y, geometry.along_y),
@@ -344,11 +347,20 @@ impl<C: Combination<System = Burgers>> Problem for Chosen<C> {
 #[cfg(test)]
 mod tests {
     use core::any;
+    use core::marker::PhantomData;
 
-    use super::{Combinations, Edges, Profile, STATE_MAX};
+    use base::index::CellCount;
+    use base::rows::VariableCount;
+    use kernels::burgers::BurgersParameters;
+    use mesh::block::{AxisGeometry, BlockLayout, BlockMut, Geometry, InteriorCells};
+
+    use super::{
+        Chosen, Combinations, Edges, KEY_BUMP, KEY_OFFSET, KEY_STATE_A, KEY_STATE_B, Profile,
+        STATE_MAX,
+    };
     use crate::cli::{Compiled as _, Offer, VariableNames};
     use crate::config::{Config, Input};
-    use crate::problem::{COMBINATIONS, Problem, Selectable, SystemOf};
+    use crate::problem::{BurgersDonorCellExact, COMBINATIONS, Problem, Selectable, SystemOf};
     use crate::time_loop::{InitError, InitReason};
 
     /// The type name of each combination that it was offered, without its path, in order. The
@@ -448,6 +460,76 @@ mod tests {
             let error = given(profile, offset, state_b).expect_err("the value is refused");
             assert_eq!(error.reason, InitReason::Configuration, "{key}");
             assert!(error.message.starts_with(&format!("{key} = ")), "{key}: {}", error.message);
+        }
+    }
+
+    // Goal: a cell that ends or starts at the jump holds its side's state bit for bit, not an
+    // average of the two that is rounded. Method: 0.1 weighted by the width of either cell and
+    // divided by it again is not 0.1.
+    #[test]
+    fn a_cell_beside_the_jump_holds_its_state_exactly() {
+        let state = 0.1_f64;
+        let riemann = Profile::Riemann { state_a: state, state_b: state };
+        for (low, high) in [(0.1, 0.5), (0.5, 0.9)] {
+            let width = high - low;
+            let weighted = (state * width) / width;
+            assert_ne!(weighted.to_bits(), state.to_bits(), "[{low}, {high}): it rounds");
+            let average = riemann.average(Edges { low, high });
+            assert_eq!(average.to_bits(), state.to_bits(), "[{low}, {high}): {average}");
+        }
+    }
+
+    // Goal: the problem refuses each of the four values above `STATE_MAX` with an error that
+    // names its key, not a panic. Method: a configuration that it takes, with one value replaced.
+    #[test]
+    fn the_problem_refuses_each_value_that_is_too_large() {
+        let text = "[mesh]\ncells_x = 4\ncells_y = 1\ncells_z = 1\nboundary = \"periodic\"\n\
+                    [time]\ncourant = 0.3\nend = 0.25\n[memory]\nbudget_bytes = 1048576\n\
+                    [run]\ndirectory = \"run\"\n\
+                    [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                    [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"exact\"\n\
+                    integrator = \"forward Euler\"\n\
+                    [burgers]\nprofile = \"smooth\"\noffset = 1.0\nbump = 0.5\n\
+                    state_a = -1.0\nstate_b = 2.0\n";
+        let settings = |overrides: &[&str]| {
+            let input = Input { file: "burgers.toml", text, overrides };
+            let config = Config::parse(input, Combinations::SCHEMA).expect("the text parses");
+            let problem = Chosen::<BurgersDonorCellExact>(PhantomData);
+            problem.parameters(&config).map(|(_, profile)| profile)
+        };
+        let taken = settings(&[]).expect("the problem takes the text's values");
+        assert_eq!(taken, Profile::Smooth { offset: 1.0, bump: 0.5 });
+        for key in [KEY_OFFSET, KEY_BUMP, KEY_STATE_A, KEY_STATE_B] {
+            let name = key.name;
+            let error = settings(&[&format!("{name}=1.0e101")]).expect_err("it is too large");
+            assert_eq!(error.reason, InitReason::Configuration, "{name}");
+            assert!(error.message.starts_with(&format!("{name} = ")), "{name}: {}", error.message);
+        }
+    }
+
+    // Goal: two cells, the fewest of an active axis, are set along whichever axis is active, and
+    // no ghost cell is. Method: the two halves of the Riemann problem, in a block with one ghost
+    // cell on each side of them.
+    #[test]
+    fn two_cells_along_any_axis_take_the_two_states() {
+        let profile = Profile::Riemann { state_a: -1.0, state_b: 3.0 };
+        for cells in [[2, 1, 1], [1, 2, 1], [1, 1, 2]] {
+            let interior = {
+                let [row, along_y, along_z] = cells.map(CellCount::new);
+                InteriorCells { row, along_y, along_z }
+            };
+            let layout = BlockLayout::new(interior, CellCount::new(1), VariableCount::new(1));
+            let geometry = {
+                let axis = |count| AxisGeometry { origin: 0.0, spacing: 1.0 / f64::from(count) };
+                let [row, along_y, along_z] = cells.map(axis);
+                Geometry { row, along_y, along_z }
+            };
+            let mut values = [7.0_f64; 4];
+            let mut block = BlockMut::new(layout, geometry, &mut values);
+            let problem = Chosen::<BurgersDonorCellExact>(PhantomData);
+            problem.initial_conditions(&BurgersParameters, &profile, &mut block);
+            let expected = [7.0_f64, -1.0, 3.0, 7.0].map(f64::to_bits);
+            assert_eq!(values.map(f64::to_bits), expected, "{cells:?}: {values:?}");
         }
     }
 }
