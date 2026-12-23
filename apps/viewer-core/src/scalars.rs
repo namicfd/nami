@@ -129,8 +129,8 @@ pub fn parse(text: &str) -> Result<Scalars> {
         let before = records.last().expect("the first record is there");
         ensure!(
             found.record.step > before.step && found.record.time >= before.time,
-            "line {number} goes back, to step {} at {:?} from step {} at {:?}: a run's records \
-             are in order",
+            "line {number} is not after the line before it: step {} at {:?} follows step {} at \
+             {:?}, and a run's records are in order",
             found.record.step,
             found.record.time,
             before.step,
@@ -517,8 +517,8 @@ mod tests {
             (r#""v":5e-1"#, r#""":5e-1"#, "cannot be shown"),
             (r#"{"floor":3}"#, r#"{"floor":3e0}"#, "`floor` of `activations`: is 3e0"),
             (r#"{"floor":3}"#, "{}", "other totals or activations"),
-            (r#""step":2"#, r#""step":1"#, "goes back"),
-            (r#""time":3.5e-1"#, r#""time":2e-1"#, "goes back"),
+            (r#""step":2"#, r#""step":1"#, "is not after the line before it"),
+            (r#""time":3.5e-1"#, r#""time":2e-1"#, "is not after the line before it"),
         ] {
             assert_eq!(TEXT.matches(right).count(), 1, "{right} is on the second line");
             let message = refusal(&TEXT.replace(right, wrong));
