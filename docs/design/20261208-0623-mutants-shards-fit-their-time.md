@@ -2,22 +2,22 @@
 
 - Date: 2026-12-08
 - Deciders: maintainer
-- Amends: ADR-20261202-1025 (point 2, the runners of a night), ADR-20261204-1926 (point 6,
-  the shards a night and `PER_SHARD`), ADR-20261202-2031 (point 7, the sizing now rests on
-  the home runner's speed)
-- Summary: A nightly `mutants (full)` shard of the root workspace holds 550 mutants or fewer
-  on average, so that the fullest takes about 60% of its 185-minute step on a 5-vCPU home
-  runner. A night may test up to 12 such shards and the lint library's one, at most four at
-  once, so the nightly still holds at most four runners. Every 5 minutes the gamma step logs
-  how many verdicts it has so far.
+- Amends: ADR-20261204-1926 (point 6, the shards a night and `PER_SHARD`), ADR-20261202-2031
+  (point 7, the sizing now rests on the home runner's speed)
+- Summary: A nightly `mutants (full)` shard is sized so that the fullest takes at most about 60% of
+  its 185-minute step on a 5-vCPU home runner. At most four shards run at once, so the nightly never
+  holds more than four runners. Every 5 minutes the gamma step logs how many verdicts it has so far.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary, points 1, 2, 3, 5 and 6 and
+  Consequences: every mutant runs every night, in as many shards as the mutants need
+  (ADR-20261222-1311)
 
 ## Context
 
 The scheduled post-merge run of 2026-12-07 (run 47834485677, on `f70b540`) failed: its three
 workspace shards ran out of the gamma step's 185 minutes (#663). The root workspace had grown to
 30,816 unsuppressed mutants, from about 24,000 when ADR-20261204-1926 chose cargo-gamma. At
-`PER_SHARD` 1,200 the plan wanted 4 shards a night, but ADR-20261204-1926 point 6 caps the root
-workspace at 3, so each of its 21 shards held about 1,467 mutants. On the home pool's slots,
+`PER_SHARD` 1,200 the plan wanted 4 shards a night, but ADR-20261204-1926 point 6 then capped the
+root workspace at 3, so each of its 21 shards held about 1,467 mutants. On the home pool's slots,
 now 5 vCPU each, two shards judged 81% and 76% of their mutants before the limit.
 
 Nothing showed where a shard stopped. gamma runs with `--progress never`, so the step's log and
@@ -30,18 +30,17 @@ filling a shard close to its limit fails again within days.
 
 ## Decision
 
-1. **A workspace shard fits in about 60% of its step's time.** `PER_SHARD` is set from the last
-   measured night so that the fullest shard takes about 60% of the gamma step's 185 minutes on
-   a 5-vCPU home runner, counting gamma's hash spread (the fullest shard holds up to 10.2%
-   more than the mean): today 550. The step's 185 minutes and the job's 200 stay.
-2. **More shards a night, at most four at once.** `PER_NIGHT_MAX` allows up to 12 shards of the
-   root workspace a night, and 1 for `lints/`. The shards' matrix runs at most four jobs at
-   once (`max-parallel: 4`); the others wait for one of the four to end. So the nightly never
-   holds more than four runners, and the rest of the pool stays with pull requests and merge
-   groups. This replaces "at most 3 for the root workspace" in ADR-20261204-1926 point 6 and
-   "at most four runners" as a count of shards in ADR-20261202-1025 point 2: it is now a count
-   of runners at once.
-3. **The rotation stays seven nights,** as ADR-20261202-1025 decided.
+1. **A shard fits in about 60% of its step's time.** `PER_SHARD` is set from measured nights so that
+   the fullest shard takes at most about 60% of the gamma step's 185 minutes on a 5-vCPU home
+   runner, counting gamma's hash spread (the fullest of the shards measured here held up to 10.2%
+   more than the mean). This ADR set it to 550 mutants, when the nightly also mutated the project's
+   own tools, and it is 1,400 since ADR-20261222-1311 left them out. The step's 185 minutes and the
+   job's 200 stay.
+2. **At most four shards at once.** The shards' matrix runs at most four jobs at once
+   (`max-parallel: 4`); the others wait for one of the four to end. So the nightly never holds more
+   than four runners, and the rest of the pool stays with pull requests and merge groups. The limit
+   counts runners at once, not shards: a night has as many shards as its mutants need.
+3. **Every mutant runs every night** (ADR-20261222-1311, point 2).
 4. **A shard's progress shows while it runs.** Every 5 minutes, the gamma step logs a line with
    the minutes so far, the mutants tested by verdict (killed, survived, timed out and so on),
    and apart from them the ones withdrawn untested (`skipped`, which a directive suppressed;
@@ -49,15 +48,14 @@ filling a shard close to its limit fails again within days.
    with their CPU share and age. No verdict means gamma is still building or running the
    baseline; the busiest processes tell which (`rustc` or a test binary), and show a test
    binary that spins. The shard's summary on running out of time points to these lines.
-5. **A shard that runs out of time is still fixed by the limits,** as ADR-20261204-1926 point 6
-   says: lower `PER_SHARD` while the workspace is below its cap of shards a night, else raise
-   `PER_NIGHT_MAX` or `NIGHTS`, in `post-merge.yml`.
-6. **The sizing rests on the home runner's speed.** ADR-20261202-2031 point 7 asks a change
-   that relies on that speed to change it first: this one does, since point 1's numbers come
-   from the home runner. The fallback to GitHub's runners stays: by estimate, a 4-vCPU GitHub
-   runner takes the fullest shard at the cap in about 140 of its 185 minutes, scaling the
-   5-vCPU estimate by 5/4, which no run has measured. A fallback night whose shards run out of
-   time says so, and point 5's limits apply.
+5. **A shard that runs out of time is fixed by the limit:** lower `PER_SHARD`, in `post-merge.yml`
+   (ADR-20261222-1311, point 3).
+6. **The sizing rests on the home runner's speed.** ADR-20261202-2031 point 7 asks a change that
+   relies on that speed to change it first: this one does, since point 1's numbers come from the
+   home runner. The fallback to GitHub's runners stays: by estimate, a 4-vCPU GitHub runner takes a
+   shard in about 100 of its 185 minutes, scaling the 5-vCPU estimate by 5/4 (ADR-20261222-1311,
+   Evidence), which no run has measured. A fallback night whose shards run out of time says so, and
+   point 5 applies.
 
 ## Enforcement
 
@@ -67,29 +65,26 @@ says so, as before.
 
 ## Consequences
 
-- A night of today's size runs 9 workspace shards (63 in all, 452 to 539 mutants each, at
-  most about 100 minutes) and the lints shard in about 5 hours of wall time on four runners,
-  instead of 3 shards that each ran out after 185 minutes. A night now pays 9 cold builds and
+- When this was decided, a night was to run 9 workspace shards (63 in all, 452 to 539 mutants each,
+  by estimate at most about 100 minutes) and the lints shard in about 5 hours of wall time on four
+  runners, instead of 3 shards that each ran out after 185 minutes. It was to pay 9 cold builds and
   baselines instead of 3, 12 to 20 minutes each (12 to 13 measured, 20 the estimate).
-- Up to about 46,000 root mutants fit (12 shards × 7 nights × 550). Past that, shards fill up
-  and run out of time, and say so.
-- A night takes longer: up to about 5.5 hours at the cap, holding four runners all that time.
-  GitHub starts the scheduled run hours late anyway (ADR-20261202-1025, Evidence).
-- The shards are estimated to still fit GitHub's runners (point 6): at 4 vCPU, scaled from the
-  5-vCPU estimate and not measured, the fullest shard at the cap takes about 140 of its 185
-  minutes.
-- The change of shard count moves mutants between shards, so the first week may test some
-  mutants twice and miss others (ADR-20261204-1926, point 6).
+- As the code grows, the nightly gets another shard, not a fuller one, since each run counts the
+  mutants (ADR-20261222-1311, point 2).
+- More shards take a night longer. GitHub starts the scheduled run hours late anyway: those of
+  2026-11-28 to 2026-12-01 started between 11:58 and 21:29 UTC, against a cron of 03:17.
+- A change of the shard count moves mutants between shards. Every shard runs every night, so none is
+  missed.
 
 ## Alternatives considered
 
 - **A longer step limit.** Rejected: the job's 200 minutes already hold a runner for over three
   hours, and the next growth would need another raise.
 - **Four workspace shards a night, all at once (28 shards).** Rejected: about 1,100 mutants a
-  shard still take about 185 minutes at today's speed, with no room to grow, and a fifth runner
-  at once takes a slot from pull requests.
-- **More nights (14).** Rejected: a surviving mutant would show up two weeks after its merge
-  instead of one.
+  shard still take about 185 minutes at the speed measured here, with no room to grow, and a fifth
+  runner at once takes a slot from pull requests.
+- **A rotation over 14 nights instead of the 7 of that time.** Rejected: a surviving mutant
+  would have shown up two weeks after its merge instead of one.
 - **A bigger runner shape for the nightly.** Rejected by the runner side: it costs the pool
   daytime slots.
 - **gamma's progress display (`--progress always`).** Rejected: it is a live display for a

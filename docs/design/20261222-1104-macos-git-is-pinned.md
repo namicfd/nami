@@ -2,13 +2,15 @@
 
 - Date: 2026-12-22
 - Deciders: maintainer
-- Amends: ADR-20261206-1406 (Summary, last sentence; point 5 and its heading; Enforcement,
-  Rule 5, "and on Linux without `--tools`"; Consequences, the macOS bullet); ADR-20261207-0215
-  (Consequences, the known gap on macOS's git and base); ADR-20261208-1041 (point 2, "and its
-  git, base and clang")
+- Amends: ADR-20261206-1406 (Summary, last sentence; point 5 and its heading; Enforcement, Rule 5,
+  "and on Linux without `--tools`"; Consequences, the macOS bullet); ADR-20261207-0215
+  (Consequences, the known gap on macOS's git and base); ADR-20261204-1907 (point 7, what depends
+  on macOS's image)
 - Summary: On the macOS jobs, the hermetic wrappers give a test git from conda-forge's osx-arm64
   packages, each pinned by sha256, as on Linux from Ubuntu's; only the base programs and clang
   stay the image's.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: Amends; the ADRs it corrected now say so in
+  their own text
 
 ## Context
 
@@ -38,18 +40,7 @@ its own, whose libraries load only macOS's and each other (libintl loads libicon
 3. **The rest of point 5 stands.** The base programs and `sh` stay the image's, as glibc and the
    coreutils stay the machine's on Linux, and clang stays the image's (#617).
 
-So ADR-20261206-1406's Summary now ends: on the macOS jobs' host, the Rust tools and git are
-pinned as on Linux, and the base is the image's. Its point 5's heading reads: macOS: the Rust
-tools and git pinned, the base the image's. Its point 5's "git, `sh` and the rest of the
-base come from the runner image, as base programs. For git that is a known gap, #606." reads:
-git comes from the pinned conda-forge packages of `test_tools_macos`; `sh` and the rest of the
-base come from the runner image, as base programs. Its "plus `sha256sum` on Linux and `shasum`
-and git on macOS" reads: plus `sha256sum` on Linux and `shasum` on macOS. Its Enforcement's
-"and on Linux without `--tools`" reads: and without `--tools`. Its Consequences' "the git,
-clang and base programs" reads: the clang and base programs, and "(#606 for git and the base,
-#617 for clang)" reads: (#617 for clang). ADR-20261207-0215's known gap on macOS reads: on
-macOS, the base programs (ADR-20261206-1406, point 5) and clang (#617; ADR-20261206-1406,
-point 4) are the image's. ADR-20261208-1041's point 2 reads "and its base and clang".
+ADR-20261206-1406, ADR-20261207-0215 and ADR-20261204-1907, point 7, say so in their own text.
 
 ## Enforcement
 

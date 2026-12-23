@@ -34,7 +34,7 @@ The release profiles exist for the numerical code (ADR-0004): checks at optimise
 2. **The `just` recipes of the same names do the same** while they exist (ADR-20261217-0159): they
    exclude the packages `agent-token`, `task-model` and `xtask`.
 3. **The determinism probe in `crates/kernels` still runs in all three profiles**
-   (ADR-20261222-1150).
+   (ADR-20261205-1418, Enforcement).
 
 ## Enforcement
 

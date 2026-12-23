@@ -6,6 +6,8 @@
   claims with the code that `cargo xtask task` uses")
 - Summary: An app reads the plans and claims through the package `task-model`, which has no
   dependencies and is guarded like xtask, and never depends on `xtask`.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: `task-model`'s own tests run its git code
+  against a stand-in
 
 ## Context
 
@@ -68,9 +70,12 @@ most pull requests.
   stay private to each package: `task-model`'s runs the commands of the listing and of the
   `fetch` and `read_claim` that claiming reuses, and xtask keeps its own for its other git
   commands, so an app gets no general git plumbing.
-- `task-model`'s own tests run no program: under Bazel they get an empty `PATH`
-  (ADR-20261206-1406). The claims listing runs git, so it is tested through xtask's tests
-  (`xtask/tests/task_claims.rs`), which get the pinned git.
+- `task-model`'s own tests get an empty `PATH` under Bazel (ADR-20261206-1406). The claims listing
+  runs the git program that its caller names (`Checkout`): xtask names the `git` on `PATH` and is
+  tested with it (`xtask/tests/task_claims.rs`), which gets the pinned git; `task-model`'s own
+  tests name a shell script that stands in for git, by its path
+  (`task-model/tests/claims_git.rs`), which runs on `/bin/sh`, a base program. The code owner
+  chose that on #708, so that `task-model`'s own tests cover its code that runs git.
 - The loader no longer checks that a task's ID does not start with `issue-` (ADR-0021): xtask
   does, so that `issue::ID_PREFIX` has one source. taskui reads `main`'s plans, on which tidy
   has run that check before they merged.

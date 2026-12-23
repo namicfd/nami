@@ -26,6 +26,8 @@
   forks' pull requests build without a cache. The lints' UI tests leave `main`'s pushes.
   A remote cache on R2, written only by `main`'s push jobs, is the plan if Linux checks leave
   the home pool. Revisited after step 3's measurements.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: Consequences, the merge queue's 60 minutes
+  and its 2 groups at once
 
 ## Context
 
@@ -273,15 +275,14 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
 
 - **While the switch is set, cargo checks nothing but the mutants.** Cargo stays the source
   of truth for what is built (ADR-20261204-1031, point 1) and the path back.
-- **The merge queue leans more on the home pool:** a merge group's
-  `ratchet (head)` and `ratchet` wait for home slots beside `gate (bazel)`, within the
-  queue's 30 minutes. ADR-20261205-0356 already made the queue depend on the pool; this adds
-  two jobs to each group. A group's `ratchet` starts only once its `ratchet (head)` ends, so
-  a group holds at most 2 home slots at a time, and two merge groups building at once hold 4
-  of the pool's 6; pull requests' jobs wait for the rest. The runner side watches first; if pull
-  requests wait more than about 5 minutes, its levers are one merge group building at a
-  time, `ratchet (head)` back on GitHub's runners, or 8 slots. Nothing is built for this
-  in advance.
+- **The merge queue leans more on the home pool:** a merge group's `ratchet (head)` and `ratchet`
+  wait for home slots beside `gate (bazel)`, within the queue's 60 minutes. ADR-20261205-0356
+  already made the queue depend on the pool; this adds two jobs to each group. A group's `ratchet`
+  starts only once its `ratchet (head)` ends, so a group holds at most 2 home slots at a time, and
+  two merge groups building at once hold 4 of the pool's 6; pull requests' jobs wait for the rest.
+  The runner side watches first; if pull requests wait more than about 5 minutes, its levers are
+  one merge group building at a time, `ratchet (head)` back on GitHub's runners, or 8 slots.
+  Nothing is built for this in advance.
 - **The jobs that stay on GitHub's Linux runners build xtask with Bazel from nothing,** each
   run, toolchains and crates included. Today the key jobs, `review (select)` and
   `ratchet-review.yml`'s judge build cold with cargo already, while `pr body` and

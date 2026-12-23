@@ -1,17 +1,17 @@
-# ADR-20261204-1501: The expect budget is 5 until the registry rows' `id` field is renamed
+# ADR-20261204-1501: The expect budget was raised by 3 until the registry rows' `id` field was renamed
 
 - Date: 2026-12-04
 - Deciders: maintainer
 - Amends: ADR-0033 (point 3: the forbidden abbreviations are checked by tidy's `abbreviation`
-  rule, not by clippy's `disallowed-names`); ADR-20261202-1638, for pull request #336 only
-  (point 5: the honest-mistake gap of #461 does not block it while no nami code hits it, point 4
-  below)
-- Summary: `xtask/expect-budget.txt` is 5, not 2, while three
-  `#[expect(clippy::min_ident_chars)]` sit on the `id` fields of the tidy registry's `Rule`,
-  `PathBan` and `MacroBan` rows; issue #342 renames those fields in two steps and sets the
-  budget back to 2. A trait implementation's parameter may keep the name the trait chose, such
-  as `buf` in `io::Write::write`, so the forbidden abbreviations are tidy's to check, not
-  clippy's `disallowed-names`.
+  rule, not by clippy's `disallowed-names`)
+- Summary: `xtask/expect-budget.txt` was raised by 3 for the three
+  `#[expect(clippy::min_ident_chars)]` on the `id` fields of the tidy registry's `Rule`, `PathBan`
+  and `MacroBan` rows, until issue #342 renamed those fields; that raise has ended. A trait
+  implementation's parameter may keep the name the trait chose, such as `buf` in
+  `io::Write::write`, so the forbidden abbreviations are tidy's to check, not clippy's
+  `disallowed-names`.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: points 1 and 2, the raise has ended; the
+  known limits and review rulings of the later ADRs on these rules
 
 ## Context
 
@@ -34,13 +34,13 @@ and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_
 
 ## Decision
 
-1. `xtask/expect-budget.txt` is 5. The three extra expects are the
-   `#[expect(clippy::min_ident_chars)]` on the `id` fields of `Rule`, `PathBan` and `MacroBan`
-   in `xtask/src/tidy/registry.rs`, each with that reason. No other expect may use the raise:
-   removing one of the three does not free a place for another.
-2. The raise is temporary. Issue #342 takes it back in two pull requests, in order: the ratchet
-   learns to read the rows' identifier under either name, then the fields are renamed, the
-   three expects go and the budget returns to 2.
+1. The budget in `xtask/expect-budget.txt` went from 2 to 5 for the three
+   `#[expect(clippy::min_ident_chars)]` on the `id` fields of `Rule`, `PathBan` and `MacroBan` in
+   `xtask/src/tidy/registry.rs`, each with that reason. No other expect could use the raise:
+   removing one of the three did not free a place for another.
+2. The raise has ended. Two pull requests took it back, in order: in #738 the ratchet learned to
+   read the rows' identifier under either name (#342), then #739 renamed the fields to
+   `identifier`, removed the three expects and lowered the budget by 3.
 3. A trait implementation's parameter may keep the name the trait chose, such as `buf` in
    `io::Write::write`. The exemption covers trait implementations only: the names that nami's
    own traits declare, its own names, stay under ADR-20261202-2241, point 1, and Naming.
@@ -48,36 +48,27 @@ and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_
    which spares a name that a trait dictates, and `clippy.toml` configures no
    `disallowed-names`.
 4. Known limits of the naming rules that strict-rust task `naming-rules` adds, accepted as such
-   by the code owner on pull request #336, each with its issue:
-   - `callbacks-last` does not see a callback behind a type alias, declared in the same file
-     or in another (#442; comment 4804768775, 2026-12-04);
-   - `abbreviation` and `qualifier-last` do not read a name that a macro call passes to a
-     `macro_rules!` body to declare, such as `tmp` in `make_fn!(tmp)` with `fn $name() {}`
-     (#446; comment 4805407289, 2026-12-04,
-     <https://github.com/namicfd/nami/pull/336#discussion_r4805407289>);
-   - in `lints/`, which the workspace's lint table does not cover, clippy's
-     `renamed_function_params` does not run, and `abbreviation` spares the parameters of a
-     trait implementation other than those of `From`, `FromStr`, `TryFrom` and `Visit`, so a
-     parameter renamed from the trait's name to a forbidden abbreviation, such as `val` for the
-     `ex` of rustc's `Visitor::visit_expr`, is not reported (#460; comment 4807970978, 2026-12-05,
-     <https://github.com/namicfd/nami/pull/336#discussion_r4807970978>); nor does
-     `min_ident_chars` run there, so a short name in `lints/` is not reported either (#462;
-     the code owner's decision of 2026-12-05 below);
-   - a parameter that a trait declares as `_` or with a leading `_` is named by the
-     implementation, which clippy's `renamed_function_params` allows, and `abbreviation`
-     spares it as a trait-implementation parameter, so a forbidden abbreviation there is not
-     reported; no trait that nami declares has such a parameter, and the implementations of
-     rustc's `LateLintPass` in `lints/src/lib.rs` name them `cx`, `expression` and `local`
-     (#461; the code owner's decision of 2026-12-05 below). This is not a route that only a
-     deliberate act takes: `ctx` or `val` there is an ordinary spelling, an honest-mistake gap
-     under ADR-20261202-1638, and it is waived only because no nami code hits it.
+   by the code owner on pull request #336:
+   - `callbacks-last` and `callbacks-last-imported` do not see a callback behind a type alias
+     that neither of them reads (their rows in `xtask/src/tidy/registry.rs` list the aliases
+     each reads), such as one in a file with a glob `use`, one behind a re-export, or an alias
+     of an alias declared in another file (#1004; accepted as #442 in comment 4804768775,
+     2026-12-04);
+   - `abbreviation` and `qualifier-last` read a name that a call passes, for the body to declare,
+     to a `macro_rules!` macro, as far as the module docs of `xtask/src/tidy/naming.rs` and
+     `xtask/src/tidy/macro_match.rs` say, which list what they do not read. What stays unread and
+     unreported is, among others, a name that the body declares inside a larger pattern, before the
+     last alternative of an or-pattern or as a lifetime generic parameter, and a call of a macro
+     from outside the workspace. #775 (#446) closed the limit that the code owner accepted in
+     comment 4805407289, 2026-12-04
+     (<https://github.com/namicfd/nami/pull/336#discussion_r4805407289>), and #978 (#770) and #1019
+     (#773, #774) closed most of what it left.
 
    The code owner decided on 2026-12-05, in comments by `cxkoda` on pull request #336
    (<https://github.com/namicfd/nami/pull/336#issuecomment-7429191606> and
-   <https://github.com/namicfd/nami/pull/336#issuecomment-7431348246>), that further corner
-   cases of these rules that no nami code hits are follow-up issues and known limits listed
-   here, and do not block it, while gaps that nami code hits still block; and that the short
-   names in `lints/` (#462), which nami code does use, are a known limit too.
+   <https://github.com/namicfd/nami/pull/336#issuecomment-7431348246>), that further corner cases
+   of these rules that no nami code hits are follow-up issues and known limits listed here, and do
+   not block it, while gaps that nami code hits still block.
 
 The maintainer decided points 1 and 2 in a code-owner comment on pull request #336 on
 2026-12-04 (comment 4798515281, on its `xtask/expect-budget.txt` thread), and point 3 in another
@@ -86,26 +77,21 @@ code-owner comment on the same pull request on 2026-12-04 (comment 4802989265, o
 
 ## Enforcement
 
-- Point 1: tidy's `expect-budget` rule holds the count of `expect(...)` suppressions equal to
-  `xtask/expect-budget.txt`, so a sixth expect fails it. It compares a count and does not name
-  the three, so an expect that replaces one of them is left to review.
-- Point 2: issue #342. No check makes the rename happen; the issue tracks it.
+- Points 1 and 2: spent. Tidy's `expect-budget` rule holds the count of `expect(...)` suppressions
+  equal to `xtask/expect-budget.txt`.
 - Point 3: tidy's `abbreviation` rule spares the names an `impl Trait for Type` block's trait
   dictates (`abbreviation_rule_fires`); `min_ident_chars` spares a parameter that keeps its
   trait's name (`trait_parameter_names_stay_silent` in `xtask/tests/clippy_fixtures.rs`); and
   `abbreviations_are_tidy_s_alone` holds `clippy.toml` free of `disallowed-names`.
-- Point 4: the type-alias limit is recorded in the `callbacks-last` row of
-  `xtask/src/tidy/registry.rs`, and the macro-argument limit in the `abbreviation` and
-  `qualifier-last` rows and in `rust_source.rs`'s module doc; issues #442, #446, #460, #461
-  and #462 track their fixes.
+- Point 4: the type-alias limit is recorded in the `callbacks-last` and `callbacks-last-imported`
+  rows of `xtask/src/tidy/registry.rs`, and #1004 tracks its fix. The macro-argument limits are
+  recorded in the two module docs that point 4 names; no open issue tracks them.
 
 ## Consequences
 
-- `min_ident_chars` is silent on three fields until #342 is done.
+- `min_ident_chars` was silent on three fields until #342 was done.
 - Clippy's `disallowed_names` no longer reports the forbidden abbreviations. Tidy's
   `abbreviation` reports them, as whole names and as segments of longer ones, in every crate.
-- The ratchet's row reader keeps the name `id` meanwhile, so rules added in the meantime keep
-  writing `id:` in their rows.
 
 ## Alternatives considered
 
@@ -123,5 +109,5 @@ code-owner comment on the same pull request on 2026-12-04 (comment 4802989265, o
 
 - Pull request #336: `min_ident_chars` reported these three fields among about 345 short
   names; the others were renamed.
-- `xtask/src/ratchet/dialect/registry.rs` (`COMPARED`) and `xtask/src/ratchet/source.rs` read
-  the rows' `id` field by name.
+- Then, `xtask/src/ratchet/dialect/registry.rs` (`COMPARED`) and `xtask/src/ratchet/source.rs`
+  read the rows' `id` field by name.

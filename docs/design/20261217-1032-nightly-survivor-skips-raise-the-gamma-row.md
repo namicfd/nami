@@ -2,21 +2,23 @@
 
 - Date: 2026-12-17
 - Deciders: maintainer
-- Amends: ADR-20261215-1734 (point 4: the scoped budget raise holds for every pull request
-  that fixes nightly survivors); ADR-20261215-2115 (point 2: its reading of point 4, #812 and
-  the pull requests that fix the issues #817, #818 and #819, is no longer the limit)
+- Amends: ADR-20261215-1734 (point 4: the scoped budget raise holds for every pull request that
+  fixes nightly survivors, not only for #812 and the pull requests that fix the issues #817,
+  #818 and #819)
 - Summary: A pull request that fixes mutants that survived the nightly cargo-gamma run may raise a
   file's `gamma` row of `xtask/expect-budget.txt`, and the total, by exactly the reasoned
   cargo-gamma directives, such as `gamma::skip`, it adds to that file, each listed under Rule
   changes with its reason; the base gate accepts that rise and no other, and needs no ruling per
   pull request.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: Amends and the Context say which raise point
+  4 of ADR-20261215-1734 gave
 
 ## Context
 
 The nightly cargo-gamma shards fail on any mutant that survives (ADR-20261204-1926, point 7). Some
 survivors are equivalent, and ADR-20261215-1734 (points 2 and 3) answers them with a reasoned
-`gamma::skip`, which counts in the suppression budget (ADR-20261204-1926, point 10). Its point 4,
-as ADR-20261215-2115 (point 2) reads it, lets #812 and the pull requests that fix the issues #817,
+`gamma::skip`, which counts in the suppression budget (ADR-20261204-1926, point 10). Its point 4
+lets #812 and the pull requests that fix the issues #817,
 #818 and #819 raise the budget by exactly the skips they add. Every later survivor fix needs the
 same raise, and so a code owner's confirmation on each pull request, though the
 ruling is the same each time.
@@ -25,11 +27,11 @@ ruling is the same each time.
 (ADR-0020), so it fails on any raise, also on one that point 4 allows. The code owner, or the
 approver that acts for them, then has to read the log and tell an allowed raise from another.
 
-By the Chief of Staff's relay, the maintainer asked for this change on 2026-12-17 (red-tape
-item B): let a survivor fix raise the `gamma` row by exactly its new reasoned skips, keep every
-other raise red, and say so in an ADR. The request is relayed to the author and not recorded in
-the tree. As with ADR-20261215-2115, point 2, this decision holds only once a code owner confirms
-it, and the matching points of the reviewers' instructions, in a comment on pull request #1001.
+By the Chief of Staff's relay, the maintainer asked for this change on 2026-12-17 (red-tape item
+B): let a survivor fix raise the `gamma` row by exactly its new reasoned skips, keep every other
+raise red, and say so in an ADR. The request is relayed to the author and not recorded in the
+tree. This decision holds only once a code owner confirms it, and the matching points of the
+reviewers' instructions, in a comment on pull request #1001.
 
 ## Decision
 

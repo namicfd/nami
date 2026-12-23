@@ -4,6 +4,8 @@
 - Deciders: maintainer
 - Amends: ADR-0003, ADR-0006
 - Summary: Drop `arithmetic_side_effects`, `default_numeric_fallback` and the `Vec` bans; allow `missing_panics_doc`.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the `Vec` ban of `kernels` and `base` says
+  what holds it
 
 ## Context
 
@@ -24,7 +26,7 @@ ADR-0003 and ADR-0006 proposed a lint table before any code existed. Compiling t
 4. **Do not ban `Vec::push`, `Extend::extend` or `vec!` with `disallowed-*` lists.**
    - Clippy cannot scope a ban to code that runs after init, and the init code in `solver` legitimately allocates.
    - Allocation after init is enforced instead by:
-     - the compiler: `kernels` and `base` are `no_std` without `alloc`;
+     - `kernels` and `base` are `no_std` without `alloc`, held as ADR-0003's Enforcement says;
      - the counting-allocator test (ADR-0003);
      - the `Box<[T]>` storage rule (`TIGER_STYLE.md`).
 
@@ -48,7 +50,7 @@ The workspace `[workspace.lints]` table in `Cargo.toml`, plus `clippy.toml` and 
 ## Alternatives considered
 
 - **Keep `arithmetic_side_effects` and require `checked_*` everywhere.** Rejected. It is verbose, duplicates the overflow checks, and invites agents to scatter `#[expect]`.
-- **Keep the `Vec` bans with per-crate `clippy.toml` files.** Rejected. The `no_std` crates already make the ban a compile error, and duplicating `clippy.toml` per crate drifts.
+- **Keep the `Vec` bans with per-crate `clippy.toml` files.** Rejected. Outside their tests, in the `no_std` crates, `Vec` does not exist unless the crate declares `extern crate alloc` or `extern crate std`, which tidy's `alloc-free-crate` ban and `extern-crate-std` rule reject, so those crates already have the ban; and duplicating `clippy.toml` per crate drifts.
 
 ## Evidence
 

@@ -8,6 +8,8 @@
 - Summary: The determinism probe is `crates/kernels/tests/determinism.rs` with every check
   that file makes, in every build that ADR-20261204-1031 names; a PR that adds a check to it
   needs no amendment of ADR-20261204-1031.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: Enforcement, the gates run the probe in the
+  release profile too
 
 ## Context
 
@@ -39,9 +41,9 @@ probe's number of values, and later checks need no amendment.
 
 ## Enforcement
 
-The gates run the probe under cargo and Bazel in the dev and release-checked profiles. The
-release profile (`bazel/README.md`) and cargo at `-Ctarget-cpu=x86-64` run in no gate: they
-are checked by hand. No mechanism counts the probe's checks; there is nothing to count against.
+The gates run the probe under cargo and Bazel in the dev, release-checked and release profiles.
+The probe with cargo at `-Ctarget-cpu=x86-64` runs in no gate: it is checked by hand. No mechanism
+counts the probe's checks; there is nothing to count against.
 
 ## Consequences
 

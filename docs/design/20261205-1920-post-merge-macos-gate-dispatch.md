@@ -2,19 +2,20 @@
 
 - Date: 2026-12-05
 - Deciders: maintainer
-- Amends: ADR-20261202-1025 (point 5: what a dispatch of `post-merge` runs)
 - Summary: A dispatch of `post-merge.yml` with `only: macos-gate` runs none of the nightly-only
-  jobs; the schedule, a push to `main`, and a dispatch of `only: all` (the default) run what
-  they ran.
+  jobs; the schedule, a push to `main`, and a dispatch of `only: all` (the default) run what they
+  ran.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: Amends and point 3 no longer name a deleted
+  ADR
 
 ## Context
 
 `post-merge.yml` runs the macOS gate on every push to `main` and nightly, and on a
-`workflow_dispatch`, which the maintainer starts (agents only re-run, ADR-20261202-1025, point
-5). A dispatch also runs the nightly's other jobs, which run only on the schedule or a dispatch:
-`ratchet (canonical diffs)` and the mutants (full) shards. On `main`, the shards' matrix runs
-for hours on the home runners (ADR-20261202-2031). On another branch, the home runners refuse
-it (ADR-20261203-0937, point 3), so it fails there, or runs on `ubuntu-latest` while
+`workflow_dispatch`, which the maintainer starts (agents only re-run, as AGENTS.md's rule on
+Actions write says). A dispatch also runs the nightly's other jobs, which run only on the schedule
+or a dispatch: `ratchet (canonical diffs)` and the mutants (full) shards. On `main`, the shards'
+matrix runs for hours on the home runners (ADR-20261202-2031). On another branch, the home runners
+refuse it (ADR-20261203-0937, point 3), so it fails there, or runs on `ubuntu-latest` while
 `NAMI_NIGHTLY_RUNNER` is unset.
 
 CI phase 3, step 1 (#523, ADR-20261205-1214) moves the macOS gate to Bazel. The gate runs by
@@ -33,8 +34,8 @@ step 1 took five of them.
 2. **Nothing else changes.** The schedule and a push to `main` run what they ran, and a dispatch
    of `all`, or one that gives no `only`, runs every job a scheduled run runs. The nightly's
    checks keep their schedule; `only: macos-gate` affects only the dispatch that chose it.
-3. **Who may dispatch is unchanged** (ADR-20261202-1025, point 5). An agent that needs the
-   macOS gate on its branch asks for the dispatch and names its inputs.
+3. **Who may dispatch is unchanged:** the maintainer. An agent that needs the macOS gate on its
+   branch asks for the dispatch and names its inputs.
 
 ## Enforcement
 
