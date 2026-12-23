@@ -179,7 +179,7 @@ tidy rule kernel-float-alias: removed
 tidy rule kill-program: removed
 tidy rule line-length: removed
 tidy rule lint-library-order: removed
-tidy rule orphan-module: removed
+tidy rule orphan-module: not reported at xtask/src/forgotten.rs:0 of xtask/fixtures/workspace/orphan-module/forgotten.fires.fixture
 tidy rule planned-task: removed
 tidy rule qualifier-last: removed
 tidy rule shell-host-program: removed
