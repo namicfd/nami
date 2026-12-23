@@ -144,8 +144,8 @@ the code owner. **No task is `changes-results`:** none changes the solver, and
   workflow that is not a required check runs the other tests and a render through the app's
   binary (ADR-20261217-0004, Enforcement, point 7).
 - **Every new view and request names its test** in its task section (Enforcement).
-- TigerStyle applies in full: assertions, functions of at most 70 lines, `u32` newtypes from
-  `base` where the core indexes cells. Floats are `f64` in the core; a value read as `f32` is
+- TigerStyle applies in full: assertions, functions of at most 60 lines of code, `u32` newtypes
+  from `base` where the core indexes cells. Floats are `f64` in the core; a value read as `f32` is
   labelled as such in the answer.
 
 ## Tasks

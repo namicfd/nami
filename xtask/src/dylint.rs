@@ -280,7 +280,7 @@ mod tests {
     // are linted, and the command is pinned word for word (ADR-20261203-0900, ADR-20261217-0002,
     // point 4, ADR-20261223-0701).
     #[test]
-    fn the_lints_skip_only_taskui_and_viewer() {
+    fn the_lints_skip_only_the_tools_taskui_and_viewer() {
         let members = [
             ("kernels", "crates/kernels"),
             ("taskui", "apps/taskui"),
