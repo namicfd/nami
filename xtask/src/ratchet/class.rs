@@ -2366,7 +2366,7 @@ mod tests {
         assert_eq!(names.lints.len(), 3, "{names:?}");
     }
 
-    // Goal: a new lint is additive in the layout that tidy's `lint-library-order` keeps: its
+    // Goal: a new lint is additive in the layout of `lints/src/lib.rs`: its
     // own file; in `lib.rs`, its module, its line in the docs' lint list, and its declaration,
     // pass and `impl<'tcx> LateLintPass<'tcx>` inserted between two lints' blocks, and its own
     // `register_lints(&[NAME]);` and its pass's registration inserted between two lints'
@@ -2437,8 +2437,7 @@ mod tests {
     }
 
     // Goal: a `register_lints` statement is a dispatch call only when it names exactly one
-    // lint, a new one (ADR-20261202-2045). Tidy's `lint-library-order` refuses only two or more
-    // names; the class also requires the one name to be new. Two new lints, each in a statement
+    // lint, a new one (ADR-20261202-2045). Two new lints, each in a statement
     // of its own, are additive; one new statement that names both is an edit, and so is one
     // that names an existing lint, none, or a new one by a qualified path or with an attribute,
     // or that passes the array as `&mut`.
@@ -2485,9 +2484,8 @@ mod tests {
     // Goal: the new items that only declare, a struct, an enum, a union, a file module's
     // declaration and a lint or pass declared by macro, are recorded with their lines, doc comments
     // included; a function, a trait and an `impl` are not. A new lint appended to the base's
-    // `register_lints` statement is an edit like any other changed statement: tidy's
-    // `lint-library-order` refuses a call that names two lints, and a new lint adds its own
-    // statement (`a_new_lint_is_additive`).
+    // `register_lints` statement is an edit like any other changed statement: a new lint adds its
+    // own statement (`a_new_lint_is_additive`).
     #[test]
     fn declarations_are_recorded_with_their_lines() {
         let path = "lints/src/extra.rs";

@@ -9,10 +9,10 @@
 //!   `Vec<Violation>`, and `place` is a report list of the function the call is in, such as
 //!   `self.violations` ([`super::sinks`]): a new rule's reports are added to the existing ones, and
 //!   nothing else is. On any other place, such as an allow-list, it is an edit;
-//! - `place.register_lints(&[NEW]);`, naming exactly one lint, a new one, by its plain name. In a
-//!   top-level function `register_lints` below `lints/src/`, tidy's `lint-library-order` refuses a
-//!   call that names two or more lints, and the ratchet's dialect refuses every other
-//!   `register_lints` call (ADR-20261202-2045);
+//! - `place.register_lints(&[NEW]);`, naming exactly one lint, a new one, by its plain name. No
+//!   other check asks for one lint a call; a new call that names two or more is an edit here, and
+//!   the ratchet's dialect refuses a `register_lints` call outside a top-level function
+//!   `register_lints` below `lints/src/` (ADR-20261202-2045);
 //! - `place.register_late_lint_pass(Box::new(|_| Box::new(NewPass)));`, and the same with
 //!   `register_early_lint_pass`, for a new lint pass.
 //!

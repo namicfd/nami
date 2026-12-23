@@ -68,7 +68,7 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
   for a new session, and say so if that session's start reports that the hook could not
   export one.
 - **After every edit,** a `.rs` file is formatted, and the edited file is checked against the tidy
-  rules that need only that file. Manifests, ADRs and `TIGER_STYLE.md` are checked too. Fix what is reported straight away.
+  rules that need only that file. Manifests and ADRs are checked too. Fix what is reported straight away.
 - **Before every Bash command,** a command that holds a heredoc is refused (see Workflow).
 - **Before you stop,** `just check` and `just dylint` run, unless your tree equals `main` or the
   last tree that passed. Where the checkout has a Bazel build (`MODULE.bazel`), the hook runs

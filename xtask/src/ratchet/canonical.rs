@@ -110,12 +110,12 @@ fn to_line_number(",
 const LIB: &str = "lints/src/lib.rs";
 
 /// The base's first lint registration, before which the new lint's two statements go, since
-/// `nami_empty_match` sorts first by name (tidy's `lint-library-order`).
+/// `nami_empty_match` sorts first by name.
 const FIRST_REGISTRATION: &str = "    lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);\n";
 
 /// A new lint, `nami_empty_match`, at `Deny`, with a UI case and the output it expects.
 ///
-/// It is in the layout that tidy's `lint-library-order` keeps, each line at its place by name:
+/// It is in the layout of `lints/src/lib.rs`, each line at its place by name:
 /// its module, its line in the docs' lint list, its declaration, pass and `impl` as one block
 /// before the base's first, and its own `register_lints(&[NAMI_EMPTY_MATCH]);` and its pass's
 /// registration between two of the base's statements.

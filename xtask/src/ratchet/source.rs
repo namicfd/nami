@@ -34,7 +34,7 @@ const LINT_LIBRARY: &str = "lints/src/lib.rs";
 ///
 /// Their rule ids need cases. `workspace.rs` and `rules_doc.rs` call no `check_*` outside their
 /// tests: their rules are called from `check_tree` in `tidy.rs`, which is core
-/// (ADR-20261204-0428). `naming.rs` calls none either: `rust_source.rs` calls its `naming`.
+/// (ADR-20261204-0428). ADR-20261223-0701 removed `naming.rs` and `style_guide.rs`.
 pub const RULE_MODULES: [&str; 10] = [
     "xtask/src/tidy/docs.rs",
     "xtask/src/tidy/lints.rs",
