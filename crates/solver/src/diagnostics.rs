@@ -447,11 +447,11 @@ mod tests {
         assert!(lines[1].len() > capacity - 4, "the buffer is used up to a character");
     }
 
-    // Goal: a message that fills the buffer to its last byte is written whole, and once a message
-    // is cut nothing after the cut is written, even a character that would still fit. Method: the
-    // buffer has an odd number of bytes for the message, so characters of two bytes leave one, and
-    // the character of one byte comes in a piece of its own, which the escaper is given after the
-    // cut.
+    // Goal: a message that fills the buffer's room for a message to its last byte is written
+    // whole, and once a message is cut nothing after the cut is written, even a character that
+    // would still fit. Method: the room is an odd number of bytes, so characters of two bytes
+    // leave one, and the character of one byte comes in a piece of its own, which the escaper is
+    // given after the cut.
     #[test]
     fn a_message_is_cut_only_when_it_does_not_fit() {
         let room = ERROR_LINE_CAPACITY - "ERROR ".len() - " [truncated]\n".len();
