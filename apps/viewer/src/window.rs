@@ -277,7 +277,7 @@ mod tests {
 
     use super::{AppView, open, state_after};
     use crate::app::{Action, BAR_HEIGHT, FONT_FAMILY, State, ViewKind};
-    use crate::headless::{WindowSize, measurer, render_clicked, render_state};
+    use crate::headless::{WindowSize, measurer, render_clicked, render_dragged, render_state};
     use crate::script;
     use crate::views::profile::testing::Scratch;
     use crate::views::profile::{BUTTON_WIDTH, SLIDER_HEIGHT};
@@ -374,10 +374,11 @@ mod tests {
     }
 
     // Goal: the slider's buttons step to the next time and the one before, and stop at the
-    // ends, and a click on the track goes to the time there. Method: click in a window with
-    // a run of three times, and compare with the render of the state at the expected position.
+    // ends; a click on the track goes to the time there, and a drag along it follows the mouse
+    // until the button goes up. Method: click and drag in a window with a run of three times,
+    // and compare with the render of the state at the expected position.
     #[test]
-    fn clicking_the_slider_moves_it() {
+    fn clicking_or_dragging_the_slider_moves_it() {
         let renders = "it renders (see headless.rs's tests)";
         let scratch = Scratch::new("window");
         for (number, time) in [(0, 0.0), (1, 0.5), (2, 1.0)] {
@@ -405,6 +406,11 @@ mod tests {
         ] {
             let clicked = render_clicked(first.clone(), clicks).expect(renders).image;
             assert_eq!(clicked, shots[position], "{clicks:?} lead to position {position}");
+        }
+        let [left, middle, right] = [40.0, 320.0, 600.0].map(|place| (place, row));
+        for (path, position) in [(&[left, middle][..], 1), (&[left, middle, right], 2)] {
+            let dragged = render_dragged(first.clone(), path).expect(renders).image;
+            assert_eq!(dragged, shots[position], "a drag along {path:?} ends at {position}");
         }
     }
 

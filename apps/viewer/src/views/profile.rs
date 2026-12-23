@@ -5,8 +5,8 @@
 //! the slider's position among them. The slider steps through every time that one of the runs
 //! holds. Nothing is interpolated in time: each run shows its latest output at or before the
 //! slider's time, or its first if it has none yet, and the legend gives the time of what it shows.
-//! Each run is asked for one sample per pixel, and its steps lie on the edges that the answer
-//! gives, since samples may differ by a cell in width.
+//! Each run is asked for one sample per logical pixel of the window's width, and its steps lie on
+//! the edges that the answer gives, since samples may differ by a cell in width.
 //!
 //! The runs are listed when they are opened: a later output shows once they are opened again.
 
@@ -414,6 +414,18 @@ different_build = ""
                 fs::write(output.join(name), bytes).expect("the output's file is written");
             }
         }
+
+        /// Replaces each of `changes`, a text and its new one, in the index of the output time 0
+        /// of `run`.
+        pub(crate) fn reindex(&self, run: &str, changes: &[(&str, &str)]) {
+            let index = Path::new(&*self.run(run)).join("field/000000.ndf/index.toml");
+            let mut content = fs::read_to_string(&index).expect("the index is there");
+            for (old, new) in changes {
+                assert!(content.contains(old), "the index holds {old:?}");
+                content = content.replace(old, new);
+            }
+            fs::write(&index, content).expect("the index is written");
+        }
     }
 }
 
@@ -547,6 +559,32 @@ mod tests {
         let missing = Overlay { variable: "rho".into(), ..named(&["one/run"]) };
         let error = Profiles::open(missing).expect("the run opens").plot(SIZE, 640);
         assert!(format!("{:#}", error.expect_err("no `rho`")).contains("`rho`"), "the variable");
+    }
+
+    // Goal: runs along different axes, and cells whose edges are the same number, are errors that
+    // say so. Method: a run along x beside one along y, and one of 4 cells in a domain that is
+    // one step of an f64 wide.
+    #[test]
+    fn runs_that_cannot_be_drawn_are_refused() {
+        let scratch = Scratch::new("undrawable");
+        for run in ["along_x", "along_y"] {
+            scratch.write(run, (0, 0.0), &[1.0, 2.0]);
+        }
+        // Each change is of the mesh's cells and of the block's.
+        let turned = [("cells.x = 2", "cells.x = 1"), ("cells.y = 1", "cells.y = 2")];
+        scratch.reindex("along_y", &turned);
+        scratch.write("narrow", (0, 0.0), &[1.0, 2.0, 3.0, 4.0]);
+        let bounds = [
+            ("lower.x = 0e0", "lower.x = 1e0"),
+            ("upper.x = 1e0", "upper.x = 1.0000000000000002e0"),
+        ];
+        scratch.reindex("narrow", &bounds);
+        let message = |runs: &[&str]| {
+            let profiles = Profiles::open(scratch.overlay(runs)).expect("the runs open");
+            format!("{:#}", profiles.plot(SIZE, 640).expect_err("it cannot be drawn"))
+        };
+        assert_eq!(message(&["along_x", "along_y"]), "the runs lie along different axes: x, y");
+        assert_eq!(message(&["narrow"]), "the cells of narrow are too narrow to draw");
     }
 
     // Goal: the knob goes from the track's one end to the other, and a place in the window

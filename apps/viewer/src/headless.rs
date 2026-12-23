@@ -182,29 +182,77 @@ fn draw<View: Render>(
 /// place in the window in logical pixels, from its top-left corner.
 #[cfg(all(test, not(target_os = "macos")))]
 pub(crate) fn render_clicked(state: State, clicks: &[(f32, f32)]) -> anyhow::Result<Shot> {
-    use gpui::{
-        DispatchEventResult, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
+    let inputs: Vec<_> = clicks.iter().flat_map(|&place| [press(place), release(place)]).collect();
+    render_after(state, &inputs)
+}
+
+/// Renders `state` as [`render_state`] does, after a drag along `path`: the left button goes down
+/// at its first place, is held over the others and goes up at the last; then the mouse moves back
+/// to the first with no button held.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn render_dragged(state: State, path: &[(f32, f32)]) -> anyhow::Result<Shot> {
+    let (Some(&first), Some(&last)) = (path.first(), path.last()) else {
+        anyhow::bail!("a drag needs a place to start");
     };
+    let held = path.iter().skip(1).map(|&place| moved(place, Some(gpui::MouseButton::Left)));
+    let mut inputs = vec![press(first)];
+    inputs.extend(held);
+    inputs.extend([release(last), moved(first, None)]);
+    render_after(state, &inputs)
+}
+
+/// The left button going down at `place`.
+#[cfg(all(test, not(target_os = "macos")))]
+fn press((left, top): (f32, f32)) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: gpui::point(px(left), px(top)),
+        modifiers: gpui::Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    })
+}
+
+/// The left button going up at `place`.
+#[cfg(all(test, not(target_os = "macos")))]
+fn release((left, top): (f32, f32)) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+        button: gpui::MouseButton::Left,
+        position: gpui::point(px(left), px(top)),
+        modifiers: gpui::Modifiers::default(),
+        click_count: 1,
+    })
+}
+
+/// The mouse arriving at `place` with `pressed_button` held.
+#[cfg(all(test, not(target_os = "macos")))]
+fn moved(
+    (left, top): (f32, f32),
+    pressed_button: Option<gpui::MouseButton>,
+) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: gpui::point(px(left), px(top)),
+        pressed_button,
+        modifiers: gpui::Modifiers::default(),
+    })
+}
+
+/// Renders `state` as [`render_state`] does, after the mouse's `inputs`, in order.
+#[cfg(all(test, not(target_os = "macos")))]
+fn render_after(state: State, inputs: &[gpui::PlatformInput]) -> anyhow::Result<Shot> {
     let WindowSize { width, height } = state.window;
     let bounds = size(px(f32::from(width)), px(f32::from(height)));
     let mut headless = app();
     let view = AppView::new(state);
     let handle =
         headless.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?.into();
-    for &(left, top) in clicks {
-        // A click lands on what the last frame drew.
+    for input in inputs {
+        // An input lands on what the last frame drew.
         let frame = capture(&mut headless, handle, bounds)?;
-        assert!(!is_one_colour(&frame.image), "there is something to click");
-        let (button, position) = (MouseButton::Left, gpui::point(px(left), px(top)));
-        let modifiers = Modifiers::default();
-        let press =
-            MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false };
-        let release = MouseUpEvent { button, position, modifiers, click_count: 1 };
-        for event in [PlatformInput::MouseDown(press), PlatformInput::MouseUp(release)] {
-            headless.update_window(handle, |_, window, app| {
-                let _: DispatchEventResult = window.dispatch_event(event, app);
-            })?;
-        }
+        assert!(!is_one_colour(&frame.image), "there is something under the mouse");
+        headless.update_window(handle, |_, window, app| {
+            let _: gpui::DispatchEventResult = window.dispatch_event(input.clone(), app);
+        })?;
     }
     capture(&mut headless, handle, bounds)
 }
