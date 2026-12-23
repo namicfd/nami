@@ -653,7 +653,8 @@ pub const RULES: &[Rule] = &[
                  aside, in their order; other attributes may follow. The nami-only lints are \
                  `print_stdout`, `print_stderr`, `std_instead_of_core` and \
                  `std_instead_of_alloc`, which Cargo.toml's lint table cannot set for some crates \
-                 alone. The last attribute makes a doctest that compiles with a warning fail. \
+                 alone. The last attribute, which the strict-rust plan adds to those of \
+                 ADR-0033, makes a doctest that compiles with a warning fail. \
                  `extern crate alloc` in `base` or `kernels` is the ban `alloc-free-crate`'s to \
                  report. A root that does not parse is reported by `parse` instead.",
         reference: "ADR-0033, point 1",
@@ -672,8 +673,11 @@ pub const RULES: &[Rule] = &[
                  anchor; in Markdown also the target of a link. It is in the tree, or below an \
                  `owner_paths` entry of a task that does not pass yet, for a file below `docs/`, \
                  or below a row of `ABSENT_PATHS` in `xtask/src/tidy/docs.rs`, each with its \
-                 reason: paths that a tool makes or an example uses, and for files below `docs/` \
-                 paths that the tree once held or a decision names. A section is what follows the \
+                 reason: for any file, paths that a tool makes or an example uses, files of other \
+                 repositories, and two files that rules of tidy name although the tree has \
+                 neither, the planned `docs/glossary.md` and the retired `xtask/agent-token.sh`; \
+                 for files below `docs/` also other paths that are planned or gone, or that a \
+                 record names. A section is what follows the \
                  guide's name and a comma, if it starts with a capital letter: a heading or the \
                  bold lead of a paragraph. A rule is the code span after the words tidy rule, or \
                  the id in the brackets of an error outside string literals, where a check of the \

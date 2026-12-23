@@ -226,7 +226,7 @@ enum CitedIn {
 
 /// The rows of [`AbsentPath`], sorted by path. A citation of a file that never was is wrong, so a
 /// row names a path that a tool makes, that another repository or an example holds, or that
-/// this tree once held or a record names as an idea.
+/// this tree once held or that is planned or a record names as an idea.
 const ABSENT_PATHS: &[AbsentPath] = &[
     AbsentPath {
         path: ".cargo/config",
@@ -367,12 +367,12 @@ const ABSENT_PATHS: &[AbsentPath] = &[
     AbsentPath {
         path: "xtask/src/ratchet/carry.rs",
         cited_in: CitedIn::Records,
-        reason: "removed since ADR-0022 named it",
+        reason: "removed (ADR-20261205-1116)",
     },
     AbsentPath {
         path: "xtask/src/ratchet/mutants.rs",
         cited_in: CitedIn::Records,
-        reason: "removed (ADR-20261204-2002)",
+        reason: "removed (ADR-20261205-1116)",
     },
 ];
 

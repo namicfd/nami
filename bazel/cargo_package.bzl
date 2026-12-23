@@ -357,8 +357,9 @@ def cargo_package(
 def _rustdoc(name, crate):
     """The rustdoc check: the documentation of `crate`, private items included, without a warning.
 
-    `bazel test //...` builds it, so a broken intra-doc link fails the gate (ADR-0033). The lints of
-    Cargo.toml's `[workspace.lints.rustdoc]` reach rustdoc through the crate's `lint_config`.
+    `bazel test //...` builds it, so a broken intra-doc link fails the gate (the strict-rust plan,
+    task `rustdoc-gate`). The lints of Cargo.toml's `[workspace.lints.rustdoc]` reach rustdoc
+    through the crate's `lint_config`.
 
     Args:
         name: the target's name.
