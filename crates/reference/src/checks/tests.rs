@@ -385,9 +385,9 @@ fn a_case_coarser_than_32_cells_is_refused() {
 // Goal: each boundary type this test lists, declared alone, selects a check of its own
 // (ADR-0007: each boundary type gets its own reference). The guarantee for every variant is not
 // this test but the exhaustive `match` of `boundary_checks`, which fails to compile on a new
-// variant until it selects checks. Method: the test lists the variants by hand and asserts that
-// each selects at least one check (`boundary_checks` itself asserts that none is generic); its
-// own `match` only reminds whoever adds a variant to list it.
+// variant until an arm selects its checks or refuses it, as it does outflow. Method: the test lists
+// the variants by hand and asserts that each selects at least one check (`boundary_checks` itself
+// asserts that none is generic); its own `match` only reminds whoever adds a variant to list it.
 #[test]
 fn each_declared_boundary_has_a_check() {
     let every = [Boundary::Periodic];
@@ -932,8 +932,9 @@ fn an_euler_step_longer_than_the_cfl_limit_fails_the_step_rule() {
 
 // Goal: an update of the primitive variables, not in flux-difference form, fails conservation
 // (invariants tier; FVM §12.9). Method: the quasi-linear update of ρ, u, v, w and p, which changes
-// the totals by terms of second order in the data's differences per step; the conservation check
-// alone fails it, as itself, on the first case.
+// the totals by terms of second order in the data's differences per step; run alone, the
+// conservation check fails it as itself, on the first case. Other checks may fail it too: its
+// diffusion is not rounded alike on both sides of a cell, so its mirror differs in the last digit.
 #[test]
 fn an_update_of_the_primitive_variables_fails_conservation() {
     let failure =

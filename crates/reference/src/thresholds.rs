@@ -594,11 +594,13 @@ pub const STEP_RULE_ROUNDING: f64 = 4.0 * f64::EPSILON;
 /// size enters. In units of u `M_k` per cell:
 ///
 /// - the rounding of the new average, 1, and the two compensated sums of the check, 4;
-/// - the k = 4 roundings of δᵢ = (Δt / Δx)(F(i + ½) − F(i − ½)). With |F| ≤ φ S `M_k` and Δt / Δx ≤
-///   ν / S, |δᵢ| ≤ 2φν `M_k`: 2kφν;
+/// - the k = 4 roundings of δᵢ = (Δt / Δx)(F(i + ½) − F(i − ½)). Let s ≤ S be the largest |u| + c
+///   of the state that the step starts from. Then Δt / Δx ≤ ν / s and |F| ≤ φ s `M_k`, with the
+///   scales of that state, which are at most the run's. So |δᵢ| ≤ 2φν `M_k`: 2kφν;
 /// - what an outflow run adds, at most 4 (below).
 ///
-/// **The bound φ.** Let every fan bound be at most β S in magnitude, with β = 2. The bounds of the
+/// **The bound φ.** Here R, S, P and `M_k` are those of the state that the step starts from, so
+/// that S is its s. Let every fan bound be at most β S in magnitude, with β = 2. The bounds of the
 /// plan (Guermond and Popov 2016) can exceed every cell's |u| + c, most where a shock runs into
 /// thin gas: at the initial jumps of the plan's Riemann problems by at most 1.49, on Sod's
 /// (tested below). Rusanov's speed has β = 1.
@@ -652,21 +654,24 @@ pub const CONSERVATION_CONSTANT_EULER: f64 = 25.0;
 /// - β = 3, since a reconstructed face state can pair a neighbour's high pressure with a low
 ///   density: φ = (1 + β) + 1/γ + ½β (1/γ + 1 + β) < 12.5;
 /// - the averages inside a step are not seen by the check, and the Euler equations have no maximum
-///   principle to bound them. Their scales, and the fluxes in those units, are taken to be at most
-///   5/4 of those of the averages between steps. That factor multiplies the combination, the new
-///   average and δᵢ;
+///   principle to bound them. Their scales are taken to be at most 5/4 of those of the averages
+///   between steps, a factor on the combination and the new average;
+/// - a stage's flux is at most φ S′ `M_k`′, with S′ and `M_k`′ of the averages that the stage
+///   starts from, while Δt / Δx ≤ ν / s has the speed s of the step's start. (S′/s)(`M_k`′/`M_k`),
+///   which multiplies δᵢ, is taken to be at most 3/2. It is largest in the first step from a jump
+///   at rest, where the gas starts to move within the step;
 /// - an outflow run adds at most 7: the 3.2 of a donor-cell step, and the drift of the far states,
 ///   which the combination rounds by at most 4u per stage. After j stages the relative drift is 4j
 ///   u, which changes a physical flux by at most 7 times as much of S `M_k`. Summed over the two
 ///   faces and the ns stages it is 28ν (ns)² u `M_k`, or 28ν ns/N ≤ 3.5 per stage in units of u N
 ///   `M_k`, since a stage carries data two cells, so that 2ns ≤ N/2.
 ///
-/// In all (5 · 5/4 + 4 + 7 + 2kφν · 5/4)/2 · ε per stage, which is 39.9 at ν = ½ and k = 4. 50
-/// allows one rounding more than counted in δᵢ (k = 5 gives 47.7), not two (55.5).
+/// In all (5 · 5/4 + 4 + 7 + 2kφν · 3/2)/2 · ε per stage, which is 46.2 at ν = ½ and k = 4,
+/// rounded up. 50 covers that, and not one rounding more in δᵢ (k = 5 gives 55.5).
 ///
-/// β and the factor 5/4 are assumptions, as there: a model of the plan's 18 PLM schemes on its
-/// Riemann problems, written for this derivation and not committed, stayed within β = 2.6 and a
-/// factor of 1.02.
+/// β and the factors 5/4 and 3/2 are assumptions, as there: a model of the plan's 18 PLM schemes on
+/// its Riemann problems but the sheared one, written for this derivation and not committed, stayed
+/// within β = 2.6 and factors of 1.06 and 1.43, the last in Sod's first step.
 pub const CONSERVATION_CONSTANT_EULER_PLM_STAGE: f64 = 50.0;
 
 /// The round-off factor of the largest signal speed max(|ū| + c) of a state of the Euler
@@ -1416,8 +1421,8 @@ mod tests {
     }
 
     // Goal: each margin that M2 adds for the Euler equations has the value its doc comment
-    // derives from the flux bounds and the roundings it counts, and allows one rounding more in
-    // the increment but not two, so an edited value or count fails. Method: recompute the bound φ
+    // derives from the flux bounds and the roundings it counts, and allows at most one rounding
+    // more in the increment, so an edited value or count fails. Method: recompute the bound φ
     // of each flux over γ, each margin at ν = ½ and the counts of the two computations of the
     // speed, compare bitwise and with the neighbouring counts that must pass and fail, and compute
     // the fan bounds of the M2 plan at the initial jumps of its Riemann problems, which must keep
@@ -1469,14 +1474,14 @@ mod tests {
         assert!(step_bound(4.0) <= single, "it must allow the k = 4 counted");
         assert!(step_bound(5.0) <= single, "and one more");
         assert!(single < step_bound(6.0), "not two more");
-        // One PLM stage, with the averages inside a step up to 5/4 of those between steps.
-        let growth = 1.25;
+        // One PLM stage, with the averages inside a step up to 5/4 of those between steps, and
+        // their fluxes up to 3/2 of what the speed that sets the step allows.
+        let (growth, growth_flux) = (1.25, 1.5);
         let stage_bound = |roundings: f64| {
-            0.5 * (5.0 * growth + 4.0 + 7.0 + 2.0 * roundings * flux_stage * courant * growth)
+            0.5 * (5.0 * growth + 4.0 + 7.0 + 2.0 * roundings * flux_stage * courant * growth_flux)
         };
         assert!(stage_bound(4.0) <= stage, "it must allow the k = 4 counted");
-        assert!(stage_bound(5.0) <= stage, "and one more");
-        assert!(stage < stage_bound(6.0), "not two more");
+        assert!(stage < stage_bound(5.0), "not one more");
     }
 
     /// The speed's factor covers the roundings of the check's speed and of a scheme's, and is far

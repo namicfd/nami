@@ -3,7 +3,7 @@
 //!
 //! [`Rusanov`] is donor cell with forward Euler and the flux
 //! ½ (F(`U_L`) + F(`U_R`)) − ½ s (`U_R` − `U_L`) at the speed s = max(|`u_L`| + `c_L`,
-//! |`u_R`| + `c_R`) of each face, written here from the equations (Rusanov 1961; FVM §15.2),
+//! |`u_R`| + `c_R`) of each face, written here from the equations (Rusanov 1961; FVM §12.5),
 //! independently of `kernels`. Each step is ν Δx / max(|ū| + c) of the state it starts from, the
 //! last shortened to end exactly at the time asked for. For ν ≤ 1 the new average is a convex
 //! combination of the old one and of states U ± F(U)/s, each of which is admissible when s is at

@@ -22,6 +22,12 @@ use crate::contract::{
 };
 use crate::thresholds::{COURANT_NUMBER, EULER_SPEED_ROUNDING};
 
+/// The least value that [`square_root`] takes, 2⁻¹⁰⁰ rounded up.
+const ROOT_ARGUMENT_MIN: f64 = 1.0e-30;
+
+/// The largest value that [`square_root`] takes, 2¹⁰⁰ rounded down.
+const ROOT_ARGUMENT_MAX: f64 = 1.0e30;
+
 /// The most iterations of [`square_root`]. From (1 + x)/2 the iterate halves until it is near the
 /// root, about ½ |log₂ x| times, and then doubles its correct digits, 6 times at most: enough for x
 /// from 2⁻¹⁰⁰ to 2¹⁰⁰.
@@ -37,20 +43,23 @@ pub(super) fn admissible<S: EulerScheme>(cases: &[Case<EulerInitial>]) -> Result
     each_run::<SteppedEuler<S>, _>(cases, |case, problem| {
         let check = Check::Admissible;
         let finished = run::<SteppedEuler<S>>(&problem, case.end_time(), check, case.label())?;
-        let inadmissible = inadmissible_cell(&finished.averages, problem.gamma());
+        let (axis, gamma) = (problem.axis(), problem.gamma());
+        let inadmissible = inadmissible_cell(&finished.averages, axis, gamma);
         assert_eq!(inadmissible, None, "the wrapper judged the state the run ended at");
         Ok(())
     })
 }
 
-/// The square root of `value`, positive and between 2⁻¹⁰⁰ and 2¹⁰⁰, by Newton's method, with
-/// arithmetic only (`crate::thresholds`).
+/// The square root of `value`, between [`ROOT_ARGUMENT_MIN`] and [`ROOT_ARGUMENT_MAX`], by Newton's
+/// method, with arithmetic only (`crate::thresholds`).
 ///
 /// The iterates y ← ½ (y + x/y) fall from (1 + x)/2 ≥ √x to the root, so the iteration has
 /// converged when one no longer falls. Each iterate is at least √x but for its own rounding: the
 /// quotient's, which counts half, and the sum's, 1.5u in all, and the one that no longer falls is
 /// at most as much above it.
 pub(crate) fn square_root(value: f64) -> f64 {
+    assert!(value >= ROOT_ARGUMENT_MIN, "{value:e} is below the values a root is taken of");
+    assert!(value <= ROOT_ARGUMENT_MAX, "{value:e} is above the values a root is taken of");
     root_within(value, ROOT_ITERATIONS_MAX)
 }
 
@@ -135,17 +144,21 @@ impl Extent {
         let extent = cells_in_frame(averages, axis).iter().fold(nothing, |largest, cell| {
             let gas = Gas::new(*cell, gamma);
             let [normal, second, third] = gas.velocity.map(f64::abs);
+            let motion = normal * normal + second * second + third * third;
             let heat = gas.pressure / (gamma - 1.0);
+            // E/e as 1 + K/e, at least 1 also in rounded arithmetic, which a quotient of the two
+            // energies is not for a gas at rest.
+            let ratio = 1.0 + 0.5 * gas.density * motion / heat;
             largest.joined(&Self {
                 density: gas.density,
                 speed: normal + gas.sound,
                 transverse: [second, third],
                 pressure: gas.pressure,
-                width: normal + gas.sound * (gas.energy / heat),
+                width: normal + gas.sound * ratio,
             })
         });
         assert!(extent.speed > 0.0, "an admissible state has a sound speed");
-        assert!(extent.width >= extent.speed, "E is at least the internal energy");
+        assert!(extent.width >= extent.speed, "E/e is at least 1");
         extent
     }
 
@@ -211,9 +224,13 @@ fn global(values: [f64; 5], axis: Axis) -> [f64; 5] {
 
 /// The first cell of `averages` that is not admissible, as a phrase for an `ERROR` line. The
 /// comparisons are written so that a NaN is not admissible.
-fn inadmissible_cell(averages: &[f64], gamma: f64) -> Option<String> {
+///
+/// The cells are read in the face frame of the problem's `axis`, as [`Extent::spanning`] reads
+/// them, so that the two judge the same pressure, bit for bit: it depends in its last digits on
+/// the order in which the momenta are summed.
+fn inadmissible_cell(averages: &[f64], axis: Axis, gamma: f64) -> Option<String> {
     assert!(gamma > 1.0, "the γ-law has γ above 1");
-    let cells = cells_in_frame(averages, Axis::AlongX);
+    let cells = cells_in_frame(averages, axis);
     assert!(!cells.is_empty(), "a run has at least one cell");
     cells.iter().enumerate().find_map(|(position, cell)| {
         let [density, ..] = *cell;
@@ -321,7 +338,7 @@ impl<S: EulerScheme> Stepwise for SteppedEuler<S> {
         if let Some(phrase) = Self::non_finite(&Reading { averages: &averages, end, bound }) {
             return fail(Check::Finite, &phrase);
         }
-        if let Some(phrase) = inadmissible_cell(&averages, self.gamma) {
+        if let Some(phrase) = inadmissible_cell(&averages, self.axis, self.gamma) {
             return fail(Check::Admissible, &phrase);
         }
         self.averages = averages;
@@ -578,6 +595,27 @@ mod tests {
             let found = [density, speed, second, third, pressure, width];
             assert_eq!(found.map(f64::to_bits), expected.map(f64::to_bits), "along {axis}");
         }
+    }
+
+    // Goal: a gas at rest has an extent, whatever its energy: |u| + c E/e is |u| + c there, and no
+    // rounding puts it below. Method: cells at rest with ρ = 1 and E = k 13/16, whose pressures
+    // round; for some of them E over the rounded p/(γ − 1) is less than 1.
+    #[test]
+    fn a_gas_at_rest_has_an_extent() {
+        for step in 1_u32..=40 {
+            let averages = [1.0, 0.0, 0.0, 0.0, 0.8125 * f64::from(step)];
+            let extent = Extent::spanning(&averages, Axis::AlongX, 1.4);
+            assert_eq!(extent.width.to_bits(), extent.speed.to_bits(), "both are c at rest");
+        }
+    }
+
+    // Goal: a value too large for the root's iterations is refused by a message that names it.
+    // Method: the root of 10⁴⁰; the assertion fires.
+    #[test]
+    #[should_panic(expected = "1e40 is above the values a root is taken of")]
+    fn a_root_of_a_value_out_of_range_is_refused() {
+        let root = square_root(1.0e40);
+        assert!(root > 0.0, "unreachable: the value must be refused");
     }
 
     // Goal: the far states end where the data first differs from the end cell in any variable,

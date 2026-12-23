@@ -650,7 +650,6 @@ impl EulerInitial {
     {
         let moved = Self::new(self.gamma, self.boundary, EulerVariable::ALL.map(row));
         assert_eq!(moved.cells(), self.cells(), "the cells are kept");
-        assert_eq!(moved.gamma.to_bits(), self.gamma.to_bits(), "the gas is kept");
         moved
     }
 

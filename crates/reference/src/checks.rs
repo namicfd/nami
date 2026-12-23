@@ -332,7 +332,7 @@ impl<I: InitialAverages> Case<I> {
 /// such theorem covers the TVD schemes that are not monotone, so they do not select it.
 ///
 /// No such theorem covers a system either: the total variation of its variables may grow, as where
-/// two waves cross (`LeVeque`, FVM §15.8.3), and Harten's monotone schemes are those of a scalar
+/// two waves cross (`LeVeque`, FVM §15.8), and Harten's monotone schemes are those of a scalar
 /// law. So a system of several variables that claims to be TVD or monotone is refused, with an
 /// `ERROR` line, rather than left without the checks it claims.
 ///
@@ -373,12 +373,12 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
 /// The boundary checks that the declared boundary types select, each type's in the order
 /// `properties` lists the types (ADR-0007: each boundary type gets its own reference).
 ///
-/// The `match` is exhaustive, so a new [`Boundary`] or [`System`] does not compile without its
-/// checks. A periodic boundary always gets translation invariance, which compares two runs of
-/// the scheme, on the cases it is given, and catches a wrong wrap whose error is too small for
-/// advection's periodic check, such as one shared flux at x = 0 that reads a cell one off. The
-/// flux must depend on the state the wrap reads wrongly, so the cases must make the flux at
-/// x = 0 depend on each of its states in turn (`symmetry`, translation invariance).
+/// The `match` is exhaustive, so a new [`Boundary`] or [`System`] does not compile until an arm
+/// gives it its checks or refuses it. A periodic boundary always gets translation invariance, which
+/// compares two runs of the scheme, on the cases it is given, and catches a wrong wrap whose error
+/// is too small for advection's periodic check, such as one shared flux at x = 0 that reads a cell
+/// one off. The flux must depend on the state the wrap reads wrongly, so the cases must make the
+/// flux at x = 0 depend on each of its states in turn (`symmetry`, translation invariance).
 /// Linear advection's also gets the periodic check, its pulse moved across x = 0 against its
 /// exact shift (`crate::advection`). Burgers' gets no such check of its own, since its moved
 /// correctly already holds each Riemann problem, each with a wave at x = 0, against its exact
