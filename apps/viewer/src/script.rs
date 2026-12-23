@@ -6,6 +6,10 @@
 //!
 //! - `view <name>`: shows the view of that name;
 //! - `resize <width> <height>`: gives the window that size, in logical pixels;
+//! - `profile <output> <variable> <run>...`: opens the runs in those directories, and shows the
+//!   variable's profiles in that output of each, at the first of their times. A relative path is
+//!   taken from the directory the app was started in, and holds no spaces;
+//! - `time <position>`: moves the time slider to that position, from 0;
 //! - `export <file>`: writes the current scene as SVG. The path holds no spaces, and a relative one
 //!   is taken from the output directory of `viewer run`, or from the directory that `viewer open`
 //!   was started in.
@@ -18,13 +22,15 @@ use viewer_core::scene::MeasureText;
 
 use crate::app::{Action, State, ViewKind};
 use crate::headless::WindowSize;
+use crate::views::profile::Overlay;
 use crate::{export, snapshot};
 
 /// The actions' forms, for the message that refuses another.
-const FORMS: &str = "view <name>, resize <width> <height>, export <file>";
+const FORMS: &str = "view <name>, resize <width> <height>, \
+                     profile <output> <variable> <run>..., time <position>, export <file>";
 
 /// One action of a script, done.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     /// The action.
     pub action: Action,
@@ -77,6 +83,18 @@ fn action(words: &[&str]) -> Result<Action> {
             let window = WindowSize { width: pixels(width)?, height: pixels(height)? };
             Ok(Action::Resize(window))
         }
+        ["profile", output, variable, runs @ ..] if !runs.is_empty() => {
+            Ok(Action::Profile(Overlay {
+                output: (*output).into(),
+                variable: (*variable).into(),
+                runs: runs.iter().map(|&run| run.into()).collect(),
+            }))
+        }
+        ["time", position] => Ok(Action::Time(
+            position
+                .parse()
+                .with_context(|| format!("{position:?} is not a position of the slider"))?,
+        )),
         ["export", file] => Ok(Action::Export(PathBuf::from(file))),
         _ => bail!("unknown action {:?}; the actions are: {FORMS}", words.join(" ")),
     }
@@ -96,8 +114,9 @@ fn pixels(word: &str) -> Result<u16> {
 ///
 /// # Errors
 ///
-/// An export that cannot be written, or a window too small for its scene. The actions before it
-/// have run.
+/// An action that the state refuses, such as a run that cannot be opened, an export that cannot
+/// be written, or a state that shows no scene, such as one whose window is too small. The
+/// actions before it have run.
 pub fn run<M: MeasureText>(
     start: State,
     actions: &[Action],
@@ -107,12 +126,13 @@ pub fn run<M: MeasureText>(
     let mut state = start;
     let mut steps = Vec::new();
     for action in actions {
-        state = state.after(action);
+        state = state.after(action).with_context(|| format!("cannot do {action:?}"))?;
         if let Action::Export(file) = action {
-            export::write(state, &directory.join(file), measure)?;
+            export::write(&state, &directory.join(file), measure)?;
         }
         let scene = state.scene(measure).with_context(|| format!("after {action:?}"))?;
-        steps.push(Step { action: action.clone(), state, text: snapshot::text(state, &scene) });
+        let text = snapshot::text(&state, &scene);
+        steps.push(Step { action: action.clone(), state: state.clone(), text });
     }
     assert_eq!(steps.len(), actions.len(), "a step for each action");
     Ok(steps)
@@ -126,6 +146,7 @@ mod tests {
     use crate::app::testing::Monospace;
     use crate::app::{Action, State, ViewKind};
     use crate::headless::WindowSize;
+    use crate::views::profile::testing::Scratch;
 
     // Goal: a script's lines become its actions in their order, comments and empty lines
     // skipped, and running them applies each to the state that the one before left, so that
@@ -160,7 +181,8 @@ mod tests {
     // refused too.
     #[test]
     fn an_unknown_action_names_the_known_ones() {
-        let forms = "view <name>, resize <width> <height>, export <file>";
+        let forms = "view <name>, resize <width> <height>, \
+                     profile <output> <variable> <run>..., time <position>, export <file>";
         let refusal = |script: &str| format!("{:#}", parse(script).expect_err(script));
         assert_eq!(
             refusal("view test\n\nzoom 2"),
@@ -170,9 +192,43 @@ mod tests {
         for script in ["view", "resize 300", "resize 1 2 3", "export", "export a b", "# none"] {
             assert!(refusal(script).ends_with(forms), "{script}: {}", refusal(script));
         }
-        assert!(refusal("view nothing").ends_with("the views are: test"), "an unknown view");
+        assert!(
+            refusal("view nothing").ends_with("the views are: profile, test"),
+            "an unknown view"
+        );
         for script in ["resize 0 10", "resize 10 0", "resize -1 10", "resize 10 65536"] {
             assert!(refusal(script).starts_with("line 1 of the script"), "{script}");
+        }
+    }
+
+    // Goal: a script opens runs and moves the slider, and each step's text gives the slider's
+    // time; the forms with a word missing or a position that is none are refused, and so is a
+    // time before any run is open.
+    #[test]
+    fn a_script_opens_runs_and_moves_the_slider() {
+        let scratch = Scratch::new("script");
+        for (number, time) in [(0, 0.0), (1, 0.5)] {
+            scratch.write("one", (number, time), &[1.0, 2.0]);
+            scratch.write("two", (number, time), &[3.0, 4.0]);
+        }
+        let text = format!("profile field u {} {}\ntime 1", scratch.run("one"), scratch.run("two"));
+        let actions = parse(&text).expect("two actions");
+        let overlay = scratch.overlay(&["one", "two"]);
+        assert_eq!(actions, [Action::Profile(overlay), Action::Time(1)], "as written");
+        let steps = run(State::initial(), &actions, Path::new("unused"), &Monospace)
+            .expect("the script runs");
+        for (step, caption) in steps.iter().zip(["t = 0.0 (1 of 2)", "t = 0.5 (2 of 2)"]) {
+            let heading = format!("view profile in a window 640x480\nslider at {caption}\n");
+            assert!(step.text.starts_with(&heading), "{caption}: {}", step.text);
+        }
+        for script in ["profile", "profile field u", "time", "time 1 2", "time -1", "time x"] {
+            assert!(parse(script).is_err(), "{script} is refused");
+        }
+        for script in ["time 0", "view profile"] {
+            let alone = parse(script).expect("an action");
+            let error = run(State::initial(), &alone, Path::new("unused"), &Monospace)
+                .expect_err("no run is open");
+            assert!(format!("{error:#}").contains("no run is open"), "{script}: {error:#}");
         }
     }
 

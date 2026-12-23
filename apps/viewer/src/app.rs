@@ -1,9 +1,9 @@
 //! The app's state and its actions, as plain Rust, which the window and the headless renderer share
 //! (ADR-20261217-0004, point 7).
 //!
-//! A [`State`] is all that decides what the app shows: the view and the window's size. An
-//! [`Action`] is what a person or a script does to it. The switcher, a bar above the scene, names
-//! every view of [`ViewKind::ALL`]; the only one so far is a fixed test scene.
+//! A [`State`] is all that decides what the app shows: the view, the window's size, and the runs
+//! that the profile view overlays. An [`Action`] is what a person or a script does to it. The
+//! switcher, a bar above the scene, names every view of [`ViewKind::ALL`].
 
 use std::path::PathBuf;
 
@@ -14,6 +14,7 @@ use viewer_core::scene::{
 };
 
 use crate::headless::WindowSize;
+use crate::views::profile::{Overlay, Profiles, SLIDER_HEIGHT};
 
 /// The height of the view switcher's bar above the scene, in logical pixels.
 pub const BAR_HEIGHT: u16 = 28;
@@ -22,10 +23,10 @@ pub const BAR_HEIGHT: u16 = 28;
 pub const FONT_FAMILY: &str = "DejaVu Sans";
 
 /// The size of the scenes' text, in logical pixels.
-const FONT_SIZE: f64 = 12.0;
+pub(crate) const FONT_SIZE: f64 = 12.0;
 
 /// The most intervals that an axis's ticks divide it into.
-const INTERVALS: u32 = 5;
+pub(crate) const INTERVALS: u32 = 5;
 
 /// The colour of the test scene's line.
 const LINE: Colour = Colour { red: 31, green: 119, blue: 180 };
@@ -36,18 +37,21 @@ const STEPS: Colour = Colour { red: 214, green: 39, blue: 40 };
 /// A view that the app can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewKind {
+    /// The profiles of one or more runs, with a time slider.
+    Profile,
     /// A fixed plot of a line and of steps, which needs no run.
     Test,
 }
 
 impl ViewKind {
     /// Every view, in the switcher's order.
-    pub const ALL: [Self; 1] = [Self::Test];
+    pub const ALL: [Self; 2] = [Self::Profile, Self::Test];
 
     /// The view's name, in the switcher, in scripts and in the state's JSON.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Profile => "profile",
             Self::Test => "test",
         }
     }
@@ -71,48 +75,84 @@ pub enum Action {
     View(ViewKind),
     /// Gives the window a size.
     Resize(WindowSize),
+    /// Opens runs and shows their profiles, with the slider at their first time.
+    Profile(Overlay),
+    /// Moves the time slider to a position, from 0.
+    Time(u32),
     /// Writes the current scene as SVG to a file. It leaves the state as it is.
     Export(PathBuf),
 }
 
 /// The app's state: all that decides what it shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct State {
     /// The view it shows.
     pub view: ViewKind,
     /// The window's size.
     pub window: WindowSize,
+    /// The runs that the profile view shows, once some are opened.
+    pub profile: Option<Profiles>,
 }
 
 impl State {
     /// The state the app starts in.
     #[must_use]
     pub const fn initial() -> Self {
-        Self { view: ViewKind::Test, window: WindowSize { width: 640, height: 480 } }
+        let window = WindowSize { width: 640, height: 480 };
+        Self { view: ViewKind::Test, window, profile: None }
     }
 
     /// The state after `action`. The effect of an export, its file, is
     /// [`export`](crate::export)'s to write.
-    #[must_use]
-    pub fn after(self, action: &Action) -> Self {
-        match action {
-            Action::View(view) => Self { view: *view, ..self },
-            Action::Resize(window) => Self { window: *window, ..self },
-            Action::Export(_) => self,
-        }
-    }
-
-    /// The scene that the state shows below the switcher's bar, its text measured by `measure`.
     ///
     /// # Errors
     ///
-    /// The window is too small to hold the bar and the view's scene.
-    pub fn scene<M: MeasureText>(self, measure: &M) -> Result<Scene> {
+    /// Runs that cannot be opened, or a time without open runs or past the slider's last.
+    pub fn after(&self, action: &Action) -> Result<Self> {
+        let before = self.clone();
+        let after = match action {
+            Action::View(view) => Self { view: *view, ..before },
+            Action::Resize(window) => Self { window: *window, ..before },
+            Action::Profile(overlay) => {
+                let profiles = Profiles::open(overlay.clone())?;
+                Self { view: ViewKind::Profile, profile: Some(profiles), ..before }
+            }
+            Action::Time(position) => {
+                Self { profile: Some(self.open_profiles()?.moved_to(*position)?), ..before }
+            }
+            Action::Export(_) => before,
+        };
+        Ok(after)
+    }
+
+    /// The runs that the profile view shows.
+    ///
+    /// # Errors
+    ///
+    /// None is open; the message says how to open some.
+    fn open_profiles(&self) -> Result<&Profiles> {
+        let missing = "no run is open: open some with `profile <output> <variable> <run>...`";
+        self.profile.as_ref().context(missing)
+    }
+
+    /// The scene that the state shows below the switcher's bar, and below the slider of the
+    /// profile view, its text measured by `measure`. The profile view reads its runs' files.
+    ///
+    /// # Errors
+    ///
+    /// The window is too small to hold the bar, the slider and the view's scene, or the profile
+    /// view has no open run, or runs that [`Profiles::plot`] refuses.
+    pub fn scene<M: MeasureText>(&self, measure: &M) -> Result<Scene> {
         let WindowSize { width, height } = self.window;
+        let above = match self.view {
+            ViewKind::Profile => BAR_HEIGHT + SLIDER_HEIGHT,
+            ViewKind::Test => BAR_HEIGHT,
+        };
         ensure!(width > 0, "a window {width}x{height} has no room for a scene");
-        ensure!(height > BAR_HEIGHT, "a window {width}x{height} has no room below its bar");
-        let size = Size { width: f64::from(width), height: f64::from(height - BAR_HEIGHT) };
+        ensure!(height > above, "a window {width}x{height} has no room below its controls");
+        let size = Size { width: f64::from(width), height: f64::from(height - above) };
         let plot = match self.view {
+            ViewKind::Profile => self.open_profiles()?.plot(size, u32::from(width))?,
             ViewKind::Test => test_plot(size),
         };
         let scene = lay_out(&plot, measure)?.scene;
@@ -178,7 +218,7 @@ mod tests {
         assert_eq!(scene.size.width.to_bits(), 640.0_f64.to_bits(), "the window's width");
         assert_eq!(scene.size.height.to_bits(), 452.0_f64.to_bits(), "480 less the bar's 28");
         for (width, height) in [(0, 480), (640, BAR_HEIGHT), (640, BAR_HEIGHT + 1)] {
-            let small = State { window: WindowSize { width, height }, ..state };
+            let small = State { window: WindowSize { width, height }, ..state.clone() };
             assert!(small.scene(&Monospace).is_err(), "{width}x{height} holds no scene");
         }
     }
@@ -191,6 +231,10 @@ mod tests {
             assert_eq!(ViewKind::from_name(view.name()).expect("a known name"), view, "{view:?}");
         }
         let error = ViewKind::from_name("nothing").expect_err("no such view");
-        assert_eq!(error.to_string(), "unknown view \"nothing\"; the views are: test", "named");
+        assert_eq!(
+            error.to_string(),
+            "unknown view \"nothing\"; the views are: profile, test",
+            "named"
+        );
     }
 }

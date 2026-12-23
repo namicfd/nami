@@ -55,7 +55,7 @@ fn each_step_leaves_its_state_text_and_png() {
     let window = WindowSize { width: 400, height: 300 };
     for state in states {
         let json = state.expect("each step's state");
-        let expected = State { view: ViewKind::Test, window };
+        let expected = State { view: ViewKind::Test, window, ..State::initial() };
         assert_eq!(snapshot::from_json(&json).expect("a state"), expected, "{json}");
     }
     for text in texts {

@@ -105,7 +105,8 @@ impl Render for Label {
 ///
 /// As [`render`].
 pub fn render_state(state: State) -> anyhow::Result<Shot> {
-    render(AppView::new(state), state.window)
+    let window = state.window;
+    render(AppView::new(state), window)
 }
 
 /// A measurer that uses the text system of the headless renders, so that an SVG exported with
@@ -175,6 +176,90 @@ fn draw<View: Render>(
     let handle =
         headless.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?;
     capture(headless, handle.into(), bounds)
+}
+
+/// Renders `state` as [`render_state`] does, after a left click at each of `clicks`, in order: a
+/// place in the window in logical pixels, from its top-left corner.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn render_clicked(state: State, clicks: &[(f32, f32)]) -> anyhow::Result<Shot> {
+    let inputs: Vec<_> = clicks.iter().flat_map(|&place| [press(place), release(place)]).collect();
+    render_after(state, &inputs)
+}
+
+/// Renders `state` as [`render_state`] does, after a drag along each of `paths`, in order: the left
+/// button goes down at the path's first place, is held over the others and goes up at the last.
+/// Then the mouse moves to the first place of all with no button held.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn render_dragged(state: State, paths: &[&[(f32, f32)]]) -> anyhow::Result<Shot> {
+    let mut inputs = Vec::new();
+    for path in paths {
+        let (Some(&first), Some(&last)) = (path.first(), path.last()) else {
+            anyhow::bail!("a drag needs a place to start");
+        };
+        inputs.push(press(first));
+        let held = path.iter().skip(1);
+        inputs.extend(held.map(|&place| moved(place, Some(gpui::MouseButton::Left))));
+        inputs.push(release(last));
+    }
+    let first = paths.first().and_then(|path| path.first());
+    inputs.extend(first.map(|&place| moved(place, None)));
+    render_after(state, &inputs)
+}
+
+/// The left button going down at `place`.
+#[cfg(all(test, not(target_os = "macos")))]
+fn press((left, top): (f32, f32)) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: gpui::point(px(left), px(top)),
+        modifiers: gpui::Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    })
+}
+
+/// The left button going up at `place`.
+#[cfg(all(test, not(target_os = "macos")))]
+fn release((left, top): (f32, f32)) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+        button: gpui::MouseButton::Left,
+        position: gpui::point(px(left), px(top)),
+        modifiers: gpui::Modifiers::default(),
+        click_count: 1,
+    })
+}
+
+/// The mouse arriving at `place` with `pressed_button` held.
+#[cfg(all(test, not(target_os = "macos")))]
+fn moved(
+    (left, top): (f32, f32),
+    pressed_button: Option<gpui::MouseButton>,
+) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: gpui::point(px(left), px(top)),
+        pressed_button,
+        modifiers: gpui::Modifiers::default(),
+    })
+}
+
+/// Renders `state` as [`render_state`] does, after the mouse's `inputs`, in order.
+#[cfg(all(test, not(target_os = "macos")))]
+fn render_after(state: State, inputs: &[gpui::PlatformInput]) -> anyhow::Result<Shot> {
+    let WindowSize { width, height } = state.window;
+    let bounds = size(px(f32::from(width)), px(f32::from(height)));
+    let mut headless = app();
+    let view = AppView::new(state);
+    let handle =
+        headless.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?.into();
+    for input in inputs {
+        // An input lands on what the last frame drew.
+        let frame = capture(&mut headless, handle, bounds)?;
+        assert!(!is_one_colour(&frame.image), "there is something under the mouse");
+        headless.update_window(handle, |_, window, app| {
+            let _: gpui::DispatchEventResult = window.dispatch_event(input.clone(), app);
+        })?;
+    }
+    capture(&mut headless, handle, bounds)
 }
 
 /// The frame of `window`, which `headless` opened with the logical size `bounds`.
