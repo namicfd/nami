@@ -19,7 +19,8 @@
 //! u) → (right, left, −u), bit for bit, as the mirror check needs. An [`Ends`] marker makes the
 //! ghost cells at one face those of another boundary, which the outflow check exists to catch.
 //! [`DoubleDissipation`] gives a flux twice the dissipation of its modified equation on a contact,
-//! which the order-1 error ceilings exist to catch.
+//! which the order-1 error ceilings exist to catch. [`StillAcross`] is an update that leaves the
+//! transverse momenta as they were, which the checks on the shear wave exist to catch.
 
 use core::marker::PhantomData;
 
@@ -528,6 +529,31 @@ pub(crate) struct Donor<F, E> {
 
 /// Donor cell with forward Euler, the flux `F` and the ghost cells `E`.
 pub(crate) type DonorCell<F, E = AsDeclared> = Stepping<Donor<F, E>>;
+
+/// The update `U`, but for the transverse momenta ρv and ρw, which each step leaves as they were.
+///
+/// Its gas moves, and keeps its transverse momenta in place, so the shear wave's profiles of ρv and
+/// ρw stay where they started.
+#[derive(Debug)]
+pub(crate) struct StillAcross<U> {
+    /// The update that moves ρ, ρu and E.
+    update: PhantomData<U>,
+}
+
+impl<U: Update> Update for StillAcross<U> {
+    const GAMMA: f64 = U::GAMMA;
+    const GHOSTS: u32 = U::GHOSTS;
+
+    fn step(rows: &mut Rows, ratio: f64) {
+        assert!(ratio > 0.0, "a step moves time forward");
+        let [_, _, second, third, _] = rows.padded.clone();
+        U::step(rows, ratio);
+        assert_eq!(second.len(), rows.padded[2].len(), "a step keeps the cells of ρv");
+        assert_eq!(third.len(), rows.padded[3].len(), "a step keeps the cells of ρw");
+        rows.padded[2] = second;
+        rows.padded[3] = third;
+    }
+}
 
 /// Makes the ghost cells at one end of `rows` those that `ghosts` asks for.
 fn replace_ghosts(rows: &mut Rows, ghosts: Ghosts) {

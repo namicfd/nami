@@ -9,15 +9,15 @@ use std::thread;
 use base::index::CellCount;
 
 use super::controls::{
-    AsDeclared, DonorCell, DoubleDissipation, Ends, Face, Flux, Godunov, Hllc, Hlle, Llf,
-    PeriodicHigh, PeriodicLow, ReflectingHigh, ReflectingLow, Solver,
+    AsDeclared, Donor, DonorCell, DoubleDissipation, Ends, Face, Flux, Godunov, Hllc, Hlle, Llf,
+    PeriodicHigh, PeriodicLow, ReflectingHigh, ReflectingLow, Solver, Stepping, StillAcross,
 };
 use super::exact::{
     NEWTON_ITERATIONS_MAX, Piece, Riemann, SEVENTH_ROOT_ARGUMENT_MAX, SEVENTH_ROOT_ARGUMENT_MIN,
     Solution, State, component, exact_cell_averages, larger, seventh_power, seventh_root,
     seventh_root_within, star_pressure,
 };
-use super::plm::{Plm, WrongGasLlf};
+use super::plm::{Linear, Plm, WrongGasLlf};
 use super::smooth::{
     END_TIME, SmoothRun, SmoothWave, ceiling_verdict, check_euler_smooth,
     error_ceiling_on_averages, smooth_checks,
@@ -25,8 +25,8 @@ use super::smooth::{
 use super::waves::exact_smooth_averages;
 use super::{
     EulerCheck, EulerFailure, Flow, ISOLATED_SHOCKS, RESOLUTIONS, RiemannProblem, RiemannSolver,
-    Run, cases, check_euler_exact, checks, exact_checks, moved_correctly_on_averages, outflow_verdict,
-    run_exact_check, shock_errors, verdict,
+    Run, cases, check_euler_exact, checks, exact_checks, moved_correctly_on_averages,
+    outflow_verdict, run_exact_check, shock_errors, verdict,
 };
 use crate::burgers::exact::{FOOT_ITERATIONS, Point, foot};
 use crate::checks::euler::{root_within, square_root};
@@ -921,6 +921,47 @@ fn a_control_with_the_wrong_gamma_fails_the_simple_wave_ceilings() {
     wrong_gas_fails::<Central, Rk2>();
     wrong_gas_fails::<Central, Rk3>();
     const { assert!(WrongGasLlf::GAMMA > 1.6, "the control's gas is another") };
+}
+
+/// Asserts that the control `S`, which leaves the transverse momenta as they were, fails every
+/// check on the shear wave that a row with `properties` and `solver` runs, and no other on the
+/// smooth waves.
+fn fails_the_shear_wave_alone<S: EulerScheme>(properties: &Properties, solver: RiemannSolver) {
+    let on_the_shear_wave = |check: &EulerCheck| match *check {
+        EulerCheck::Order { wave, .. } | EulerCheck::ErrorCeiling { wave, .. } => {
+            wave == SmoothWave::Shear
+        }
+        EulerCheck::MovedCorrectly | EulerCheck::ShockPosition | EulerCheck::Outflow => false,
+    };
+    let selected = smooth_checks(properties, solver);
+    let expected: Vec<EulerCheck> = selected.iter().copied().filter(on_the_shear_wave).collect();
+    assert_eq!(expected.len(), usize::from(properties.formal_order), "the order, and a ceiling");
+    assert!(selected.len() > expected.len(), "the other waves have checks that must pass");
+    let failures = check_euler_smooth::<S>(properties, solver);
+    let failed: Vec<EulerCheck> = failures.iter().map(|failure| failure.check).collect();
+    assert_eq!(failed, expected, "{} with {solver:?}: {failures:?}", properties.method);
+    let ran = failures.iter().all(|failure| failure.message.contains("L1 error"));
+    assert!(ran, "each run ends, and its error is too large: {failures:?}");
+}
+
+// Goal: the shear wave catches a scheme that never updates ρv and ρw, which no Riemann problem
+// shows (`EULER_MOVED_CORRECTLY_RATIO`). Method: donor cell with each of the four fluxes, and PLM
+// with minmod, whose order and ceilings are the loosest, under SSP-RK2 with each of its three; the
+// two momenta are put back after each step. Each fails the observed order on the shear wave, PLM
+// its ceiling there too, and none fails a check on the other two waves, where ρv and ρw are 0.
+#[test]
+fn a_scheme_that_leaves_the_transverse_momenta_fails_on_the_shear_wave_alone() {
+    type StillDonor<F> = Stepping<StillAcross<Donor<F, AsDeclared>>>;
+    type StillPlm<F> = Stepping<StillAcross<Linear<Minmod, Rk2, F>>>;
+    fails_the_shear_wave_alone::<StillDonor<Llf>>(&DONOR_CELL, Llf::SOLVER);
+    fails_the_shear_wave_alone::<StillDonor<Hlle>>(&DONOR_CELL, Hlle::SOLVER);
+    fails_the_shear_wave_alone::<StillDonor<Hllc>>(&DONOR_CELL, Hllc::SOLVER);
+    fails_the_shear_wave_alone::<StillDonor<Godunov>>(&DONOR_CELL, Hllc::SOLVER);
+    let second = plm_properties::<Minmod, Rk2>();
+    assert_eq!(second.formal_order, 2, "PLM is of order 2");
+    fails_the_shear_wave_alone::<StillPlm<Llf>>(&second, Llf::SOLVER);
+    fails_the_shear_wave_alone::<StillPlm<Hlle>>(&second, Hlle::SOLVER);
+    fails_the_shear_wave_alone::<StillPlm<Hllc>>(&second, Hllc::SOLVER);
 }
 
 /// Asserts that the public ceiling of the row with `properties` and `solver` passes the averages

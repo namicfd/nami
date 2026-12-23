@@ -753,8 +753,8 @@ pub const EULER_EXACT_AVERAGE_ROUNDING: f64 = 256.0;
 /// distance on test 3 at N = 32, since the dense gas between contact and shock is 1.5 cells wide.
 /// Nor does it show that a scheme updates ρv and ρw: a donor-cell control that never does passes,
 /// on sheared Sod at 0.350 at most, measured once and held by no test, and passes the shock
-/// position, outflow and the generic checks too. The M2 plan's shear wave, a reference of its own,
-/// is to judge them.
+/// position, outflow and the generic checks too. The shear wave (`crate::euler::smooth`) judges
+/// them: such a scheme fails its observed order.
 pub const EULER_MOVED_CORRECTLY_RATIO: f64 = 0.5;
 
 /// The largest distance, in cells, between an isolated shock's position as the integrals of ρ, ρu
