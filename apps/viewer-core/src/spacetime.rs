@@ -1,4 +1,624 @@
 //! The space-time diagram u(x, t): profiles at each output's time, stacked into a raster
 //! (ADR-20261217-0004, point 10).
 //!
-//! It holds only this doc until the task of the plan `viewer` that builds it.
+//! [`space_time`] asks for the run's profile ([`crate::request`]) at every finished time of one
+//! output, in the order of their numbers. [`lay_out`] draws them: a raster with a row for each
+//! output time, the first at the bottom, and a colourbar beside it.
+//!
+//! - **Time:** nothing is interpolated in time, so the rows are equally high however far apart
+//!   their times lie. The ticks on the left therefore stand at the middle of rows, and give those
+//!   rows' own times.
+//! - **Space:** the raster spans the run's domain on a linear axis, a column for each sample. Where
+//!   the samples do not divide the cells, they differ by a cell in width, and a column lies less
+//!   than one cell from its sample's place.
+//! - **Colour:** the sequential colormap covers the colourbar's axis, from its first tick to its
+//!   last, which holds every value of the diagram.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context as _, Result, ensure};
+use image::{Rgba, RgbaImage};
+use kernels::math;
+use task_model::json;
+
+use crate::axes::{Axis, Extent, Tick};
+use crate::colormap::Colormap;
+use crate::raster::{Grid, rasterise};
+use crate::request::{self, Profile, ProfileRequest};
+use crate::run::Run;
+use crate::scene::{
+    Anchor, Colour, Font, Item, MeasureText, Point, Polyline, Raster, Rect, Rectangle, Scene, Size,
+    Stroke, Text,
+};
+
+/// The space between the scene's edges and what it holds, as in [`mod@crate::scene`]'s plots.
+const MARGIN: f64 = 8.0;
+
+/// The space between a tick and its label, and between lines of text.
+const GAP: f64 = 4.0;
+
+/// The length of a tick, outside the frame.
+const TICK_LENGTH: f64 = 5.0;
+
+/// The height of a digit's middle above its baseline, as a fraction of the font's size.
+const DIGIT_MIDDLE: f64 = 0.35;
+
+/// The width of the colourbar, and of the space between the frame and it.
+const BAR_WIDTH: f64 = 16.0;
+
+/// The outline of the frame and of the colourbar, and the ticks.
+const RULE: Stroke = Stroke { colour: INK, width: 1.0 };
+
+/// The colour of the outlines, the ticks and the text.
+const INK: Colour = Colour { red: 0, green: 0, blue: 0 };
+
+/// The colormap of the diagram and its colourbar.
+const COLORMAP: Colormap = Colormap::Sequential;
+
+/// What the vertical axis says: its rows are the outputs, not equal spans of time.
+const TIME_LABEL: &str = "t, a row per output";
+
+/// A request for a space-time diagram: one variable at every finished time of an output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpaceTimeRequest {
+    /// The run's directory.
+    pub run: PathBuf,
+    /// The output's name.
+    pub output: Box<str>,
+    /// The variable's name.
+    pub variable: Box<str>,
+    /// The samples of each row, at least 1. A run with fewer cells answers with its cells.
+    pub samples: u32,
+}
+
+/// The answer to a [`SpaceTimeRequest`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpaceTime {
+    /// The request it answers.
+    pub request: SpaceTimeRequest,
+    /// The profile at each output time, at least one, in the order of their numbers. All have the
+    /// same axis and edges, and no time is before the one of the row before it.
+    pub rows: Box<[Profile]>,
+}
+
+/// How a diagram is drawn.
+#[derive(Clone, Debug)]
+pub struct Style {
+    /// The scene's size.
+    pub size: Size,
+    /// The font of all its text.
+    pub font: Font,
+    /// The most intervals that the ticks divide each axis into, from 2 to 100.
+    pub intervals: u32,
+}
+
+/// A tick on the left or the right of the diagram: its height in the scene and its label.
+#[derive(Clone, Debug)]
+struct SideTick {
+    /// The distance from the scene's top edge.
+    top: f64,
+    /// The label.
+    label: String,
+}
+
+/// Where the diagram's parts lie in the scene.
+#[derive(Clone, Copy, Debug)]
+struct Places {
+    /// The frame around the raster.
+    frame: Rect,
+    /// The colourbar.
+    bar: Rect,
+}
+
+/// Answers `request`.
+///
+/// # Errors
+///
+/// When the run cannot be read or has no finished time of the output; when a time is before that
+/// of the output before it; when [`request::profile`] refuses a time, as it does for a run that is
+/// not 1D; or when the mesh along the axis changes from one time to another.
+pub fn space_time(request: &SpaceTimeRequest) -> Result<SpaceTime> {
+    let SpaceTimeRequest { run, output, variable, samples } = request;
+    let opened = Run::open(run)?;
+    let listed = opened.output(output).with_context(|| {
+        let names: Vec<&str> = opened.outputs().iter().map(|held| &*held.name).collect();
+        format!("{} has no finished output {output:?}, only {names:?}", run.display())
+    })?;
+    let rows = listed
+        .times
+        .iter()
+        .map(|time| {
+            request::profile(&ProfileRequest {
+                run: run.clone(),
+                output: output.clone(),
+                number: time.number,
+                variable: variable.clone(),
+                samples: *samples,
+            })
+        })
+        .collect::<Result<Box<[Profile]>>>()
+        .with_context(|| format!("no space-time diagram of {}", run.display()))?;
+    assert_eq!(rows.len(), listed.times.len(), "a row for each output time");
+    for (before, after) in rows.iter().zip(rows.iter().skip(1)) {
+        let (number, next) = (before.request.number, after.request.number);
+        let (time, later) = (before.moment.time, after.moment.time);
+        ensure!(
+            time <= later,
+            "the times of {output:?} are not in order: output {next} at t = {later:?} follows \
+             output {number} at t = {time:?}"
+        );
+        ensure!(
+            before.axis == after.axis && before.edges == after.edges,
+            "the mesh of {output:?} changes from output {number} to output {next}: a diagram needs \
+             one mesh"
+        );
+    }
+    Ok(SpaceTime { request: request.clone(), rows })
+}
+
+impl SpaceTime {
+    /// The answer as one JSON object: each row is its profile's ([`Profile::json`]), with the
+    /// hash of its data.
+    #[must_use]
+    pub fn json(&self) -> String {
+        assert!(!self.rows.is_empty(), "a diagram has a row");
+        let SpaceTimeRequest { run, output, variable, samples } = &self.request;
+        let rows: Vec<String> = self.rows.iter().map(Profile::json).collect();
+        let text = format!(
+            "{{\"run\": {}, \"output\": {}, \"variable\": {}, \"samples\": {samples}, \"rows\": \
+             [{}]}}",
+            json::quote(&run.to_string_lossy()),
+            json::quote(output),
+            json::quote(variable),
+            rows.join(", ")
+        );
+        assert!(!text.contains('\n'), "an answer is one line");
+        text
+    }
+
+    /// The first row.
+    fn first(&self) -> &Profile {
+        let first = self.rows.first().expect("a diagram has a row");
+        assert!(!first.values.is_empty(), "a row has a sample");
+        first
+    }
+
+    /// The extent of every value of the diagram.
+    fn extent(&self) -> Extent {
+        let mut values = self.rows.iter().flat_map(|row| row.values.iter().copied());
+        let first = values.next().expect("a row has a sample");
+        let extent = values.fold(Extent::single(first), Extent::including);
+        assert!(extent.low <= first, "the extent {extent:?} holds the first value");
+        assert!(extent.high >= first, "the extent {extent:?} holds the first value");
+        extent
+    }
+
+    /// The raster of the diagram, its colours over `range`: a column for each sample and a row for
+    /// each output time, the first time at the bottom.
+    fn raster(&self, range: Extent) -> Result<RgbaImage> {
+        let columns = u32::try_from(self.first().values.len()).context("the samples fit in u32")?;
+        let values = self.rows.iter().rev().flat_map(|row| row.values.iter().copied()).collect();
+        let raster = rasterise(&Grid { columns, rows: self.count(), values }, range, COLORMAP)?;
+        assert_eq!(raster.dimensions(), (columns, self.count()), "a pixel for each value");
+        Ok(raster)
+    }
+
+    /// The number of rows.
+    fn count(&self) -> u32 {
+        let count = u32::try_from(self.rows.len()).expect("output times are numbered in u32");
+        assert!(count > 0, "a diagram has a row");
+        count
+    }
+
+    /// The ticks of the rows in a frame `area`: at the middle of the first row and of every
+    /// `stride`th after it, with the smallest stride that leaves at most `intervals` intervals.
+    fn time_ticks(&self, area: Rect, intervals: u32) -> Box<[SideTick]> {
+        assert!(intervals > 0, "an axis has an interval");
+        let count = self.count();
+        let stride = (count - 1).div_ceil(intervals).max(1);
+        let ticks: Box<[SideTick]> = (0..count)
+            .zip(&self.rows)
+            .filter(|(row, _)| row.is_multiple_of(stride))
+            .map(|(row, profile)| {
+                let below = (f64::from(row) + 0.5) / f64::from(count);
+                let top = area.bottom() - below * area.height;
+                SideTick { top, label: format!("{:?}", profile.moment.time) }
+            })
+            .collect();
+        assert!(!ticks.is_empty(), "the first row has a tick");
+        ticks
+    }
+}
+
+/// Lays `diagram` out as a scene in `style`, with its text measured by `measure`.
+///
+/// The raster lies in a frame, with the horizontal axis below it, the rows' times on its left, and
+/// on its right the colourbar with its values and, above it, the variable's name.
+///
+/// # Errors
+///
+/// - cells too narrow for their edges to differ;
+/// - values that no axis covers ([`Axis::linear`]), or that span too little to divide into colours;
+/// - a scene too small for the frame beside the labels, or for the labels above it.
+///
+/// # Panics
+///
+/// If the scene's or the font's size is not finite and positive, if `style` asks for fewer than 2
+/// or more than 100 intervals, or if `measure` gives a width that is negative or not finite.
+pub fn lay_out<M: MeasureText>(diagram: &SpaceTime, style: &Style, measure: &M) -> Result<Scene> {
+    let first = diagram.first();
+    let apart = first.edges.is_sorted_by(|start, end| start < end);
+    ensure!(apart, "the cells of {} are too narrow to draw", diagram.request.run.display());
+    let (Some(&lower), Some(&upper)) = (first.edges.first(), first.edges.last()) else {
+        unreachable!("a sample has two edges")
+    };
+    let horizontal = Axis::linear(Extent { low: lower, high: upper }, style.intervals)?;
+    let colours = Axis::linear(diagram.extent(), style.intervals)?;
+    let places = places(diagram, style, [&horizontal, &colours], measure)?;
+    let Places { frame, bar } = places;
+
+    let left = frame.left + horizontal.fraction(lower) * frame.width;
+    let right = frame.left + horizontal.fraction(upper) * frame.width;
+    let area = Rect { left, width: right - left, ..frame };
+    let pixels = diagram.raster(Extent { low: colours.low, high: colours.high })?;
+    let mut items = vec![
+        Item::Raster(Raster { area, pixels: Arc::new(pixels) }),
+        Item::Rectangle(Rectangle { area: frame, fill: None, stroke: Some(RULE) }),
+        Item::Raster(Raster { area: bar, pixels: Arc::new(bar_pixels()) }),
+        Item::Rectangle(Rectangle { area: bar, fill: None, stroke: Some(RULE) }),
+    ];
+    push_horizontal_ticks(&mut items, frame, &horizontal, &style.font);
+    for SideTick { top, label } in diagram.time_ticks(frame, style.intervals) {
+        items.push(rule([
+            Point { left: frame.left - TICK_LENGTH, top },
+            Point { left: frame.left, top },
+        ]));
+        let baseline = top + DIGIT_MIDDLE * style.font.size;
+        let end = Point { left: frame.left - TICK_LENGTH - GAP, top: baseline };
+        items.push(text(end, Anchor::End, &label, &style.font));
+    }
+    push_bar_ticks(&mut items, bar, &colours, &style.font);
+    push_names(&mut items, diagram, style, frame);
+    assert!(items.len() > 4, "a diagram has ticks and names");
+    Ok(Scene { size: style.size, items: items.into() })
+}
+
+/// Where the parts of `diagram` lie, with the axes `horizontal` below it and `colours` at the bar.
+///
+/// The frame and the bar are as high as the text above and below them leaves, and the frame is as
+/// wide as the labels and the bar beside it leave.
+fn places<M: MeasureText>(
+    diagram: &SpaceTime,
+    style: &Style,
+    [horizontal, colours]: [&Axis; 2],
+    measure: &M,
+) -> Result<Places> {
+    let Style { size, font, intervals } = style;
+    for side in [size.width, size.height, font.size] {
+        assert!(side.is_finite(), "a scene and its font have finite sizes, got {style:?}");
+        assert!(side > 0.0, "a scene and its font have positive sizes, got {style:?}");
+    }
+    let width_of = |content: &str| {
+        let width = measure.width(content, font);
+        assert!(width.is_finite(), "the width of {content:?} must be finite, got {width}");
+        assert!(width >= 0.0, "the width of {content:?} must not be negative, got {width}");
+        width
+    };
+    let widest = |labels: Vec<&str>| {
+        labels.into_iter().fold(0.0, |widest, label| math::max(widest, width_of(label)))
+    };
+    let half =
+        |tick: Option<&Tick>| width_of(&tick.expect("an axis has two ticks at least").label) / 2.0;
+    // The names above the frame, a gap, and half the label of a tick at its top.
+    let top = MARGIN + font.size + GAP + font.size / 2.0;
+    let bottom = TICK_LENGTH + GAP + font.size + GAP + font.size + MARGIN;
+    let height = size.height - top - bottom;
+    ensure!(height > 0.0, "a scene {} pixels high has no room for its frame", size.height);
+
+    // The times' labels do not depend on where the frame lies.
+    let whole = Rect { left: 0.0, top, width: size.width, height };
+    let times = diagram.time_ticks(whole, *intervals);
+    let widest_time = widest(times.iter().map(|tick| &*tick.label).collect());
+    let left = math::max(
+        MARGIN + widest_time + GAP + TICK_LENGTH,
+        MARGIN + half(horizontal.ticks.first()),
+    );
+    let widest_value = widest(colours.ticks.iter().map(|tick| &*tick.label).collect());
+    let beside = 2.0 * BAR_WIDTH + TICK_LENGTH + GAP + widest_value + MARGIN;
+    let right = math::max(beside, MARGIN + half(horizontal.ticks.last()));
+    let width = size.width - left - right;
+    ensure!(width > 0.0, "a scene {} pixels wide has no room for its frame", size.width);
+    let names = width_of(TIME_LABEL) + GAP + width_of(&diagram.request.variable);
+    ensure!(
+        names + 2.0 * MARGIN <= size.width,
+        "the name of the variable {:?} does not fit in a scene {} pixels wide",
+        diagram.request.variable,
+        size.width
+    );
+    let frame = Rect { left, top, width, height };
+    let bar = Rect { left: frame.right() + BAR_WIDTH, width: BAR_WIDTH, ..frame };
+    Ok(Places { frame, bar })
+}
+
+/// The colourbar's pixels: one column with a row for each entry of the colormap, the highest at
+/// the top.
+fn bar_pixels() -> RgbaImage {
+    let pixels = RgbaImage::from_fn(1, u32::from(u8::MAX) + 1, |_, row| {
+        let index = u8::try_from(u32::from(u8::MAX) - row).expect("a row for each entry");
+        let Colour { red, green, blue } = COLORMAP.colour(index);
+        Rgba([red, green, blue, u8::MAX])
+    });
+    assert_eq!(pixels.dimensions(), (1, 256), "a row for each entry");
+    pixels
+}
+
+/// Pushes the ticks of `axis` below `frame`, each with its label centred beneath.
+fn push_horizontal_ticks(items: &mut Vec<Item>, frame: Rect, axis: &Axis, font: &Font) {
+    let bottom = frame.bottom();
+    let baseline = bottom + TICK_LENGTH + GAP + font.size;
+    assert!(axis.ticks.len() >= 2, "an axis has two ticks at least");
+    for tick in &axis.ticks {
+        let left = frame.left + axis.fraction(tick.value) * frame.width;
+        items.push(rule([Point { left, top: bottom }, Point { left, top: bottom + TICK_LENGTH }]));
+        items.push(text(Point { left, top: baseline }, Anchor::Middle, &tick.label, font));
+    }
+    assert!(baseline > bottom, "the labels lie below the frame");
+}
+
+/// Pushes the ticks of `axis`, the colourbar's, right of `bar`, each with its label after it.
+fn push_bar_ticks(items: &mut Vec<Item>, bar: Rect, axis: &Axis, font: &Font) {
+    let left = bar.right();
+    assert!(axis.ticks.len() >= 2, "an axis has two ticks at least");
+    for tick in &axis.ticks {
+        let top = bar.top + axis.fraction_from_high(tick.value) * bar.height;
+        assert!(top <= bar.bottom(), "{tick:?} stands beside the bar");
+        items.push(rule([Point { left, top }, Point { left: left + TICK_LENGTH, top }]));
+        let baseline = top + DIGIT_MIDDLE * font.size;
+        let start = Point { left: left + TICK_LENGTH + GAP, top: baseline };
+        items.push(text(start, Anchor::Start, &tick.label, font));
+    }
+}
+
+/// Pushes the names of the horizontal axis, below `frame`, of the rows, at the top left, and of the
+/// variable, at the top right, above the colourbar.
+fn push_names(items: &mut Vec<Item>, diagram: &SpaceTime, style: &Style, frame: Rect) {
+    let Style { size, font, intervals: _ } = style;
+    let baseline = frame.bottom() + TICK_LENGTH + GAP + font.size + GAP + font.size;
+    assert!(baseline <= size.height, "the axis's name lies inside the scene");
+    let centre = Point { left: frame.left + frame.width / 2.0, top: baseline };
+    items.push(text(centre, Anchor::Middle, diagram.first().axis.name(), font));
+    let above = MARGIN + font.size;
+    assert!(above < frame.top, "the names lie above the frame");
+    items.push(text(Point { left: MARGIN, top: above }, Anchor::Start, TIME_LABEL, font));
+    let corner = Point { left: size.width - MARGIN, top: above };
+    items.push(text(corner, Anchor::End, &diagram.request.variable, font));
+}
+
+/// A tick's line between its two `ends`.
+fn rule(ends: [Point; 2]) -> Item {
+    for end in ends {
+        assert!(end.left.is_finite(), "a rule's ends are finite points, got {ends:?}");
+        assert!(end.top.is_finite(), "a rule's ends are finite points, got {ends:?}");
+    }
+    Item::Polyline(Polyline { points: Box::new(ends), stroke: RULE })
+}
+
+/// A line of text in ink, `content` in `font`, anchored at `position` by `anchor`.
+fn text(position: Point, anchor: Anchor, content: &str, font: &Font) -> Item {
+    assert!(position.left.is_finite(), "a text lies at a finite point, got {position:?}");
+    assert!(position.top.is_finite(), "a text lies at a finite point, got {position:?}");
+    let owned = content.to_owned();
+    Item::Text(Text { position, anchor, content: owned, font: font.clone(), colour: INK })
+}
+
+#[cfg(test)]
+mod tests {
+    use ndf::write::Values;
+
+    use super::*;
+    use crate::run::support::{Scratch, Written, scratch, write};
+
+    /// A measurer that gives every character the same advance, 0.6 of the font's size.
+    #[derive(Debug)]
+    struct Monospace;
+
+    impl MeasureText for Monospace {
+        fn width(&self, text: &str, font: &Font) -> f64 {
+            let count = u32::try_from(text.chars().count()).expect("a short text");
+            f64::from(count) * 0.6 * font.size
+        }
+    }
+
+    /// The request for every cell of `density` in the output `field` of `run`.
+    fn asked(run: &Scratch) -> SpaceTimeRequest {
+        SpaceTimeRequest {
+            run: run.0.clone(),
+            output: "field".into(),
+            variable: "density".into(),
+            samples: u32::MAX,
+        }
+    }
+
+    /// Writes the output time `number` of `run`, at `time`, with the cells' `values`.
+    fn write_time(run: &Scratch, (number, time): (u32, f64), values: &[f64]) {
+        write(&run.0, &Written { number, time, ..Written::new(Values::F64(values)) });
+    }
+
+    /// The whole chain of the error that refuses `request`.
+    fn refusal(request: &SpaceTimeRequest) -> String {
+        format!("{:#}", space_time(request).expect_err("the request is refused"))
+    }
+
+    /// The style of the tests: a scene of `width` by 300 pixels.
+    fn style(width: f64) -> Style {
+        let font = Font { family: "DejaVu Sans".to_owned(), size: 12.0 };
+        Style { size: Size { width, height: 300.0 }, font, intervals: 4 }
+    }
+
+    /// The rasters of `scene`, in the order they are drawn.
+    fn rasters(scene: &Scene) -> Vec<&Raster> {
+        let found = scene.items.iter().filter_map(|item| match item {
+            Item::Raster(raster) => Some(raster),
+            Item::Polyline(_) | Item::Markers(_) | Item::Rectangle(_) | Item::Text(_) => None,
+        });
+        found.collect()
+    }
+
+    /// The texts of `scene` that `anchor` anchors.
+    fn texts(scene: &Scene, anchor: Anchor) -> Vec<&Text> {
+        let found = scene.items.iter().filter_map(|item| match item {
+            Item::Text(text) if text.anchor == anchor => Some(text),
+            Item::Polyline(_)
+            | Item::Markers(_)
+            | Item::Rectangle(_)
+            | Item::Raster(_)
+            | Item::Text(_) => None,
+        });
+        found.collect()
+    }
+
+    // Goal: a diagram has one row for each output time, in the order of their numbers and times,
+    // each the run's own profile at the samples asked for; in the raster the first is at the
+    // bottom. Method: three times unevenly apart, written out of order, with values from 0 to 4,
+    // whose colours by hand are the entries 0, 64, 128, 192 and 255 of the map; then two samples.
+    #[test]
+    fn one_row_per_output_time_in_order() {
+        let run = scratch("one_row_per");
+        for (time, values) in
+            [((2, 1.0), [4.0, 0.0]), ((0, 0.0), [0.0, 1.0]), ((1, 0.125), [2.0, 3.0])]
+        {
+            write_time(&run, time, &values);
+        }
+        let diagram = space_time(&asked(&run)).expect("a 1D run");
+        let rows: Vec<(u32, f64, &[f64])> = diagram
+            .rows
+            .iter()
+            .map(|row| (row.request.number, row.moment.time, &*row.values))
+            .collect();
+        let expected: [(u32, f64, &[f64]); 3] =
+            [(0, 0.0, &[0.0, 1.0]), (1, 0.125, &[2.0, 3.0]), (2, 1.0, &[4.0, 0.0])];
+        assert_eq!(rows, expected, "each time's own values");
+
+        let raster = diagram.raster(Extent { low: 0.0, high: 4.0 }).expect("they lie in it");
+        assert_eq!(raster.dimensions(), (2, 3), "two cells at three times");
+        let places = [(0, 2, 0), (1, 2, 64), (0, 1, 128), (1, 1, 192), (0, 0, 255), (1, 0, 0)];
+        for (column, row, index) in places {
+            let Colour { red, green, blue } = COLORMAP.colour(index);
+            let expected_pixel = Rgba([red, green, blue, u8::MAX]);
+            assert_eq!(*raster.get_pixel(column, row), expected_pixel, "{column}, {row}");
+        }
+        let coarse = space_time(&SpaceTimeRequest { samples: 1, ..asked(&run) }).expect("1D");
+        let averages: Vec<f64> = coarse.rows.iter().map(|row| row.values[0]).collect();
+        assert_eq!(averages, [0.5, 2.5, 2.0], "one sample of both cells a row");
+    }
+
+    // Goal: a run with two or three active axes, or none, is refused, and the message names the
+    // run and the axes.
+    #[test]
+    fn a_run_that_is_not_1d_is_refused() {
+        let run = scratch("a_run_that_is_not");
+        for (cells, named) in
+            [([4, 2, 1], "2: [x, y]"), ([2, 2, 2], "3: [x, y, z]"), ([1, 1, 1], "0: []")]
+        {
+            let count = usize::try_from(cells.iter().product::<u32>()).expect("a few cells");
+            let values = vec![1.0; count];
+            let whole = Written::new(Values::F64(&values));
+            write(&run.0, &Written { cells, block_cells: cells, ..whole });
+            let message = refusal(&asked(&run));
+            assert!(message.contains("one active axis"), "it says why: {message}");
+            assert!(message.contains(named), "{named} are named: {message}");
+            let start = format!("no space-time diagram of {}", run.0.display());
+            assert!(message.starts_with(&start), "the run is named: {message}");
+        }
+    }
+
+    // Goal: outputs that make no one diagram are refused with the reason: an output that the run
+    // does not have, times that go back, and a mesh that changes.
+    #[test]
+    fn outputs_that_make_no_diagram_are_refused() {
+        let run = scratch("outputs_that_make");
+        write_time(&run, (0, 0.5), &[1.0, 2.0]);
+        let missing = refusal(&SpaceTimeRequest { output: "cast".into(), ..asked(&run) });
+        assert!(missing.contains("no finished output \"cast\", only [\"field\"]"), "{missing}");
+        write_time(&run, (1, 0.25), &[1.0, 2.0]);
+        let back = refusal(&asked(&run));
+        assert!(back.contains("output 1 at t = 0.25 follows output 0 at t = 0.5"), "{back}");
+        write_time(&run, (1, 0.75), &[1.0, 2.0, 3.0]);
+        let mesh = refusal(&asked(&run));
+        assert!(mesh.contains("changes from output 0 to output 1"), "{mesh}");
+    }
+
+    // Goal: the raster fills the frame over the domain, the ticks on the left stand at the middle
+    // of their rows with the rows' own times, and the colourbar runs from its lowest tick at the
+    // bottom to its highest at the top, over the colours of the raster. Method: ten rows, of which
+    // at most five have a tick, so every third; all places by hand from the frame.
+    #[test]
+    fn the_ticks_name_the_rows_and_the_colours() {
+        let run = scratch("the_ticks_name");
+        for number in 0..10_u32 {
+            let time = f64::from(number * number);
+            write_time(&run, (number, time), &[f64::from(number), 0.0]);
+        }
+        let diagram = space_time(&asked(&run)).expect("a 1D run");
+        let scene = lay_out(&diagram, &style(400.0), &Monospace).expect("it fits");
+        let [raster, bar] = rasters(&scene)[..] else { panic!("a raster and a colourbar") };
+        assert_eq!(raster.pixels.dimensions(), (2, 10), "a pixel for each value");
+        assert_eq!(bar.pixels.dimensions(), (1, 256), "a pixel for each colour");
+        assert!(raster.area.right() < bar.area.left, "the bar lies right of the raster");
+        let highest = COLORMAP.colour(u8::MAX);
+        let top = Rgba([highest.red, highest.green, highest.blue, u8::MAX]);
+        assert_eq!(*bar.pixels.get_pixel(0, 0), top, "the highest colour is at the top");
+
+        let ends = texts(&scene, Anchor::End);
+        let labels: Vec<&str> = ends.iter().map(|text| &*text.content).collect();
+        assert_eq!(labels, ["0.0", "9.0", "36.0", "81.0", "density"], "every third row's time");
+        for (text, row) in ends.iter().zip([0.5, 3.5, 6.5, 9.5]) {
+            let middle = raster.area.bottom() - row / 10.0 * raster.area.height;
+            let offset = text.position.top - DIGIT_MIDDLE * 12.0 - middle;
+            assert!(offset.abs() <= 1.0e-9, "{text:?} stands at the middle of its row");
+        }
+        let starts = texts(&scene, Anchor::Start);
+        let values: Vec<&str> = starts.iter().map(|text| &*text.content).collect();
+        assert_eq!(values, ["0", "5", "10", TIME_LABEL], "the colourbar's values");
+        for (text, height) in starts.iter().zip([1.0, 0.5, 0.0]) {
+            let place = bar.area.top + height * bar.area.height;
+            let offset = text.position.top - DIGIT_MIDDLE * 12.0 - place;
+            assert!(offset.abs() <= 1.0e-9, "{text:?} stands at its colour");
+        }
+    }
+
+    // Goal: a field of one value is drawn, on a colourbar around it, and so is a single output
+    // time; a scene with no room for the frame, or for the variable's name, is an error.
+    #[test]
+    fn a_constant_field_is_drawn_and_a_small_scene_refused() {
+        let run = scratch("a_constant_field");
+        write_time(&run, (0, 0.0), &[3.0, 3.0]);
+        let mut diagram = space_time(&asked(&run)).expect("a 1D run");
+        let scene = lay_out(&diagram, &style(400.0), &Monospace).expect("it fits");
+        assert_eq!(rasters(&scene).len(), 2, "a raster and a colourbar");
+        let small = lay_out(&diagram, &style(60.0), &Monospace).expect_err("no room");
+        assert!(small.to_string().contains("no room for its frame"), "{small}");
+        diagram.request.variable = "x".repeat(60).into();
+        let long = lay_out(&diagram, &style(400.0), &Monospace).expect_err("a long name");
+        assert!(long.to_string().contains("does not fit"), "{long}");
+    }
+
+    // Goal: the JSON holds each row's profile, in order, with its time and the hash of its data.
+    #[test]
+    fn the_json_holds_every_row() {
+        let run = scratch("the_json_holds_every");
+        write_time(&run, (0, 0.0), &[1.0, 2.0]);
+        write_time(&run, (1, 0.5), &[2.0, 1.0]);
+        let diagram = space_time(&asked(&run)).expect("a 1D run");
+        let written = json::parse(&diagram.json()).expect("the answer is JSON");
+        assert_eq!(written.get("variable").and_then(json::Value::as_str), Some("density"));
+        let rows = written.get("rows").and_then(json::Value::as_array).expect("the rows");
+        assert_eq!(rows.len(), 2, "a row for each output time");
+        for ((row, profile), time) in rows.iter().zip(&diagram.rows).zip(["0e0", "5e-1"]) {
+            assert_eq!(row.get("time"), Some(&json::Value::Number(time.to_owned())), "its time");
+            let hash = row.get("hash").and_then(json::Value::as_str);
+            assert_eq!(hash, Some(&*profile.hash()), "its hash");
+        }
+    }
+}

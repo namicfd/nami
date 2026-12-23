@@ -20,6 +20,8 @@
 //!   of one problem at two resolutions or more, against their cell counts, with the fitted orders.
 //!   Each run is compared with its exact solution, at the time of the first run's output of that
 //!   number. The paths are as a run's;
+//! - `spacetime <output> <variable> <run>`: shows the variable of a 1D run at every time of that
+//!   output, a row of colours for each. The path is as a run's;
 //! - `export <file>`: writes the current scene as SVG. The path holds no spaces, and a relative one
 //!   is taken from the output directory of `viewer run`, or from the directory that `viewer open`
 //!   was started in.
@@ -37,6 +39,7 @@ use crate::views::compare::Comparison;
 use crate::views::convergence::Study;
 use crate::views::profile::Overlay;
 use crate::views::scalars::ScalarsChoice;
+use crate::views::spacetime::Diagram;
 use crate::{export, snapshot};
 
 /// The actions' forms, for the message that refuses another.
@@ -44,7 +47,8 @@ const FORMS: &str = "view <name>, resize <width> <height>, \
                      profile <output> <variable> <run>..., time <position>, \
                      scalars <quantity> <step|time> <file>, \
                      compare <output> <number> <variable> <run> [<other run>], \
-                     convergence <output> <number> <variable> <run>..., export <file>";
+                     convergence <output> <number> <variable> <run>..., \
+                     spacetime <output> <variable> <run>, export <file>";
 
 /// One action of a script, done.
 #[derive(Debug, Clone, PartialEq)]
@@ -134,6 +138,11 @@ fn action(words: &[&str]) -> Result<Action> {
                 runs: runs.iter().map(|&run| run.into()).collect(),
             }))
         }
+        ["spacetime", output, variable, run] => Ok(Action::SpaceTime(Diagram {
+            output: (*output).into(),
+            variable: (*variable).into(),
+            run: (*run).into(),
+        })),
         ["export", file] => Ok(Action::Export(PathBuf::from(file))),
         _ => bail!("unknown action {:?}; the actions are: {FORMS}", words.join(" ")),
     }
@@ -195,6 +204,7 @@ mod tests {
     use crate::views::convergence::testing::{study, write_pulses};
     use crate::views::profile::testing::Scratch;
     use crate::views::scalars::testing::ScalarsFile;
+    use crate::views::spacetime::Diagram;
 
     // Goal: a script's lines become its actions in their order, comments and empty lines
     // skipped, and running them applies each to the state that the one before left, so that
@@ -233,7 +243,8 @@ mod tests {
                      profile <output> <variable> <run>..., time <position>, \
                      scalars <quantity> <step|time> <file>, \
                      compare <output> <number> <variable> <run> [<other run>], \
-                     convergence <output> <number> <variable> <run>..., export <file>";
+                     convergence <output> <number> <variable> <run>..., \
+                     spacetime <output> <variable> <run>, export <file>";
         let refusal = |script: &str| format!("{:#}", parse(script).expect_err(script));
         assert_eq!(
             refusal("view test\n\nzoom 2"),
@@ -244,8 +255,9 @@ mod tests {
             assert!(refusal(script).ends_with(forms), "{script}: {}", refusal(script));
         }
         assert!(
-            refusal("view nothing")
-                .ends_with("the views are: profile, test, scalars, compare, convergence"),
+            refusal("view nothing").ends_with(
+                "the views are: profile, test, scalars, compare, convergence, spacetime"
+            ),
             "an unknown view"
         );
         for script in ["resize 0 10", "resize 10 0", "resize -1 10", "resize 10 65536"] {
@@ -371,6 +383,34 @@ mod tests {
         for script in ["convergence", "convergence field 0 u", "convergence field x u a b"] {
             assert!(parse(script).is_err(), "{script} is refused");
         }
+    }
+
+    // Goal: a script opens a space-time diagram, and the text shows its raster and its colourbar; a
+    // form with a word missing or too many is refused, and a run that is missing ends the script.
+    #[test]
+    fn a_script_shows_a_space_time_diagram() {
+        let scratch = Scratch::new("script-spacetime");
+        for (number, time) in [(0, 0.0), (1, 0.5)] {
+            scratch.write("one", (number, time), &[1.0, 2.0, 3.0]);
+        }
+        let diagram =
+            Diagram { output: "field".into(), variable: "u".into(), run: scratch.run("one") };
+        let actions = parse(&format!("spacetime field u {}", diagram.run)).expect("an action");
+        assert_eq!(actions, [Action::SpaceTime(diagram)], "as written");
+        let steps = run(State::initial(), &actions, Path::new("unused"), &Monospace)
+            .expect("the script runs");
+        let shown = &steps[0].text;
+        assert!(shown.starts_with("view spacetime in a window 640x480\n"), "{shown}");
+        for raster in ["raster of 3x2 values", "raster of 1x256 values"] {
+            assert!(shown.contains(raster), "{raster}: {shown}");
+        }
+        for script in ["spacetime", "spacetime field u", "spacetime field u a b"] {
+            assert!(parse(script).is_err(), "{script} is refused");
+        }
+        let missing = parse(&format!("spacetime field u {}", scratch.run("two"))).expect("one");
+        let error = run(State::initial(), &missing, Path::new("unused"), &Monospace)
+            .expect_err("no such run");
+        assert!(error.to_string().starts_with("after SpaceTime"), "{error:#}");
     }
 
     // Goal: a window too small for its scene ends the script with an error that names the

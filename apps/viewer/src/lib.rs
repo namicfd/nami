@@ -7,8 +7,7 @@
 //! in a window.
 //!
 //! The views so far are the test scene in [`app`], [`views::profile`], [`views::scalars`],
-//! [`views::compare`] and [`views::convergence`]. The module [`views::spacetime`] holds only its
-//! doc until a task of the plan `viewer` fills it with its view.
+//! [`views::compare`], [`views::convergence`] and [`views::spacetime`].
 
 pub mod app;
 #[cfg(target_os = "linux")]

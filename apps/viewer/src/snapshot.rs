@@ -2,11 +2,12 @@
 //!
 //! The JSON holds the whole [`State`], so [`from_json`] restores it: of open runs it holds their
 //! directories and the slider's position, and of an open scalars file its path and what is plotted
-//! of it; of a comparison it holds what is compared, and of a convergence its runs and what is
-//! plotted of them. Reading it opens the runs and the file again, but those of a comparison or a
-//! convergence only when it is shown. So it restores the same view only while the files are the
-//! same: a run's new output time can move the later positions, and a scalars file may have grown.
-//! Where a path is relative, it does so only from the same current directory.
+//! of it; of a comparison it holds what is compared, of a convergence its runs and what is plotted
+//! of them, and of a space-time diagram its run and what is drawn of it. Reading it opens the runs
+//! and the file again, but those of a comparison, a convergence or a diagram only when it is shown.
+//! So it restores the same view only while the files are the same: a run's new output time can move
+//! the later positions, and a scalars file may have grown. Where a path is relative, it does so
+//! only from the same current directory.
 //!
 //! The text says what the window shows, one line for each item of the scene, in the order they are
 //! drawn.
@@ -24,10 +25,13 @@ use crate::views::compare::Comparison;
 use crate::views::convergence::Study;
 use crate::views::profile::{Overlay, Profiles};
 use crate::views::scalars::{OpenScalars, ScalarsChoice};
+use crate::views::spacetime::Diagram;
 
-/// `state` as one line of JSON, with a key `profile` only if runs are open, `scalars` only if a
-/// scalars file is, `compare` only if something is compared, and `convergence` only if its runs
-/// are named.
+/// `state` as one line of JSON.
+///
+/// It has a key `profile` only if runs are open, `scalars` only if a scalars file is, `compare`
+/// only if something is compared, `convergence` only if its runs are named, and `spacetime` only if
+/// its run is.
 #[must_use]
 pub fn to_json(state: &State) -> String {
     let view = json::quote(state.view.name());
@@ -36,7 +40,8 @@ pub fn to_json(state: &State) -> String {
     let scalars = state.scalars.as_ref().map_or_else(String::new, scalars_json);
     let compare = state.compare.as_ref().map_or_else(String::new, compare_json);
     let convergence = state.convergence.as_ref().map_or_else(String::new, convergence_json);
-    let open = [profile, scalars, compare, convergence].concat();
+    let spacetime = state.spacetime.as_ref().map_or_else(String::new, spacetime_json);
+    let open = [profile, scalars, compare, convergence, spacetime].concat();
     let sides = format!(r#"{{"width": {width}, "height": {height}}}"#);
     let text = format!(r#"{{"view": {view}, "window": {sides}{open}}}"#) + "\n";
     assert_eq!(text.lines().count(), 1, "the state is one line: {text}");
@@ -93,6 +98,20 @@ fn convergence_json(study: &Study) -> String {
     format!(r#", "convergence": {{{shown}, "runs": [{listed}]}}"#)
 }
 
+/// The key `spacetime` of the state's JSON, after a comma: the run of `diagram` and what is drawn
+/// of it.
+fn spacetime_json(diagram: &Diagram) -> String {
+    let Diagram { output, variable, run } = diagram;
+    let text = format!(
+        r#", "spacetime": {{"output": {}, "variable": {}, "run": {}}}"#,
+        json::quote(output),
+        json::quote(variable),
+        json::quote(run)
+    );
+    assert!(!text.contains('\n'), "quoted names are one line");
+    text
+}
+
 /// The state that `text`, as [`to_json`] writes it, holds, with its runs and its
 /// scalars file opened.
 ///
@@ -113,7 +132,8 @@ pub fn from_json(text: &str) -> Result<State> {
     let scalars = document.get("scalars").map(open_scalars).transpose()?;
     let compare = document.get("compare").map(comparison).transpose()?;
     let convergence = document.get("convergence").map(study).transpose()?;
-    Ok(State { view, window: window_size, profile, scalars, compare, convergence })
+    let spacetime = document.get("spacetime").map(diagram).transpose()?;
+    Ok(State { view, window: window_size, profile, scalars, compare, convergence, spacetime })
 }
 
 /// The open runs that `value`, the state's `profile`, describes.
@@ -193,6 +213,19 @@ fn study(value: &Value) -> Result<Study> {
         .map(|run| run.as_str().map(Box::from).context("a run of the convergence is not a string"))
         .collect::<Result<Box<[Box<str>]>>>()?;
     Ok(Study { output: text("output")?.into(), number, variable: text("variable")?.into(), runs })
+}
+
+/// The diagram that `value`, the state's `spacetime`, describes.
+fn diagram(value: &Value) -> Result<Diagram> {
+    let text = |key: &str| {
+        let found = value.get(key).and_then(Value::as_str);
+        found.with_context(|| format!("the space-time diagram's `{key}` is not a string"))
+    };
+    Ok(Diagram {
+        output: text("output")?.into(),
+        variable: text("variable")?.into(),
+        run: text("run")?.into(),
+    })
 }
 
 /// The side of the window that `window` holds under `key`.
@@ -290,6 +323,7 @@ mod tests {
     use crate::views::convergence::Study;
     use crate::views::profile::testing::Scratch;
     use crate::views::scalars::testing::ScalarsFile;
+    use crate::views::spacetime::Diagram;
 
     // Goal: the JSON holds the whole state: reading back what was written gives the same state,
     // for every view and for sizes whose width and height differ, so that swapped or dropped
@@ -419,6 +453,25 @@ mod tests {
             (r#""variable""#, r#""name""#),
             (r#""runs": ["#, r#""runs": [1, "#),
             (r#""runs""#, r#""run""#),
+        ] {
+            assert!(json.contains(right), "{json} has {right}");
+            assert!(from_json(&json.replace(right, wrong)).is_err(), "{wrong} is refused");
+        }
+    }
+
+    // Goal: the JSON also holds the run of a space-time diagram and what is drawn of it, so that
+    // reading it back draws the same; a missing key or another kind of value is an error.
+    #[test]
+    fn a_space_time_diagram_round_trips_through_json() {
+        let diagram =
+            Diagram { output: "field".into(), variable: "u".into(), run: "runs/one".into() };
+        let state = State::initial().after(&Action::SpaceTime(diagram)).expect("a diagram");
+        let json = to_json(&state);
+        assert_eq!(from_json(&json).expect("its own JSON"), state, "{json}");
+        for (right, wrong) in [
+            (r#""output": "field""#, r#""output": 1"#),
+            (r#""variable""#, r#""name""#),
+            (r#""run""#, r#""runs""#),
         ] {
             assert!(json.contains(right), "{json} has {right}");
             assert!(from_json(&json.replace(right, wrong)).is_err(), "{wrong} is refused");
