@@ -22,7 +22,8 @@
   and no reason asked of an `ignore` in a `cfg_attr` whose predicate no checked build meets, but
   Miri's), ADR-20261202-2045 (Enforcement: `lint-library-order`), ADR-20261204-0428 (the
   `planned-task` case), ADR-20261217-0827 (`extern-crate-std`), ADR-20261222-1448 (Known gap, the
-  passing case of `doc-tag`)
+  passing case of `doc-tag`), ADR-20261222-1459 (point 6: tidy's `comment-history` no longer
+  rejects `round <n>`)
 - Summary: Supersedes ADR-20261217-0631. `crates/` and `apps/` keep the full rule set. The tools
   (`xtask`, `agent-token`, `task-model`, `lints`) get a baseline: rustfmt, compiler warnings,
   clippy's pedantic group with a few lints and the bans of `clippy.toml`, and the tidy rules that
@@ -79,7 +80,7 @@ compute no result, and their mistakes show as a failing check.
    | `function-length` | `clippy::too_many_lines`, 60 lines of code |
    | `ignore-reason` | `clippy::ignore_without_reason`, in the pedantic group, for a bare `#[ignore]` and for one in a `cfg_attr` whose predicate holds in the build that clippy checks; `test-integrity` for `cfg_attr(miri, ignore)`; review for the reason of an `ignore` under any other predicate; in the product, adding one to an existing test still needs the `changes-tests` label, and on a new test only review sees it |
    | `extern-crate-std` | the build of `base` and `kernels` for a target without `std` |
-   | `abbreviation` | `clippy::disallowed_names`, for the whole names of local bindings and parameters outside `#[test]` functions and `#[cfg(test)]` modules, but `buf`, `dst` and `ptr`, which traits choose; review for the rest |
+   | `abbreviation` | `clippy::disallowed_names`, for the whole names of local bindings and parameters outside `#[test]` functions and `#[cfg(test)]` modules, but `buf`, `dst` and `ptr`, which traits choose, held by the test `abbreviations_fire`; review for the rest |
    | `unasserted-function` | `assertion-density`, on a crate's average |
    | `doc-attribute-value` | nothing: it served the doctest reader |
    | `taskui-doc-example` | the test `taskui_has_no_doc_example` in `xtask/tests/bazel_hermetic.rs` |
@@ -98,10 +99,10 @@ compute no result, and their mistakes show as a failing check.
    - `workflow-key-job`, `expect-budget`, `expect-listed`, `gamma-reason`, `gamma-variable` and
      `document-suppression`: the maintainer's ruling;
    - `xtask/tests/clippy_fixtures.rs`, which plants a violation for each lint of the workspace
-     table's `rust` and `clippy` parts and each ban of `clippy.toml`: clippy's own warning does not
-     replace it. For a path that does not resolve, or a lint it does not know, clippy at most warns,
-     and says nothing for `f64::max`. `-D warnings` makes no error of it, and the gate passes with
-     the ban off;
+     table's `rust` and `clippy` parts and each path and name that `clippy.toml` bans: clippy's own
+     warning does not replace it. For a path that does not resolve, or a lint it does not know,
+     clippy at most warns, and says nothing for `f64::max`. `-D warnings` makes no error of it, and
+     the gate passes with the ban off;
    - `assertion-shape`: its replacement, `clippy::manual_assert_eq`, is silent when the assertion
      has a message, and every nami assertion has one;
    - `orphan-module` for the product, by the maintainer's ruling of 2026-12-23 on #1149: Rust
