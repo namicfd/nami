@@ -4,7 +4,7 @@
 //! rule has a row in [`registry`], and a firing and a passing example in `xtask/fixtures/tidy/`:
 //!
 //! - source rules are decided from one file ([`check_single_file`]): Rust sources, manifests, ADRs,
-//!   the style guide, the GitHub workflows and composite actions, and the `justfile`;
+//!   the GitHub workflows and composite actions, and the `justfile`;
 //! - workspace rules need the whole tree ([`check`]): the `#[expect]` budget, the assertion density
 //!   of each crate, and the documents generated from the registry.
 //!
@@ -539,7 +539,7 @@ fn check_files(
 /// Runs every source rule on one file: every rule that can be decided from that file alone.
 ///
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
-/// crate or workspace manifest, a cargo configuration file, an ADR, the style guide, a workflow,
+/// crate or workspace manifest, a cargo configuration file, an ADR, a workflow,
 /// a composite action, the root `justfile` or a package's Bazel build file. Any other file
 /// yields nothing.
 /// `text` is the file's content, which need not be on disk yet.
@@ -1068,8 +1068,8 @@ mod tests {
         assert_eq!(fired, registered, "workspace rules that fired, against those registered");
     }
 
-    /// A tree on which every rule passes: one planned task per planned mechanism, a style guide
-    /// with a valid tag, an ADR with a `README.md` of prose, and a budget of zero suppressions.
+    /// A tree on which every rule passes: a task in a plan, an ADR with a `README.md` of prose, and
+    /// a budget of zero suppressions.
     fn clean_workspace(name: &str) -> Scratch {
         let scratch = Scratch::new(name);
         scratch.write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");

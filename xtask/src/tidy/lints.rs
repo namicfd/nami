@@ -290,7 +290,7 @@ mod tests {
     }
 
     // Goal: `nami_recursion` and `nami_unbounded_for` gate: each is declared, at a level
-    // that fails `just dylint` (strict-rust task `test-cheat-lints`).
+    // that fails `just dylint`.
     #[test]
     fn test_cheat_lints_are_declared_at_deny() {
         let declared = declared(&crate::workspace_root()).unwrap();

@@ -26,7 +26,9 @@ const REVIEW_TAG: &str = "`[review]`";
 /// that the style guide leaves to review.
 pub(crate) fn render(root: &Path) -> io::Result<String> {
     let style_guide = fs::read_to_string(root.join(STYLE_GUIDE))?;
-    let review_count = style_guide.matches(REVIEW_TAG).count();
+    // The guide's rules start at its first section; the text before it explains the tags.
+    let (_, sections) = style_guide.split_once("\n## ").unwrap_or_default();
+    let review_count = sections.matches(REVIEW_TAG).count();
     let mut lines: Vec<String> = Vec::new();
     lines.extend(header_section());
     lines.extend(rules_section());
@@ -272,10 +274,12 @@ mod tests {
     use crate::tidy::scratch::Scratch;
     use crate::tidy::{Violation, lints, registry};
 
-    /// A tree with a style guide of two reviewed rules and one lint.
+    /// A tree with one lint and a style guide that explains the tag `[review]` before its two
+    /// reviewed rules.
     fn tree(name: &str) -> Scratch {
         let scratch = Scratch::new(name);
-        let style_guide = "# Style\n\n## Rules\n\n- One. `[review]`\n- Two. `[review]` `[fmt]`\n";
+        let style_guide = "# Style\n\n`[review]`: no check.\n\n## Rules\n\n- One. `[review]`\n\
+                           - Two. `[review]` `[fmt]`\n";
         scratch.write("docs/TIGER_STYLE.md", style_guide);
         let lint = "declare_lint! {\n/// ### What it does\n/// Sees `x`.\n\
                     pub A_LINT, Deny, \"reports a | b\" }";
