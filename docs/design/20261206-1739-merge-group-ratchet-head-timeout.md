@@ -5,13 +5,12 @@
 - Amends: ADR-0022 (point 5, the merge queue: the head job's time in a merge group);
   ADR-20261204-1926 (point 13: the same); ADR-20261203-0937 (point 8: how the ratchet's budget fits
   the merge queue's timeout); ADR-20261204-0829 (Consequences: the merge-group timeouts);
-  ADR-20261204-2002 (Enforcement: "`ratchet (head)` has 15 minutes, on a pull request as in a
-  merge group")
-- Summary: In a merge group `ratchet (head)` has 30 minutes, on a pull request still 15. The
-  timeouts of the ratchet's three jobs, at most 42 minutes together, bound its chain there, within
-  the merge queue's 60.
+  ADR-20261204-2002 (Enforcement: the head job's time in a merge group)
+- Summary: In a merge group `ratchet (head)` has 30 minutes on GitHub's runners and 15 at home, and
+  on a pull request still 15. The timeouts of the ratchet's three jobs, at most 42 minutes together,
+  bound its chain there, within the merge queue's 60.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the merge queue's 60 minutes and its 2 groups
-  at once, as the code owner ruled on #1044
+  at once, as the code owner ruled on #1044; point 1 and the Summary give the 15 minutes at home
 
 ## Context
 

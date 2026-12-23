@@ -5,7 +5,7 @@
 - Amends: ADR-0021, points 2 and 6
 - Summary: One GitHub App per role: `nami-agent` for authoring, `nami-reviewer` for the CI-hosted review, `nami-ci` for CI jobs, whom agents trust only for the shapes it produces. A key lives in an environment that only `main` may use. Each job narrows its tokens, one step holds the secret, and no job with a key runs PR code or restores a cache.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: Enforcement says what `workflow-key-job`
-  checks and what it does not see
+  checks and what it does not see; the re-runs of the `passes` workflow, which is gone, are left out
 
 ## Context
 
@@ -37,10 +37,9 @@ Agents act only on what the bot or a code owner wrote (ADR-0021, point 2). A wor
     - delete workflow runs, logs and artifacts, cancel runs, and disable workflows. The record of what CI saw is therefore only as safe as the agents' key;
     - **re-run old runs of the jobs that hold `nami-ci`'s key.** A re-run uses the run's original commit, not today's `main`. For a key-holding job, that is an older `main`'s workflow and `xtask`, and so `main`'s code at that time, never a PR's.
       - An older `xtask` with a bug fixed since can therefore act with `nami-ci`'s key again.
-      - A re-run of an old `passes` run can rebuild `bot/passes` on an older `main`, although no older run was meant to run after a newer one. GitHub keeps only the newest waiting run of the group, so the re-run can also replace a newer run that was waiting. `bot/passes` then stays on the older `main` until the next push to `main` starts a run. `check-pr` judges the PR's content either way, so this delays `passes` but never sets one wrongly.
       - A dispatch (`workflow_dispatch`) runs today's `main`;
     - **approve workflow runs from fork PRs,** which gets around the fork-approval setting (runbook step 1). A fork's run gets the read-only workflow token and no secrets, so it runs untrusted code on GitHub's runners without access to a key. The approval is what the setting existed to keep human.
-  - **Agents' practice** (in AGENTS.md, because it is the only control): re-run only the latest run of a workflow, and only for a failure whose cause is gone. For `passes`, the one key-holding workflow with `workflow_dispatch`, dispatch rather than re-run an old run. Never delete, cancel or disable anything in Actions, and never approve a fork's run.
+  - **Agents' practice** (in AGENTS.md, because it is the only control): re-run only the latest run of a workflow, and only for a failure whose cause is gone. Never delete, cancel or disable anything in Actions, and never approve a fork's run.
 - **`nami-reviewer` holds pull requests write, contents write and metadata read** (#59). Pull requests write posts its reviews and approves. Contents write has two uses. The installation needs it because third-party tests report that GitHub counts an app's approval toward a ruleset only when the app has write access to the contents; the first app-approved PR that touches no owned path shows whether it does (runbook, step 11, Check it; ADR-20261129-0635). The model review's token carries it because GitHub lets only a PR's author or an account with write access resolve a review thread (#103). The `bot/passes` approval's token keeps only `pull_requests: write`, and neither job pushes anything. A misused key can still mint contents write and push to any branch that the rulesets leave open, open PR branches included; `main` stays behind the ruleset, and a push by the app makes it the last pusher, whose own approval of that head GitHub does not count.
 - **A role never borrows another app's key.** A key leaked from CI is revoked without touching the agents' machines, and a key on an agent's machine never reaches CI. `xtask/agent-token.sh` selects the app with `NAMI_AGENT_APP` and never falls back from one app's key to another's.
 - **Agents trust `nami-ci[bot]` only for the shapes it produces.** This amends ADR-0021, point 2:

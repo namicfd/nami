@@ -10,16 +10,17 @@
   virtual machine that holds no key and reaches only DHCP and DNS from the host's VM-network
   service, and public TCP ports 80 and 443. A fourth app, `nami-runners`, registers the
   runners and nothing else.
-- Changed: 2026-12-22, #1103, ruled by the maintainer: point 7, Consequences and Evidence hold the
-  nightly's estimates themselves
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the Context, point 7 and Consequences: every
+  mutant runs every night, and what a shard takes is as measured since; Evidence holds the first
+  estimates itself
 
 ## Context
 
-The nightly full mutation run needs about 20 runner-hours a week, 20 to 26 by the estimate that
-`post-merge.yml` gave on 2026-12-02. On GitHub's runners it shares the pool with the pull requests'
-CI, which agents keep busy at all hours, so the rotation holds at most four runners a night. The
-maintainer set up a self-hosted runner on his own machine, live since 2026-12-02 19:51 UTC, to take
-that load.
+The nightly full mutation run needed about 20 runner-hours for all mutants, 20 to 26 by the estimate
+that `post-merge.yml` gave on 2026-12-02, and spread them over a week. On GitHub's runners it shared
+the pool with the pull requests' CI, which agents keep busy at all hours, so it held at most four
+runners a night. The maintainer set up a self-hosted runner on his own machine, live since
+2026-12-02 19:51 UTC, to take that load.
 
 A self-hosted runner is a new place where CI code runs. On this repository it runs `main`'s
 code, including build scripts and tests that only the AI review read (ADR-0008), on the
@@ -73,9 +74,10 @@ for which jobs may run there, and what such a job can reach, are policy.
    installed on `namicfd/nami` only". It has no repository permission beyond `metadata: read`,
    which GitHub adds to every app. The runners join the organisation's Default runner group,
    which allows public repositories and has only `nami` selected.
-7. **The shards still fit GitHub's runners.** Deleting the variable is the fallback, so the
-   rotation's sizing keeps fitting a GitHub-hosted runner. A change that relies on the home
-   runner's speed or time limit changes this ADR first.
+7. **The shards still fit GitHub's runners.** Deleting the variable is the fallback, so the shards'
+   sizing keeps fitting a GitHub-hosted runner. Every mutant of `crates/` and `apps/` runs every
+   night (ADR-20261222-1311). A change that relies on the home runner's speed or time limit changes
+   this ADR first.
 8. **The infrastructure is the maintainer's.** The host, the image, the pool, the gatekeeper's
    policy, the `nami-runners` app and the repository variables are his to change, and the
    host's runbook lives outside this repository. `docs/operations/self-hosted-runners.md` says
@@ -102,12 +104,9 @@ for which jobs may run there, and what such a job can reach, are policy.
 - The nightly shards no longer use GitHub's runners while the variable is set, which leaves
   those to the pull requests.
 - Every job on the home runner builds from scratch, which adds a cold build to each shard's time.
-  The shard step's limit of 185 minutes includes it. These are estimates from GitHub's runners
-  (Evidence): the home runner has no shard timings yet, so its first nights measure them. At 43
-  seconds a mutant, the slowest caught speed recorded there, a full shard of 250 takes about 179
-  minutes, which leaves an estimated 6 for the baseline and the cold build. A missed mutant took
-  about 57 seconds there, so a shard with many missed mutants can overrun 185 minutes. A shard
-  that runs out of time says so; then lower `PER_SHARD`, or delete the variable.
+  The shard step's limit of 185 minutes includes it. ADR-20261222-1311, Evidence, estimates a shard
+  at about 80 minutes on the home runner, from nights measured there. A shard that runs out of time
+  says so; then lower `PER_SHARD`, or delete the variable.
 - A change of a pinned toolchain or tool makes the jobs there install it until the maintainer
   rebuilds the image: slower, but correct.
 - When the pool is down, the shards wait for a runner; GitHub cancels a job that waits 24

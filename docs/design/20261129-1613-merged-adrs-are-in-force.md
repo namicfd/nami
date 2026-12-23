@@ -10,8 +10,9 @@
   decision. A rejected ADR's pull request is closed. No ADR has a `Proposed` or `Accepted` status;
   the only status is `Superseded by ADR-<id>`. An ADR on `main` is edited in place when what it
   says no longer holds or its decision changes (ADR-20261222-1352).
-- Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary and points 3, 4 and 7 follow
-  ADR-20261222-1352; Enforcement and the known gaps say which status lines the two rules read
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary and points 1, 3, 4, 5 and 7
+  follow ADR-20261222-1352 and name the ADR that changed ADR-0008; Enforcement and the known gaps
+  say which status lines the two rules read
 
 ## Context
 

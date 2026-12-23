@@ -74,21 +74,24 @@ a way to set `passes` back to false in a PR.
    the task, so a claim never publishes other work. A stack is local: each PR is opened only
    after the one below it has merged, and then sets its own `passes`.
 5. **One task, one branch, one PR.** No PR bundles tasks, and plans size tasks to one approval.
-   Tasks that wait for the code owner anyway and share files are one task, as long as a reviewer
-   can read its PR in one sitting. Every other task stays on its own, as small as before: one that
-   merges on the ratchet's proof (ADR-0022), so that it never waits for the owner, and one that
-   edits existing rule code, which waits for the reviewer app's or a code owner's approval
-   (ADR-0022) and is reviewed on its own. The maintainer decided the sizing on 2026-11-29.
+   Tasks that wait for the code owner anyway and share files are one task, as long as a reviewer can
+   read its PR in one sitting. Every other task stays on its own, as small as before, except for a
+   chain of small tasks that ADR-20261203-1940, point 6, lets a plan merge: one that merges on the
+   ratchet's proof (ADR-0022), so that it never waits for the owner, and one that edits existing
+   rule code, which waits for the reviewer app's or a code owner's approval (ADR-0022) and is
+   reviewed on its own. The maintainer decided the sizing on 2026-11-29.
 6. **Issues are claimed the same way,** as `task/issue-<n>` (ADR-0021). A queue-failure
    issue's branch is only a lock, because its fix goes to the failed PR's branch: it holds the
    claim commit alone, and is released once the issue closes.
-7. **An acceptance name names one test.** It is `<crate>::<module path>::<test>`, or
-   `<crate>::<test target>::<module path>::<test>` for a test under `tests/`, with `-` written
-   `_`. Each must match a test that `cargo nextest list` reports and does not ignore, in the root
-   workspace or `lints/`. The task's tests run in one `cargo nextest run` per workspace, through a
-   filter that names each one exactly, with `--no-tests=fail`. A name that matches no test fails
-   the task. `cargo xtask task test <id>` runs them the same way, so an agent sees the verdict
-   before it sets `passes`.
+7. **An acceptance name is a test's full name:** `<crate>::<module path>::<test>`, or
+   `<crate>::<test target>::<module path>::<test>` for a test under `tests/`, with `-` in the
+   crate's name written `_`. Each must match at least one test that `cargo nextest list` reports and
+   does not ignore, in the root workspace or `lints/`. It matches more than one when tests in two
+   targets of a crate have the same full name, such as one in the library and one in a binary; then
+   all of them run. The task's tests run in one `cargo nextest run` per workspace, through a filter
+   that names each one exactly, with `--no-tests=fail`. A name that matches no test fails the task.
+   `cargo xtask task test <id>` runs them the same way, so an agent sees the verdict before it sets
+   `passes`.
 8. **What is removed.** `.github/workflows/passes.yml`, the branch `bot/passes`, `cargo xtask
    task passes`, and the review workflow's `passes` kind with `cargo xtask review
    approve-passes` (ADR-20261129-0635, point 3). `nami-ci` opens no PR any more; it keeps

@@ -136,5 +136,4 @@ edited in place, and a new ADR is only for a new decision.
   their Context or among their alternatives, as the reason why they do not edit an older ADR.
   Counted on 2026-12-22, by reading the matches of a search for its usual wordings ("changes
   only through a new ADR", "on `main` is not edited", "Edit … in place").
-- When this ADR was written, 34 ADRs decided nothing of their own or were dead. #1103 deleted
-  them.
+- #1103 deleted 34 ADRs.

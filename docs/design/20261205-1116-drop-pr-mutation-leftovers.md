@@ -14,12 +14,12 @@
   write`.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary, points 1 and 4, Enforcement and
   Consequences: #479 is done, so `--no-mutants` and `contents: write` are gone; the Context says
-  what the automatic re-queue was
+  what the automatic re-queue was; the quotes that ADR-20261204-2002 no longer has are gone
 
 ## Context
 
-ADR-20261204-2002 turned per-PR mutation testing off and kept its code "for local runs and for
-#443". ADR-20261204-1926 (#443) then switched the nightly to cargo-gamma and kept per-PR
+ADR-20261204-2002 turned per-PR mutation testing off and at first kept its code, for local runs
+and for #443. ADR-20261204-1926 (#443) then switched the nightly to cargo-gamma and kept per-PR
 mutation testing off. So nothing in CI runs the ratchet's cargo-mutants code, its reuse of
 earlier runs or its carried evidence, and no ADR plans to bring them back.
 
@@ -84,7 +84,5 @@ ADR-20261204-1959: less machinery, delete rather than disable.
 
 ## Evidence
 
-- ADR-20261204-2002, Consequences: "Issue #448 removes both, unless #443 brings carried
-  evidence back"; ADR-20261204-1926, point 2: no mutation tests on pull requests stays the
-  rule.
+- ADR-20261204-1926, point 2: no mutation tests on pull requests stays the rule.
 - Issues #448 and #465.

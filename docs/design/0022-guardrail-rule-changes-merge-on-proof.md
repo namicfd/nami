@@ -67,7 +67,7 @@ The guardrail tooling is split in two.
   - the root lookup (`lib.rs`) and the command line (`main.rs`, `tidy/cli.rs`);
   - in `tidy.rs`: the file walk (`is_walked`), file kinds (`ADR_DIRECTORY`, `is_adr_file_name`, `STYLE_GUIDE`, moved there from `docs.rs` and `style_guide.rs`), and scopes;
   - the fixture harness (`tidy/fixtures.rs`, `tidy/scratch.rs`);
-  - the hooks, claims, tasks and issues (`hook.rs`, `task/`, `issue/`), `pr.rs`, `doctor.rs`, `json.rs` and `agent-token.sh`;
+  - the hooks, claims, tasks and issues (`hook.rs`, `task/`, `issue/`), `pull_request.rs`, `doctor.rs`, `json.rs` and `agent-token.sh`;
   - the dylint wrapper (`dylint.rs`), the `#[expect]` budget, and the ratchet itself (`ratchet.rs`, `ratchet/`);
 - in `lints/`: the manifest, the lockfile and the pinned nightly;
 - the workspace rules, which have no cases:

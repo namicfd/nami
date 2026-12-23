@@ -1,4 +1,4 @@
-# ADR-20261204-1501: The expect budget is 5 until the registry rows' `id` field is renamed
+# ADR-20261204-1501: The expect budget was raised by 3 until the registry rows' `id` field was renamed
 
 - Date: 2026-12-04
 - Deciders: maintainer
