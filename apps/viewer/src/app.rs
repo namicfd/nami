@@ -1,9 +1,10 @@
 //! The app's state and its actions, as plain Rust, which the window and the headless renderer share
 //! (ADR-20261217-0004, point 7).
 //!
-//! A [`State`] is all that decides what the app shows: the view, the window's size, and the runs
-//! that the profile view overlays. An [`Action`] is what a person or a script does to it. The
-//! switcher, a bar above the scene, names every view of [`ViewKind::ALL`].
+//! A [`State`] is all that decides what the app shows: the view, the window's size, the runs that
+//! the profile view overlays, and the file that the scalars view plots. An [`Action`] is what a
+//! person or a script does to it. The switcher, a bar above the scene, names every view of
+//! [`ViewKind::ALL`].
 
 use std::path::PathBuf;
 
@@ -15,6 +16,7 @@ use viewer_core::scene::{
 
 use crate::headless::WindowSize;
 use crate::views::profile::{Overlay, Profiles, SLIDER_HEIGHT};
+use crate::views::scalars::{OpenScalars, ScalarsChoice};
 
 /// The height of the view switcher's bar above the scene, in logical pixels.
 pub const BAR_HEIGHT: u16 = 28;
@@ -41,11 +43,13 @@ pub enum ViewKind {
     Profile,
     /// A fixed plot of a line and of steps, which needs no run.
     Test,
+    /// The drift of a run's totals, its time step or its activation counts over time.
+    Scalars,
 }
 
 impl ViewKind {
     /// Every view, in the switcher's order.
-    pub const ALL: [Self; 2] = [Self::Profile, Self::Test];
+    pub const ALL: [Self; 3] = [Self::Profile, Self::Test, Self::Scalars];
 
     /// The view's name, in the switcher, in scripts and in the state's JSON.
     #[must_use]
@@ -53,6 +57,7 @@ impl ViewKind {
         match self {
             Self::Profile => "profile",
             Self::Test => "test",
+            Self::Scalars => "scalars",
         }
     }
 
@@ -79,6 +84,8 @@ pub enum Action {
     Profile(Overlay),
     /// Moves the time slider to a position, from 0.
     Time(u32),
+    /// Reads a scalars file and shows a quantity of it.
+    Scalars(ScalarsChoice),
     /// Writes the current scene as SVG to a file. It leaves the state as it is.
     Export(PathBuf),
 }
@@ -92,6 +99,8 @@ pub struct State {
     pub window: WindowSize,
     /// The runs that the profile view shows, once some are opened.
     pub profile: Option<Profiles>,
+    /// What the scalars view shows, once a file is open.
+    pub scalars: Option<OpenScalars>,
 }
 
 impl State {
@@ -99,7 +108,7 @@ impl State {
     #[must_use]
     pub const fn initial() -> Self {
         let window = WindowSize { width: 640, height: 480 };
-        Self { view: ViewKind::Test, window, profile: None }
+        Self { view: ViewKind::Test, window, profile: None, scalars: None }
     }
 
     /// The state after `action`. The effect of an export, its file, is
@@ -107,7 +116,8 @@ impl State {
     ///
     /// # Errors
     ///
-    /// Runs that cannot be opened, or a time without open runs or past the slider's last.
+    /// Runs or a scalars file that cannot be opened, or a time without open runs or past the
+    /// slider's last.
     pub fn after(&self, action: &Action) -> Result<Self> {
         let before = self.clone();
         let after = match action {
@@ -119,6 +129,10 @@ impl State {
             }
             Action::Time(position) => {
                 Self { profile: Some(self.open_profiles()?.moved_to(*position)?), ..before }
+            }
+            Action::Scalars(choice) => {
+                let scalars = Some(OpenScalars::open(choice.clone())?);
+                Self { view: ViewKind::Scalars, scalars, ..before }
             }
             Action::Export(_) => before,
         };
@@ -135,18 +149,30 @@ impl State {
         self.profile.as_ref().context(missing)
     }
 
+    /// What the scalars view shows.
+    ///
+    /// # Errors
+    ///
+    /// No file is open; the message says how to open one.
+    fn open_scalars(&self) -> Result<&OpenScalars> {
+        let missing = "no scalars file is open: open one with \
+                       `scalars <quantity> <step|time> <file>`";
+        self.scalars.as_ref().context(missing)
+    }
+
     /// The scene that the state shows below the switcher's bar, and below the slider of the
     /// profile view, its text measured by `measure`. The profile view reads its runs' files.
     ///
     /// # Errors
     ///
     /// The window is too small to hold the bar, the slider and the view's scene, or the profile
-    /// view has no open run, or runs that [`Profiles::plot`] refuses.
+    /// view has no open run, or runs that [`Profiles::plot`] refuses, or the scalars view has no
+    /// open file, or values that no axis covers.
     pub fn scene<M: MeasureText>(&self, measure: &M) -> Result<Scene> {
         let WindowSize { width, height } = self.window;
         let above = match self.view {
             ViewKind::Profile => BAR_HEIGHT + SLIDER_HEIGHT,
-            ViewKind::Test => BAR_HEIGHT,
+            ViewKind::Test | ViewKind::Scalars => BAR_HEIGHT,
         };
         ensure!(width > 0, "a window {width}x{height} has no room for a scene");
         ensure!(height > above, "a window {width}x{height} has no room below its controls");
@@ -154,6 +180,7 @@ impl State {
         let plot = match self.view {
             ViewKind::Profile => self.open_profiles()?.plot(size, u32::from(width))?,
             ViewKind::Test => test_plot(size),
+            ViewKind::Scalars => self.open_scalars()?.plot(size),
         };
         let scene = lay_out(&plot, measure)?.scene;
         assert!(!scene.items.is_empty(), "a view draws something");
@@ -233,7 +260,7 @@ mod tests {
         let error = ViewKind::from_name("nothing").expect_err("no such view");
         assert_eq!(
             error.to_string(),
-            "unknown view \"nothing\"; the views are: profile, test",
+            "unknown view \"nothing\"; the views are: profile, test, scalars",
             "named"
         );
     }

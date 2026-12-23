@@ -1,4 +1,496 @@
 //! The scalars of a run over time, such as the drift of the totals, dt and activations, for the
 //! scalars view (ADR-20261217-0004, point 10).
 //!
-//! It holds only this doc until the task of the plan `viewer` that builds it.
+//! [`read`] takes any file in the format of a `scalars` output (ADR-20261217-0003, point 8): JSON
+//! Lines, where each line holds one step's number, time, time step, totals and activation counts.
+//! It ignores keys that it does not know. [`Scalars::columns`] then gives the numbers that the
+//! view plots, against the step or the time.
+
+use std::fs;
+use std::path::Path;
+
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use task_model::json::{self, Value};
+
+/// What a scalars view can plot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quantity {
+    /// The drift of each total from its first value.
+    Drift,
+    /// The time step.
+    TimeStep,
+    /// The activation count of each positivity mechanism or floor.
+    Activations,
+}
+
+/// What a scalars view plots its quantity against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Against {
+    /// The step's number.
+    Step,
+    /// The time at the end of the step.
+    Time,
+}
+
+/// The records of a scalars file, all with the same totals and mechanisms.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scalars {
+    /// The names of the totals, at least one, in the file's order.
+    pub total_names: Box<[Box<str>]>,
+    /// The names of the positivity mechanisms and floors, in the file's order; there may be none.
+    pub mechanism_names: Box<[Box<str>]>,
+    /// The records, at least one, in the file's order.
+    pub records: Box<[Record]>,
+}
+
+/// One line of a scalars file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Record {
+    /// The step's number.
+    pub step: u64,
+    /// The time at the end of the step.
+    pub time: f64,
+    /// The length of the step.
+    pub time_step: f64,
+    /// Each total, in the order of [`Scalars::total_names`].
+    pub totals: Box<[f64]>,
+    /// Each activation count, in the order of [`Scalars::mechanism_names`].
+    pub activations: Box<[u64]>,
+}
+
+/// A named series of numbers, one for each record.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Column {
+    /// What the numbers are.
+    pub name: String,
+    /// The numbers, all finite.
+    pub values: Box<[f64]>,
+}
+
+/// One line of a scalars file, with the names that it gives.
+#[derive(Clone, Debug)]
+struct Line {
+    /// The names of its totals.
+    total_names: Box<[Box<str>]>,
+    /// The names of its mechanisms.
+    mechanism_names: Box<[Box<str>]>,
+    /// Its numbers.
+    record: Record,
+}
+
+/// The members of an object of a line, each a number under a name.
+#[derive(Clone, Debug)]
+struct Entries<Number> {
+    /// The names, in the line's order.
+    names: Box<[Box<str>]>,
+    /// The number under each name.
+    values: Box<[Number]>,
+}
+
+/// The scalars in the file `path`.
+///
+/// # Errors
+///
+/// A file that cannot be read, or text that [`parse`] refuses; the message names the file.
+pub fn read(path: &Path) -> Result<Scalars> {
+    let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+    parse(&text).with_context(|| format!("no scalars in {}", path.display()))
+}
+
+/// The scalars that `text`, JSON Lines, holds.
+///
+/// # Errors
+///
+/// - no line;
+/// - a line that is not one JSON object, that lacks a key, or that holds another kind of value
+///   there or a number out of range, named by its number;
+/// - a line without a total, or with other totals or mechanisms than the first line.
+pub fn parse(text: &str) -> Result<Scalars> {
+    let mut lines = text.lines().zip(1_u64..).map(|(content, number)| {
+        line(content).with_context(|| format!("line {number} is no record of scalars"))
+    });
+    let first = lines.next().context("it is empty: a run writes a line after a step")??;
+    let Line { total_names, mechanism_names, record } = first;
+    let mut records = vec![record];
+    for (next, number) in lines.zip(2_u64..) {
+        let found = next?;
+        ensure!(
+            found.total_names == total_names && found.mechanism_names == mechanism_names,
+            "line {number} has other totals or activations than line 1: they are {:?} and {:?}, \
+             not {total_names:?} and {mechanism_names:?}",
+            found.total_names,
+            found.mechanism_names
+        );
+        records.push(found.record);
+    }
+    assert_eq!(records.len(), text.lines().count(), "a record for each line");
+    Ok(Scalars { total_names, mechanism_names, records: records.into() })
+}
+
+/// The record that `content`, one line, holds.
+fn line(content: &str) -> Result<Line> {
+    let document = json::parse(content).map_err(|error| anyhow!(error.message))?;
+    ensure!(document.as_object().is_some(), "it is {}, not an object", document.kind());
+    let Entries { names: total_names, values: totals } = entries(&document, "totals", finite)?;
+    let Entries { names: mechanism_names, values: activations } =
+        entries(&document, "activations", whole)?;
+    ensure!(!totals.is_empty(), "`totals` is empty: a system conserves at least one variable");
+    let number = |key: &str| {
+        let value = document.get(key).with_context(|| format!("it has no `{key}`"))?;
+        finite(value).with_context(|| format!("`{key}`"))
+    };
+    let step = whole(document.get("step").context("it has no `step`")?).context("`step`")?;
+    let record = Record {
+        step,
+        time: number("time")?,
+        time_step: number("time_step")?,
+        totals,
+        activations,
+    };
+    assert_eq!(record.totals.len(), total_names.len(), "a name for each total");
+    assert_eq!(record.activations.len(), mechanism_names.len(), "a name for each count");
+    Ok(Line { total_names, mechanism_names, record })
+}
+
+/// The names and the values, each read by `convert`, of the object that `document` holds under
+/// `key`.
+fn entries<Number, Convert>(
+    document: &Value,
+    key: &str,
+    convert: Convert,
+) -> Result<Entries<Number>>
+where
+    Convert: Fn(&Value) -> Result<Number>,
+{
+    let held = document.get(key).with_context(|| format!("it has no `{key}`"))?;
+    let members =
+        held.as_object().with_context(|| format!("`{key}` is {}, not an object", held.kind()))?;
+    let mut names: Vec<Box<str>> = Vec::new();
+    let mut values = Vec::new();
+    for (name, value) in members {
+        let printable = !name.is_empty() && !name.contains(char::is_control);
+        ensure!(printable, "`{key}` holds the name {name:?}, which cannot be shown");
+        names.push(name.as_str().into());
+        values.push(convert(value).with_context(|| format!("`{name}` of `{key}`"))?);
+    }
+    assert_eq!(names.len(), values.len(), "a name for each value");
+    Ok(Entries { names: names.into(), values: values.into() })
+}
+
+/// `value` as a finite `f64`.
+fn finite(value: &Value) -> Result<f64> {
+    let Value::Number(digits) = value else {
+        bail!("is {}, not a number", value.kind());
+    };
+    let number: f64 = digits.parse().with_context(|| format!("is {digits}, not a number"))?;
+    ensure!(number.is_finite(), "is {digits}, which is too large for an f64");
+    Ok(number)
+}
+
+/// `value` as a `u64`.
+fn whole(value: &Value) -> Result<u64> {
+    let Value::Number(digits) = value else {
+        bail!("is {}, not a number", value.kind());
+    };
+    digits.parse().with_context(|| format!("is {digits}, not a whole number that fits in 64 bits"))
+}
+
+impl Quantity {
+    /// Every quantity.
+    pub const ALL: [Self; 3] = [Self::Drift, Self::TimeStep, Self::Activations];
+
+    /// The quantity's name, as a line of a scalars file or a script writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Drift => "drift",
+            Self::TimeStep => "time_step",
+            Self::Activations => "activations",
+        }
+    }
+
+    /// The quantity called `name`.
+    ///
+    /// # Errors
+    ///
+    /// No quantity has that name; the message lists those there are.
+    pub fn from_name(name: &str) -> Result<Self> {
+        let known = Self::ALL.map(Self::name).join(", ");
+        let found = Self::ALL.into_iter().find(|quantity| quantity.name() == name);
+        found.with_context(|| format!("unknown quantity {name:?}; the quantities are: {known}"))
+    }
+}
+
+impl Against {
+    /// Both.
+    pub const ALL: [Self; 2] = [Self::Step, Self::Time];
+
+    /// Its name, as a line of a scalars file or a script writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Step => "step",
+            Self::Time => "time",
+        }
+    }
+
+    /// The one called `name`.
+    ///
+    /// # Errors
+    ///
+    /// Neither has that name; the message lists both.
+    pub fn from_name(name: &str) -> Result<Self> {
+        let known = Self::ALL.map(Self::name).join(", ");
+        let found = Self::ALL.into_iter().find(|against| against.name() == name);
+        found.with_context(|| format!("cannot plot against {name:?}, only against: {known}"))
+    }
+}
+
+impl Scalars {
+    /// The step or the time of each record.
+    #[must_use]
+    pub fn abscissae(&self, against: Against) -> Box<[f64]> {
+        assert!(!self.records.is_empty(), "scalars hold a record");
+        let of_record = |record: &Record| match against {
+            Against::Step => nearest(record.step),
+            Against::Time => record.time,
+        };
+        self.records.iter().map(of_record).collect()
+    }
+
+    /// The numbers of `quantity`: a column for each total or each mechanism, or the one of the
+    /// time step.
+    ///
+    /// The drift of a total is its difference from its first value over that value's magnitude,
+    /// so it is positive where the total grew. A total that starts at zero has no such ratio: its
+    /// column is the difference itself, and its name ends in ` (absolute)`.
+    ///
+    /// # Errors
+    ///
+    /// A drift too large for an `f64`, or the activations of a run without mechanisms.
+    pub fn columns(&self, quantity: Quantity) -> Result<Box<[Column]>> {
+        let columns: Box<[Column]> = match quantity {
+            Quantity::Drift => (0..)
+                .zip(&self.total_names)
+                .map(|(place, name)| self.drift(place, name))
+                .collect::<Result<_>>()?,
+            Quantity::TimeStep => {
+                let values = self.records.iter().map(|record| record.time_step).collect();
+                Box::new([Column { name: "time step".to_owned(), values }])
+            }
+            Quantity::Activations => (0..)
+                .zip(&self.mechanism_names)
+                .map(|(place, name)| self.counts(place, name))
+                .collect(),
+        };
+        ensure!(!columns.is_empty(), "the run counts no activations: its system has no mechanism");
+        let whole = columns.iter().all(|column| column.values.len() == self.records.len());
+        assert!(whole, "a column has a number for each record");
+        Ok(columns)
+    }
+
+    /// The drift of the total at `place`, called `name`.
+    fn drift(&self, place: usize, name: &str) -> Result<Column> {
+        let total = |record: &Record| *record.totals.get(place).expect("a record has every total");
+        let first = total(self.records.first().expect("scalars hold a record"));
+        assert!(first.is_finite(), "a total that was read is finite");
+        let relative = first != 0.0;
+        let scale = if relative { first.abs() } else { 1.0 };
+        let differences = self.records.iter().map(|record| (total(record) - first) / scale);
+        let values: Box<[f64]> = differences.collect();
+        ensure!(
+            values.iter().all(|drift| drift.is_finite()),
+            "the drift of `{name}` from its first value {first:e} is too large for an f64"
+        );
+        let label = if relative { name.to_owned() } else { format!("{name} (absolute)") };
+        Ok(Column { name: label, values })
+    }
+
+    /// The activation counts of the mechanism at `place`, called `name`.
+    fn counts(&self, place: usize, name: &str) -> Column {
+        assert!(!name.is_empty(), "a mechanism has a name");
+        let count = |record: &Record| {
+            nearest(*record.activations.get(place).expect("a record has every count"))
+        };
+        Column { name: name.to_owned(), values: self.records.iter().map(count).collect() }
+    }
+}
+
+/// The `f64` nearest to `count`: `count` itself up to 2⁵³.
+fn nearest(count: u64) -> f64 {
+    /// 2³², the weight of a `u64`'s upper half.
+    const UPPER_WEIGHT: f64 = 4_294_967_296.0;
+    let half = |bits: u64| f64::from(u32::try_from(bits).expect("half of a u64 fits in u32"));
+    // Both halves are exact, so only the sum rounds.
+    let number = half(count >> 32) * UPPER_WEIGHT + half(count & u64::from(u32::MAX));
+    assert!(number >= 0.0, "a count is not negative");
+    number
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, process};
+
+    use super::{Against, Column, Quantity, Record, Scalars, nearest, parse, read};
+
+    /// Three records as the solver's `StepWriter` writes them, with two totals and one mechanism.
+    const TEXT: &str = concat!(
+        r#"{"step":1,"time":2.5e-1,"time_step":2.5e-1,"totals":{"u":-2e0,"v":0e0},"#,
+        r#""activations":{"floor":0}}"#,
+        "\n",
+        r#"{"step":2,"time":3.5e-1,"time_step":1e-1,"totals":{"u":-1e0,"v":5e-1},"#,
+        r#""activations":{"floor":3}}"#,
+        "\n",
+        r#"{"step":4,"time":5e-1,"time_step":1.5e-1,"totals":{"u":-3e0,"v":-2.5e-1},"#,
+        r#""activations":{"floor":18446744073709551615}}"#,
+        "\n",
+    );
+
+    /// The scalars of [`TEXT`].
+    fn scalars() -> Scalars {
+        parse(TEXT).expect("the solver's own format")
+    }
+
+    /// Why `text` is refused.
+    fn refusal(text: &str) -> String {
+        format!("{:#}", parse(text).expect_err(text))
+    }
+
+    // Goal: every line of a file becomes a record, in order, with each number and name as
+    // written, and the columns hold those numbers. A missing or an empty file is an error that
+    // names it. Method: a file in the solver's own format, whose steps skip one, as a longer
+    // interval's do, and whose last count is the largest.
+    #[test]
+    fn reads_every_record_of_a_diagnostics_file() {
+        let directory = env::temp_dir().join(format!("viewer-scalars-{}", process::id()));
+        fs::create_dir_all(&directory).expect("a directory for the test");
+        let [full, empty] = ["diagnostics.jsonl", "empty.jsonl"].map(|name| directory.join(name));
+        fs::write(&full, TEXT).expect("the file is written");
+        fs::write(&empty, "").expect("the file is written");
+        let found = read(&full);
+        let refused = [read(&empty), read(&directory.join("missing.jsonl"))];
+        fs::remove_dir_all(&directory).expect("the test's directory is removed");
+
+        let held = found.expect("the file is read");
+        assert_eq!(held.total_names, ["u", "v"].map(Box::from).into(), "the totals");
+        assert_eq!(held.mechanism_names, ["floor"].map(Box::from).into(), "the mechanism");
+        let record = |step, [time, time_step, first, second]: [f64; 4], count| Record {
+            step,
+            time,
+            time_step,
+            totals: Box::new([first, second]),
+            activations: Box::new([count]),
+        };
+        let expected = [
+            record(1, [0.25, 0.25, -2.0, 0.0], 0),
+            record(2, [0.35, 0.1, -1.0, 0.5], 3),
+            record(4, [0.5, 0.15, -3.0, -0.25], u64::MAX),
+        ];
+        assert_eq!(*held.records, expected, "every record, in order");
+
+        assert_eq!(*held.abscissae(Against::Step), [1.0, 2.0, 4.0], "the steps");
+        assert_eq!(*held.abscissae(Against::Time), [0.25, 0.35, 0.5], "the times");
+        let steps = held.columns(Quantity::TimeStep).expect("a time step");
+        let time_step = Column { name: "time step".into(), values: [0.25, 0.1, 0.15].into() };
+        assert_eq!(*steps, [time_step], "the time steps");
+        let counts = held.columns(Quantity::Activations).expect("one mechanism");
+        // The f64 nearest to the largest count is 2^64.
+        let values = [0.0, 3.0, 18_446_744_073_709_552_000.0].into();
+        assert_eq!(*counts, [Column { name: "floor".into(), values }], "the mechanism's counts");
+        for (error, name) in refused.into_iter().zip(["empty.jsonl", "missing.jsonl"]) {
+            let message = format!("{:#}", error.expect_err(name));
+            assert!(message.contains(name), "{name}: {message}");
+        }
+    }
+
+    // Goal: keys that a later version adds, of any kind and at any place, change nothing.
+    #[test]
+    fn unknown_keys_are_ignored() {
+        let more = TEXT
+            .replace(r#"{"step""#, r#"{"wall":{"seconds":[1,null]},"step""#)
+            .replace(r#","totals""#, r#","note":"a \"b\"","totals""#)
+            .replace("}}\n", "},\"rank\":3}\n");
+        for key in ["wall", "note", "rank"] {
+            assert_eq!(more.matches(key).count(), 3, "every line has {key}");
+        }
+        assert_eq!(parse(&more).expect("unknown keys are no error"), scalars(), "the same");
+    }
+
+    // Goal: the drift is the difference from the first total over its magnitude, so that it has
+    // the sign of the change also for a negative total; a total that starts at zero gives the
+    // difference, and says so. Method: values whose ratios are exact, then a total whose drift
+    // overflows, which is refused, and a run without mechanisms, which has no activations.
+    #[test]
+    fn the_drift_is_relative_to_the_first_total() {
+        let columns = scalars().columns(Quantity::Drift).expect("finite drifts");
+        let over_magnitude = Column { name: "u".into(), values: [0.0, 0.5, -0.5].into() };
+        let difference = Column { name: "v (absolute)".into(), values: [0.0, 0.5, -0.25].into() };
+        assert_eq!(*columns, [over_magnitude, difference], "a column for each total");
+
+        let huge = TEXT.replace("-2e0", "-1e-300").replace("-3e0", "1e300");
+        let error = parse(&huge).expect("finite totals").columns(Quantity::Drift);
+        let message = error.expect_err("1e600 is no f64").to_string();
+        assert!(message.contains("the drift of `u`"), "{message}");
+        let mut plain = scalars();
+        plain.mechanism_names = Box::new([]);
+        assert!(plain.columns(Quantity::Activations).is_err(), "no mechanism");
+    }
+
+    // Goal: a line that is no record is an error with its own number, not the parser's, which
+    // sees one line, and with the key that is wrong. Method: spoil the second of three lines in
+    // each way, and cut the last one short, as a run that was killed leaves it.
+    #[test]
+    fn a_malformed_line_names_its_number() {
+        for (right, wrong, reason) in [
+            (r#"{"step":2,"#, "", "unexpected text"),
+            (r#"{"step":2"#, r#"{"steps":2"#, "it has no `step`"),
+            (r#""step":2"#, r#""step":2.5"#, "`step`: is 2.5"),
+            (r#""step":2"#, r#""step":-2"#, "`step`: is -2"),
+            (r#""time":3.5e-1"#, r#""time":"now""#, "`time`: is a string"),
+            (r#""time":3.5e-1"#, r#""time":null"#, "`time`: is null"),
+            (r#""time_step":1e-1"#, r#""time_step":1e999"#, "`time_step`: is 1e999"),
+            (r#"{"u":-1e0,"v":5e-1}"#, "{}", "`totals` is empty"),
+            (r#"{"u":-1e0,"v":5e-1}"#, "[1]", "`totals` is an array"),
+            (r#""v":5e-1"#, r#""v":true"#, "`v` of `totals`: is a boolean"),
+            (r#""v":5e-1"#, r#""w":5e-1"#, "other totals"),
+            (r#""v":5e-1"#, r#""":5e-1"#, "cannot be shown"),
+            (r#"{"floor":3}"#, r#"{"floor":3e0}"#, "`floor` of `activations`: is 3e0"),
+            (r#"{"floor":3}"#, "{}", "other totals or activations"),
+        ] {
+            assert_eq!(TEXT.matches(right).count(), 1, "{right} is on the second line");
+            let message = refusal(&TEXT.replace(right, wrong));
+            assert!(message.starts_with("line 2 "), "{wrong}: {message}");
+            assert!(message.contains(reason), "{wrong}: {message}");
+        }
+        let cut = TEXT.strip_suffix("615}}\n").expect("the last count's end");
+        assert!(refusal(cut).starts_with("line 3 "), "{}", refusal(cut));
+        assert!(refusal("[]\n").starts_with("line 1 "), "{}", refusal("[]\n"));
+        assert!(refusal(&TEXT.replacen('\n', "\n\n", 1)).starts_with("line 2 "), "a blank line");
+    }
+
+    // Goal: a count becomes the nearest f64, also where its halves carry into each other.
+    // Method: against the correctly rounded reading of its digits.
+    #[test]
+    fn a_count_becomes_the_nearest_float() {
+        let limit = 1_u64 << 53;
+        for count in [0, 1, 1 << 32, limit - 1, limit + 1, limit + 3, u64::MAX - 1024, u64::MAX] {
+            let expected: f64 = count.to_string().parse().expect("digits");
+            assert_eq!(nearest(count).to_bits(), expected.to_bits(), "{count}");
+        }
+    }
+
+    // Goal: each choice is found by its name, and another name is refused with those there are.
+    #[test]
+    fn choices_are_found_by_their_names() {
+        for quantity in Quantity::ALL {
+            assert_eq!(Quantity::from_name(quantity.name()).expect("known"), quantity);
+        }
+        for against in Against::ALL {
+            assert_eq!(Against::from_name(against.name()).expect("known"), against);
+        }
+        let quantity = Quantity::from_name("mass").expect_err("no such quantity").to_string();
+        assert!(quantity.ends_with("drift, time_step, activations"), "{quantity}");
+        let against = Against::from_name("x").expect_err("no such axis").to_string();
+        assert!(against.ends_with("step, time"), "{against}");
+    }
+}

@@ -178,7 +178,7 @@
         "viewer_core::scalars::tests::a_malformed_line_names_its_number",
         "viewer::views::scalars::tests::the_scalars_view_plots_one_series_per_total"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "run-model",
