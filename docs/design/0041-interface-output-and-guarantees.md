@@ -34,7 +34,7 @@ has changed.
 5. **Output:** nami's own binary format, `.ndf` (ADR-20261217-0001). Each output time is a
    directory: a text index that describes it, the resolved configuration, a block table, and raw
    little-endian values at offsets computed in advance. Checkpoints use the same format and keep
-   exact bits. A numpy-only Python reader lives in `tools/`. An XDMF sidecar is optional.
+   exact bits. A numpy-only Python reader is to live in `tools/`. An XDMF sidecar is optional.
 6. **Version metadata** in every `.ndf` output, checkpoints among them: the format's version, a
    major and a minor number (ADR-20261217-0001, point 6); `results_version`, which every
    `changes-results` PR increments; the nami commit with a dirty flag; the `rustc` version; a hash

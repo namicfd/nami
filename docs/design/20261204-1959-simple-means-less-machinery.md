@@ -73,8 +73,9 @@ Review only: whether a design is the simplest that works is a judgement.
 
 - Fewer review rounds spent on machinery, and designs with fewer moving parts.
 - A failure is louder until someone flips the switch back. That is the intended trade.
-- This ADR changes no check. ADR-20261204-2002 removed the two that ran mutation testing on every
-  pull request: the advisory `mutants` workflow and the `ratchet`'s mutation proof.
+- This ADR changes no check. ADR-20261204-2002 removed both kinds of per-PR mutation testing: the
+  advisory `mutants` workflow, which ran on every pull request, and the `ratchet`'s mutation proof of
+  a rule-path diff.
 - ADR-0011 plans its `owner_paths` check as "advisory at first, then blocking". That plan
   stays until a change of its own. A new check is switched on blocking, with one switch
   back, not through an advisory trial period (point 2).

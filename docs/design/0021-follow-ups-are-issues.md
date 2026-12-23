@@ -3,7 +3,7 @@
 - Date: 2026-11-25
 - Deciders: maintainer
 - Amends: ADR-0011, ADR-0020
-- Summary: A finding outside the task is filed as an issue and fixed by another session, which claims it on the `claims` branch. Agents act only on issues by the bot or a code owner that nobody else changed last, and on the CI app's queue-failure issues in the shape that ADR-0023 checks (point 2, amended by ADR-0023). A merge-queue failure is fixed on the failing PR's own branch (point 6, whose vocabulary ADR-0023 extends to `guardrails.yml`). The bot lifts its own `needs-decision` after it records a code owner's decision (point 7).
+- Summary: A finding outside the task is filed as an issue and fixed by another session, which claims it on the `claims` branch. Agents act only on issues by the bot or a code owner that their author or a code owner changed last, and on the CI app's queue-failure issues in the shape that ADR-0023 checks (point 2, amended by ADR-0023). A merge-queue failure is fixed on the failing PR's own branch (point 6, whose vocabulary ADR-0023 extends to `guardrails.yml`). The bot lifts its own `needs-decision` after it records a code owner's decision (point 7).
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the note on the freeze of point 6 is gone,
   and `task ready` leaves out an issue that an open pull request fixes
 - Changed: 2026-12-23, #1122, ruled by the maintainer: point 7's heading, no ADR has the status
