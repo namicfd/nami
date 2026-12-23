@@ -87,10 +87,10 @@ most pull requests.
 ## Alternatives considered
 
 - **Keep the dependency on xtask, and split xtask's crate in two inside `xtask/`.** The library
-  taskui links would still be guarded and reviewed as xtask, but a package in
-  `xtask/` would share its directory with xtask's tests and fixtures, and the ratchet's rule
-  paths below `xtask/`. A package of its own is simpler to name in the ratchet's scope and in the
-  crate graph's tests.
+  taskui links would still be reviewed as xtask, but a package in `xtask/` would share its
+  directory with xtask's tests and fixtures, and the ratchet's rule paths below `xtask/`. A package
+  of its own was also simpler to name in CODEOWNERS, which had a line for each when this was
+  decided, and is simpler to name in the crate graph's tests.
 - **Copy the few types taskui needs into taskui.** The board could then drift from
   `task status`, which point 2 of ADR-20261201-2115 exists to prevent.
 - **Let taskui read `cargo xtask task status` output.** It would run cargo and the xtask binary
