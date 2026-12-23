@@ -7,17 +7,17 @@ lists the commands and rules you cannot infer from the code. The reasons behind 
 
 ## Commands
 
-Bazel builds and tests the workspace (`bazel/README.md`, Commands, maps the gate's `just`
-recipes to it). Cargo stays for the light xtask tools below, `agent-token`, and what
+Bazel builds and tests the workspace (`bazel/README.md`, Commands, lists the command of each
+check). Cargo stays for the light xtask tools below, `agent-token`, and what
 `bazel/README.md` lists under "What stays on cargo". After a change in `lints/`, that
 includes the lints' UI tests: `cargo test --locked` in `lints/`.
 
 - `bazel/check.sh`: run before every commit, and make sure it passes. It runs formatting, clippy
-  with warnings denied, tidy, `cargo deny`, the tests, the doctests and the dylint lints
-  (`cargo xtask rules` lists them). Results that Bazel cached count, so a tree that passed
+  with warnings denied, tidy, `cargo deny`, the tests, the doctests, the determinism hash and
+  the dylint lints (`cargo xtask rules` lists them). Results that Bazel cached count, so a tree that passed
   passes again in seconds.
 - `bazel/check-full.sh`: `bazel/check.sh` plus the tests of `crates/` and `apps/` in the
-  `release-checked` and `release` profiles. This is CI's gate on its Bazel path.
+  `release-checked` and `release` profiles. This is CI's gate.
 - `bazel test //<package>:<target> --test_arg=<filter>`: run some tests while iterating, such
   as `bazel test //crates/kernels:kernels_unit_test --test_arg=limiter`. `//xtask:unit_test`
   runs with `--exact`, so there the filter is a full name, such as
@@ -25,7 +25,7 @@ includes the lints' UI tests: `cargo test --locked` in `lints/`.
   `bazel query 'tests(//<package>/...)'` lists a package's tests. Not `--test_filter`: libtest
   ignores it and runs every test.
 - `bazel build --config=check //<package>/...`: clippy and rustfmt on one package.
-- `just fmt`: format everything.
+- `cargo xtask fmt`: format everything.
 - `bazel test //:tidy_sources //:tidy_documents //:tidy_references`: style rules that clippy
   cannot express. `cargo xtask rules` prints them, with the dylint lints and the planned
   mechanisms. `cargo xtask adr index` prints the ADR index. Neither is committed
@@ -69,11 +69,9 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
   export one.
 - **After every edit,** a `.rs` file is formatted, and the edited file is checked against the tidy
   rules that need only that file. Manifests, ADRs and `TIGER_STYLE.md` are checked too. Fix what is reported straight away.
-- **Before you stop,** `just check` and `just dylint` run, unless your tree equals `main` or the
-  last tree that passed. Where the checkout has a Bazel build (`MODULE.bazel`), the hook runs
-  their Bazel equivalent, `bazel/check.sh`, instead: results that Bazel cached, from any
-  earlier run, count (ADR-20261204-1031). Without the pinned bazelisk it fails and says how
-  to install it; it never falls back to `just` (ADR-20261205-1211). A failure sends you back to work, up to three times in a row. After that
+- **Before you stop,** `bazel/check.sh` runs, unless your tree equals `main` or the last tree
+  that passed. Results that Bazel cached, from any earlier run, count (ADR-20261204-1031).
+  Without the pinned bazelisk it fails and says how to install it (ADR-20261205-1211). A failure sends you back to work, up to three times in a row. After that
   the hook lets you stop and tells the human that the work is not done.
 
 ## Repository map
@@ -111,7 +109,8 @@ non-negotiables or the rules in "When a check fails": those hold in full.
   fail hard, and keep one plain switch or fallback to go back. Caches and the like are
   optimisations: without them everything still works, only slower. Old and new never run side
   by side, whatever the goal, GitHub's runners included: switch over, with one switch back
-  that a person flips (ADR-20261205-0442 defines old and new and its exceptions). Do not add
+  that a person flips, until the old path is removed (ADR-20261205-0442 defines old and new and
+  its exceptions; ADR-20261217-0159, point 5). Do not add
   an expensive check, such as mutation testing, to every PR, or make one blocking there,
   unless it becomes very cheap; until ADR-20261204-2002 is superseded, no mutation testing
   runs on a PR.
@@ -256,7 +255,7 @@ The protected paths are:
 The authoritative list is `.github/CODEOWNERS`.
 
 **The rest of the tooling has no owner** (ADR-20261222-1353): the rest of `xtask/`, `task-model/`,
-`lints/`, `bazel/`, the `justfile` and the other root Bazel files. A PR that changes them merges
+`lints/`, `bazel/` and the other root Bazel files. A PR that changes them merges
 on its checks and the reviewer app's approval of its head. They still hold the checks, so a change
 that loosens one still needs its policy ADR, which waits for the code owner.
 

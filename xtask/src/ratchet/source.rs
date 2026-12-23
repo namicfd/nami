@@ -470,7 +470,7 @@ fn lint_findings(base: &Path, head: &Path) -> Reading {
 }
 
 /// One finding for each lint that the base enforces and the head does not declare exactly
-/// once, or declares at a level that does not fail `just dylint`. A second declaration is a
+/// once, or declares at a level that does not fail the gate. A second declaration is a
 /// mistake to fix, not a cut.
 #[must_use]
 pub fn weakened_lints(base: &[DylintLint], head: &[DylintLint]) -> Vec<Finding> {
@@ -485,7 +485,7 @@ pub fn weakened_lints(base: &[DylintLint], head: &[DylintLint]) -> Vec<Finding> 
             ),
             [found] if !found.is_enforced() => (
                 format!(
-                    "is no longer `Deny` or `Forbid` in the head, and `just dylint` lets a \
+                    "is no longer `Deny` or `Forbid` in the head, and the gate lets a \
                      warning pass; {ON_PURPOSE}"
                 ),
                 Some(Cut::of_lint(&lint.name, "no longer Deny or Forbid")),

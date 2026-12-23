@@ -11,7 +11,7 @@ pub(super) const EXECUTABLES: [&str; 12] = [
     "bazel/checkout_test.sh",
     "bazel/crate_test.sh",
     "bazel/deny/deny_test.sh",
-    "bazel/measure.sh",
+    "bazel/determinism_write.sh",
     "bazel/ratchet.sh",
     "bazel/sweep.sh",
     "bazel/test_integrity.sh",

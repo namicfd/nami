@@ -1,8 +1,8 @@
 name: bazel-macos
 description: >-
   Prepare a macOS job on GitHub's runners for Bazel (ADR-20261205-1214, option A): the pinned
-  bazelisk, the macOS Bazel disk cache, whose restored size goes to the job's summary
-  (point 10), and rustup's toolchains for the job's own steps that run outside Bazel.
+  bazelisk, and the macOS Bazel disk cache, whose restored size goes to the job's summary
+  (point 10). Bazel brings its own pinned Rust toolchains and tools (ADR-20261206-1406).
 
 inputs:
   restore:
@@ -29,17 +29,6 @@ runs:
             "'false'."
           exit 1
         fi
-
-    # No Bazel test uses these: the test wrappers bring their own pinned rustup, toolchains and
-    # nextest (ADR-20261206-1406, point 5). The toolchain is for the steps after the gate that
-    # use the runner's own tools: `cargo xtask determinism` in post-merge.yml needs only the one
-    # of rust-toolchain.toml; the setup action also installs the dylint library's nightly, as it
-    # always does. No caller runs nextest: `tools` lists it only because the setup action fails
-    # when `tools` names no tool. The action leaves the build cache alone.
-    - uses: ./.github/actions/setup
-      with:
-        tools: cargo-nextest
-        restore-build: 'false'
 
     # bazel/bazel.sh runs it only if its sha256 is the one pinned there, and fails otherwise.
     - name: The pinned bazelisk

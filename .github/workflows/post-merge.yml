@@ -30,50 +30,33 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Cross-platform: the same gate on Apple Silicon, and the determinism hash with the `dev` and
-  # the `release` profiles, which compares this platform's output bits with Linux's (ADR-0005).
-  # `just check-full` builds gpui three times, for the tests, for `release-checked` and for
-  # `release`, and GitHub's macOS runners differ about 2.5 times in speed: with the first two
-  # builds it took from 12 to over 19 minutes. The job blocks nothing, so it has room to spare.
+  # Cross-platform: the same gate on Apple Silicon, `bazel/check-full.sh`, which holds the
+  # determinism hash with the `dev` profile (`//:determinism`), and then that hash with the
+  # `release` profile: both compare this platform's output bits with Linux's (ADR-0005).
+  # The job blocks nothing, so it has room to spare: GitHub's macOS runners differ about 2.5 times
+  # in speed, and a cold run fetches the toolchains and builds the crates, the apps and gpui three
+  # times.
   # On `main`, one job runs and at most one waits, across pushes, the nightly run and dispatches:
   # a newer run cancels the waiting job, never the running one (ADR-20261204-1032). One job per
   # push would leave many, on busy days, without one of GitHub's scarce macOS arm64 runners. A
   # dispatch from another branch gets a group of its own, its run's ID, so that it never
   # replaces `main`'s waiting job.
-  # While `NAMI_BAZEL_RUNNER` is set, it runs `bazel/check-full.sh` instead, and is the only
-  # writer of the macOS Bazel cache (ADR-20261205-1214, option A); unset, it runs cargo
-  # (point 1 there). A cold Bazel run fetches the toolchains and builds the crates, the apps
-  # and gpui three times: its timeout allows for that.
+  # It is the only writer of the macOS Bazel cache (ADR-20261205-1214, option A).
   macos:
     name: gate (macOS arm64)
     runs-on: macos-latest
-    timeout-minutes: ${{ vars.NAMI_BAZEL_RUNNER != '' && 90 || 45 }}
+    timeout-minutes: 90
     concurrency:
       group: post-merge-macos-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
-      # It restores the most recent macOS build cache, `taskui (macos)`'s, and saves none: its
-      # own, several GB with all three builds, would not fit in the repository's 10 GB beside the
-      # others.
-      - if: vars.NAMI_BAZEL_RUNNER == ''
-        uses: ./.github/actions/setup
-        with:
-          save-build: 'false'
-      # `--timestamp` prints the time before each command, so the log shows which recipe was
-      # slow.
-      - name: just check-full
-        if: vars.NAMI_BAZEL_RUNNER == ''
-        run: just --timestamp check-full
-      - if: vars.NAMI_BAZEL_RUNNER != ''
-        uses: ./.github/actions/bazel-macos
+      - uses: ./.github/actions/bazel-macos
       - name: bazel/check-full.sh --config=ci
-        if: vars.NAMI_BAZEL_RUNNER != ''
         run: bazel/check-full.sh --config=ci
-      # The disk cache's size after the gate, in the job's summary on every Bazel run whose gate
+      # The disk cache's size after the gate, in the job's summary on every run whose gate
       # passes (ADR-20261205-1214, point 10).
       - name: The Bazel disk cache's size
-        if: vars.NAMI_BAZEL_RUNNER != ''
         run: |
           size=$(du -sk "${NAMI_BAZEL_CACHE}/disk" | cut -f 1)
           echo "The macOS Bazel cache after the gate: ${size} KiB." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -83,8 +66,8 @@ jobs:
       # does not save.
       - name: The Bazel disk cache to save is within its budget of 5 GiB
         if: >-
-          vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'push' &&
-          github.ref == 'refs/heads/main' && env.NAMI_BAZEL_CACHE_HIT != 'true'
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          env.NAMI_BAZEL_CACHE_HIT != 'true'
         run: |
           size=$(du -sk "${NAMI_BAZEL_CACHE}/disk" | cut -f 1)
           budget=$((5 * 1024 * 1024))
@@ -101,26 +84,20 @@ jobs:
       # this job: every other macOS job restores it.
       - name: Save the Bazel disk cache
         if: >-
-          vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'push' &&
-          github.ref == 'refs/heads/main' && env.NAMI_BAZEL_CACHE_HIT != 'true'
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          env.NAMI_BAZEL_CACHE_HIT != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.NAMI_BAZEL_CACHE }}/disk
           key: ${{ env.NAMI_BAZEL_CACHE_KEY }}
-      # The determinism hash on macOS (`aarch64`): the command of `ci`'s gate, which runs the
-      # canonical problem set twice and compares its hashes with
-      # `crates/solver/determinism.txt`, the hashes that the gate on Linux (`x86_64`) checked
-      # when this commit merged. A difference is a difference between the platforms, which
-      # ADR-0005 rules out. It runs on both paths of the switch; on Bazel's, cargo builds the
-      # command and the example problem without a build cache, with the toolchain that
-      # `bazel-macos` installs. After the gate, so that a failure here leaves the cache saved.
-      - name: cargo xtask determinism
-        run: cargo xtask determinism
       # The determinism matrix on `aarch64` (ADR-0005): the hashes with the `release` profile,
-      # compared with those the gate took with `dev` on `x86_64`, after the step above has
-      # compared `dev` on both. On both paths of the switch, as that step.
-      - name: cargo xtask determinism --profile release
-        run: cargo xtask determinism --profile release
+      # compared, as the gate above compares those with `dev`, with
+      # `crates/solver/determinism.txt`, the hashes that the gate on Linux (`x86_64`) checked
+      # when this commit merged. A difference is a difference between the platforms or the
+      # profiles, which ADR-0005 rules out. After the gate, so that a failure here leaves the
+      # cache saved.
+      - name: The determinism hash with the release profile
+        run: bazel/bazel.sh test --config=ci --config=release //:determinism
 
   # Miri runs the whole test suites of `base`, `kernels` and `alloc-guard`, which holds the
   # repository's only `unsafe` (ADR-0014), on the dylint library's pinned nightly, once under each
@@ -182,8 +159,8 @@ jobs:
   # The ratchet's two canonical additive diffs end to end (ADR-0022): a new text rule and a new
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real
   # cargo and dylint, as a pull request's run and then as the merge group's, without mutation
-  # testing, as CI's ratchet runs (ADR-20261204-2002). They are `#[ignore]` in the gate, being
-  # past nextest's limit; here they run nightly. A failure means one of three things. The
+  # testing, as CI's ratchet runs (ADR-20261204-2002). They are `#[ignore]` in the gate, as they
+  # run for minutes; here they run nightly. A failure means one of three things. The
   # ratchet no longer passes them as additive, which is a regression. A live file no longer
   # holds one of their anchors exactly once: the test names the anchor, to fix in
   # `xtask/src/ratchet/canonical.rs`. Or a rule that sorts between theirs and the anchor after
@@ -281,9 +258,15 @@ jobs:
         with:
           tools: cargo-gamma
           save-build: 'false'
-      # As in ci.yml's `gate (tests)`: taskui's tests render with Mesa's software Vulkan, and a
-      # shard that tests a taskui mutant runs them, its baseline first. The steps are ci.yml's:
-      # the packages come from `main`'s cache when it holds them.
+      # taskui's tests render headlessly through gpui's wgpu renderer, which needs a Vulkan
+      # driver, and draw text with a system font, and a shard that tests a taskui mutant runs
+      # them, its baseline first. A GitHub runner has no GPU: Mesa's software driver, lavapipe,
+      # renders instead (ADR-20261201-2115, point 5).
+      # Ubuntu's mirror sometimes takes over ten minutes for `apt-get`, so on GitHub's runners
+      # the downloaded packages are cached, keyed on the runner's image and the names the step
+      # may install (`.github/actions/mesa-cache`), and on `main` the job's last step saves them
+      # after a miss. The install has its own limit of 10 minutes. The home runner restores and
+      # saves no cache (ADR-20261203-0937, points 7 and 8).
       - name: Mesa's packages from the cache, on GitHub's runners
         id: mesa-cache
         uses: ./.github/actions/mesa-cache

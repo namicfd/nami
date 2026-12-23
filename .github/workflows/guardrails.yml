@@ -35,7 +35,7 @@ jobs:
   # `NAMI_CHECKS_RUNNER` holds its labels, `["self-hosted","nami-home"]`, and on
   # `ubuntu-latest` when it is unset; a pull request from a fork always asks for
   # `ubuntu-latest`. In a merge group `ratchet (head)` and `ratchet` ask for the runner that
-  # `NAMI_BAZEL_RUNNER` names, as `gate (bazel)` does, and for `ubuntu-latest` while it is unset
+  # `NAMI_BAZEL_RUNNER` names, as `gate` does, and for `ubuntu-latest` while it is unset
   # (ADR-20261207-0230). `ratchet (pull request head)` stays on GitHub's runners
   # (ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829,
   # docs/operations/self-hosted-runners.md).

@@ -27,7 +27,7 @@
 /.claude/                  @cxkoda
 
 # The parts of xtask that still have an owner. The rest of `xtask/`, `task-model/`, `lints/`,
-# `bazel/`, the `justfile` and the other root Bazel files have none (ADR-20261222-1353).
+# `bazel/` and the other root Bazel files have none (ADR-20261222-1353).
 # The number of suppressions each file may hold.
 /xtask/expect-budget.txt   @cxkoda
 # The scripts that may be executable: a longer list loosens tidy's `executable`, which only its

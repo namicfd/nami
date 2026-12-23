@@ -1,6 +1,7 @@
 # Formatted with the rustfmt of the nightly that lints/rust-toolchain.toml pins (ADR-0033, point
-# 6): the options that fix import layout, item order and comment width are all unstable. `just
-# fmt`, `just fmt-check` and the edit hook run that nightly; `cargo xtask doctor` checks it.
+# 6): the options that fix import layout, item order and comment width are all unstable.
+# `cargo xtask fmt`, `//:fmt_check` and the edit hook run that nightly; `cargo xtask doctor`
+# checks it.
 # 100 columns: two copies of the code side by side on one screen (TIGER_STYLE.md).
 max_width = 100
 newline_style = "Unix"

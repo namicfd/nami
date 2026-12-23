@@ -10,22 +10,16 @@ inputs:
     default: ''
   tools:
     description: >-
-      The pinned tools the job runs, separated by spaces: any of just, cargo-nextest,
-      cargo-deny, cargo-gamma and cargo-dylint (which brings dylint-link). Each set has a
-      tools cache of its own. The default leaves out cargo-gamma, which only the nightly's
-      mutation jobs run (ADR-20261204-1926), so that no other job builds it.
-    default: just cargo-nextest cargo-deny cargo-dylint
+      The pinned tools the job runs, separated by spaces: cargo-gamma, cargo-dylint (which
+      brings dylint-link) or both. Each set has a tools cache of its own. The default leaves out
+      cargo-gamma, which only the nightly's mutation jobs run (ADR-20261204-1926), so that no
+      other job builds it.
+    default: cargo-dylint
   save-build:
     description: >-
       'false' for a job that restores a build cache but never saves one: a build too large to
       keep within the repository's 10 GB of caches beside the others. 'true': a run on `main`
       saves it.
-    default: 'true'
-  restore-build:
-    description: >-
-      'false' for a job that builds with Bazel, which keeps its own cache, and takes from this
-      action only the toolchains and the tools: it neither restores nor saves the build cache.
-      'true': the build cache as `save-build` says.
     default: 'true'
 
 # Caches are saved only by runs on `main` (pushes, the schedule and dispatches on `main`), and
@@ -53,9 +47,8 @@ runs:
       env:
         TOOLS: ${{ inputs.tools }}
         SAVE_BUILD: ${{ inputs.save-build }}
-        RESTORE_BUILD: ${{ inputs.restore-build }}
       run: |
-        known=(just cargo-nextest cargo-deny cargo-gamma cargo-dylint)
+        known=(cargo-gamma cargo-dylint)
         # Split on any whitespace, newlines too, and selected from these words below. `read`
         # fails at the end of its input without a NUL, which it never finds.
         read -r -d '' -a words <<< "$TOOLS" || true
@@ -82,11 +75,6 @@ runs:
             "or 'false'."
           exit 1
         fi
-        if [[ "$RESTORE_BUILD" != true && "$RESTORE_BUILD" != false ]]; then
-          echo "::error::The setup action's input restore-build is '${RESTORE_BUILD}'; give" \
-            "'true' or 'false'."
-          exit 1
-        fi
         echo "set=$(IFS=+; echo "${chosen[*]}")" >> "$GITHUB_OUTPUT"
 
     # Both caches are for GitHub's runners only. A self-hosted runner's image already holds the
@@ -101,13 +89,10 @@ runs:
       uses: actions/cache/restore@v6
       with:
         path: |
-          ~/.cargo/bin/just
-          ~/.cargo/bin/cargo-nextest
-          ~/.cargo/bin/cargo-deny
           ~/.cargo/bin/cargo-gamma
           ~/.cargo/bin/cargo-dylint
           ~/.cargo/bin/dylint-link
-        key: tools-${{ runner.os }}-${{ runner.arch }}-just1.59.0-nextest0.9.152-deny0.22.1-gamma0.8.0-dylint6.4.0-${{ steps.tools.outputs.set }}
+        key: tools-${{ runner.os }}-${{ runner.arch }}-gamma0.8.0-dylint6.4.0-${{ steps.tools.outputs.set }}
 
     # Each `name@version` argument of these `cargo install --locked` lines pins a tool:
     # `cargo xtask doctor` reads the pins from them.
@@ -118,15 +103,6 @@ runs:
         WANTED: ${{ steps.tools.outputs.set }}
       run: |
         wanted() { [[ "+${WANTED}+" == *"+$1+"* ]]; }
-        if wanted just; then
-          cargo install --locked just@1.59.0
-        fi
-        if wanted cargo-nextest; then
-          cargo install --locked cargo-nextest@0.9.152
-        fi
-        if wanted cargo-deny; then
-          cargo install --locked cargo-deny@0.22.1
-        fi
         if wanted cargo-gamma; then
           # Pinned by checksum too (ADR-20261204-1926): cargo checks the downloaded `.crate`
           # against the index's sha256, and this checks that the index's sha256 is the one the
@@ -155,9 +131,6 @@ runs:
       uses: actions/cache/save@v6
       with:
         path: |
-          ~/.cargo/bin/just
-          ~/.cargo/bin/cargo-nextest
-          ~/.cargo/bin/cargo-deny
           ~/.cargo/bin/cargo-gamma
           ~/.cargo/bin/cargo-dylint
           ~/.cargo/bin/dylint-link
@@ -184,13 +157,13 @@ runs:
         echo "files=${files}" >> "$GITHUB_OUTPUT"
         echo "key=${files}${NAME:+-${NAME}}" >> "$GITHUB_OUTPUT"
 
-    # Two steps, at most one of which runs, and neither when restore-build is false: a composite
-    # action has no step at the job's end, so the saving one is `actions/cache`, which saves in
-    # its post step when the job succeeds.
+    # Two steps, one of which runs on GitHub's runners: a composite action has no step at the
+    # job's end, so the saving one is `actions/cache`, which saves in its post step when the job
+    # succeeds.
     - name: Cache dependencies and build output (saved, on main)
       if: >-
         runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
-        inputs.save-build == 'true' && inputs.restore-build == 'true'
+        inputs.save-build == 'true'
       uses: actions/cache@v6
       with:
         path: |
@@ -207,7 +180,7 @@ runs:
 
     - name: Restore dependencies and build output
       if: >-
-        runner.environment == 'github-hosted' && inputs.restore-build == 'true' &&
+        runner.environment == 'github-hosted' &&
         (github.ref != 'refs/heads/main' || inputs.save-build != 'true')
       uses: actions/cache/restore@v6
       with:
