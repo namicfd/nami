@@ -167,7 +167,7 @@ fn a_bad_string_or_array_is_refused_with_its_problem_and_fix() {
 }
 
 // Goal: a token that is no number of the subset, or beyond the range of its type, is refused with
-// its problem and fix. Method: tokens that miss one part of the number grammars each, the
+// its problem and fix. Method: tokens that break the number grammars, each in its way, the
 // integers next to the edges of `i64`, floats beyond the largest and below the smallest `f64`,
 // and `nan` with each sign.
 #[test]
@@ -303,6 +303,8 @@ fn a_key_defines_the_tables_of_its_name_and_dots() {
         ("time", "time", "", true),
         ("time.step", "time", "", true),
         ("time", "time.end", "", true),
+        ("time.step", "time.step", "time", true),
+        ("time.step.end", "time.step", "time", true),
         ("time.step", "time.step.end", "time", true),
         ("time", "timer.end", "", false),
         ("time", "mesh", "", false),
