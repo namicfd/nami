@@ -170,8 +170,13 @@ fn paint_rectangle(rectangle: &Rectangle, origin: Position<Pixels>, window: &mut
 }
 
 /// Paints the part of `raster` that lies in the window, each value a block of its colour, but for
-/// the values that hold no device pixel's centre, which are not drawn. gpui drops the image from
-/// its atlas once a later frame does not paint it.
+/// the values that hold no device pixel's centre, which are not drawn.
+///
+/// Each call makes a new image, and keeps no `Arc` of it. That is what frees its place in gpui's
+/// atlas: at the end of each frame, `WindowImageAtlasCache::finish_frame` (`gpui/src/window.rs` at
+/// the pinned revision) removes every image that the frame did not paint and whose last `Arc` is
+/// gone. An image whose `Arc` is kept would stay there until `Window::drop_image`, or until the
+/// images not painted pass gpui's limit.
 fn paint_raster(raster: &Raster, origin: Position<Pixels>, window: &mut Window) -> Result<()> {
     let Raster { area, pixels } = raster;
     assert!(area.width >= 0.0, "a raster's width must not be negative, got {area:?}");
