@@ -796,7 +796,7 @@ pub const EULER_OUTFLOW_RATIO: f64 = 0.15;
 /// (`crate::euler::smooth`).
 ///
 /// Each is within this · N · ε of the exact average on N cells, N a power of two and at least 4, up
-/// to t = ¼, and their mean within this · ε of the total. In units of u, with |U J| ≤ 3.6, since a
+/// to t = ¼, and their mean within this · ε of the total. In units of u, with |U J| ≤ 3.62, since a
 /// conserved variable is at most 3.32 on the waves of b = 0, where J = 1, and at most 2.8 on the
 /// simple wave, where J = 1 + t b φ′ ≤ 1.29:
 ///
@@ -804,15 +804,15 @@ pub const EULER_OUTFLOW_RATIO: f64 = 0.15;
 ///   `y` = ξ + 1 rounds: 4.1. The product with t = ¼ is exact, and the sum ξ + t s, near the edge x
 ///   ≤ 1, rounds once. So its sign changes within 2.1/0.71 < 3 of the true foot, with J ≥ 0.71. The
 ///   bracket of 8 holds that change, and its rounded midpoint lies within 5 of it: 8 in all. The
-///   two feet move the cell's integral by at most 2 · 8 · 3.6 < 58, and the average by 58 N;
+///   two feet move the cell's integral by at most 2 · 8 · 3.62 < 58, and the average by 58 N;
 /// - the ends y of a piece, which lie 9 off with their own rounding, and move the mean of U J,
-///   whose slope is at most 13.5 (4 · 1.29 from U and 2.8 · 3 from J), by 122;
+///   whose slope is at most 13.6 (4 · 1.29 from U and 2.8 · 3 from J), by 123;
 /// - the coefficients. Each product of [`crate::euler`]'s polynomials convolves terms of one sign,
 ///   of which at most 5 add up, 6 a product: 1.4 for c₀ and 45 for its seventh power, 14 for u₀²
-///   and J, and 10 for the binomials, the mean and the sums. That is at most 70 of the value, 252.
+///   and J, and 10 for the binomials, the mean and the sums. That is at most 70 of the value, 254.
 ///
-/// So an average errs by at most 58 N + 374, below 76 N ε at N ≥ 4. In the mean the feet between
-/// cells cancel, and the two outer ones and the rest count: 58 + 374, or 216 ε. 256 covers both.
+/// So an average errs by at most 58 N + 377, below 77 N ε at N ≥ 4. In the mean the feet between
+/// cells cancel, and the two outer ones and the rest count: 58 + 377, or 218 ε. 256 covers both.
 /// The checks compare L1 distances of order 10⁻⁵ and more, so this bound matters only to the tests
 /// of the averages themselves.
 pub const EULER_SMOOTH_AVERAGE_ROUNDING: f64 = 256.0;
@@ -3167,14 +3167,22 @@ mod tests {
         assert!(foot <= 8.0, "a foot errs by {foot}");
         let edges = 2.0 * foot * size;
         assert!(edges <= 58.0, "the two feet move the integral by {edges}");
-        let ends = 9.0 * 13.5;
-        let coefficients = (1.4 + 45.0 + 13.6 + 10.0) * 3.6;
+        // The slope of E on the simple wave, 12.5 c⁶ + 62.5 c⁴ (c − 1)² + 25 c⁵ (c − 1) in c, by
+        // |c′| = |φ′|/16, and that of J, 3/32 · |φ″| ≤ 3/32 · 32.
+        let by_sound = 12.5 * fifth * crest
+            + 62.5 * (crest * crest * crest * crest) * (0.0625 * 0.0625)
+            + 25.0 * fifth * 0.0625;
+        let steepest = by_sound * slope / 16.0;
+        assert!(steepest <= 4.0, "the slope of E is at most {steepest}");
+        let ends = 9.0 * (4.0 * 1.29 + 2.8 * 3.0);
+        assert!(ends <= 123.0, "the ends of a piece move the mean by {ends}");
+        let coefficients = (1.4 + 45.0 + 13.6 + 10.0) * 3.62;
         let rest = ends + coefficients;
-        assert!(rest <= 374.0, "the rest is {rest}");
-        let average = f64::midpoint(58.0, 374.0 / 4.0);
-        let mean = f64::midpoint(58.0, 374.0);
-        assert!(average <= 76.0, "an average errs by {average} N ε");
-        assert!(mean <= 216.0, "the mean errs by {mean} ε");
+        assert!(rest <= 377.0, "the rest is {rest}");
+        let average = f64::midpoint(58.0, 377.0 / 4.0);
+        let mean = f64::midpoint(58.0, 377.0);
+        assert!(average <= 77.0, "an average errs by {average} N ε");
+        assert!(mean <= 218.0, "the mean errs by {mean} ε");
         assert!(mean < EULER_SMOOTH_AVERAGE_ROUNDING, "the bound covers both");
         assert_eq!(EULER_SMOOTH_AVERAGE_ROUNDING.to_bits(), 256.0_f64.to_bits(), "256");
     }

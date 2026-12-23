@@ -83,12 +83,13 @@ impl Face {
 /// `first` · `left` + `second` · `right` + `third` · (`jump`), the form of a flux that combines
 /// those of the two states with the jump of the conserved variables.
 fn combine(face: &Face, [first, second, third]: [f64; 3]) -> [f64; 5] {
-    let (flux_left, flux_right) = (face.left.flux(), face.right.flux());
     let (before, after) = (face.left.conserved(), face.right.conserved());
-    let flux = [0, 1, 2, 3, 4].map(|part| {
+    let (flux_left, flux_right) = (face.left.flux_of(before), face.right.flux_of(after));
+    let mut flux = [0.0; 5];
+    for part in 0..5 {
         let physical = first * flux_left[part] + second * flux_right[part];
-        physical + third * (after[part] - before[part])
-    });
+        flux[part] = physical + third * (after[part] - before[part]);
+    }
     assert!(first >= 0.0, "the left state's flux has the weight {first}, not negative");
     assert!(second >= 0.0, "the right state's flux has the weight {second}, not negative");
     assert!(third <= 0.0, "a flux dissipates");

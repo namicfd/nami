@@ -45,29 +45,33 @@ fn primitives(state: State) -> [f64; 5] {
 }
 
 impl FaceStates {
-    /// The face states of the middle one of the three cells `states`, with the slope `L`.
-    fn new<L: Slope>(states: &[State]) -> Self {
-        assert_eq!(states.len(), 3, "a slope reads the cell and its two neighbours");
-        let [before, own, after] = [0, 1, 2].map(|cell| primitives(states[cell]));
-        let half = [0, 1, 2, 3, 4]
-            .map(|part| 0.5 * slope::<L>(own[part] - before[part], after[part] - own[part]));
-        let at_face = |sign: f64| {
-            let [density, normal, second, third, pressure] =
-                [0, 1, 2, 3, 4].map(|part| own[part] + sign * half[part]);
+    /// The face states of the middle one of three `cells`, each by its ρ, u, v, w and p, with the
+    /// slope `L`.
+    fn new<L: Slope>(cells: &[[f64; 5]]) -> Self {
+        assert_eq!(cells.len(), 3, "a slope reads the cell and its two neighbours");
+        let (before, own, after) = (&cells[0], &cells[1], &cells[2]);
+        let (mut low, mut high) = (*own, *own);
+        for part in 0..5 {
+            let half = 0.5 * slope::<L>(own[part] - before[part], after[part] - own[part]);
+            low[part] -= half;
+            high[part] += half;
+        }
+        let at_face = |[density, normal, second, third, pressure]: [f64; 5]| {
             assert!(density > 0.0, "the density {density} at a face is positive");
             assert!(pressure > 0.0, "the pressure {pressure} at a face is positive");
             State { density, velocity: [normal, second, third], pressure }
         };
-        Self { low: at_face(-1.0), high: at_face(1.0) }
+        Self { low: at_face(low), high: at_face(high) }
     }
 }
 
 /// One forward-Euler step of `rows` with the slope `L`, the flux `F` and `ratio` = Δt / Δx.
 fn euler<L: Slope, F: Flux>(rows: &mut Rows, ratio: f64) {
     rows.fill_ghosts();
-    let states = rows.states(F::GAMMA);
-    let cells: Box<[FaceStates]> = states.windows(3).map(FaceStates::new::<L>).collect();
-    assert_eq!(cells.len() + 2, states.len(), "the outermost ghost cells have no slope");
+    let averages: Box<[[f64; 5]]> =
+        rows.states(F::GAMMA).iter().map(|state| primitives(*state)).collect();
+    let cells: Box<[FaceStates]> = averages.windows(3).map(FaceStates::new::<L>).collect();
+    assert_eq!(cells.len() + 2, averages.len(), "the outermost ghost cells have no slope");
     let fluxes: Box<[[f64; 5]]> = cells
         .windows(2)
         .map(|pair| {

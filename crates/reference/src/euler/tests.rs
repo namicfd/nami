@@ -590,7 +590,7 @@ fn mean_of_power(power: u32, cell: GridCell) -> f64 {
 // the averages at t = ¼ are the initial ones N/4 cells to the left, bit for bit; and the initial
 // ones are the plan's formulas in the means of φ, φ² and φ³, which come from the monomials,
 // a second way that shares no code: ρv = ¼ (φ + ½ φ²), ρw = −½ ρv and E = 5/2 + ½ ρ + ½ · 5/64
-// (φ² + ½ φ³). The monomials' rounding, below 64 N ε on a half of [0, 1], and the averages' own, 76
+// (φ² + ½ φ³). The monomials' rounding, below 64 N ε on a half of [0, 1], and the averages' own, 77
 // N ε, lie within `EULER_SMOOTH_AVERAGE_ROUNDING`.
 #[test]
 fn the_entropy_and_shear_wave_averages_are_the_translated_profile() {
@@ -643,7 +643,7 @@ fn matches_the_formulas(wave: SmoothWave, cell: GridCell, initial: &[Box<[f64]>;
 // room, and are feet. Method: at every edge of every N the bisection of a bracket of t b = 3/32
 // takes at most 47 steps to 2⁻⁵⁰, below the limit of 64; the foot satisfies ξ + t s(ξ) = x within
 // 8 ε, as it lies within 8 half ulps of the true one (`EULER_SMOOTH_AVERAGE_ROUNDING`), J is at
-// most 1.29 and evaluating the left side rounds by less than 6 more. The other two waves, of a
+// most 1.29 and evaluating the left side rounds by less than 5 more. The other two waves, of a
 // uniform speed, take no step, and their feet are x − t.
 #[test]
 fn the_simple_wave_feet_converge_within_their_iteration_limit() {
@@ -848,25 +848,28 @@ fn smooth_averages_of<S: EulerScheme>(run: SmoothRun) -> [Box<[f64]>; 5] {
     EulerVariable::ALL.map(|variable| euler_row(&averages, variable).into())
 }
 
-/// Asserts that the ceiling of the row with `properties` and `solver` on `wave` fails the control
-/// `S` at every N, with an `ERROR` line that names the check and the run.
+/// Asserts that the ceilings of the rows with `properties` and each of `solvers` on `wave` fail the
+/// control `S` at every N, with an `ERROR` line that names the check and the run.
 fn fails_every_ceiling<S: EulerScheme>(
     properties: &Properties,
-    solver: RiemannSolver,
+    solvers: &[RiemannSolver],
     wave: SmoothWave,
 ) {
     let (formal_order, method) = (properties.formal_order, properties.method);
-    let check = EulerCheck::ErrorCeiling { wave, formal_order, method, solver };
-    assert!(smooth_checks(properties, solver).contains(&check), "the row selects {check}");
+    assert!(!solvers.is_empty(), "at least one row");
     for cells in super::smooth::RESOLUTIONS {
         let run = SmoothRun::new(wave, cells);
         let averages = smooth_averages_of::<S>(run);
-        let failure = ceiling_verdict(check, run, averages.each_ref().map(|row| &**row))
-            .expect_err("the negative control is above the ceiling at every N");
-        let line = failure.to_string();
-        let prefix = format!("ERROR error-ceiling: {}, N = {cells}", wave.label());
-        assert!(line.starts_with(&prefix), "the line names the check and the run: {line}");
-        assert!(line.contains("above the ceiling"), "and why it fails: {line}");
+        for solver in solvers.iter().copied() {
+            let check = EulerCheck::ErrorCeiling { wave, formal_order, method, solver };
+            assert!(smooth_checks(properties, solver).contains(&check), "the row selects {check}");
+            let failure = ceiling_verdict(check, run, averages.each_ref().map(|row| &**row))
+                .expect_err("the negative control is above the ceiling at every N");
+            let line = failure.to_string();
+            let prefix = format!("ERROR error-ceiling: {}, N = {cells}", wave.label());
+            assert!(line.starts_with(&prefix), "the line names the check and the run: {line}");
+            assert!(line.contains("above the ceiling"), "and why it fails: {line}");
+        }
     }
 }
 
@@ -875,7 +878,7 @@ fn fails_every_ceiling<S: EulerScheme>(
 fn doubled_fails<F: Solver>() {
     type Doubled<F> = DonorCell<DoubleDissipation<F>>;
     let (wave, solver) = (SmoothWave::Entropy, F::SOLVER);
-    fails_every_ceiling::<Doubled<F>>(&DONOR_CELL, solver, wave);
+    fails_every_ceiling::<Doubled<F>>(&DONOR_CELL, &[solver], wave);
     let Properties { formal_order, method, .. } = DONOR_CELL;
     let check = EulerCheck::ErrorCeiling { wave, formal_order, method, solver };
     let failure = run_exact_check::<Doubled<F>>(check).expect_err("twice the dissipation fails");
@@ -901,11 +904,9 @@ fn twice_the_dissipation_fails_each_order_one_ceiling() {
 /// with each Riemann solver.
 fn wrong_gas_fails<L: Slope, I: Stages>() {
     let properties = plm_properties::<L, I>();
+    assert_eq!(properties.formal_order, 2, "PLM is of order 2");
     let solvers = [RiemannSolver::Llf, RiemannSolver::Hlle, RiemannSolver::Hllc];
-    assert!(solvers.is_sorted(), "each solver once");
-    for solver in solvers {
-        fails_every_ceiling::<Plm<L, I, WrongGasLlf>>(&properties, solver, SmoothWave::Simple);
-    }
+    fails_every_ceiling::<Plm<L, I, WrongGasLlf>>(&properties, &solvers, SmoothWave::Simple);
 }
 
 // Goal: the simple wave's ceilings catch a scheme of another gas, which conserves and converges, to
@@ -963,6 +964,54 @@ fn a_scheme_that_leaves_the_transverse_momenta_fails_on_the_shear_wave_alone() {
     fails_the_shear_wave_alone::<StillPlm<Llf>>(&second, Llf::SOLVER);
     fails_the_shear_wave_alone::<StillPlm<Hlle>>(&second, Hlle::SOLVER);
     fails_the_shear_wave_alone::<StillPlm<Hllc>>(&second, Hllc::SOLVER);
+}
+
+/// Asserts that the control `S`, claimed to be of `formal_order` with `method`, fails the observed
+/// order on `wave`, with an `ERROR` line that names the wave.
+fn fails_the_order<S: EulerScheme>(wave: SmoothWave, formal_order: u8, method: Method) {
+    let check = EulerCheck::Order { wave, formal_order, method };
+    let failure = run_exact_check::<S>(check).expect_err("a scheme below its claimed order fails");
+    assert_eq!(failure.check, check, "it fails as itself: {failure}");
+    let line = failure.to_string();
+    let prefix = format!("ERROR order: {}: L1 errors", wave.label());
+    assert!(line.starts_with(&prefix), "the line names the check and the wave: {line}");
+}
+
+// Goal: the observed-order check catches a scheme below the order it claims, with each of its three
+// ratios: first order's, minmod's second order's and the other limiters' second order's. Method: on
+// each wave the no-op, of order 0, fails a first-order claim, and donor cell with HLLC, of order 1,
+// a second-order claim with minmod, van Leer and MC. And PLM with minmod, whose shortfall δ is the
+// larger, fails MC's claim on the entropy wave, which tells the two second-order ratios apart. The
+// controls pass their own claims (`every_smooth_control_passes_every_check_of_its_properties`).
+#[test]
+fn a_scheme_below_its_claimed_order_fails_the_order_check() {
+    for wave in SmoothWave::ALL {
+        fails_the_order::<Rusanov<KeepsAverages>>(wave, 1, Method::DonorCellForwardEuler);
+        fails_the_order::<DonorCell<Hllc>>(wave, 2, method_of::<Minmod, Rk2>());
+        fails_the_order::<DonorCell<Hllc>>(wave, 2, method_of::<VanLeer, Rk2>());
+        fails_the_order::<DonorCell<Hllc>>(wave, 2, method_of::<Central, Rk3>());
+    }
+    let central = method_of::<Central, Rk2>();
+    fails_the_order::<Plm<Minmod, Rk2, Llf>>(SmoothWave::Entropy, 2, central);
+    assert_ne!(central, method_of::<Minmod, Rk2>(), "MC's claim is not minmod's");
+}
+
+// Goal: a claimed order with no observed-order reference fails, rather than passing unchecked.
+// Method: order 3 for PLM with MC and SSP-RK3, and order 2 for donor cell, each fail the check on
+// every wave with the message that names the missing reference.
+#[test]
+fn an_order_without_a_reference_fails() {
+    let claims = [(3, method_of::<Central, Rk3>()), (2, Method::DonorCellForwardEuler)];
+    for wave in SmoothWave::ALL {
+        for (formal_order, method) in claims {
+            let check = EulerCheck::Order { wave, formal_order, method };
+            let failure = run_exact_check::<DonorCell<Hllc>>(check)
+                .expect_err("an order without a reference fails");
+            assert_eq!(failure.check, check, "{failure}");
+            let line = failure.to_string();
+            assert!(line.contains("no observed-order reference"), "the line says why: {line}");
+        }
+    }
 }
 
 /// Asserts that the public ceiling of the row with `properties` and `solver` passes the averages

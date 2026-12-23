@@ -173,10 +173,20 @@ impl State {
 
     /// The physical flux along the normal, u U + p (0, 1, 0, 0, u).
     pub(crate) fn flux(self) -> [f64; 5] {
+        self.flux_of(self.conserved())
+    }
+
+    /// [`Self::flux`] with the state's `conserved` variables, for a caller that has them.
+    pub(crate) fn flux_of(self, conserved: [f64; 5]) -> [f64; 5] {
         let Self { velocity: [normal, ..], pressure, .. } = self;
-        let [mass, momentum, second, third, energy] =
-            self.conserved().map(|density| normal * density);
-        let flux = [mass, momentum + pressure, second, third, energy + normal * pressure];
+        let [density, momentum, second, third, energy] = conserved;
+        let flux = [
+            normal * density,
+            normal * momentum + pressure,
+            normal * second,
+            normal * third,
+            normal * energy + normal * pressure,
+        ];
         assert!(flux.iter().all(|part| part.is_finite()), "the flux of a state is finite");
         flux
     }
