@@ -13,9 +13,12 @@
 //!   action fails, the files of those before it stay. So do files that an earlier run left there:
 //!   give each run a directory of its own.
 //!
+//! In each direction, a PNG has two pixels for each logical pixel, in which a text snapshot gives
+//! its places: what lies at `16,108` there is at 32, 216 in the picture.
+//!
 //! It renders on the main thread, which macOS's headless renderer needs. It exits non-zero on
-//! any failure, a render of one colour included if it should show a card, so a run is judged by
-//! its exit code.
+//! any failure, a render of one colour included if a whole card lies in the window, so a run is
+//! judged by its exit code.
 
 use std::path::Path;
 use std::process::ExitCode;

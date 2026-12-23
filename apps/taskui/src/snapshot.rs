@@ -81,9 +81,11 @@ pub(crate) fn integer<Integer: FromStr>(value: &Value, key: &str) -> Result<Inte
     digits.parse().map_err(|_| anyhow!("`{key}` is {digits}, which is no integer in its range"))
 }
 
-/// `scene` as text, one line per visible element with its kind, ID, text and place, such as
-/// `card a-held "claimed 5 hours ago" at 16,108 260x48`. The line of the selected card ends in
-/// ` selected`.
+/// `scene` as text, one line per visible element with its kind, ID, text and place.
+///
+/// A line is such as `card a-held "claimed 5 hours ago" at 16,108 260x48`. The line of the selected
+/// card ends in ` selected`. Places are in logical pixels, of which each is two by two pixels of
+/// the PNG.
 #[must_use]
 pub fn text(scene: &Scene) -> String {
     let mut lines = String::new();

@@ -85,7 +85,8 @@ fn with_usage(usage: String) -> String {
 }
 
 /// The options that `words` give, each at most once and in any order; `None` for any other words,
-/// an empty path or no `--out`.
+/// an empty path, one that starts with `--`, which is an option whose path was forgotten, or no
+/// `--out`.
 fn options(words: &[&str]) -> Option<Options> {
     let (mut board, mut output) = (None, None);
     for pair in words.chunks(2) {
@@ -94,7 +95,7 @@ fn options(words: &[&str]) -> Option<Options> {
             ["--out", path] => (&mut output, path),
             _ => return None,
         };
-        if path.is_empty() || place.is_some() {
+        if path.is_empty() || path.starts_with("--") || place.is_some() {
             return None;
         }
         *place = Some((*path).to_owned());
@@ -199,6 +200,8 @@ mod tests {
             &["taskui", "shot", "out"],
             &["taskui", "shot", "--out"],
             &["taskui", "shot", "--out", ""],
+            &["taskui", "shot", "--out", "--board"],
+            &["taskui", "shot", "--board", "--out", "--out", "a"],
             &["taskui", "shot", "--board", "b"],
             &["taskui", "shot", "--out", "a", "--out", "b"],
             &["taskui", "shot", "--out", "a", "--size", "b"],
@@ -206,6 +209,7 @@ mod tests {
             &["taskui", "script", "s"],
             &["taskui", "script", "", "--out", "out"],
             &["taskui", "script", "--out", "out"],
+            &["taskui", "script", "s", "--out", "--board"],
         ] {
             assert_eq!(given(refused), Err(USAGE.to_owned()), "{refused:?}");
         }

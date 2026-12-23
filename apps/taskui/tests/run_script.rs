@@ -26,9 +26,18 @@ fn binary() -> PathBuf {
         .into()
 }
 
-/// A new directory for the test `name`, which removes it at its end. It holds [`BOARD`] as
-/// `board.json` and `steps` as `steps.json`.
-fn directory(name: &str, steps: &str) -> PathBuf {
+/// What a test's directory is made from.
+#[derive(Clone, Copy)]
+struct Fixture<'text> {
+    /// The test's own part of the directory's name.
+    name: &'text str,
+    /// The script.
+    steps: &'text str,
+}
+
+/// A new directory for a test, which removes it at its end. It holds [`BOARD`] as `board.json` and
+/// the script as `steps.json`.
+fn directory(Fixture { name, steps }: Fixture<'_>) -> PathBuf {
     let made = env::temp_dir().join(format!("taskui-{name}-{}", process::id()));
     fs::create_dir_all(&made).expect("a directory for the test");
     fs::write(made.join("board.json"), BOARD).expect("the board is written");
@@ -68,7 +77,7 @@ fn each_step_leaves_its_png_state_and_snapshot() {
     let steps = r#"[{"action": "select", "task": "a-two"},
                     {"action": "toggle-lane", "plan": "alpha"},
                     {"action": "pan", "left": -5000, "top": 0}]"#;
-    let scratch = directory("steps", steps);
+    let scratch = directory(Fixture { name: "steps", steps });
     let ran = run(&scratch, &["script", "steps.json", "--board", "board.json", "--out", "out"]);
     let messages = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "the script runs: {messages}");
@@ -111,7 +120,7 @@ fn each_step_leaves_its_png_state_and_snapshot() {
 #[test]
 fn a_failure_shows_in_the_exit_code() {
     let steps = r#"[{"action": "zoom", "percent": 50}, {"action": "select", "task": "x"}]"#;
-    let scratch = directory("failure", steps);
+    let scratch = directory(Fixture { name: "failure", steps });
     fs::write(scratch.join("fly.json"), r#"[{"action": "fly"}]"#).expect("writable");
     let script = |file: &str, output: &str| {
         run(&scratch, &["script", file, "--board", "board.json", "--out", output])
