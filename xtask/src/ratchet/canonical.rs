@@ -117,7 +117,9 @@ const FIRST_REGISTRATION: &str = "    lint_store.register_lints(&[NAMI_FLOAT_RED
 ///
 /// It reports what no code of the workspace can hold, since clippy's `empty_loop` denies it in
 /// every crate, tests included. A lint that fires on live code stops that crate from
-/// compiling, and then no case planted in the crate is reported.
+/// compiling, and then no case planted in the crate is reported. Tidy's `unbounded-loop` reports
+/// the UI case's loops too. The verdict does not depend on that: the end-to-end check compares
+/// what tidy reports at the paths of the planted cases only.
 ///
 /// It is in the layout that tidy's `lint-library-order` keeps, each line at its place by name:
 /// its module, its line in the docs' lint list, its declaration, pass and `impl` as one block

@@ -1193,8 +1193,14 @@ fn quoted_output(printed: &str, parsed: &[Located], covers: &[Covered]) -> Strin
         return last;
     };
     let arrow = format!("--> {path}:{line}:{column}");
-    let before = printed.lines().take_while(|text| text.trim() != arrow);
-    let heading = before.filter(|text| text.starts_with("error")).last().unwrap_or("error");
+    let mut heading = "error";
+    for text in printed.lines() {
+        if text.starts_with("error") || text.starts_with("warning") {
+            heading = text;
+        } else if text.trim() == arrow && heading.starts_with("error") {
+            break;
+        }
+    }
     format!(
         "The first error outside the planted files, which can stop them from being compiled: \
          {heading} {arrow}. {last}"
@@ -1987,7 +1993,8 @@ mod tests {
             findings[0].message.clone()
         };
         let planted = "warning: unused\n --> crates/a/src/b.rs:1:1\n\
-                       error: planted\n --> crates/a/examples/r1.rs:9:9\n";
+                       error: planted\n --> crates/a/examples/r1.rs:9:9\n\
+                       warning: same place\n --> crates/a/src/lib.rs:44:9\n";
         let library = "error: no such loop\n  --> crates/a/src/lib.rs:44:9\n\
                        error: later\n --> crates/a/src/lib.rs:50:1\n";
         let quoted = message(&format!("{planted}{library}a\nb\nc\nd\n"));
