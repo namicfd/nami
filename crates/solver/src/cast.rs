@@ -289,6 +289,21 @@ mod tests {
         }
     }
 
+    // Goal: a tie goes to the even neighbour also when that is the one further from zero, which
+    // rounding half toward zero would miss. Method: 1 + 3·2⁻²⁴ is the midpoint between the `f32`s
+    // 1 + 2⁻²³, whose last bit is odd, and 1 + 2⁻²², whose last bit is even.
+    #[test]
+    fn a_tie_goes_to_the_even_neighbour_away_from_zero() {
+        let odd = 1.0_f32.next_up();
+        let even = odd.next_up();
+        assert!(even.to_bits().is_multiple_of(2), "the further neighbour is the even one");
+        let midpoint = f64::midpoint(f64::from(odd), f64::from(even));
+        for sign in [1.0_f32, -1.0] {
+            let rounded = single_of(f64::from(sign) * midpoint).map(f32::to_bits);
+            assert_eq!(rounded, Some((sign * even).to_bits()), "{sign}: the tie goes to even");
+        }
+    }
+
     // Goal: a value that is not finite is a bug of the solver, not a value to refuse (ADR-0005).
     #[test]
     #[should_panic(expected = "the state is finite")]
