@@ -285,7 +285,8 @@ fn periodic_copies(extent: AxisExtent, side: Side) -> GhostCopies {
         Side::Low => (0, interior),
         Side::High => (ghosts + interior, ghosts),
     };
-    assert_eq!(target.abs_diff(source), interior, "a ghost cell copies its periodic image");
+    assert!(source >= ghosts, "the first ghost cell copies an interior cell");
+    assert!(source + ghosts <= ghosts + interior, "the last ghost cell copies an interior cell");
     GhostCopies {
         target: CellIndex::new(target),
         source: CellIndex::new(source),
@@ -498,8 +499,9 @@ mod tests {
     }
 
     /// Asserts that every value of a block with `interior` cells, filled into `values`, is the
-    /// label of the interior cell that `source` names for its position along each axis, from the
-    /// face's position counted from the first interior cell, below 0 on the low side.
+    /// label of the interior cell that `source` names. `source(axis, along)` gets the value's own
+    /// position along the axis, counted from the first interior cell: below 0 in the low ghost
+    /// cells, and at least the interior cells of the axis in the high ones.
     fn assert_sources<Source: Fn(usize, i64) -> u32>(
         interior: [u32; 3],
         values: &[f64],
@@ -533,9 +535,9 @@ mod tests {
     // Goal: outflow fills every ghost cell of a face, in every variable, with the interior cell
     // next to that face, and keeps the interior. Method: blocks of 5 interior cells along x, y
     // and z in turn, a 3D block of 3 × 4 × 5, whose edge and corner ghost cells copy the nearest
-    // interior edge and corner cells, and a 2D block with as many interior cells as ghost cells,
-    // each with 2 ghost cells per side and NaN before the fill. Each position holds the label of
-    // the interior cell nearest to it along each axis.
+    // interior edge and corner cells, and a 2D block of 2 × 3, whose x axis has as many interior
+    // cells as ghost cells per side, each with 2 ghost cells per side and NaN before the fill.
+    // Each position holds the label of the interior cell nearest to it along each axis.
     #[test]
     fn outflow_copies_the_interior_cell_next_to_each_face() {
         for interior in [[5, 1, 1], [1, 5, 1], [1, 1, 5], [3, 4, 5], [2, 3, 1]] {
@@ -580,8 +582,9 @@ mod tests {
     // other side's cells, fails.
     #[test]
     fn each_face_is_filled_by_its_own_boundary() {
-        assert_eq!(Face::ALL.len(), 6, "a block has six faces");
         for open in Face::ALL {
+            let same = Face::ALL.iter().filter(|face| **face == open).count();
+            assert_eq!(same, 1, "each face is listed once: {open:?}");
             assert_open([3, 4, 5], open);
         }
     }

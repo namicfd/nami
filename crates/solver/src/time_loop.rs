@@ -858,9 +858,10 @@ fn boundaries_read<C: Combination>(config: &Config) -> Result<[(Face, Boundary);
     const { assert!(!C::BOUNDARIES.is_empty(), "a combination allows a boundary condition") };
     let key = KEY_BOUNDARY.name;
     let name = config.text(key);
-    let known = Boundary::ALL.into_iter().find(|boundary| boundary.name() == name);
+    let named = || Boundary::ALL.into_iter().filter(|boundary| boundary.name() == name);
+    assert!(named().count() <= 1, "no two boundary conditions share a name: {name:?}");
+    let known = named().next();
     if let Some(boundary) = known.filter(|boundary| C::BOUNDARIES.contains(boundary)) {
-        assert_eq!(boundary.name(), name, "the name chooses the boundary condition");
         return Ok(Face::ALL.map(|face| (face, boundary)));
     }
     let wrong = if known.is_some() {
