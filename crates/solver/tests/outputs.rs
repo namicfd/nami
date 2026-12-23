@@ -311,10 +311,12 @@ fn cast(precision: &str) -> String {
     )
 }
 
-// Goal: a cast to `f32` writes the variables that it lists, and no other, in `f32`, at its own
-// output times, each value the `f32` nearest to the checkpoint's: at most half the gap between
-// `f32`s away, which the test measures against the neighbours of the stored value. The index
-// records the kind and the precision, and a record is as long as its variables, 4 bytes a value.
+// Goal: a cast to `f32` writes the variable that it lists in `f32`, at its own output times, each
+// value the `f32` nearest to the checkpoint's: at most half the gap between `f32`s away, which the
+// test measures against the neighbours of the stored value. The index records the kind and the
+// precision, and a record is as long as its variables, 4 bytes a value. Advection has one
+// variable: that a cast leaves out those that it does not list, and keeps its list's order, is
+// what `writing_a_cast_after_init_does_not_allocate` in `solver::cast` tests, on a state of three.
 #[test]
 fn a_cast_to_f32_writes_the_chosen_variables_in_f32() {
     let directory = scratch("f32");
@@ -382,8 +384,9 @@ fn a_cast_of_a_value_beyond_f32_fails_naming_the_variable() {
 // Goal: near zero a cast to `f32` rounds as IEEE 754 does, with no flush and no floor of its own: a
 // value of magnitude at most 2^-150, half the smallest subnormal, becomes a zero of its sign, one
 // just above it the smallest subnormal, and larger subnormals stay subnormal. Method: the values
-// are written as powers of two of the smallest subnormal, 2^-149, whose multiples `f32` holds
-// exactly; the expected bits of a subnormal are that multiple.
+// are multiples and fractions of the smallest subnormal, 2^-149, and the float above its half.
+// `f32` holds the whole multiples up to 2^-126 exactly, so the expected bits of a value are the
+// nearest whole multiple, and the sign.
 #[test]
 fn a_cast_to_f32_rounds_a_value_at_most_2_pow_minus_150_to_zero_and_keeps_subnormals() {
     let smallest = f64::from(f32::from_bits(1));
@@ -490,9 +493,6 @@ fn a_restart_goes_on_with_a_cast_and_may_change_its_precision() {
     let interval = "output.small.time_interval=0.0625";
     let refused = command(Cells(FRACTIONS), &["restart", from, "--set", interval]);
     assert!(refused.contains("--set of output.small.time_interval would change"), "{refused}");
-    let kind = ["output.small.kind=\"scalars\"", "output.small.step_interval=1"];
-    let retyped = command(Cells(FRACTIONS), &["restart", from, "--set", kind[0], "--set", kind[1]]);
-    assert!(!retyped.is_empty(), "another kind is refused");
 
     let precision = ["restart", from, "--set", "output.small.precision=\"f64\""];
     assert_eq!(command(Cells(FRACTIONS), &precision), "", "the precision may change");

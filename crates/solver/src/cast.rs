@@ -13,10 +13,11 @@
 //!
 //! **The cast** rounds to nearest, ties to even, as IEEE 754 defines it, and this module adds no
 //! flush and no floor to that. A value of magnitude at most 2⁻¹⁵⁰, half of `f32`'s smallest
-//! subnormal, becomes a zero of its sign, and a larger one below 2⁻¹²⁶ stays subnormal, with part
-//! of its precision. A value of magnitude above `f32::MAX` is refused with an error that names the
-//! variable, the cell and the fix, also one just above it that would round to `f32::MAX`: storing
-//! that would be a clamp. In `f64` every value is stored bit for bit.
+//! subnormal, becomes a zero of its sign, and a larger one below 2⁻¹²⁶ the nearest multiple
+//! of 2⁻¹⁴⁹, with part of its precision: a subnormal, or 2⁻¹²⁶ itself from just below it. A value
+//! of magnitude above `f32::MAX` is refused with an error that names the variable, the cell and the
+//! fix, also one just above it that would round to `f32::MAX`: storing that would be a clamp. In
+//! `f64` every value is stored bit for bit.
 
 use base::index::CellCount;
 use ndf::blocks::BlockNumber;
@@ -329,15 +330,41 @@ mod tests {
         }
     }
 
-    // Goal: a cast to `f32` written after init allocates nothing (ADR-0003), and stores the
-    // variables that it lists, in its order and not the state's. Method: two variables of three,
-    // in the opposite order, are written under the allocation guard and read back.
+    // Goal: a cast written after init allocates nothing (ADR-0003), and stores the variables that
+    // it lists and no other, in its order and not the state's, in both precisions. Method: two
+    // variables of three, in the opposite order, are written under the allocation guard and read
+    // back.
     #[test]
     fn writing_a_cast_after_init_does_not_allocate() {
+        let (_singles_directory, singles) = written("f32");
+        for (position, value) in [(0, 2.1_f32), (1, 0.1)] {
+            let stored = singles.values(BlockNumber::new(0), VariableNumber::new(position));
+            let Ok(Stored::F32(cells)) = stored else { panic!("the variable is in f32") };
+            assert_eq!(cells.len(), 24, "a value per cell");
+            let same = cells.iter().all(|cell| cell.to_bits() == value.to_bits());
+            assert!(same, "variable {position} is {value}: {cells:?}");
+        }
+        let (_doubles_directory, doubles) = written("f64");
+        for (position, value) in [(0, 2.1_f64), (1, 0.1)] {
+            let stored = doubles.values(BlockNumber::new(0), VariableNumber::new(position));
+            let Ok(Stored::F64(cells)) = stored else { panic!("the variable is in f64") };
+            assert_eq!(cells.len(), 24, "a value per cell");
+            let same = cells.iter().all(|cell| cell.to_bits() == value.to_bits());
+            assert!(same, "variable {position} is {value}: {cells:?}");
+        }
+    }
+
+    /// A cast to `precision` of the last and the first variable of [`state`], in that order,
+    /// written under the allocation guard and read back, with the directory that holds it. Each
+    /// cell of a variable holds its number in the state plus 0.1.
+    fn written(precision: &str) -> (Scratch, Opened) {
         const SCHEMA: &[Key] = &[KEY_OUTPUTS];
-        let text = "[output.small]\nkind = \"cast\"\ntime_interval = 0.5\n\
-                    variables = \"energy, density\"\nprecision = \"f32\"\n";
-        let input = Input { file: "cast.toml", text, overrides: &[] };
+        assert!(precision.starts_with('f'), "a precision is a float type: {precision}");
+        let text = format!(
+            "[output.small]\nkind = \"cast\"\ntime_interval = 0.5\n\
+             variables = \"energy, density\"\nprecision = \"{precision}\"\n"
+        );
+        let input = Input { file: "cast.toml", text: &text, overrides: &[] };
         let config = Config::parse(input, SCHEMA).expect("the output parses");
         let [OutputTable { name, kind }] = config.outputs() else { panic!("one output") };
         let layout = state();
@@ -358,7 +385,8 @@ mod tests {
                 different_build: "",
             },
         };
-        let scratch = Scratch(env::temp_dir().join(format!("nami-cast-{}", process::id())));
+        let directory = format!("nami-cast-{}-{precision}", process::id());
+        let scratch = Scratch(env::temp_dir().join(directory));
         let keys = [BlockKey::new(0, [0; 3])];
         let mut writer = FieldWriter::new(&scratch.0, contents, &keys, &config.to_toml());
         let moment = Moment { time: 0.5, steps: 3 };
@@ -372,13 +400,7 @@ mod tests {
         let names: Vec<_> =
             read.index.description.variables.iter().map(|variable| &*variable.name).collect();
         assert_eq!(names, ["energy", "density"], "the order of the list");
-        for (position, value) in [(0, 2.1_f32), (1, 0.1)] {
-            let stored = read.values(BlockNumber::new(0), VariableNumber::new(position));
-            let Ok(Stored::F32(cells)) = stored else { panic!("the variable is in f32") };
-            assert_eq!(cells.len(), 24, "a value per cell");
-            let same = cells.iter().all(|cell| cell.to_bits() == value.to_bits());
-            assert!(same, "variable {position} is {value}: {cells:?}");
-        }
+        (scratch, read)
     }
 
     // Goal: a cell's position follows from its number, with x fastest, then y, then z.

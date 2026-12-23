@@ -62,7 +62,7 @@ kinds, for example to store a derived field. What the interface has to fit:
 7. **The kind `cast`** takes `variables`, names of the state's variables separated by commas and
    stored in that order, and `precision`, `"f32"` or `"f64"`, and records `precision` in the index.
    - The cast to `f32` rounds to nearest, ties to even. It adds no flush and no floor, so a value of
-     magnitude at most 2⁻¹⁵⁰ becomes a zero of its sign and larger subnormals stay subnormal
+     magnitude at most 2⁻¹⁵⁰ becomes a zero of its sign and a larger one keeps its nearest `f32`
      (ADR-20261217-0001, point 1).
    - Every value of magnitude above `f32::MAX` is refused, with an error that names the variable,
      the cell and the fix. That includes the values just above it that round to `f32::MAX`: they
@@ -76,7 +76,7 @@ The version of the container does not change: `[output]` holds a kind's own keys
 
 ## Enforcement
 
-- The compiler: a kind implements both methods, and a type with a kind missing cannot be composed.
+- The compiler: the type that `own_outputs` hands over implements both methods.
 - Tests in `crates/solver/tests/outputs.rs`: the variables and types that a cast stores, a value
   beyond `f32`'s range, the rounding near zero, a cast to `f64` against the checkpoint bit for
   bit, and a problem's own kind written beside nami's.

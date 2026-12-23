@@ -136,7 +136,8 @@ pub enum Kind {
 
 /// A kind of output that writes a reduction of the state, as the configuration spells it.
 ///
-/// It is a `cast`, or a kind of the problem's own (`crate::output::FieldOutput::KINDS`).
+/// It is a `cast`, or a kind of the problem's own, which the problem's schema lists
+/// (`crate::cli::key_outputs`) and `crate::problem::Problem::own_outputs` writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Declaration {
     /// The kind's name: lowercase letters, digits and `_`, starting with a letter.
