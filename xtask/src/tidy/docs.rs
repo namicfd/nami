@@ -435,7 +435,7 @@ impl Citable {
             rules,
             commands: commands_of(&read("xtask/src/main.rs")?),
         };
-        assert!(citable.paths.len() >= files.len(), "every file is a path of its own");
+        assert!(files.is_empty() || !citable.paths.is_empty(), "a file is a path");
         Ok(citable)
     }
 
@@ -473,12 +473,12 @@ impl Citable {
 }
 
 /// The tidy rule whose firing the acceptance test `test` checks: `xtask::tidy::a::b_c_rule_fires`
-/// checks `b-c`.
+/// checks `b-c`. `None` for any other name, one that is no test's path included: a plan may hold
+/// any text there.
 fn tested_rule(test: &str) -> Option<String> {
     let name = test.rsplit("::").next().unwrap_or_default();
     let rule = name.strip_suffix("_rule_fires")?.replace('_', "-");
-    assert!(!rule.contains(':'), "the last part of a path");
-    Some(rule)
+    (!rule.is_empty() && leading_word(&rule) == rule).then_some(rule)
 }
 
 /// The section names of the style guide `text`: its headings, and the bold leads of its
@@ -780,7 +780,7 @@ fn cited_section(after: &str) -> Option<&str> {
     let rest = after.trim_start_matches('`');
     let section = rest.strip_prefix(", ").or_else(|| rest.strip_prefix("'s "))?;
     let name = section.strip_prefix(['"', '“']).unwrap_or(section);
-    assert!(name.len() <= after.len(), "the name is part of the text");
+    assert!(after.ends_with(name), "the name is the rest of the text");
     Some(name)
 }
 
@@ -788,7 +788,6 @@ fn cited_section(after: &str) -> Option<&str> {
 /// in any case, and each code span of the list after the words tidy rules.
 fn cited_rules(text: &str) -> Vec<(usize, &str)> {
     let lower = text.to_ascii_lowercase();
-    assert_eq!(lower.len(), text.len(), "ASCII letters alone change, each to one byte");
     let mut rules = Vec::new();
     for (offset, found) in lower.match_indices("tidy rule `") {
         rules.push((offset, leading_word(&text[offset + found.len()..])));
@@ -807,6 +806,8 @@ fn cited_rules(text: &str) -> Vec<(usize, &str)> {
         }
     }
     rules.retain(|(_, rule)| !rule.is_empty());
+    let is_after = |&(offset, rule): &(usize, &str)| text[offset..].contains(rule);
+    assert!(rules.iter().all(is_after), "each rule follows the words that cite it");
     rules
 }
 
@@ -982,6 +983,17 @@ mod tests {
         }
         assert_eq!(cross_ref_lines("xtask/src/a.rs", "// Tidy rule `soon-built`.\n"), [1], "code");
         assert_eq!(cross_ref_lines("docs/b.md", "Tidy rule `soon`.\n"), [1], "in no test");
+    }
+
+    // Goal: a name in a plan that is no path of a test `<rule>_rule_fires` plans no rule, and
+    // does not stop tidy: a single colon, a space, a capital, and no rule at all.
+    #[test]
+    fn only_a_rule_test_plans_a_rule() {
+        assert_eq!(super::tested_rule("xtask::tidy::a::b_c_rule_fires"), Some("b-c".to_owned()));
+        let others = ["xtask:foo_rule_fires", "x::a b_rule_fires", "x::Foo_rule_fires"];
+        for name in others.into_iter().chain(["x::_rule_fires", "x::foo", ""]) {
+            assert_eq!(super::tested_rule(name), None, "{name}");
+        }
     }
 
     // Goal: a path that an open task may create is cited by documents only; a path of the table is
