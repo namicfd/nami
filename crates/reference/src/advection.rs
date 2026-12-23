@@ -989,12 +989,12 @@ mod tests {
         let failed = report.failed_checks();
         let ceiling = CEILING_ONE;
         for check in [ceiling, Check::TranslationInvariance] {
-            assert!(failed.contains(&check), "the off-by-one wrap fails {check}");
+            assert!(failed.contains(&check), "the off-by-one wrap fails {check}:\n{report}");
         }
         let variation = Check::TotalVariation { method: M0_METHOD };
         let allowed = [ceiling, Check::Periodic, Check::TranslationInvariance, variation];
         for check in &failed {
-            assert!(allowed.contains(check), "the off-by-one wrap passes {check}");
+            assert!(allowed.contains(check), "the off-by-one wrap passes {check}:\n{report}");
         }
     }
 
