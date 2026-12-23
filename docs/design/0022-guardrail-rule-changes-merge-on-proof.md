@@ -16,7 +16,7 @@
   (ADR-20261204-1253); Evidence says that it is a record
 - Changed: 2026-12-23, #1178, ruled by the maintainer: point 1 and Consequences, only a part of the
   trusted core has a code owner (ADR-20261222-1353), and which files are rule paths and which
-  are core (ADR-20261204-0428)
+  are core (ADR-20261204-0428, ADR-20261207-0532)
 
 **The number.** #45 also uses 0022, for `0022-purpose-users-and-success-criteria.md`, and 0023 to 0031 after it. The maintainer decided that this ADR keeps 0022 and #45 renumbers. `main` already holds ADR-0023 and ADR-0032, so #45's new numbers must avoid those as well. The ratchet's code, CODEOWNERS, the workflows, `AGENTS.md`, the playbook and the runbook refer to this ADR as ADR-0022.
 
