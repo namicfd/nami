@@ -571,7 +571,8 @@ fn variables_write(text: &mut String, variables: &[Variable]) {
     let count = u32::try_from(variables.len()).ok().filter(|&count| count <= VARIABLES_MAX);
     assert!(count.is_some(), "an output holds at most {VARIABLES_MAX} variables");
     // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "variables end first")]
-    for (position, variable) in (0..VARIABLES_MAX).zip(variables) {
+    let positions = 0..VARIABLES_MAX;
+    for (position, variable) in positions.zip(variables) {
         assert!(toml::bare_key_holds(&variable.name), "a variable's name is a bare key");
         let named = variables.iter().filter(|other| other.name == variable.name).count();
         assert_eq!(named, 1, "the variable `{}` is named once", variable.name);
@@ -848,7 +849,8 @@ fn variables_read(document: &Document) -> Result<Box<[Variable]>, Problem> {
     }
     placed.sort_by_key(|(position, _)| *position);
     // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "placed ends first")]
-    for ((position, variable), expected) in placed.iter().zip(0..count) {
+    let numbers = 0..count;
+    for ((position, variable), expected) in placed.iter().zip(numbers) {
         if *position != expected {
             let last = count - 1;
             let text = format!(
