@@ -1,8 +1,8 @@
-//! Linear axes: the range an axis covers, its ticks at round numbers and their labels
-//! (ADR-20261217-0004, point 5).
+//! Linear and logarithmic axes: the range an axis covers, its ticks at round numbers and their
+//! labels (ADR-20261217-0004, point 5).
 //!
-//! An axis covers its values: it runs from the tick at or below the lowest value to the tick at
-//! or above the highest, so a tick stands at each end. Its ticks are one round step apart,
+//! A linear axis covers its values: it runs from the tick at or below the lowest value to the tick
+//! at or above the highest, so a tick stands at each end. Its ticks are one round step apart,
 //! 1, 2 or 5 × 10ᵏ, the smallest such step that divides the axis into at most the intervals
 //! asked for. The step is found with a bounded loop over the decades and `floor`, without a
 //! logarithm. A tick's value is its count of 10ᵏ, `index × mantissa`, times or over the power of
@@ -15,6 +15,10 @@
 //!
 //! A range of one value has no scale: [`widened`] states the rule that widens it. A range
 //! narrower than 10⁻¹² of its magnitude counts as one value, its midpoint.
+//!
+//! A logarithmic axis covers positive values and ticks at powers of ten, a whole number of decades
+//! apart: the fewest decades that divide it into at most the intervals asked for. A tick stands at
+//! each of its ends too. [`Axis::fraction`] says where a value lies along either kind of axis.
 
 use anyhow::{Result, ensure};
 use kernels::math;
@@ -47,6 +51,10 @@ const WIDENING_DIVISOR: f64 = 10.0;
 /// least 5 × 10⁻¹⁵ of the magnitude, so a tick's count of `10ᵏ`, `index × mantissa`, stays
 /// near 10¹⁵ at most: a whole number that a double holds exactly.
 const RESOLUTION: f64 = 1.0e-12;
+
+/// The largest value that a logarithmic axis takes, and [`WIDENED_SMALLEST`] is the smallest: one
+/// decade inside those of the ticks, which leaves room to widen a range of one power of ten.
+const LOGARITHMIC_LIMIT: f64 = 1.0e299;
 
 /// The fewest intervals an axis is divided into: values on both sides of zero need two.
 const INTERVALS_FEWEST: u32 = 2;
@@ -111,14 +119,26 @@ pub struct Tick {
     pub label: String,
 }
 
-/// A linear axis: the range it covers and its ticks, from its low end to its high end.
+/// How the values of an axis are spread along it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scale {
+    /// Equal differences lie equally far apart.
+    Linear,
+    /// Equal ratios lie equally far apart.
+    Logarithmic,
+}
+
+/// An axis: the range it covers and its ticks, from its low end to its high end.
 #[derive(Clone, Debug)]
 pub struct Axis {
+    /// How its values are spread along it.
+    pub scale: Scale,
     /// The low end, the value of the first tick.
     pub low: f64,
     /// The high end, the value of the last tick, above `low`.
     pub high: f64,
-    /// The ticks, one step apart, from `low` to `high`.
+    /// The ticks from `low` to `high`, one step apart, or a whole number of decades on a
+    /// logarithmic axis.
     pub ticks: Box<[Tick]>,
 }
 
@@ -132,14 +152,7 @@ impl Axis {
     /// not zero, or a range of one value whose midpoint's magnitude is ([`widened`]).
     pub fn linear(extent: Extent, intervals: u32) -> Result<Self> {
         extent.assert_valid();
-        assert!(
-            intervals >= INTERVALS_FEWEST,
-            "an axis has at least {INTERVALS_FEWEST} intervals, got {intervals}"
-        );
-        assert!(
-            intervals <= INTERVALS_LIMIT,
-            "an axis has at most {INTERVALS_LIMIT} intervals, got {intervals}"
-        );
+        assert_intervals(intervals);
         let magnitude = math::max(extent.low.abs(), extent.high.abs());
         ensure!(
             magnitude <= MAGNITUDE_LIMIT,
@@ -157,6 +170,135 @@ impl Axis {
         assert!(axis.low <= extent.low, "the axis {axis:?} must reach down to {extent:?}");
         assert!(axis.high >= extent.high, "the axis {axis:?} must reach up to {extent:?}");
         Ok(axis)
+    }
+
+    /// The logarithmic axis that covers `extent` with ticks at powers of ten, divided into at most
+    /// `intervals` intervals, from 2 to 100. A range of one power of ten is widened by a decade on
+    /// each side.
+    ///
+    /// # Errors
+    ///
+    /// A value that is not above zero, which has no logarithm, or one below 10⁻²⁹⁹ or above 10²⁹⁹.
+    pub fn logarithmic(extent: Extent, intervals: u32) -> Result<Self> {
+        extent.assert_valid();
+        assert_intervals(intervals);
+        ensure!(
+            extent.low > 0.0,
+            "a logarithmic axis takes values above zero only, got {:e}",
+            extent.low
+        );
+        ensure!(
+            extent.low >= WIDENED_SMALLEST && extent.high <= LOGARITHMIC_LIMIT,
+            "a logarithmic axis takes values from {WIDENED_SMALLEST:e} to {LOGARITHMIC_LIMIT:e}, \
+             got {:e} to {:e}",
+            extent.low,
+            extent.high
+        );
+        let axis = Decades::fitting(extent, intervals).axis();
+        assert!(axis.low <= extent.low, "the axis {axis:?} must reach down to {extent:?}");
+        assert!(axis.high >= extent.high, "the axis {axis:?} must reach up to {extent:?}");
+        Ok(axis)
+    }
+
+    /// How far along the axis `value` lies, as a fraction of its length: 0 at the low end and 1 at
+    /// the high end. The axis must cover `value`.
+    #[must_use]
+    pub fn fraction(&self, value: f64) -> f64 {
+        assert!(value >= self.low, "{value} lies below the axis from {}", self.low);
+        assert!(value <= self.high, "{value} lies above the axis up to {}", self.high);
+        match self.scale {
+            Scale::Linear => (value - self.low) / (self.high - self.low),
+            Scale::Logarithmic => {
+                let low = math::log(self.low);
+                (math::log(value) - low) / (math::log(self.high) - low)
+            }
+        }
+    }
+}
+
+/// Asserts that an axis may be divided into `intervals` intervals.
+fn assert_intervals(intervals: u32) {
+    assert!(
+        intervals >= INTERVALS_FEWEST,
+        "an axis has at least {INTERVALS_FEWEST} intervals, got {intervals}"
+    );
+    assert!(
+        intervals <= INTERVALS_LIMIT,
+        "an axis has at most {INTERVALS_LIMIT} intervals, got {intervals}"
+    );
+}
+
+/// The ticks of a logarithmic axis: the powers of ten from `10^low` to `10^high`, `stride` decades
+/// apart.
+#[derive(Clone, Copy, Debug)]
+struct Decades {
+    /// The exponent at the low end, a multiple of the stride.
+    low: i32,
+    /// The exponent at the high end, a multiple of the stride above `low`.
+    high: i32,
+    /// The decades from one tick to the next, at least 1.
+    stride: i32,
+}
+
+impl Decades {
+    /// The ticks with the smallest stride that cover `extent`, whose ends lie from 10⁻²⁹⁹ to
+    /// 10²⁹⁹, in at most `intervals` intervals.
+    fn fitting(extent: Extent, intervals: u32) -> Self {
+        assert!(extent.low > 0.0, "a logarithm needs positive values, got {extent:?}");
+        let mut decades = DECADE_LOWEST..=DECADE_HIGHEST;
+        let above = decades.clone().find(|&decade| scaled(1.0, decade) >= extent.high);
+        let below = decades.rfind(|&decade| scaled(1.0, decade) <= extent.low);
+        let (Some(mut low), Some(mut high)) = (below, above) else {
+            unreachable!("1e-300 and 1e300 lie around {extent:?}")
+        };
+        if low == high {
+            low -= 1;
+            high += 1;
+        }
+        let each = Self { low, high, stride: 1 };
+        let limit = i32::try_from(intervals).expect("an axis has at most 100 intervals");
+        let mut strides = (1..=DECADE_HIGHEST).map(|stride| each.rounded_out(stride));
+        let fit = strides.find(|ticks| {
+            let is_inside = ticks.low >= DECADE_LOWEST && ticks.high <= DECADE_HIGHEST;
+            is_inside && ticks.intervals() <= limit
+        });
+        fit.expect("a stride of 300 decades covers every range in two intervals")
+    }
+
+    /// The ticks `stride` decades apart, from the multiple of `stride` at or below this low end to
+    /// the one at or above this high end.
+    fn rounded_out(self, stride: i32) -> Self {
+        assert!(stride >= 1, "ticks lie at least a decade apart, got {stride}");
+        let low = self.low.div_euclid(stride) * stride;
+        let high = -(-self.high).div_euclid(stride) * stride;
+        assert!(low <= self.low, "{low} is at or below the low end of {self:?}");
+        assert!(high >= self.high, "{high} is at or above the high end of {self:?}");
+        Self { low, high, stride }
+    }
+
+    /// The number of intervals between the ticks.
+    fn intervals(self) -> i32 {
+        assert!(self.low < self.high, "an axis has a length, got {self:?}");
+        let length = self.high - self.low;
+        assert_eq!(length.rem_euclid(self.stride), 0, "a tick at each end, got {self:?}");
+        length.div_euclid(self.stride)
+    }
+
+    /// The axis with these ticks. Its labels are plain, such as `0.01`, if both ends' decades lie
+    /// from [`PLAIN_LOWEST`] to [`PLAIN_HIGHEST`], and else scientific, such as `1e-2`.
+    fn axis(self) -> Axis {
+        let is_plain = self.low >= PLAIN_LOWEST && self.high <= PLAIN_HIGHEST;
+        let ticks: Box<[Tick]> = (0..=self.intervals())
+            .map(|index| {
+                let decade = self.low + index * self.stride;
+                let label = if is_plain { plain("1", decade) } else { format!("1e{decade}") };
+                Tick { value: scaled(1.0, decade), label }
+            })
+            .collect();
+        assert!(ticks.len() >= 2, "an axis has two ticks at least, got {ticks:?}");
+        let (low, high) = (scaled(1.0, self.low), scaled(1.0, self.high));
+        assert!(low < high, "an axis has a length, got {self:?}");
+        Axis { scale: Scale::Logarithmic, low, high, ticks }
     }
 }
 
@@ -323,7 +465,8 @@ impl Step {
             }
             ticks.push(Tick { value: self.tick(index), label: self.label(index) });
         }
-        Axis { low: self.tick(ends.low), high: self.tick(ends.high), ticks: ticks.into() }
+        let (low, high) = (self.tick(ends.low), self.tick(ends.high));
+        Axis { scale: Scale::Linear, low, high, ticks: ticks.into() }
     }
 
     /// The label of tick `index`: plain for the decades from [`PLAIN_LOWEST`] to
@@ -442,7 +585,7 @@ fn power_of_ten(exponent: u32) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, Extent, widened};
+    use super::{Axis, Extent, Scale, widened};
 
     /// Asserts what every axis holds, on the axis over `extent` with at most `intervals`
     /// intervals, and returns it: its ends are its first and last ticks and cover the extent, it
@@ -543,5 +686,79 @@ mod tests {
         assert!(underflow.to_string().contains("too small"), "the refusal says why: {underflow}");
         let huge = Axis::linear(Extent { low: 0.0, high: 1.0e301 }, 4).expect_err("too large");
         assert!(huge.to_string().contains("magnitude up to"), "the refusal says why: {huge}");
+    }
+
+    /// The logarithmic axis over `extent` with at most `intervals` intervals, after checking that
+    /// it covers them, that its ends are its first and last ticks, and that each label reads
+    /// back as its tick's value.
+    fn logarithmic(extent: Extent, intervals: u32) -> Axis {
+        let axis = Axis::logarithmic(extent, intervals).expect("an axis");
+        assert_eq!(axis.scale, Scale::Logarithmic, "its scale");
+        assert!(axis.low <= extent.low, "{axis:?} reaches down to {extent:?}");
+        assert!(axis.high >= extent.high, "{axis:?} reaches up to {extent:?}");
+        let first = axis.ticks.first().expect("a first tick");
+        let last = axis.ticks.last().expect("a last tick");
+        assert_eq!(first.value.to_bits(), axis.low.to_bits(), "{axis:?} starts at a tick");
+        assert_eq!(last.value.to_bits(), axis.high.to_bits(), "{axis:?} ends at a tick");
+        let count = u32::try_from(axis.ticks.len()).expect("a few ticks");
+        assert!(count <= intervals + 1, "{axis:?} has at most {intervals} intervals");
+        for tick in &axis.ticks {
+            let read: f64 = tick.label.parse().expect("a label is a number");
+            // Beyond 10²² the power of ten is itself rounded.
+            let slack = 1.0e-13 * read;
+            assert!((read - tick.value).abs() <= slack, "{tick:?} is labelled with its value");
+        }
+        axis
+    }
+
+    // Goal: a logarithmic axis ticks at powers of ten, the fewest whole decades apart that fit,
+    // with a tick at each end, and covers its values; a range inside one decade covers that decade,
+    // and a range of one power of ten a decade on each side. Method: pin the labels of ranges of a
+    // few decades, of many, and of one value, and check the ends of the domain.
+    #[test]
+    fn a_logarithmic_axis_ticks_at_powers_of_ten() {
+        let labels = |low: f64, high: f64, intervals: u32| -> Vec<String> {
+            let axis = logarithmic(Extent { low, high }, intervals);
+            axis.ticks.iter().map(|tick| tick.label.clone()).collect()
+        };
+        assert_eq!(labels(32.0, 1024.0, 5), ["10", "100", "1000", "10000"], "cell counts");
+        assert_eq!(labels(0.02, 1.0, 5), ["0.01", "0.1", "1"], "a power of ten is an end");
+        assert_eq!(labels(3.0e-7, 0.5, 8)[..3], ["1e-7", "1e-6", "1e-5"], "scientific");
+        assert_eq!(labels(3.0e-7, 0.5, 5), ["1e-8", "1e-6", "1e-4", "1e-2", "1e0"], "every other");
+        assert_eq!(labels(20.0, 30.0, 5), ["10", "100"], "inside one decade");
+        assert_eq!(labels(100.0, 100.0, 5), ["10", "100", "1000"], "one power of ten");
+        for intervals in [2, 3, 5, 7, 100] {
+            for (low, high) in [(1.0e-299, 1.0e299), (1.0e-299, 1.0e-299), (1.0e299, 1.0e299)] {
+                let _axis = logarithmic(Extent { low, high }, intervals);
+            }
+        }
+    }
+
+    // Goal: a value without a logarithm, or beyond the ticks' decades, is refused, not clamped.
+    #[test]
+    fn a_logarithmic_axis_refuses_what_it_cannot_cover() {
+        for (low, high, reason) in [
+            (0.0, 1.0, "above zero only"),
+            (-1.0, 1.0, "above zero only"),
+            (1.0e-300, 1.0, "values from"),
+            (1.0, 1.0e300, "values from"),
+        ] {
+            let refused = Axis::logarithmic(Extent { low, high }, 5).expect_err("not covered");
+            assert!(refused.to_string().contains(reason), "{low:e} to {high:e}: {refused}");
+        }
+    }
+
+    // Goal: equal ratios lie equally far apart on a logarithmic axis, and equal differences on a
+    // linear one, with the ends at 0 and 1.
+    #[test]
+    fn a_value_lies_at_its_fraction_of_the_axis() {
+        let decades = logarithmic(Extent { low: 1.0, high: 10_000.0 }, 5);
+        for (value, expected) in [(1.0, 0.0), (10.0, 0.25), (100.0, 0.5), (10_000.0, 1.0)] {
+            let fraction = decades.fraction(value);
+            assert!((fraction - expected).abs() <= 1.0e-15, "{value} lies at {fraction}");
+        }
+        let even = Axis::linear(Extent { low: 0.0, high: 4.0 }, 4).expect("an axis");
+        assert_eq!(even.scale, Scale::Linear, "its scale");
+        assert_eq!(even.fraction(1.0).to_bits(), 0.25_f64.to_bits(), "a quarter of the way");
     }
 }
