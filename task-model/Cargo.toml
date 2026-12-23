@@ -29,3 +29,9 @@ many_single_char_names = "allow"
 # Off: `clippy.toml` sets their thresholds for the product.
 fn_params_excessive_bools = "allow"
 too_many_arguments = "allow"
+
+# As `[workspace.lints.rustdoc]`: the Bazel gate runs rustdoc on every workspace crate.
+[lints.rustdoc]
+missing_crate_level_docs = "warn"
+unescaped_backticks = "warn"
+private_doc_tests = "warn"

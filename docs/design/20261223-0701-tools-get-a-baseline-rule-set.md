@@ -11,22 +11,22 @@
   ADR-20261209-2357 (Context; the registry's `determinism-hash` row, whose gaps are now in the
   module doc of `xtask/src/determinism.rs`), ADR-0033 (point 1, one lint level for every crate;
   point 2, for the tools; point 3, the forbidden abbreviations; point 10, `float-literal-form`,
-  `file-kind`, `text-bytes`, `file-size`, `orphan-module` and the two dylint lints), ADR-0018 (point
-  4, tidy checks the tags; point 5, tidy ties a planned mechanism to its task; point 8, the rules
-  that a foreign tree skips; Enforcement; Known gaps, the registry row of clippy's fixture test),
-  ADR-0006 (Decision: tidy's 70 physical lines, 100 columns, bounded loops outside the product and
-  `#[ignore]` without a reason; Known gaps, `float-eq-in-eq-fn`), ADR-0003 (Enforcement:
-  `extern-crate-std`), ADR-20261204-1501 (point 3, "`clippy.toml` configures no `disallowed-names`";
-  point 4), ADR-20261202-2241 (Known gap, the rule `abbreviation`), ADR-20261202-1021 (point 5:
-  clippy's `ignore_without_reason` in place of tidy's `ignore-reason`, and no reason asked of an
-  `ignore` in a `cfg_attr` but Miri's), ADR-20261202-2045 (Enforcement: `lint-library-order`),
-  ADR-20261204-0428 (the `planned-task` case), ADR-20261217-0827 (`extern-crate-std`),
-  ADR-20261207-0215 (Consequences: `taskui-doc-example`), ADR-20261222-1448 (Known gap, the passing
-  case of `doc-tag`)
+  `file-kind`, `text-bytes`, `file-size`, `orphan-module` for the tools, and the two dylint lints),
+  ADR-0018 (point 4, tidy checks the tags; point 5, tidy ties a planned mechanism to its task; point
+  8, the rules that a foreign tree skips; Enforcement; Known gaps, the registry row of clippy's
+  fixture test), ADR-0006 (Decision: tidy's 70 physical lines, 100 columns, bounded loops outside
+  the product and `#[ignore]` without a reason; Known gaps, `float-eq-in-eq-fn`), ADR-0003
+  (Enforcement: `extern-crate-std`), ADR-20261204-1501 (point 3, "`clippy.toml` configures no
+  `disallowed-names`"; point 4), ADR-20261202-2241 (Known gap, the rule `abbreviation`),
+  ADR-20261202-1021 (point 5: clippy's `ignore_without_reason` in place of tidy's `ignore-reason`,
+  and no reason asked of an `ignore` in a `cfg_attr` but Miri's), ADR-20261202-2045 (Enforcement:
+  `lint-library-order`), ADR-20261204-0428 (the `planned-task` case), ADR-20261217-0827
+  (`extern-crate-std`), ADR-20261207-0215 (Consequences: `taskui-doc-example`), ADR-20261222-1448
+  (Known gap, the passing case of `doc-tag`)
 - Summary: Supersedes ADR-20261217-0631. `crates/` and `apps/` keep the full rule set. The tools
   (`xtask`, `agent-token`, `task-model`, `lints`) get a baseline: rustfmt, compiler warnings,
   clippy's pedantic group with a few lints and the bans of `clippy.toml`, and the tidy rules that
-  apply everywhere. 27 tidy rules and 3 dylint lints that caught little in the product, or that a
+  apply everywhere. 26 tidy rules and 3 dylint lints that caught little in the product, or that a
   stock tool covers, are gone.
 
 ## Context
@@ -57,13 +57,15 @@ compute no result, and their mistakes show as a failing check.
    remaining rule that read only `crates/` changes, but `target-cfg` (point 4).
 2. **The tools' baseline** is rustfmt, compiler warnings as errors, and a `[lints]` table in each
    tool's own manifest: `clippy::pedantic`, `unwrap_used`, `todo`, `dbg_macro`, `allow_attributes`,
-   `allow_attributes_without_reason` and the `disallowed_*` lints with today's `clippy.toml`. The
-   two `allow_attributes` lints are there because an `#[allow]` would otherwise escape
-   `expect-budget`, which the maintainer keeps. `lints` also allows `no_mangle_with_rust_abi` and
-   `option_option`, for the entry points and the query types that dylint and rustc prescribe. dylint
-   does not run on the tools.
-3. **These tidy rules read the product only:** `unbounded-loop`, `test-goal` and `assertion-shape`.
-   Every other rule that read the tools still does: they cost the tools nothing today.
+   `allow_attributes_without_reason` and the `disallowed_*` lints with today's `clippy.toml`. All
+   but `lints`, on whose code the gate runs no rustdoc, also have the three rustdoc lints of the
+   workspace table. The two `allow_attributes` lints are there because an `#[allow]` would otherwise
+   escape `expect-budget`, which the maintainer keeps. `lints` also allows `no_mangle_with_rust_abi`
+   and `option_option`, for the entry points and the query types that dylint and rustc prescribe.
+   dylint does not run on the tools.
+3. **These tidy rules read the product only:** `unbounded-loop`, `test-goal`, `assertion-shape` and
+   `orphan-module`. Every other rule that read the tools still does: they cost the tools nothing
+   today.
 4. **Two rules read less:**
    - `target-cfg` no longer reads doctests, since its reader is gone;
    - `comment-history` reports `#<n>` only, not `round <n>`, and knows only fences of three
@@ -83,7 +85,7 @@ compute no result, and their mistakes show as a failing check.
    | `qualifier-last`, `callbacks-last`, `callbacks-last-imported` | review |
    | `comment-sentence`, `float-literal-form`, `float-eq-in-eq-fn`, `kernel-float-alias` | review |
    | `host-program`, `shell-host-program`, `kill-program` | review; a Bazel test's `PATH` holds only what `bazel/hermetic.sh` puts there |
-   | `file-kind`, `file-size`, `text-bytes`, `orphan-module` | review |
+   | `file-kind`, `file-size`, `text-bytes` | review |
    | `lint-library-order`, `workflow-event` | review |
    | `nami_constant_eq`, `nami_test_gate_in_body`, `nami_generated_indirection` | review |
 
@@ -99,6 +101,9 @@ compute no result, and their mistakes show as a failing check.
      error, and the gate passes with the ban off, `f64::max` for example;
    - `assertion-shape`: its replacement, `clippy::manual_assert_eq`, is silent when the assertion
      has a message, and every nami assertion has one;
+   - `orphan-module` for the product, by the maintainer's ruling of 2026-12-23 on #1149: Rust
+     ignores a file that no `mod` reaches without a word, and `cargo xtask test-integrity` still
+     counts its tests, so nothing else would see that `mod tests;` was removed;
    - the part of `unbounded-loop` that reads `for`: `nami_unbounded_for` does not run on `taskui`
      and `viewer`;
    - `unbounded-parse` and the bound on nesting: the ratchet's proof parses through them;
@@ -285,9 +290,9 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
   say `workspace = true`, and each tool's manifest holds its own table. Only the code owner's review
   of every manifest keeps them so. `xtask/src/dylint.rs`, `bazel/check.sh` and `bazel/check-full.sh`
   name what dylint runs on.
-- Points 1 and 3: `tidy::is_product`, which the rules of point 3 ask. `unbounded-loop` and
-  `test-goal` have a test on a path of the product and of a tool, and the snapshots of all three
-  hold their scope.
+- Points 1 and 3: `tidy::is_product`, which the rules of point 3 ask. `unbounded-loop`, `test-goal`
+  and `orphan-module` have a test on a path of the product and of a tool, `assertion-shape` has a
+  snapshot of both, and `orphan-module` has workspace cases.
 - Points 4 to 6: tidy's registry and `lints/src/lib.rs`. The ratchet fails a later change that
   removes or narrows a rule that is left.
 - Point 7: the ratchet compares the list with its findings.
@@ -300,9 +305,9 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
 - **The style guide's tags are prose,** but for `[clippy:..]` and `[rustc:..]`, which
   `clippy_fixtures.rs` holds to the lint table. Nothing checks that another tag names a mechanism
   that exists. A pull request that removes a check removes its tags.
-- **A test file that no `mod` reaches runs no test, and no check says so.** Rust ignores the file
-  without a word. `cargo xtask test-integrity` still counts its tests, so it does not see that
-  `mod tests;` was removed.
+- **In the tools, a test file that no `mod` reaches runs no test, and no check says so.** Rust
+  ignores the file without a word. `cargo xtask test-integrity` still counts its tests, so it does
+  not see that `mod tests;` was removed.
 - **An abbreviation passes the checks** inside a longer name, such as `cell_idx`; as the name of a
   field, a function, a constant, a type, a variant or a module; and anywhere in a `#[test]` function
   or a `#[cfg(test)]` module.
@@ -354,7 +359,7 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
   | `workflow-event` | 1 | 0 |
   | `nami_constant_eq` | 1 | 0 |
   | `nami_test_gate_in_body` | 1 | 0 |
-  | `doc-tag`, `file-kind`, `float-eq-in-eq-fn`, `kill-program`, `orphan-module`, `planned-task` | 0: only on files that git does not have, such as a test's own | 0 |
+  | `doc-tag`, `file-kind`, `float-eq-in-eq-fn`, `kill-program`, `planned-task` | 0: only on files that git does not have, such as a test's own | 0 |
   | `callbacks-last-imported`, `doc-attribute-value`, `extern-crate-std`, `ignore-reason`, `kernel-float-alias`, `shell-host-program`, `taskui-doc-example` | never fired | 0 |
 
 - **`unasserted-function` and `qualifier-last` fired on the product only, and made it worse in

@@ -30,6 +30,12 @@ many_single_char_names = "allow"
 fn_params_excessive_bools = "allow"
 too_many_arguments = "allow"
 
+# As `[workspace.lints.rustdoc]`: the Bazel gate runs rustdoc on every workspace crate.
+[lints.rustdoc]
+missing_crate_level_docs = "warn"
+unescaped_backticks = "warn"
+private_doc_tests = "warn"
+
 # Tooling-only dependencies, allowed by ADR-0001 and ADR-20261206-1448. Never used by nami crates.
 [dependencies]
 proc-macro2 = { version = "=1.0.107", default-features = false, features = ["span-locations"] }
