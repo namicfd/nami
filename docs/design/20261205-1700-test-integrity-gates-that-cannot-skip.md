@@ -10,6 +10,8 @@
   gate. A module's predicate makes everything in it test code only when it
   names `test` outside every `not(..)`. Every other predicate still counts as before, `not(test)`
   included where it gates a test.
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, who reviews a new harmless
+  attribute (ADR-20261222-1353)
 
 ## Context
 
@@ -59,8 +61,9 @@ The same test pins point 2 on a module gated `#[cfg(not(test))]`, without the he
 - a gate gained in it, where no test stands, passes;
 - a new test in it still needs the label.
 
-The other acceptance tests of `test-integrity` still pass. Point 3: review, and the code owner's
-review of `xtask/`, which is protected.
+The other acceptance tests of `test-integrity` still pass. Point 3: the reviewer app's
+review of `xtask/src/test_integrity/`, which has no code owner (ADR-20261222-1353), and the code
+owner's of the policy ADR.
 
 ## Consequences
 

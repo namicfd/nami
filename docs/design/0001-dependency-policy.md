@@ -5,6 +5,8 @@
 - Summary: The only runtime dependency is `libm`. Dev and tooling crates are allow-listed. Anything new needs an ADR.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the Context says what keeps heap allocation
   out of the kernels
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `xtask/` has no owner but for a
+  few files (ADR-20261222-1353)
 
 ## Context
 
@@ -45,7 +47,7 @@ Agents also pick dependencies freely. In Cursor's FastRender, agents chose almos
   - `[licenses]` and `[advisories]` enabled.
 - Tidy (ADR-0006) checks that the normal-dependency closure of every nami crate (`cargo metadata`, normal edges only) is exactly `{libm}`.
 - All cargo invocations in CI and `just` use `--locked`.
-- CODEOWNERS on `Cargo.toml` (every crate), `Cargo.lock`, `deny.toml`, `tools/` and `xtask/` (ADR-0008).
+- CODEOWNERS on `Cargo.toml` (every crate), `Cargo.lock`, `deny.toml` and `tools/` (ADR-0008). The code of tidy's check, in `xtask/`, has no owner: a change to it needs the reviewer app's review (ADR-20261222-1353).
 
 ## Consequences
 

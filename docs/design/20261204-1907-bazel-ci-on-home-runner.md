@@ -17,6 +17,8 @@
   failure fails `gate`; the cache only saves time; deleting the variable is the fallback.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: points 6 and 7, what reads the environment
   and what depends on the image; the merge queue's 60 minutes
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `.bazelrc` and `bazel/` have no
+  code owner (ADR-20261222-1353)
 
 ## Context
 
@@ -216,11 +218,12 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
   `bazel/check-full.sh` that covers each recipe of `check-full`, and the test checks that the
   table lists every recipe and that the script runs each of the table's parts once, so a
   recipe added to `check-full` fails until the table names a part for it. That the part
-  really runs the recipe, through its `--config` in `.bazelrc`, is for the code owner's review.
+  really runs the recipe, through its `--config` in `.bazelrc`, is for review.
   `xtask/tests/workflow_runners.rs` pins the Bazel job's `runs-on:` line, `BAZEL_RUNS_ON`,
   and `xtask/tests/workflows.rs` lets a job that runs the tests have no job-level `if:` but the
-  cargo path's. CODEOWNERS on `.github/`, `.bazelrc` and `bazel/` makes every change to the
-  jobs, the configs and the scripts wait for the code owner.
+  cargo path's. CODEOWNERS on `.github/` makes every change to the jobs wait for the code
+  owner. `.bazelrc` and the scripts in `bazel/` have no owner: a change to them waits for the
+  reviewer app's approval (ADR-20261222-1353).
 - Point 4: the variable is the maintainer's setting; nothing in the repository checks it.
 - Point 5: the cache builder, the snapshot and the machine's layer are the host's, which the
   maintainer keeps: nothing in the repository can check them, as for ADR-20261203-0937's
@@ -233,8 +236,8 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
   or `ci.yml`. The machine's flags need no edit, and no review or check sees them.
 - Point 7: the host empties the cache when the image changes; nothing in the repository checks
   it.
-- Point 8: `.bazelrc` and `bazel/check-full.sh`, which the code owner reviews.
-- Point 9: `bazel/ratchet.sh`, which the code owner reviews; no test runs it.
+- Point 8: `.bazelrc` and `bazel/check-full.sh`, which the reviewer app reviews.
+- Point 9: `bazel/ratchet.sh`, which the reviewer app reviews; no test runs it.
 
 ## Consequences
 

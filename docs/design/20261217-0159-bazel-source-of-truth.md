@@ -39,6 +39,8 @@
   Miri, nami's own tools that check no code, the Claude Code hooks' driver, rust-analyzer and
   editors, and macOS where Bazel is not there yet. The switch back to cargo ends when CI's
   cargo forms go.
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement of points 2 and 4, the
+  `justfile`, `bazel/` and most of `xtask/` have no code owner (ADR-20261222-1353)
 
 ## Context
 
@@ -213,12 +215,12 @@ pull request.
   `bazel/check-full.sh`.
 - Point 2: review only, until step 4.3. No check tells a new cargo-only check from a tool of
   point 3. A recipe that joins `check-full` fails `ci_gate_recipes` until `BAZEL_PARTS` pairs
-  it with a part of `bazel/check-full.sh`; that the part really runs the recipe is for the
-  code owner's review (ADR-20261204-1907, Enforcement). Every
-  change to a workflow, the `justfile` or `xtask/` outside its rule paths waits for the code
-  owner (`.github/CODEOWNERS`), and a rule path's change is judged by the ratchet
-  (ADR-0022). After steps 4.2 and 4.3 there are no cargo jobs or recipes left to
-  extend, so a new cargo check means a new job or file, which review sees.
+  it with a part of `bazel/check-full.sh`; that the part really runs the recipe is for
+  review (ADR-20261204-1907, Enforcement). Every change to a workflow waits for the code owner
+  (`.github/CODEOWNERS`). One to the `justfile`, or to a file of `xtask/` that CODEOWNERS gives no
+  owner, waits for the reviewer app's approval (ADR-20261222-1353), and a rule path's change is
+  also judged by the ratchet (ADR-0022). After steps 4.2 and 4.3 there are no cargo jobs or recipes
+  left to extend, so a new cargo check means a new job or file, which review sees.
 - Points 3 and 5: review. Once step 4.2 builds point 5's runner choice,
   `xtask/tests/workflow_runners.rs` pins it. Four texts state the switch-back rule without
   its end: AGENTS.md ("Be pragmatic"), the reviewer's prompts
@@ -226,8 +228,9 @@ pull request.
   hold while the migration runs, so they stay as they are until step 4.2. #946's pull
   request, which ends the switch back, updates them to say that a switch back ends with its
   old path.
-- Point 4: issues #944, #945, #946 and #947, and #402. Each step touches protected paths
-  (`.github/`, `bazel/`, the `justfile`), which the code owner approves.
+- Point 4: issues #944, #945, #946 and #947, and #402. The code owner approves each
+  change to `.github/`. The `justfile` and the scripts in `bazel/` have no owner: the reviewer app
+  approves a change to them (ADR-20261222-1353).
 
 ## Consequences
 

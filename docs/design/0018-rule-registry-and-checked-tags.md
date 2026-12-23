@@ -9,6 +9,8 @@
 - Changed: 2026-12-23, #1122, ruled by the maintainer: point 6, the rules document is printed and
   not committed, and point 8, so another tree is checked with `rules-doc` too (ADR-20261201-1517),
   and with `doc-tag` but for two kinds of tag
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `xtask/` and `lints/` have no
+  owner but for a few files (ADR-20261222-1353)
 
 ## Context
 
@@ -104,7 +106,7 @@ cargo decides whether to check a crate again from that crate's own inputs, and t
 - The registry test and the fixture files in `xtask/`, which run in `just check`.
 - The tidy rules `doc-tag`, `rules-doc` and `planned-task`.
 - `Violation::new` asserts that its rule id is registered.
-- CODEOWNERS on `xtask/`, `lints/`, `Cargo.toml`, `clippy.toml` and `docs/TIGER_STYLE.md` (ADR-0008).
+- CODEOWNERS on `Cargo.toml`, `clippy.toml` and `docs/TIGER_STYLE.md` (ADR-0008). The registry, the fixtures and the lints' sources, in `xtask/` and `lints/`, have no owner: a change to them needs the reviewer app's review (ADR-20261222-1353).
 
 ## Consequences
 

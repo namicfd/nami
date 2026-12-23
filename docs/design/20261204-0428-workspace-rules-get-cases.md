@@ -12,6 +12,8 @@
   become rule paths, and so do the cases.
 - Changed: 2026-12-23, #1123, ruled by the maintainer: the known limit of the `planned-task` case,
   the ratchet runs no mutation testing (ADR-20261204-2002)
+- Changed: 2026-12-23, #1178, ruled by the maintainer: point 5, a new workspace rule and most of
+  the core have no code owner (ADR-20261222-1353)
 
 ## Context
 
@@ -70,8 +72,8 @@ rule.
 5. **What newly merges without the code owner.** Once the ratchet passes:
    - a new workspace case, as an additive data file;
    - an additive change to `workspace.rs` or `rules_doc.rs` under ADR-0022, point 2. A new
-     workspace rule is still called from `check_tree` in `tidy.rs`, which is core, so a PR that
-     adds one still waits for the owner;
+     workspace rule is still called from `check_tree` in `tidy.rs`, which is core but has no
+     owner, so a PR that adds one needs the reviewer app's approval (ADR-20261222-1353);
    - an edit to existing code in these two files, with the reviewer app's approval of the head
      instead of the maintainer's: how the `#[expect]` budget counts and compares, how
      assertion density groups files into crates and words its finding, which files are
@@ -81,8 +83,9 @@ rule.
      The base's cases are what the ratchet judges against, so changing the head's copy does
      not change what the PR must keep reporting.
 
-   The budget's number (`xtask/expect-budget.txt`, ADR-0006), the density's threshold and
-   count, and the walk stay with the owner.
+   The budget's number (`xtask/expect-budget.txt`, ADR-0006) stays with the owner. The density's
+   threshold and count, and the walk, stay in the core, which the ratchet does not vouch for, and
+   have no owner (ADR-20261222-1353).
 
 ## Enforcement
 
