@@ -19,7 +19,7 @@ use core::fmt::Write as _;
 use std::io::Cursor;
 
 use anyhow::{Context as _, Result, ensure};
-use image::ImageFormat;
+use image::{ImageFormat, Rgba};
 
 use crate::scene::{
     Anchor, Colour, Item, Markers, Polyline, Raster, Rectangle, Scene, Stroke, Text,
@@ -137,6 +137,12 @@ fn write_raster(svg: &mut String, raster: &Raster) -> Result<()> {
     let Raster { area, pixels } = raster;
     assert!(area.width >= 0.0, "a raster's width must not be negative, got {area:?}");
     assert!(area.height >= 0.0, "a raster's height must not be negative, got {area:?}");
+    assert!(pixels.width() > 0, "a raster has at least one column");
+    assert!(pixels.height() > 0, "a raster has at least one row");
+    assert!(
+        pixels.pixels().all(|pixel| matches!(pixel, Rgba([_, _, _, u8::MAX]))),
+        "a raster's pixels are opaque"
+    );
     let mut png = Cursor::new(Vec::new());
     pixels.write_to(&mut png, ImageFormat::Png).context("encode a raster as a PNG")?;
     let encoded = base64(png.get_ref());

@@ -29,7 +29,8 @@ pub struct Grid {
 /// # Errors
 ///
 /// - a value outside `range`, which is never clamped to it;
-/// - a range of one value, which has no scale, or one whose width overflows an `f64`.
+/// - a range of one value, which has no scale, or one whose width overflows an `f64` or is too
+///   small to divide.
 ///
 /// # Panics
 ///
@@ -41,7 +42,7 @@ pub fn rasterise(grid: &Grid, range: Extent, colormap: Colormap) -> Result<RgbaI
     assert!(*rows > 0, "a grid has at least one row");
     let places = u64::from(*columns) * u64::from(*rows);
     assert_eq!(u64::try_from(values.len()), Ok(places), "a {columns}x{rows} grid's values");
-    let edges = inner_edges(range)?;
+    let offsets = inner_offsets(range)?;
     let mut bytes = Vec::new();
     for (place, value) in (0_u64..).zip(values) {
         assert!(value.is_finite(), "value {place} of a grid must be finite, got {value}");
@@ -53,7 +54,8 @@ pub fn rasterise(grid: &Grid, range: Extent, colormap: Colormap) -> Result<RgbaI
             range.low,
             range.high
         );
-        let passed = edges.partition_point(|edge| edge <= value);
+        let offset = value - range.low;
+        let passed = offsets.partition_point(|edge| *edge <= offset);
         let index = u8::try_from(passed).expect("there are 255 inner edges");
         let colour = colormap.colour(index);
         bytes.extend(Rgba([colour.red, colour.green, colour.blue, u8::MAX]).0);
@@ -61,8 +63,10 @@ pub fn rasterise(grid: &Grid, range: Extent, colormap: Colormap) -> Result<RgbaI
     RgbaImage::from_raw(*columns, *rows, bytes).context("four bytes a value fill the raster")
 }
 
-/// The edges between the bins that a colormap's 256 entries divide `range` into, in order.
-fn inner_edges(range: Extent) -> Result<Box<[f64]>> {
+/// How far the edges between the bins that a colormap's 256 entries divide `range` into lie above
+/// its low end, in order. As values, the edges of a range a few doubles wide would round to its low
+/// end, and give the lowest value the colour of a higher bin.
+fn inner_offsets(range: Extent) -> Result<Box<[f64]>> {
     let Extent { low, high } = range;
     assert!(low.is_finite(), "a range's low end must be finite, got {low}");
     assert!(high.is_finite(), "a range's high end must be finite, got {high}");
@@ -70,10 +74,11 @@ fn inner_edges(range: Extent) -> Result<Box<[f64]>> {
     let width = high - low;
     ensure!(width.is_finite(), "the range from {low} to {high} is too wide for an f64");
     let bins = f64::from(u8::MAX) + 1.0;
-    let edges: Box<[f64]> =
-        (1..=u8::MAX).map(|edge| low + width * (f64::from(edge) / bins)).collect();
-    assert!(edges.is_sorted(), "the bins' edges are in order");
-    Ok(edges)
+    ensure!(width / bins > 0.0, "the range from {low} to {high} is too narrow to divide");
+    let offsets: Box<[f64]> = (1..=u8::MAX).map(|edge| width * (f64::from(edge) / bins)).collect();
+    assert!(offsets.is_sorted(), "the bins' edges are in order");
+    assert!(offsets.iter().all(|offset| *offset > 0.0), "the low end lies in the first bin");
+    Ok(offsets)
 }
 
 #[cfg(test)]
@@ -115,7 +120,8 @@ mod tests {
 
     // Goal: a value outside the range is an error that names it and its place, not a clamp, on
     // either side and by however little; and so is a range that has no scale. Method: map arrays
-    // that hold the next double beyond each end, then ranges of no width and of too much.
+    // that hold the next double beyond each end, then ranges of no width, of too much, and of too
+    // little to divide.
     #[test]
     fn a_value_outside_the_range_is_refused() {
         for outside in [RANGE.low.next_down(), RANGE.high.next_up()] {
@@ -126,10 +132,29 @@ mod tests {
             assert!(error.to_string().starts_with(&place), "the refusal names it: {error}");
         }
         let grid = Grid { columns: 1, rows: 1, values: Box::new([1.0]) };
-        for (low, high, reason) in [(1.0, 1.0, "no scale"), (f64::MIN, f64::MAX, "too wide")] {
+        for (low, high, reason) in [
+            (1.0, 1.0, "no scale"),
+            (f64::MIN, f64::MAX, "too wide"),
+            (0.0, f64::from_bits(1), "too narrow"),
+        ] {
             let error = rasterise(&grid, Extent { low, high }, Colormap::Diverging)
                 .expect_err("the range has no usable width");
             assert!(error.to_string().contains(reason), "the refusal says {reason}: {error}");
+        }
+    }
+
+    // Goal: the lowest value of a range has the first colour and the highest the last, however few
+    // doubles wide the range is, as that of a field that is constant up to rounding is. Method: map
+    // both ends of ranges one and 64 doubles wide, whose bins are narrower than the space between
+    // doubles.
+    #[test]
+    fn the_ends_of_a_narrow_range_have_the_end_colours() {
+        for high in [1.0_f64.next_up(), 1.0 + 64.0 * f64::EPSILON] {
+            let grid = Grid { columns: 2, rows: 1, values: Box::new([1.0, high]) };
+            let raster = rasterise(&grid, Extent { low: 1.0, high }, Colormap::Diverging)
+                .expect("both lie in the range");
+            assert_eq!(*raster.get_pixel(0, 0), pixel(Colormap::Diverging, 0), "the lowest");
+            assert_eq!(*raster.get_pixel(1, 0), pixel(Colormap::Diverging, 255), "the highest");
         }
     }
 
