@@ -11,6 +11,7 @@ use std::ops::Range;
 
 use anyhow::{Result, ensure};
 
+use crate::app::{PAN_MAX, ZOOM_MAX};
 use crate::board::{Board, CARD_GAP, CARD_HEIGHT, Card, GAP, HEADING_HEIGHT, LANE_WIDTH};
 use crate::layout::{self, Layout};
 use crate::model;
@@ -225,6 +226,11 @@ const _: () = assert!(LEAVE + ENTER < 8, "an edge turns between two rows of card
 const _: () = assert!(CARD_GAP == 8, "the space between two rows, which the edges' turns fit");
 const _: () = assert!(TRACKS * TRACK_GAP < 16, "a gutter's tracks lie between two slots");
 const _: () = assert!(GAP == 16, "the space between two slots, which the tracks fit");
+const _: () = assert!(LANE_WIDTH == 260, "the width of a slot, which the largest chart fits");
+const _: () = assert!(ZOOM_MAX == 400, "the largest zoom, which the largest chart fits");
+const _: () = assert!(PAN_MAX == 300_000, "the farthest pan, past the largest chart");
+const _: () =
+    assert!((CELLS_MAX * (260 + 16) + 16) * 4 < 300_000, "a pan reaches past the largest chart");
 
 #[cfg(test)]
 mod tests {

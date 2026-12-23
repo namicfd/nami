@@ -22,6 +22,10 @@ const DETAILS_WIDTH: u16 = 380;
 /// is thick and its turns are round at any zoom, so that nothing of either shows.
 const MARGIN: i32 = 64;
 
+/// The longest side of a window that a scene is made for, in logical pixels: an `i16` holds each
+/// place in it, and those up to `MARGIN` past it.
+pub const WINDOW_SIDE_MAX: u16 = 32_000;
+
 /// The elements that a window shows, in drawing order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scene {
@@ -148,6 +152,8 @@ impl Scene {
     #[must_use]
     pub fn new(chart: &Chart, view: &View, focus: Option<Focus>, window: WindowSize) -> Self {
         assert!(view.zoom > 0, "a zoom is positive");
+        let longest = window.width.max(window.height);
+        assert!(longest <= WINDOW_SIDE_MAX, "a window is not {longest} pixels long");
         let selected = focus.as_ref().map(|focused| &focused.task);
         assert_eq!(selected, view.selected.as_ref(), "the focus is on the selected task");
         let panel = focus.as_ref().map_or(0, |_| DETAILS_WIDTH.min(window.width.div_euclid(2)));
@@ -160,7 +166,7 @@ impl Scene {
         }
         let rulings = chart.lanes.iter().filter_map(|lane| viewport.ruling(lane)).collect();
         elements.extend(focus.and_then(|focused| {
-            let left = i16::try_from(size.width).ok()?;
+            let left = i16::try_from(size.width).expect("the panel begins in the window");
             let area = Area { left, top: 0, width: panel, height: window.height };
             details(chart, view, focused, area)
         }));
@@ -365,7 +371,7 @@ impl Viewport {
     fn spot(&self, corner: Corner) -> Spot {
         let near = |length: u32, moved: i32, side: u16| {
             let place = self.along(length, moved).clamp(-MARGIN, i32::from(side) + MARGIN);
-            i16::try_from(place).unwrap_or(i16::MAX)
+            i16::try_from(place).expect("a place near the window")
         };
         Spot {
             left: near(corner.left, self.pan.left, self.size.width),
@@ -376,7 +382,7 @@ impl Viewport {
 
 #[cfg(test)]
 mod tests {
-    use super::{Area, Kind, Scene};
+    use super::{Area, Kind, Scene, WINDOW_SIDE_MAX};
     use crate::app::testing::state;
     use crate::app::{Action, PAN_MAX, Pan, Point, State, WINDOW};
     use crate::headless::WindowSize;
@@ -482,18 +488,19 @@ mod tests {
     }
 
     // Goal: the largest zoom and the farthest pans place every corner and ruling without leaving
-    // the numbers' ranges, and a window of any size has a scene.
+    // the numbers' ranges, and a window of any size up to the largest has a scene, even with cards
+    // at its far end.
     #[test]
     fn every_view_has_a_scene() {
         let selected = state().after(&Action::Select("a-held".to_owned())).expect("a task");
-        for (zoom, distance) in [(400, -PAN_MAX), (25, PAN_MAX), (400, 0), (400, -900)] {
+        for (zoom, distance) in [(400, -PAN_MAX), (25, PAN_MAX), (400, 0), (100, 31_900)] {
             let zoomed = selected.after(&Action::Zoom(zoom)).expect("a zoom");
             let shown = zoomed.after(&Action::Pan(Pan { left: distance, top: distance }));
-            for side in [0, 1, 700, u16::MAX] {
+            for side in [0, 1, 700, WINDOW_SIDE_MAX] {
                 let scene =
                     shown.as_ref().expect("a pan").scene(WindowSize { width: side, height: side });
                 let details = scene.elements.iter().any(|one| matches!(one.kind, Kind::Details(_)));
-                assert_eq!(details, side == 700, "the details at {side} pixels");
+                assert_eq!(details, side >= 700, "the details at {side} pixels");
             }
         }
     }

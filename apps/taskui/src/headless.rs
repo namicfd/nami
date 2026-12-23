@@ -473,7 +473,7 @@ mod tests {
             delta: ScrollDelta::Lines(point(0.0, 2.0)),
             ..ScrollEvent::default()
         };
-        let pinch = PinchEvent { position, delta: -0.2, ..PinchEvent::default() };
+        let pinch = PinchEvent { position, delta: -0.28, ..PinchEvent::default() };
         let empty = point(px(700.0), px(600.0));
         let mut views = Vec::new();
         for events in [

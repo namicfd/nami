@@ -21,9 +21,9 @@ const TURN_ZOOM: i32 = 8 * 16;
 /// The wheel's turn that scrolls the details by one line: 24 logical pixels.
 const TURN_LINE: i32 = 24 * 16;
 
-/// The turn of a pinch that doubles the distance between the fingers: 25 steps, as a step zooms
-/// by a twenty-fifth.
-pub const TURNS_PER_PINCH: u16 = 25 * 8 * 16;
+/// The turn of a pinch that doubles the distance between the fingers: 18 steps, which about double
+/// the zoom, as each adds a twenty-fifth to it.
+pub const TURNS_PER_PINCH: u16 = 18 * 8 * 16;
 
 /// The most zoom steps in one turn of the wheel: more than lead from one end of the zoom to the
 /// other.
@@ -45,7 +45,8 @@ pub struct Pointer {
 struct Press {
     /// Where it began.
     start: Point,
-    /// Where the mouse was last, up to where the board has followed it.
+    /// Where the mouse was when it last asked for a pan. At the end of the pan's range the state
+    /// refuses, and the board falls behind the mouse.
     last: Point,
     /// True once it moved far enough to be a drag.
     dragging: bool,

@@ -115,7 +115,9 @@ fn paragraphs(section: &str) -> Vec<String> {
 fn starts_block(text: &str) -> bool {
     assert!(!text.is_empty(), "a blank line begins nothing");
     let numbered = text.split_once(". ").is_some_and(|(number, _)| number.parse::<u32>().is_ok());
-    numbered || ["- ", "* ", "#", "|"].iter().any(|mark| text.starts_with(mark))
+    // A `#` without a space is no heading but, say, an issue's number.
+    let heading = text.starts_with('#') && text.trim_start_matches('#').starts_with(' ');
+    numbered || heading || ["- ", "* ", "|"].iter().any(|mark| text.starts_with(mark))
 }
 
 #[cfg(test)]
@@ -164,11 +166,11 @@ mod tests {
     // and code keep their lines.
     #[test]
     fn a_paragraph_becomes_one_line() {
-        let section = "One two\nthree.\n\n- first\n  goes on\n- second\n1. third\n\
+        let section = "One two\n#3 four.\n\n- first\n  goes on\n- second\n1. third\n\
                        #### Head\n| a | b |\n| c | d |\n```\nlet one;\n\n  let two;\n```\n\
                        Last\nline.";
         let expected = [
-            "One two three.",
+            "One two #3 four.",
             "- first goes on",
             "- second",
             "1. third",
