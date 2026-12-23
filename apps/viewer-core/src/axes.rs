@@ -174,8 +174,10 @@ impl Axis {
     }
 
     /// The logarithmic axis that covers `extent` with ticks at powers of ten, divided into at most
-    /// `intervals` intervals, from 2 to 100. A range of one power of ten is widened by a decade on
-    /// each side.
+    /// `intervals` intervals, from 2 to 100. A range of one value that is itself a tick's, such as
+    /// 100, is widened by a decade on each side. Beyond 10⁻²² to 10²² a tick's power of ten is
+    /// itself rounded, so there the double nearest a power of ten may lie just beside its tick, and
+    /// is then inside a decade like any other value.
     ///
     /// # Errors
     ///
@@ -730,7 +732,7 @@ mod tests {
 
     // Goal: a logarithmic axis ticks at powers of ten, the fewest whole decades apart that fit,
     // with a tick at each end, and covers its values; a range inside one decade covers that decade,
-    // and a range of one power of ten a decade on each side. Method: pin the labels of ranges of a
+    // and a range of one tick's value a decade on each side. Method: pin the labels of ranges of a
     // few decades, of many, and of one value, and check the ends of the domain.
     #[test]
     fn a_logarithmic_axis_ticks_at_powers_of_ten() {

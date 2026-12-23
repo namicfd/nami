@@ -424,7 +424,7 @@ mod tests {
     // the least-squares line's, not that through the two ends. Method: the fit alone on powers of
     // two; then log₂ N = 0, 1, 2, 3 with log₂ error = 0, 0, 0, -1, whose slope by hand is
     // -1.5 / 5, where the ends alone give -1/3; then runs whose one wrong cell is off by 1/N, whose
-    // norms are N⁻², N^-1.5 and N⁻¹, named from the finest to the coarsest.
+    // norms are N⁻², N^-1.5 and N⁻¹, named out of order.
     #[test]
     fn the_fitted_order_of_exact_power_laws_is_their_exponent() {
         let fit = |errors: &[(u32, f64)]| {
