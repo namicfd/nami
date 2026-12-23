@@ -96,7 +96,6 @@ const ROOT_LOCAL_FILES: [&str; 2] = [".git", ".bazelrc.local"];
 /// `.gitignore` names.
 const FOLDER_SETTINGS: &str = ".DS_Store";
 
-
 /// The directories whose files `cross-ref` does not read ([`cross_ref_violations`]).
 const CROSS_REF_EXEMPT: [&str; 3] = ["docs/research", "lints/ui", FIXTURE_DIRECTORY];
 
