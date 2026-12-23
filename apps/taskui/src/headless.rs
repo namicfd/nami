@@ -103,8 +103,8 @@ impl SceneWindow {
     /// # Errors
     ///
     /// When gpui has no headless renderer for this platform or cannot capture the frame, or the
-    /// frame is one colour although a card lies in the window. A view moved off the board is one
-    /// colour, and no error.
+    /// frame is one colour although a whole card lies in the window. A view moved off the board is
+    /// one colour, and no error.
     pub fn shot(&mut self) -> anyhow::Result<Shot> {
         let bounds = self.size.bounds();
         let shot = capture(&mut self.headless, self.handle.into(), bounds)?;
