@@ -321,7 +321,7 @@ const ABSENT_PATHS: &[AbsentPath] = &[
     AbsentPath {
         path: "docs/RULES.md",
         cited_in: CitedIn::Everywhere,
-        reason: "never committed (ADR-20261201-1517): `rules-doc` refuses it",
+        reason: "no longer committed (ADR-20261201-1517): `rules-doc` refuses it",
     },
     AbsentPath {
         path: "docs/bazel.md",

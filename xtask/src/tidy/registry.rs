@@ -674,8 +674,9 @@ pub const RULES: &[Rule] = &[
                  `owner_paths` entry of a task that does not pass yet, for a file below `docs/`, \
                  or below a row of `ABSENT_PATHS` in `xtask/src/tidy/docs.rs`, each with its \
                  reason: for any file, paths that a tool makes or an example uses, files of other \
-                 repositories, and two files that rules of tidy name although the tree has \
-                 neither, the planned `docs/glossary.md` and the retired `xtask/agent-token.sh`; \
+                 repositories, and three files that rules of tidy name although the tree has \
+                 none of them, the planned `docs/glossary.md` and the retired `docs/RULES.md` and \
+                 `xtask/agent-token.sh`; \
                  for files below `docs/` also other paths that are planned or gone, or that a \
                  record names. A section is what follows the \
                  guide's name and a comma, if it starts with a capital letter: a heading or the \
