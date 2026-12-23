@@ -12,6 +12,8 @@
 - Changed: 2026-12-23, #1122, ruled by the maintainer: the Context, the build fields are the
   output's metadata, since outputs have no header (ADR-20261217-0001); the alternative of an edit in
   place, which ADR-20261222-1352 has since allowed
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `bazel/` and `.bazelrc` have no
+  code owner (ADR-20261222-1353)
 
 ## Context
 
@@ -74,11 +76,11 @@ review. No manifest sets `build` today.
 
 ## Enforcement
 
-- Points 1, 2, 4 and 5: `bazel/cargo_package.bzl`, protected by `.github/CODEOWNERS`. rules_rust
-  tags the script's binary `manual`, so the macro adds the alias `<name>_build_script_binary`,
-  which puts it in `//...`, where the aspects of `--config=check` and `--config=dylint` reach
-  it.
-- Point 3: `.bazelrc` and `bazel/workspace_status.sh`, protected.
+- Points 1, 2, 4 and 5: `bazel/cargo_package.bzl`, which has no code owner: the reviewer app
+  reviews a change to it (ADR-20261222-1353). rules_rust tags the script's binary `manual`, so the
+  macro adds the alias `<name>_build_script_binary`, which puts it in `//...`, where the aspects of
+  `--config=check` and `--config=dylint` reach it.
+- Point 3: `.bazelrc` and `bazel/workspace_status.sh`, which the reviewer app reviews too.
 - Point 6: `**/build.rs @cxkoda` in `.github/CODEOWNERS`, which `cargo xtask protected` reads.
   The rule paths' lines come last and the last match wins, so a file named `build.rs` under a
   rule path, such as `lints/src/build.rs`, stays a rule path: the ratchet already calls a change

@@ -15,6 +15,8 @@
 - Changed: 2026-12-23, #1122, ruled by the maintainer: Amends no longer names ADR-0023 and
   ADR-20261129-0635, which say themselves that the `bot/passes` PR is gone; point 5, the exception
   has a sentence of its own
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `check-pr` has no code owner
+  (ADR-20261222-1353)
 
 ## Context
 
@@ -124,8 +126,9 @@ a way to set `passes` back to false in a PR.
   that die after landing, refusals), and `commands_follow_a_task_through_its_life` in
   `xtask/tests/task_commands.rs` for the stacking rule and the local branch.
 - tidy's `task-graph` rule: no task passes before its dependencies.
-- CODEOWNERS on `xtask/` and `.github/`: a change to `check-pr` or the gate waits for the code
-  owner.
+- CODEOWNERS on `.github/`: a change to the gate's workflow waits for the code owner. `check-pr` is
+  in `xtask/`, where it has no owner: a change to it waits for the reviewer app's approval
+  (ADR-20261222-1353).
 
 ### Known gaps
 

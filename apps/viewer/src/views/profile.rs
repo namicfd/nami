@@ -24,9 +24,9 @@ use viewer_core::scene::{AxisSettings, Cells, Colour, Curve, Font, Plot, Series,
 
 use crate::app::{FONT_FAMILY, FONT_SIZE, INTERVALS};
 
-/// The runs' colours, in their order: Okabe and Ito's, which colour-blind readers can tell apart,
-/// without their yellow, which is faint on white.
-const COLOURS: [Colour; 7] = [
+/// The colours of a view's series, such as the runs here, in their order: Okabe and Ito's, which
+/// colour-blind readers can tell apart, without their yellow, which is faint on white.
+pub(crate) const COLOURS: [Colour; 7] = [
     Colour { red: 0, green: 114, blue: 178 },
     Colour { red: 213, green: 94, blue: 0 },
     Colour { red: 0, green: 158, blue: 115 },

@@ -14,6 +14,9 @@
   Consequences, the ratchet runs no mutation testing and carries no evidence into the merge group
   (ADR-20261204-2002, ADR-20261205-1116); point 3, "Registry rows", a changed snapshot is an edit
   (ADR-20261204-1253); Evidence says that it is a record
+- Changed: 2026-12-23, #1178, ruled by the maintainer: point 1 and Consequences, only a part of the
+  trusted core has a code owner (ADR-20261222-1353), and which files are rule paths and which
+  are core (ADR-20261204-0428, ADR-20261207-0532)
 
 **The number.** #45 also uses 0022, for `0022-purpose-users-and-success-criteria.md`, and 0023 to 0031 after it. The maintainer decided that this ADR keeps 0022 and #45 renumbers. `main` already holds ADR-0023 and ADR-0032, so #45's new numbers must avoid those as well. The ratchet's code, CODEOWNERS, the workflows, `AGENTS.md`, the playbook and the runbook refer to this ADR as ADR-0022.
 
@@ -59,28 +62,29 @@ The guardrail tooling is split in two.
 | Path | What it is |
 |---|---|
 | `xtask/src/tidy/registry.rs` | The rule, ban and planned tables, written as plain literals so that the base can read them (point 3). |
-| `xtask/src/tidy/rust_source.rs`, `tokens.rs`, `text.rs`, `manifest.rs`, `docs.rs`, `style_guide.rs`, `lints.rs` | The source rules: what each one reports on a file. |
-| `xtask/fixtures/tidy/` | The tidy corpus. |
+| `xtask/src/tidy/rust_source.rs`, `tokens.rs`, `text.rs`, `manifest.rs`, `docs.rs`, `style_guide.rs`, `lints.rs`, `naming.rs` | The source rules: what each one reports on a file. |
+| `xtask/src/tidy/workspace.rs`, `rules_doc.rs` | The workspace rules that have cases (ADR-20261204-0428). |
+| `xtask/fixtures/tidy/`, `xtask/fixtures/workspace/` | The tidy corpus: the fixtures and the workspace cases. |
 | `lints/src/` | The dylint lints, their declarations and their registration. |
 | `lints/ui/` | The lint corpus. |
 | `docs/RULES.md` | The rules document, which is not committed: `cargo xtask rules` prints it (ADR-20261201-1517). |
 
 **Every rule whose code is in a rule path has a case.** A rule's id appears as a string literal in the module that reports it. The ratchet looks for each id of the base's registry in the rule-path modules of both trees; if one appears there and has no `<id>.fires.fixture` in the base, that is a finding (`rules_without_cases`). A new rule, registered only in the head, needs its `<id>.fires.fixture` in the head instead (`new_rules_without_cases`, #55's review, thread 2): its cases come with the PR, as the canonical new rule's do, so the base's corpus does not hold them. The head's own fixture tests run them. A core test keeps `main` free of rules without a case.
 
-**The trusted core** stays code-owned and always needs the maintainer:
+**The trusted core** is what the ratchet does not vouch for. A change to a part of it that `.github/CODEOWNERS` names needs the maintainer; the rest has no owner, and a change to it merges on the checks and the reviewer app's approval (ADR-20261222-1353, points 1 and 2). The core includes:
 
 - `.github/` (workflows, CODEOWNERS, the setup action), `.claude/` (hooks, settings, agents, the `review-pr` skill), every `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, `clippy.toml`, `rustfmt.toml`, `.cargo/`, `.config/`, the `justfile`. A manifest or build file under a rule path (as `class::BUILD_FILES` lists them: a file named `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain.toml`, `rust-toolchain` or `config.toml`, or anything below a `.cargo/` directory) has no code owner by its path, but the ratchet makes it an edit that only a code owner's approval of the head settles; the reviewer app's `APPROVE` is not enough (maintainer's decision, #55's review, round 3);
 - in `xtask/`:
   - the root lookup (`lib.rs`) and the command line (`main.rs`, `tidy/cli.rs`);
   - in `tidy.rs`: the file walk (`is_walked`), file kinds (`ADR_DIRECTORY`, `is_adr_file_name`, `STYLE_GUIDE`, moved there from `docs.rs` and `style_guide.rs`), and scopes;
   - the fixture harness (`tidy/fixtures.rs`, `tidy/scratch.rs`);
-  - the hooks, claims, tasks and issues (`hook.rs`, `task/`, `issue/`), `pull_request.rs`, `doctor.rs`, `json.rs` and `agent-token.sh`;
-  - the dylint wrapper (`dylint.rs`), the `#[expect]` budget, and the ratchet itself (`ratchet.rs`, `ratchet/`);
+  - the hooks, claims, tasks and issues (`hook.rs`, `task/`, `issue/`), `pull_request.rs`, `doctor.rs` and the token crate (`agent-token/`);
+  - the dylint wrapper (`dylint.rs`), the number of the `#[expect]` budget (`expect-budget.txt`), and the ratchet itself (`ratchet.rs`, `ratchet/`);
 - in `lints/`: the manifest, the lockfile and the pinned nightly;
-- the workspace rules, which have no cases:
-  - `tidy/assertions.rs` holds assertion density's threshold, its cut-off and its own counting walk, moved out of `rust_source.rs`;
-  - `tidy/workspace.rs` holds the `#[expect]` budget, with its own token walk instead of `tokens.rs`'s, and snapshot drafts;
-  - `tidy/rules_doc.rs`, and the plan rules in `task/plan.rs`;
+- `task-model/`, the plan loader and the JSON parser that xtask's checks use (ADR-20261207-0532, point 3);
+- the parts of the workspace rules that stay in the core (ADR-20261204-0428, point 4):
+  - `tidy/assertions.rs` holds assertion density's threshold, its cut-off and its own counting walk, moved out of `rust_source.rs`. The rule has a workspace case, but one case cannot prove that every change to these only tightens;
+  - the ADR rules in `adr/`, and the plan rules in `task/plan.rs`;
 - `docs/TIGER_STYLE.md`, `docs/design/`, `docs/operations/`, `AGENTS.md` and `CLAUDE.md`.
 
 ### 2. Two classes: additive and edit
@@ -324,7 +328,7 @@ The ratchet lands in shadow mode first: the core moves, then `ratchet observe` a
   - the ratchet takes about 30 s for a tidy change and a minute for a lint change, with three placements per case.
 
   CI runners are slower. On a pull request, the head job has 15 minutes and the judging job 60, which includes installing `cargo-dylint` (several minutes) when something below `lints/` changed. In a merge group they have the times of point 5.
-- The workspace rules and the lint library's manifests stay with the owner, because nothing in the corpus covers them (#54).
+- The parts of the workspace rules that point 1 lists stay in the trusted core, and the lint library's manifests with the owner, because the corpus does not cover them, or not enough to prove a change (#54).
 - A head tool that crashes on a base case gives no verdict, so a flaky crash shows as a red ratchet.
 
 ## Alternatives considered

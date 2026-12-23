@@ -8,6 +8,8 @@
   gives them to the unit tests, the doctests and the integration tests only.
 - Changed: 2026-12-23, #1122, ruled by the maintainer: the alternative of an edit in place, which
   ADR-20261222-1352 has since allowed
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `bazel/cargo_package.bzl` has
+  no code owner (ADR-20261222-1353)
 
 ## Context
 
@@ -37,9 +39,10 @@ m0-diagnostics (`alloc-guard`) and m0-wire-references (`reference`).
 
 ## Enforcement
 
-- Point 1: `bazel/cargo_package.bzl`, protected by `.github/CODEOWNERS`. A dev-dependency that
-  is missing from `workspace_dev_deps` fails the compile of a test that uses it under Bazel,
-  as a missing `workspace_deps` entry fails the library's once the library uses it.
+- Point 1: `bazel/cargo_package.bzl`, which has no code owner: the reviewer app reviews a change
+  to it (ADR-20261222-1353). A dev-dependency that is missing from `workspace_dev_deps` fails the
+  compile of a test that uses it under Bazel, as a missing `workspace_deps` entry fails the
+  library's once the library uses it.
 - Point 2: tidy's `build-file-form` (`BUILD_ARGUMENTS` in `xtask/src/tidy/manifest.rs`) accepts
   the argument as a list of strings, and still refuses `run_tests`, `test_env`, `test_tags` and
   every other argument; its unit test `plain_build_files_pass` passes a file with it.

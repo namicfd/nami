@@ -11,6 +11,8 @@
   the reasoned skips it adds.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: point 4, which pull requests the budget raise
   covers
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement of point 4, the expect budget
+  has a line of its own in CODEOWNERS (ADR-20261222-1353)
 
 ## Context
 
@@ -60,8 +62,8 @@ a budget raise that the maintainer approved for named suppressions only.
   has a reason of its own; no check can tell a reshape from a fix.
 - Point 4: tidy's `expect-budget` and `expect-listed` rules hold the total and each file's row
   equal to the suppressions in the tree, so a skip without its raise, or a raise without its
-  skip, fails `just check`. `xtask/expect-budget.txt` is under `xtask/`, which CODEOWNERS
-  sends to the code owner, who checks that the raise matches the listed skips.
+  skip, fails `just check`. CODEOWNERS has a line for `xtask/expect-budget.txt`, so a
+  raise goes to the code owner, who checks that it matches the listed skips.
 - Point 5: none needed; no check reopens merged code.
 
 ## Consequences

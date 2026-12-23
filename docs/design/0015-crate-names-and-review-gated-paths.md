@@ -6,6 +6,8 @@
 - Summary: Crates are named after their directory, with no `nami-` prefix. "Oracle" becomes "reference". Agents may edit protected paths; code-owner review gates the merge.
 - Changed: 2026-12-23, #1122, ruled by the maintainer: point 4, the ADR that a rule change needs has
   no status (ADR-20261129-1613)
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Consequences, which review stands before a
+  weakened guardrail (ADR-20261222-1353)
 
 ## Context
 
@@ -53,7 +55,7 @@
 ## Consequences
 
 - Unattended agents can finish tasks that need a manifest, tidy or CI change. They no longer stop on a permission prompt that nobody answers.
-- **CI runs the PR's own guardrails.** A PR that weakens `justfile`, `xtask/` or `clippy.toml` passes its own gate. The code-owner review is then the only thing between that PR and `main`, so the maintainer reads the protected part of the diff first.
+- **CI runs the PR's own guardrails.** A PR that weakens `justfile`, `xtask/` or `clippy.toml` passes its own gate. Review is then what stands between that PR and `main`: the code owner's for a protected path, such as `clippy.toml`, so the maintainer reads the protected part of the diff first, and the reviewer app's for the `justfile` and most of `xtask/`, which have no owner (ADR-20261222-1353).
 - More PRs wait for a human, namely every PR that touches a protected path. If that becomes a bottleneck, the remedy is to split tasks so that guardrail changes land as small separate PRs, not to drop the review.
 - Crate paths and `use` lines are shorter. `base` is a generic name, which is fine because nothing is published.
 

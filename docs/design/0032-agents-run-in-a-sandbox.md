@@ -4,6 +4,8 @@
 - Deciders: maintainer
 - Amends: ADR-0010
 - Summary: On the maintainer's machine, every agent session in a nami checkout runs in a bubblewrap sandbox without the maintainer's credentials, and a tripwire hook denies sessions outside it. Nothing in the repository depends on it. It stops mistakes, not attackers. No agent sessions on macOS until it has an equivalent.
+- Changed: 2026-12-23, #1178, ruled by the maintainer: point 2, who reviews a committed change to
+  what may later run outside the sandbox (ADR-20261222-1353)
 
 ## Context
 
@@ -69,7 +71,7 @@ The checkout, though, is read-write, and anything in it may later run as the mai
 
 The edit would then run in a later session or command started outside the sandbox. Two things limit this:
 - the tripwire still denies that later session's tool calls, though not its hooks;
-- a committed change to any of these is a protected path, so it waits for a code owner (ADR-0015).
+- a committed change to any of these waits for a review: a code owner's for the settings and a `build.rs`, which are protected paths (ADR-0015), and the reviewer app's for the `justfile` and most of `xtask/`, which have no owner (ADR-20261222-1353).
 
 An uncommitted edit in a checkout is caught by neither. The maintainer starts nami sessions and builds only through the sandbox. Before using a checkout that agents used anywhere else, the maintainer reviews `git status --ignored`. The `--ignored` matters: a globally ignored file such as `.claude/settings.local.json` would otherwise not show.
 
