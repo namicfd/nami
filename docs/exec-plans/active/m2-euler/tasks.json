@@ -27,7 +27,7 @@
         "reference::checks::tests::a_system_of_several_variables_claiming_tvd_is_refused",
         "reference::contract::tests::outflow_ghost_cells_copy_the_interior_cell_next_to_each_face"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m2-reference-riemann",
