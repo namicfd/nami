@@ -348,7 +348,8 @@ combination of extension points in Rust types. The runtime configuration sets on
 
 **How this list maps onto § 2's.** Wave-speed bounds and the eigenvector trait are parts of the
 equation-system point, split into small traits, not new extension points. The equation of state
-belongs to the equation system, and its interface is designed with M2. Refinement criteria stay an
+belongs to the equation system: M2's γ-law lives in Euler's parameters, and a trait of its own
+comes with the second adiabatic one (the M2 plan, open question 2). Refinement criteria stay an
 extension point whose interface comes later, with M9 (ADR-0037). The interface of user-defined
 outputs is the trait `solver::output::FieldOutput`, which a problem composes with
 `Problem::own_outputs` ([ADR-20261222-2149](decisions/20261222-2149-outputs-interface.md)); § 6
