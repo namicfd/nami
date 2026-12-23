@@ -147,8 +147,10 @@ where
     let refused = |refusal: io::Error| Error::system(directory, &refusal, FIX_READ);
     let limit = usize::try_from(LIMIT).expect("a u32 fits in usize");
     let mut found: Vec<(String, PathBuf)> = Vec::new();
-    // #[gamma::skip(expr.increment, literal.int_increment, reason = "it returns at limit + 1")]
-    for (count, listed) in (1..=limit + 1).zip(reader) {
+    // #[gamma::skip(literal.int_increment, reason = "the loop returns at limit + 1")]
+    let last = limit + 1;
+    // #[gamma::skip(expr.increment, reason = "the loop returns at limit + 1")]
+    for (count, listed) in (1..=last).zip(reader) {
         if count > limit {
             let text = format!("the directory holds more than {LIMIT} entries");
             let place = Place { path: directory, line: None };
