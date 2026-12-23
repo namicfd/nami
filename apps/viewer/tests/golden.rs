@@ -185,7 +185,9 @@ fn one_pixel_past_the_tolerance_differs() {
     let mut render = expected.clone();
     render.put_pixel(2, 1, Rgba([116, 84, 100, 184]));
     assert_eq!(difference(&render, &expected), None, "16 of 255 is within it");
-    for past in [[117, 100, 100, 200], [100, 83, 100, 200], [100, 100, 100, 183]] {
+    for past in
+        [[117, 100, 100, 200], [100, 83, 100, 200], [100, 100, 117, 200], [100, 100, 100, 183]]
+    {
         render.put_pixel(2, 1, Rgba(past));
         let how = difference(&render, &expected).expect("17 of 255 is past it");
         assert_eq!(how, "1 pixels differ, the first at (2, 1)", "{past:?}");
