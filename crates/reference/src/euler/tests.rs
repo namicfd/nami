@@ -1,7 +1,7 @@
 //! The self-tests of `crate::euler`: the star states against Toro's table; the iterations' limits;
 //! the exact averages against a quadrature and their totals, of the Riemann problems and of the
-//! smooth waves; every positive control against every check of its properties; and each negative
-//! control against the check that targets it.
+//! smooth waves; every positive control against every check of its properties, and every Euler row
+//! of the table against its control; and each negative control against the check that targets it.
 
 use std::panic::{catch_unwind, resume_unwind};
 use std::thread;
@@ -34,12 +34,14 @@ use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
 use crate::checks::rusanov::{KeepsAverages, PrimitiveUpdate, Rusanov, Sound, WrongGas};
 use crate::checks::{Check, run_euler_checks};
+use crate::combinations::{Row, TABLE};
 use crate::contract::{
     Boundary, EulerScheme, EulerVariable, Method, Properties, System, euler_row,
 };
 use crate::thresholds::{
-    EULER_EXACT_AVERAGE_ROUNDING, EULER_SHOCK_POSITION_TOLERANCE, EULER_SIMPLE_WAVE_FOOT_ROUNDING,
-    EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT, EULER_SMOOTH_AVERAGE_ROUNDING,
+    COURANT_NUMBER, EULER_EXACT_AVERAGE_ROUNDING, EULER_SHOCK_POSITION_TOLERANCE,
+    EULER_SIMPLE_WAVE_FOOT_ROUNDING, EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT,
+    EULER_SMOOTH_AVERAGE_ROUNDING,
 };
 
 /// The properties of a donor-cell Euler row that runs with both boundary types.
@@ -804,49 +806,111 @@ fn passes_every_smooth_check<S: EulerScheme>(properties: &Properties, solver: Ri
     assert!(lines.is_empty(), "{method} with {solver:?} fails:\n{}", lines.join("\n"));
 }
 
-/// Asserts that PLM with `L` and `I` and each of the three rows' fluxes passes every check.
-fn plm_passes_every_smooth_check<L: Slope, I: Stages>() {
-    let properties = plm_properties::<L, I>();
-    assert_eq!(properties.formal_order, 2, "PLM is of order 2");
-    passes_every_smooth_check::<Plm<L, I, Llf>>(&properties, Llf::SOLVER);
-    passes_every_smooth_check::<Plm<L, I, Hlle>>(&properties, Hlle::SOLVER);
-    passes_every_smooth_check::<Plm<L, I, Hllc>>(&properties, Hllc::SOLVER);
+/// The one Euler row of `crate::combinations::TABLE` of `method` with the Riemann solver of `F`.
+fn row_with<F: Solver>(method: Method) -> &'static Row {
+    let name = match F::SOLVER {
+        RiemannSolver::Llf => "LLF",
+        RiemannSolver::Hlle => "HLLE",
+        RiemannSolver::Hllc => "HLLC",
+    };
+    let mut rows = TABLE.iter().filter(|row| {
+        let ours = row.properties.method == method && row.combination.riemann_solver == name;
+        row.properties.system == System::Euler && ours
+    });
+    let row = rows.next().expect("every control has its row");
+    assert!(rows.next().is_none(), "{method} with {name} has one row");
+    assert_eq!(row.combination.system, "Euler", "{}: its name says Euler", row.combination);
+    row
 }
 
-/// Asserts that donor cell with each of the four fluxes passes every check, Godunov's under the
-/// ceiling of HLLC, whose dissipation on a contact it shares.
-fn donor_cell_passes_every_smooth_check() {
-    assert_eq!(DONOR_CELL.formal_order, 1, "donor cell is of order 1");
-    passes_every_smooth_check::<DonorCell<Llf>>(&DONOR_CELL, Llf::SOLVER);
-    passes_every_smooth_check::<DonorCell<Hlle>>(&DONOR_CELL, Hlle::SOLVER);
-    passes_every_smooth_check::<DonorCell<Hllc>>(&DONOR_CELL, Hllc::SOLVER);
-    passes_every_smooth_check::<DonorCell<Godunov>>(&DONOR_CELL, Hllc::SOLVER);
+/// Runs the control `S`, of `method` with the Riemann solver of `F`, against every check that the
+/// properties of its one Euler row select, and returns 1, the rows it served.
+fn holds_on_its_row<S: EulerScheme, F: Solver>(method: Method) -> u32 {
+    let row = row_with::<F>(method);
+    assert!(COURANT_NUMBER < row.courant_limit, "{}: the runs' ν", row.combination);
+    passes_every_smooth_check::<S>(&row.properties, F::SOLVER);
+    1
+}
+
+/// Runs the donor-cell controls, one per Riemann solver, against their rows, and returns the rows
+/// they served.
+fn donor_cell_holds() -> u32 {
+    let method = Method::DonorCellForwardEuler;
+    assert_eq!(method.stages(), 1, "donor cell steps by forward Euler");
+    holds_on_its_row::<DonorCell<Llf>, Llf>(method)
+        + holds_on_its_row::<DonorCell<Hlle>, Hlle>(method)
+        + holds_on_its_row::<DonorCell<Hllc>, Hllc>(method)
+}
+
+/// Runs the controls of PLM with `L` and `I`, one per Riemann solver, against their rows, and
+/// returns the rows they served.
+fn plm_holds<L: Slope, I: Stages>() -> u32 {
+    let method = method_of::<L, I>();
+    assert!(matches!(method, Method::Plm { .. }), "a PLM control");
+    holds_on_its_row::<Plm<L, I, Llf>, Llf>(method)
+        + holds_on_its_row::<Plm<L, I, Hlle>, Hlle>(method)
+        + holds_on_its_row::<Plm<L, I, Hllc>, Hllc>(method)
+}
+
+// Goal: every Euler row's claims hold on `reference`'s own scheme of the row's method and Riemann
+// solver at the runs' Courant number, and the scheme keeps every state admissible, so a row that
+// claims too much fails before the solver exists. Method: for each of the 21 controls, find the one
+// Euler row of `crate::combinations::TABLE` with its method and Riemann solver, and run the control
+// against every check that the row's own properties select: the generic and the boundary ones,
+// those against the exact Riemann solutions, outflow among them, and those on the smooth waves.
+// Every Euler row must have its control. The controls share nothing and each is deterministic, so a
+// thread for donor cell and one for each limiter and integrator change the test's time alone.
+#[test]
+fn every_euler_row_holds_on_its_control() {
+    let served: u32 = thread::scope(|scope| {
+        let running = [
+            scope.spawn(donor_cell_holds),
+            scope.spawn(plm_holds::<Minmod, Rk2>),
+            scope.spawn(plm_holds::<Minmod, Rk3>),
+            scope.spawn(plm_holds::<VanLeer, Rk2>),
+            scope.spawn(plm_holds::<VanLeer, Rk3>),
+            scope.spawn(plm_holds::<Central, Rk2>),
+            scope.spawn(plm_holds::<Central, Rk3>),
+        ];
+        assert_eq!(running.len(), 7, "a thread per family");
+        running
+            .into_iter()
+            .map(|family| family.join().unwrap_or_else(|failure| resume_unwind(failure)))
+            .sum()
+    });
+    let rows: u32 =
+        TABLE.iter().filter(|row| row.properties.system == System::Euler).map(|_| 1).sum();
+    assert_eq!(rows, served, "every Euler row has its control");
+}
+
+/// Asserts that the rows of the method of `properties` with each Riemann solver claim `properties`,
+/// and so select the checks that these select.
+fn rows_claim(properties: &Properties) {
+    let method = properties.method;
+    let rows = [row_with::<Llf>(method), row_with::<Hlle>(method), row_with::<Hllc>(method)];
+    for row in rows {
+        assert_eq!(row.properties, *properties, "{} claims this", row.combination);
+    }
+    assert_eq!(properties.boundaries.len(), 2, "{method} runs with both boundary types");
 }
 
 // Goal: every check that a row of order 1 or 2 runs passes a correct scheme, so a ceiling, an order
-// or a margin that fails everything is caught, and the PLM controls keep every state admissible.
-// Method: donor cell with the four fluxes, and PLM with each limiter, integrator and flux, against
-// every check their properties select. The controls share nothing and each is deterministic, so a
-// thread for donor cell and one for each limiter and integrator change the test's time alone.
+// or a margin that fails everything is caught, and the controls keep every state admissible.
+// Method: the claims written out in this file are those of the rows, for each method and Riemann
+// solver, so `every_euler_row_holds_on_its_control` runs the 21 controls of donor cell and PLM
+// against every check of these very properties, and they are not run a second time here. Donor cell
+// with Godunov's flux has no row and runs here, under the ceiling of HLLC, whose dissipation on a
+// contact it shares.
 #[test]
 fn every_smooth_control_passes_every_check_of_its_properties() {
-    thread::scope(|scope| {
-        let running = [
-            scope.spawn(donor_cell_passes_every_smooth_check),
-            scope.spawn(plm_passes_every_smooth_check::<Minmod, Rk2>),
-            scope.spawn(plm_passes_every_smooth_check::<Minmod, Rk3>),
-            scope.spawn(plm_passes_every_smooth_check::<VanLeer, Rk2>),
-            scope.spawn(plm_passes_every_smooth_check::<VanLeer, Rk3>),
-            scope.spawn(plm_passes_every_smooth_check::<Central, Rk2>),
-            scope.spawn(plm_passes_every_smooth_check::<Central, Rk3>),
-        ];
-        assert_eq!(running.len(), 7, "a thread per family");
-        for family in running {
-            if let Err(failure) = family.join() {
-                resume_unwind(failure);
-            }
-        }
-    });
+    rows_claim(&DONOR_CELL);
+    rows_claim(&plm_properties::<Minmod, Rk2>());
+    rows_claim(&plm_properties::<Minmod, Rk3>());
+    rows_claim(&plm_properties::<VanLeer, Rk2>());
+    rows_claim(&plm_properties::<VanLeer, Rk3>());
+    rows_claim(&plm_properties::<Central, Rk2>());
+    rows_claim(&plm_properties::<Central, Rk3>());
+    passes_every_smooth_check::<DonorCell<Godunov>>(&DONOR_CELL, Hllc::SOLVER);
 }
 
 /// The averages of the control `S` at the end of `run`, one row per variable.
@@ -920,7 +984,7 @@ fn wrong_gas_fails<L: Slope, I: Stages>() {
 // Goal: the simple wave's ceilings catch a scheme of another gas, which conserves and converges, to
 // the wrong solution. Method: PLM with γ = 5/3 for 7/5, with each limiter and integrator, fails the
 // ceiling of the row with each Riemann solver at every N; the controls of the problem's gas pass
-// them (`every_smooth_control_passes_every_check_of_its_properties`).
+// them (`every_euler_row_holds_on_its_control`).
 #[test]
 fn a_control_with_the_wrong_gamma_fails_the_simple_wave_ceilings() {
     wrong_gas_fails::<Minmod, Rk2>();
