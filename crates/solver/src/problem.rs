@@ -47,6 +47,8 @@ use kernels::system::{EquationSystem, WaveSpeedBounds};
 use mesh::block::{BlockMut, Geometry};
 
 use crate::config::{Config, Key};
+use crate::output::FieldOutput;
+use crate::reduction::NoOwn;
 use crate::time_loop::InitError;
 
 /// The extension points that a run is compiled with (ADR-0037, point 2), named as types.
@@ -213,6 +215,28 @@ pub trait Problem {
         settings: &Self::Settings,
         block: &mut BlockMut<'_>,
     );
+
+    /// Hands `taker` the type that writes the output kinds which the problem adds to nami's own
+    /// (`crate::output::FieldOutput`; ADR-20261222-2149), and returns what it makes of it.
+    ///
+    /// A problem without such a kind keeps this body. One with kinds of its own declares them in
+    /// its schema, with `crate::cli::key_outputs`, and writes `taker.take::<Kinds>()` here for its
+    /// type `Kinds`. It is a method because an associated type has no default in Rust, and most
+    /// problems add no kind.
+    #[must_use]
+    fn own_outputs<Taker: OwnOutputs>(taker: Taker) -> Taker::Taken {
+        taker.take::<NoOwn>()
+    }
+}
+
+/// What [`Problem::own_outputs`] hands the type of a problem's own output kinds to: the command
+/// line, which then runs the problem with them.
+pub trait OwnOutputs {
+    /// What taking the type gives.
+    type Taken;
+
+    /// Takes the type `Own`.
+    fn take<Own: FieldOutput>(self) -> Self::Taken;
 }
 
 /// How an equation system's named state structs map onto the variables of a block's rows, one
