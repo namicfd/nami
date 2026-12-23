@@ -46,7 +46,7 @@ Each `just` check recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just test` | `bazel test //...` |
 | `just test-checked` | `bazel test //crates/... //apps/... --config=release-checked` |
 | `just test-release` | `bazel test //crates/... //apps/... --config=release` |
-| `just dylint` | `bazel build --config=dylint -- //... -//apps/taskui/... -//apps/viewer/...` |
+| `just dylint` | `bazel build --config=dylint -- //crates/... //apps/... -//apps/taskui/... -//apps/viewer/...` |
 | `just deny` | `bazel test //:deny_workspace //:deny_apps` |
 | `just bare-metal` | `bazel build //bazel:bare_metal` (also in `//...`) |
 | `just check-full` | `bazel/check-full.sh` |

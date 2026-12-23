@@ -94,6 +94,8 @@ INTEGRATION = {
     "bazel_sh": ["//bazel:bazel.sh"],
     "checkout": [],
     "ci_gate_recipes": ["//:workflows", "//:justfile", "//bazel:check-full.sh"],
+    # Every test runs cargo clippy on the fixtures.
+    "clippy_fixtures": [":fixtures", "//:style_guide", "//:toolchains"],
     # Runs `cargo metadata` on the workspace, so it reads every manifest and the layout that cargo
     # discovers targets from.
     "crate_graph": ["//:walked"],

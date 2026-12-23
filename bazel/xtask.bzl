@@ -99,8 +99,8 @@ def xtask_test_binary(name, srcs = None, crate = None, deps = []):
         ),
         lint_config = "//xtask:cargo_lints",
         # Run only through an xtask_test: .bazelrc's `--test_tag_filters` keeps `bazel test`
-        # from running it on its own. Not `manual`: `//...` still builds it, so the clippy and
-        # dylint aspects check the test code as `just clippy` and `just dylint` do.
+        # from running it on its own. Not `manual`: `//...` still builds it, so the clippy
+        # aspect checks the test code as `just clippy` does.
         tags = [RUN_BY_WRAPPER],
     )
 
