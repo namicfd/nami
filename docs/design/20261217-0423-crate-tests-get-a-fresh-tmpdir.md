@@ -4,15 +4,16 @@
 - Deciders: maintainer
 - Amends: ADR-20261207-0215 (Summary and point 1: the one variable of the host that reaches a test
   without a flag, `USER`); ADR-20261204-1907 (point 6, the bullet on actions: the same)
-- Summary: `bazel/crate_test.sh` sets `TMPDIR` to a symbolic link to a fresh, empty directory,
-  both below `TEST_TMPDIR`, before it starts a package's unit, integration or doc test runner,
-  so the client's `TMPDIR`, which Bazel sets outside the test's key, no longer reaches a test;
-  `USER` still does. As with the link that xtask's tests get, a test that compares a path below
-  `TMPDIR` with the same path resolved fails on Linux as on macOS.
+- Summary: `bazel/crate_test.sh` sets `TMPDIR` to a symbolic link to a fresh, empty directory, both
+  below `TEST_TMPDIR`, before it starts a package's unit, integration or doc test runner, so the
+  client's `TMPDIR`, which Bazel sets outside the test's key, no longer reaches a test; `USER`
+  still does. A doc test's `TEST_TMPDIR` is that link too. As with the link that xtask's tests get,
+  a test that compares a path below `TMPDIR` with the same path resolved fails on Linux as on
+  macOS.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the Context and Evidence say what Bazel sets
   in a test's environment; new point 2, `USER`
 - Changed: 2026-12-23, #1174, ruled by the maintainer: `TMPDIR` is a symbolic link, for a doc
-  test's examples too (Summary, point 1, Enforcement, Consequences, Alternatives, Evidence)
+  test's examples too (Summary, points 1 and 2, Enforcement, Consequences, Alternatives, Evidence)
 
 ## Context
 
@@ -52,8 +53,9 @@ the workspace reads `USER`.
    that compares a path below `TMPDIR` with the same path resolved, such as a shell's `$PWD`,
    would fail there only, after the merge. With the link it fails on every platform.
    `hermetic_tools_env` gives xtask's tests such a link for the same reason.
-2. **`USER` still reaches those tests.** `bazel/crate_test.sh` replaces `PATH` and `TMPDIR` and
-   keeps the rest. Whether to hold `USER` out too stays open.
+2. **`USER` still reaches those tests.** `bazel/crate_test.sh` replaces `PATH` and `TMPDIR`, and
+   for a doc test `TEST_TMPDIR` too (point 1), and keeps the rest. Whether to hold `USER` out too
+   stays open.
 
 ## Enforcement
 
