@@ -309,10 +309,15 @@ impl Holding {
 /// `board` as one line of JSON.
 #[must_use]
 pub fn to_json(board: &Board) -> String {
-    let plans: Vec<String> = board.plans.iter().map(plan_json).collect();
-    let text = object_json(&[("plans", array_json(&plans))]) + "\n";
+    let text = object_json(&[("plans", plans_json(board))]) + "\n";
     assert_eq!(text.lines().count(), 1, "the board is one line");
     text
+}
+
+/// The plans of `board` as a JSON array.
+pub(crate) fn plans_json(board: &Board) -> String {
+    let plans: Vec<String> = board.plans.iter().map(plan_json).collect();
+    array_json(&plans)
 }
 
 /// `plan` as a JSON object.
@@ -363,7 +368,7 @@ fn state_json(state: &TaskState) -> String {
 }
 
 /// The JSON object of `members`, whose values are JSON already.
-fn object_json(members: &[(&str, String)]) -> String {
+pub(crate) fn object_json(members: &[(&str, String)]) -> String {
     let pairs: Vec<String> =
         members.iter().map(|(key, value)| format!("{}: {value}", json::quote(key))).collect();
     format!("{{{}}}", pairs.join(", "))
@@ -375,7 +380,7 @@ fn array_json(values: &[String]) -> String {
 }
 
 /// `items` as a JSON array of strings.
-fn list_json(items: &[String]) -> String {
+pub(crate) fn list_json(items: &[String]) -> String {
     let quoted: Vec<String> = items.iter().map(|item| json::quote(item)).collect();
     array_json(&quoted)
 }
@@ -440,7 +445,7 @@ fn state_from(value: &Value) -> Result<TaskState> {
 }
 
 /// The string that `value` holds under `key`.
-fn string(value: &Value, key: &str) -> Result<String> {
+pub(crate) fn string(value: &Value, key: &str) -> Result<String> {
     let found = value.get(key).and_then(Value::as_str);
     found.map(str::to_owned).with_context(|| format!("`{key}` is not a string"))
 }
@@ -451,7 +456,7 @@ fn array<'value>(value: &'value Value, key: &str) -> Result<&'value [Value]> {
 }
 
 /// The array of strings that `value` holds under `key`.
-fn strings(value: &Value, key: &str) -> Result<Vec<String>> {
+pub(crate) fn strings(value: &Value, key: &str) -> Result<Vec<String>> {
     let items = array(value, key)?.iter().map(|item| item.as_str().map(str::to_owned));
     items.collect::<Option<_>>().with_context(|| format!("`{key}` holds more than strings"))
 }

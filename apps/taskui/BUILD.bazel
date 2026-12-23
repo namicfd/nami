@@ -2,7 +2,10 @@
 
 load("//bazel:cargo_package.bzl", "cargo_package")
 
+# The golden image, which `tests/golden.rs` compares with its render. An integration test reads
+# only its package's `data` under Bazel.
 cargo_package(
     name = "taskui",
+    data = ["tests/golden/board.png"],
     workspace_deps = ["//task-model"],
 )
