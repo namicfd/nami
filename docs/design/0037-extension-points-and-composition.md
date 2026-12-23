@@ -5,6 +5,8 @@
 - Summary: A run is a combination compiled in a problem crate; runtime configuration sets
   parameters. Riemann solvers work in the face frame. Integrators are 3S* tables. Every supported
   combination is tested.
+- Changed: 2026-12-23, #1134, ruled by the maintainer: point 2, ADR-20261222-2149 defines the
+  interface for user-defined outputs
 
 ## Context
 

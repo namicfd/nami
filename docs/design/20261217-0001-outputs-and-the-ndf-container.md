@@ -8,6 +8,8 @@
   problem's definition included, unknown fields ignored unless `[requires]` names them.
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Amends is gone, since ADR-0041 now says it;
   the Context and point 6, the wording that goes with that
+- Changed: 2026-12-23, #1134, ruled by the maintainer: point 1, ADR-20261222-2149 defines the
+  interface of the outputs extension point
 
 ## Context
 
