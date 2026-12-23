@@ -840,7 +840,7 @@ mod tests {
         let text = "crates/a.rs:3: error[unbounded-loop]: a `loop`; bound it: x]: y\n\
                     Cargo.toml:0: error[dependency-override]: what; fix\n\
                     tidy: 2 violation(s)\n\
-                    a:b.rs:x: error[<rule>]: not a line number\n\
+                    a:b.rs:x: error[rule]: not a line number\n\
                     a.rs:4: error[no closing bracket\n";
         let report = |path: &str, line: u32, rule: &str| Report {
             path: path.to_owned(),
