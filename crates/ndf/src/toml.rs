@@ -1046,11 +1046,13 @@ mod tests {
     }
 
     // Goal: names are unique only if no two entries share one, wherever the two lie. Method: no
-    // pair, then a pair of neighbours before an entry of another name.
+    // pair, a pair with an entry of another name between, and a pair of neighbours before one.
     #[test]
     fn two_entries_of_one_name_are_not_unique() {
         let [first, second, other] = ["a", "a", "b"].map(|name| entry_below("", name));
         assert!(super::names_unique(&[first.clone(), other.clone()]), "`a` and `b` differ");
+        let apart = [first.clone(), other.clone(), second.clone()];
+        assert!(!super::names_unique(&apart), "`a` is first and last");
         assert!(!super::names_unique(&[first, second, other]), "`a` is there twice");
     }
 
