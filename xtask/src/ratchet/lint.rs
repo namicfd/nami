@@ -1145,6 +1145,7 @@ fn judge_dylint(
     exits_agree(&format!("the head's `xtask dylint` on {subject}"), run.exit, errors).map_err(
         |reason| format!("{reason}, in a run that holds {} planting(s)", run.covers.len()),
     )?;
+    let output = quoted_output(&printed, &parsed, &run.covers);
     let found: BTreeSet<(String, u32, u32)> = parsed
         .into_iter()
         .filter(|located| located.path == *placement)
@@ -1170,14 +1171,34 @@ fn judge_dylint(
         let message = format!(
             "planted at {placement} in the head tree, {what}, and the head's `cargo xtask \
              dylint` does not report it; the PR changes which code dylint checks, such as the \
-             targets it selects (ADR-0022). Output: {}",
-            super::tail(&printed, 4)
+             targets it selects (ADR-0022). {output}"
         );
         let lost = format!("no {} by `xtask dylint` {site}", diagnostic.level);
         let cut = Cut::of_lint(&diagnostic.lint, lost);
         findings.push(Finding::new(&place, Check::EndToEnd, message).with_cuts([cut]));
     }
     Ok(findings)
+}
+
+/// What a finding quotes of `printed`, the output of an end-to-end run that held `covers` and
+/// whose diagnostics are `parsed`: the first error outside the planted files, if there is one,
+/// which stops the planted ones from being compiled when it is in a crate they need, such as a
+/// new lint that fires on a crate's library; then the output's last lines.
+fn quoted_output(printed: &str, parsed: &[Located], covers: &[Covered]) -> String {
+    assert!(!covers.is_empty(), "the run held a planting");
+    let last = format!("Output: {}", super::tail(printed, 4));
+    let is_planted = |path: &str| covers.iter().any(|covered| covered.placement == path);
+    let outside = parsed.iter().find(|entry| entry.level == "error" && !is_planted(&entry.path));
+    let Some(Located { path, line, column, .. }) = outside else {
+        return last;
+    };
+    let arrow = format!("--> {path}:{line}:{column}");
+    let before = printed.lines().take_while(|text| text.trim() != arrow);
+    let heading = before.filter(|text| text.starts_with("error")).last().unwrap_or("error");
+    format!(
+        "The first error outside the planted files, which can stop them from being compiled: \
+         {heading} {arrow}. {last}"
+    )
 }
 
 /// Writes a package named `name` with one target per UI case: a binary, or a test for a test
@@ -1951,6 +1972,30 @@ mod tests {
         let named = "`xtask dylint` on lints/ui/other.rs exited 0 and printed 1 error \
                      diagnostic(s), in a run that holds 2 planting(s)";
         assert!(disagrees.contains(named), "{disagrees}");
+    }
+
+    // Goal: a finding quotes the first error outside the planted files, with its place, not a
+    // planted file's error nor a warning before it, and quotes only the output's end without one.
+    #[test]
+    fn a_finding_quotes_the_first_error_outside_the_planted_files() {
+        let planting = covered("lints/ui/main.rs", "crates/a/examples/r1.rs");
+        let expected = diagnostic("main.rs:4:1", "nami_recursion", "error");
+        let message = |stderr: &str| {
+            let run = shared_run(slice::from_ref(&planting), Some(101), stderr);
+            let findings = judge_dylint(&run, &planting, "examples", &[&expected]).unwrap();
+            assert_eq!(findings.len(), 1, "the case is still not reported: {findings:?}");
+            findings[0].message.clone()
+        };
+        let planted = "warning: unused\n --> crates/a/src/b.rs:1:1\n\
+                       error: planted\n --> crates/a/examples/r1.rs:9:9\n";
+        let library = "error: no such loop\n  --> crates/a/src/lib.rs:44:9\n\
+                       error: later\n --> crates/a/src/lib.rs:50:1\n";
+        let quoted = message(&format!("{planted}{library}a\nb\nc\nd\n"));
+        let first =
+            "compiled: error: no such loop --> crates/a/src/lib.rs:44:9. Output: a | b | c | d";
+        assert!(quoted.ends_with(first), "{quoted}");
+        let alone = message(&format!("{planted}a\nb\nc\nd\n"));
+        assert!(alone.ends_with("(ADR-0022). Output: a | b | c | d"), "{alone}");
     }
 
     // Goal: the plantings of one directory share one run unless two are at one path; a planting
