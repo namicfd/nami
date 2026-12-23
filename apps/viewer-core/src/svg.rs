@@ -5,6 +5,9 @@
 //! the standard library's exact decimal formatting, and a value that rounds to zero is written
 //! `0.00`, never `-0.00`. Colours are written `#rrggbb`.
 //!
+//! A raster is an `image` element that holds the raster as a PNG, in base64, at one pixel per value
+//! of the data. `image-rendering` asks the viewer of the SVG to scale it without smoothing.
+//!
 //! Text and font names are escaped for XML. One that holds a control character, or U+FFFE or
 //! U+FFFF, is refused: XML 1.0 cannot hold those two, nor the controls below U+0020 but tab,
 //! line feed and carriage return, and a scene's text is one line, which needs no control
@@ -13,10 +16,18 @@
 //! is one of the generic families that CSS writes as plain keywords, such as `sans-serif`.
 
 use core::fmt::Write as _;
+use std::io::Cursor;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
+use image::{ImageFormat, Rgba};
 
-use crate::scene::{Anchor, Colour, Item, Markers, Polyline, Rectangle, Scene, Stroke, Text};
+use crate::scene::{
+    Anchor, Colour, Item, Markers, Polyline, Raster, Rectangle, Scene, Stroke, Text,
+};
+
+/// The 64 digits of base64, in the order of their values (RFC 4648, section 4).
+const BASE64_DIGITS: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// The generic font families that `font-family` takes as plain keywords: CSS Fonts Level 3's
 /// five and Level 4's `system-ui`, `math` and four `ui-` families. A family of one of these
@@ -40,7 +51,8 @@ const GENERIC_FAMILIES: [&str; 11] = [
 ///
 /// # Errors
 ///
-/// A text, or a font's family name, that holds a control character, U+FFFE or U+FFFF.
+/// A text, or a font's family name, that holds a control character, U+FFFE or U+FFFF; or a raster
+/// that `image` cannot encode as a PNG.
 pub fn write(scene: &Scene) -> Result<String> {
     let size = scene.size;
     assert!(size.width > 0.0, "a scene has a positive width, got {size:?}");
@@ -55,6 +67,7 @@ pub fn write(scene: &Scene) -> Result<String> {
             Item::Polyline(polyline) => write_polyline(&mut svg, polyline)?,
             Item::Markers(markers) => write_markers(&mut svg, markers)?,
             Item::Rectangle(rectangle) => write_rectangle(&mut svg, rectangle)?,
+            Item::Raster(raster) => write_raster(&mut svg, raster)?,
             Item::Text(text) => write_text(&mut svg, text)?,
         }
     }
@@ -64,7 +77,7 @@ pub fn write(scene: &Scene) -> Result<String> {
         .iter()
         .map(|item| match item {
             Item::Markers(markers) => markers.centres.len(),
-            Item::Polyline(_) | Item::Rectangle(_) | Item::Text(_) => 1,
+            Item::Polyline(_) | Item::Rectangle(_) | Item::Raster(_) | Item::Text(_) => 1,
         })
         .sum();
     assert_eq!(svg.lines().count(), elements + 2, "one element a line, within the root's tags");
@@ -116,6 +129,52 @@ fn write_rectangle(svg: &mut String, rectangle: &Rectangle) -> Result<()> {
         r#"<rect x="{left}" y="{top}" width="{width}" height="{height}" fill="{fill}"{stroke}/>"#
     )?;
     Ok(())
+}
+
+/// Writes `raster` as an `image` element that holds it as a PNG of the raster's own size,
+/// stretched over its area without smoothing.
+fn write_raster(svg: &mut String, raster: &Raster) -> Result<()> {
+    let Raster { area, pixels } = raster;
+    assert!(area.width >= 0.0, "a raster's width must not be negative, got {area:?}");
+    assert!(area.height >= 0.0, "a raster's height must not be negative, got {area:?}");
+    assert!(pixels.width() > 0, "a raster has at least one column");
+    assert!(pixels.height() > 0, "a raster has at least one row");
+    assert!(
+        pixels.pixels().all(|pixel| matches!(pixel, Rgba([_, _, _, u8::MAX]))),
+        "a raster's pixels are opaque"
+    );
+    let mut png = Cursor::new(Vec::new());
+    pixels.write_to(&mut png, ImageFormat::Png).context("encode a raster as a PNG")?;
+    let encoded = base64(png.get_ref());
+    let (left, top) = (number(area.left), number(area.top));
+    let (width, height) = (number(area.width), number(area.height));
+    write!(svg, r#"<image x="{left}" y="{top}" width="{width}" height="{height}" "#)?;
+    write!(svg, r#"preserveAspectRatio="none" image-rendering="pixelated" "#)?;
+    writeln!(svg, r#"href="data:image/png;base64,{encoded}"/>"#)?;
+    Ok(())
+}
+
+/// `bytes` in base64, padded with `=` to whole groups of four digits (RFC 4648, section 4).
+fn base64(bytes: &[u8]) -> String {
+    let mut text = String::new();
+    for group in bytes.chunks(3) {
+        let mut padded = [0; 4];
+        for (place, byte) in padded.iter_mut().skip(1).zip(group) {
+            *place = *byte;
+        }
+        let bits = u32::from_be_bytes(padded);
+        // A group of n bytes fills n + 1 digits of six bits, the highest first.
+        for shift in [18, 12, 6, 0].into_iter().take(group.len() + 1) {
+            let digit = usize::try_from((bits >> shift) & 0x3F).expect("six bits fit in usize");
+            let character = BASE64_DIGITS.get(digit).expect("six bits name one of 64 digits");
+            text.push(char::from(*character));
+        }
+        for _ in group.len()..3 {
+            text.push('=');
+        }
+    }
+    assert_eq!(text.len(), bytes.len().div_ceil(3) * 4, "four digits for each three bytes");
+    text
 }
 
 /// Writes `text` as a `text` element, its content escaped, and its font's family as one CSS
@@ -216,10 +275,14 @@ fn escaped(text: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::write;
+    use std::sync::Arc;
+
+    use image::{ImageFormat, Rgba, RgbaImage};
+
+    use super::{BASE64_DIGITS, base64, write};
     use crate::scene::{
-        Anchor, Colour, Font, Item, Markers, Point, Polyline, Rect, Rectangle, Scene, Size, Stroke,
-        Text,
+        Anchor, Colour, Font, Item, Markers, Point, Polyline, Raster, Rect, Rectangle, Scene, Size,
+        Stroke, Text,
     };
 
     /// Black.
@@ -239,10 +302,10 @@ mod tests {
     }
 
     // Goal: a scene writes as the SVG text it should, element for element and character for
-    // character: every kind of item, fills and outlines present and absent, coordinates rounded
-    // to two decimals, a value that rounds to zero from below written without a sign, and
-    // colours as `#rrggbb`. Method: write a scene of each item and compare with the text
-    // written out here, which needs no stored snapshot.
+    // character: every kind of item but a raster, which has a test of its own, fills and outlines
+    // present and absent, coordinates rounded to two decimals, a value that rounds to zero from
+    // below written without a sign, and colours as `#rrggbb`. Method: write a scene of each item
+    // and compare with the text written out here, which needs no stored snapshot.
     #[test]
     fn a_scene_writes_its_expected_svg_text() {
         let red = Colour { red: 200, green: 30, blue: 30 };
@@ -354,5 +417,69 @@ mod tests {
             let expected = format!(r#" font-family="{attribute}" "#);
             assert!(written.contains(&expected), "{family:?} is written {expected}: {written}");
         }
+    }
+
+    /// The bytes that `text`, in base64, holds.
+    fn decoded(text: &str) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for group in text.as_bytes().chunks(4) {
+            let digits = group.iter().filter(|character| **character != b'=');
+            let mut bits = 0_u32;
+            let mut count = 0;
+            for character in digits {
+                let digit = BASE64_DIGITS.iter().position(|known| known == character);
+                bits = (bits << 6) | u32::try_from(digit.expect("a digit")).expect("six bits");
+                count += 1;
+            }
+            let [_, held @ ..] = (bits << (6 * (4 - count))).to_be_bytes();
+            bytes.extend(held.iter().take(count - 1));
+        }
+        bytes
+    }
+
+    // Goal: a raster is embedded in the SVG as a PNG of one pixel per value, whatever the size it
+    // is drawn at, and stretched over its place without smoothing. Method: write a raster of 3 by 2
+    // pixels of different colours over an area 30 times as wide and 10 times as high, pin the
+    // element around its data, and decode the data back to the same pixels.
+    #[test]
+    fn a_raster_is_embedded_as_png_at_one_pixel_per_value() {
+        let pixels = RgbaImage::from_fn(3, 2, |column, row| {
+            let [red, green] = [column, row].map(|side| u8::try_from(side * 100).expect("small"));
+            Rgba([red, green, 7, 255])
+        });
+        let area = Rect { left: 5.0, top: 6.0, width: 90.0, height: 20.0 };
+        let item = Item::Raster(Raster { area, pixels: Arc::new(pixels.clone()) });
+        let written = write(&scene_of(vec![item])).expect("an SVG text");
+        let opening = concat!(
+            r#"<image x="5.00" y="6.00" width="90.00" height="20.00" "#,
+            r#"preserveAspectRatio="none" image-rendering="pixelated" "#,
+            r#"href="data:image/png;base64,"#,
+        );
+        let (_, after) = written.split_once(opening).expect("the image element");
+        let (encoded, rest) = after.split_once('"').expect("the end of the data");
+        assert_eq!(rest, "/>\n</svg>\n", "the element ends after its data");
+        let png = image::load_from_memory_with_format(&decoded(encoded), ImageFormat::Png);
+        let embedded = png.expect("a PNG").into_rgba8();
+        assert_eq!(embedded.dimensions(), (3, 2), "one pixel per value");
+        assert_eq!(embedded, pixels, "the raster's own pixels");
+    }
+
+    // Goal: base64 is the standard's, padding included. Method: the test vectors of RFC 4648,
+    // section 10, and three bytes whose digits are the alphabet's last two.
+    #[test]
+    fn base64_matches_the_vectors_of_its_standard() {
+        let vectors = [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ];
+        for (text, expected) in vectors {
+            assert_eq!(base64(text.as_bytes()), expected, "{text:?} in base64");
+        }
+        assert_eq!(base64(&[0xFB, 0xEF, 0xFF]), "++//", "the last two digits");
     }
 }

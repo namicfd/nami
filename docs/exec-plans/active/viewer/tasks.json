@@ -86,7 +86,7 @@
         "viewer::paint::tests::a_painted_raster_draws_each_value_at_its_place",
         "viewer::snapshot::tests::a_raster_is_described_by_its_size_and_place"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "viewer-headless",
