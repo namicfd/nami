@@ -1,9 +1,10 @@
 //! The app's state written as JSON with a text snapshot (ADR-20261217-0004, point 7).
 //!
 //! The JSON holds the whole [`State`], so [`from_json`] restores it: of open runs it holds their
-//! directories and the slider's position, and reading it opens them again. So it restores the same
-//! view only while the runs hold the same output times, since a new one can move the later
-//! positions, and, where a directory's path is relative, only from the same current directory.
+//! directories and the slider's position, and of an open scalars file its path and what is plotted
+//! of it. Reading it opens them again. So it restores the same view only while the files are the
+//! same: a run's new output time can move the later positions, and a scalars file may have grown.
+//! Where a path is relative, it does so only from the same current directory.
 //!
 //! The text says what the window shows, one line for each item of the scene, in the order they are
 //! drawn.
@@ -12,20 +13,24 @@ use std::fmt::Write as _;
 
 use anyhow::{Context as _, Result, anyhow};
 use task_model::json::{self, Value};
+use viewer_core::scalars::{Against, Quantity};
 use viewer_core::scene::{Anchor, Colour, Item, Point, Scene};
 
 use crate::app::{State, ViewKind};
 use crate::headless::WindowSize;
 use crate::views::profile::{Overlay, Profiles};
+use crate::views::scalars::{OpenScalars, ScalarsChoice};
 
-/// `state` as one line of JSON, with a key `profile` only if runs are open.
+/// `state` as one line of JSON, with a key `profile` only if runs are open, and `scalars` only if
+/// a scalars file is.
 #[must_use]
 pub fn to_json(state: &State) -> String {
     let view = json::quote(state.view.name());
     let WindowSize { width, height } = state.window;
     let profile = state.profile.as_ref().map_or_else(String::new, profile_json);
+    let scalars = state.scalars.as_ref().map_or_else(String::new, scalars_json);
     let sides = format!(r#"{{"width": {width}, "height": {height}}}"#);
-    let text = format!(r#"{{"view": {view}, "window": {sides}{profile}}}"#) + "\n";
+    let text = format!(r#"{{"view": {view}, "window": {sides}{profile}{scalars}}}"#) + "\n";
     assert_eq!(text.lines().count(), 1, "the state is one line: {text}");
     text
 }
@@ -45,13 +50,27 @@ fn profile_json(profiles: &Profiles) -> String {
     )
 }
 
-/// The state that `text`, as [`to_json`] writes it, holds, with its runs opened.
+/// The key `scalars` of the state's JSON, after a comma: the file of `open` and what is plotted.
+fn scalars_json(open: &OpenScalars) -> String {
+    let ScalarsChoice { file, quantity, against } = open.choice();
+    assert!(!file.is_empty(), "an open file has a path");
+    format!(
+        r#", "scalars": {{"file": {}, "quantity": {}, "against": {}}}"#,
+        json::quote(file),
+        json::quote(quantity.name()),
+        json::quote(against.name())
+    )
+}
+
+/// The state that `text`, as [`to_json`] writes it, holds, with its runs and its
+/// scalars file opened.
 ///
 /// # Errors
 ///
 /// Text that is not JSON, a key that is missing or holds another kind of value, a name that no
 /// view has, a side that is not a whole number from 0 to 65535, runs that [`Profiles::open`]
-/// refuses, or a position past the slider's last.
+/// refuses, a position past the slider's last, or a scalars file that [`OpenScalars::open`]
+/// refuses.
 pub fn from_json(text: &str) -> Result<State> {
     let document = json::parse(text)
         .map_err(|error| anyhow!("the state's line {}: {}", error.line, error.message))?;
@@ -60,7 +79,8 @@ pub fn from_json(text: &str) -> Result<State> {
     let window = document.get("window").context("the state has no `window`")?;
     let window_size = WindowSize { width: side(window, "width")?, height: side(window, "height")? };
     let profile = document.get("profile").map(profiles).transpose()?;
-    Ok(State { view, window: window_size, profile })
+    let scalars = document.get("scalars").map(open_scalars).transpose()?;
+    Ok(State { view, window: window_size, profile, scalars })
 }
 
 /// The open runs that `value`, the state's `profile`, describes.
@@ -83,6 +103,19 @@ fn profiles(value: &Value) -> Result<Profiles> {
     let position =
         digits.parse().with_context(|| format!("the profile's `position` is {digits}"))?;
     Profiles::open(overlay)?.moved_to(position)
+}
+
+/// The open scalars that `value`, the state's `scalars`, describes.
+fn open_scalars(value: &Value) -> Result<OpenScalars> {
+    let text = |key: &str| {
+        let found = value.get(key).and_then(Value::as_str);
+        found.with_context(|| format!("the scalars' `{key}` is not a string"))
+    };
+    OpenScalars::open(ScalarsChoice {
+        file: text("file")?.into(),
+        quantity: Quantity::from_name(text("quantity")?)?,
+        against: Against::from_name(text("against")?)?,
+    })
 }
 
 /// The side of the window that `window` holds under `key`.
@@ -167,6 +200,7 @@ mod tests {
     use crate::app::{Action, State, ViewKind};
     use crate::headless::WindowSize;
     use crate::views::profile::testing::Scratch;
+    use crate::views::scalars::testing::ScalarsFile;
 
     // Goal: the JSON holds the whole state: reading back what was written gives the same state,
     // for every view and for sizes whose width and height differ, so that swapped or dropped
@@ -221,6 +255,25 @@ mod tests {
             (r#""position": 1"#, r#""position": 2"#),
             (r#""position": 1"#, r#""position": "1""#),
             (r#""position""#, r#""place""#),
+        ] {
+            assert!(json.contains(right), "{json} has {right}");
+            assert!(from_json(&json.replace(right, wrong)).is_err(), "{wrong} is refused");
+        }
+    }
+
+    // Goal: the JSON also holds the open scalars file and what is plotted of it, so that reading
+    // it back opens the same plot; a missing key or an unknown name is an error.
+    #[test]
+    fn open_scalars_round_trip_through_json() {
+        let file = ScalarsFile::new("json-scalars", &["mass"]);
+        let open = Action::Scalars(file.drift());
+        let state = State::initial().after(&open).expect("the file opens");
+        let json = to_json(&state);
+        assert_eq!(from_json(&json).expect("its own JSON"), state, "{json}");
+        for (right, wrong) in [
+            (r#""file""#, r#""path""#),
+            (r#""quantity": "drift""#, r#""quantity": "mass""#),
+            (r#""against": "time""#, r#""against": 1"#),
         ] {
             assert!(json.contains(right), "{json} has {right}");
             assert!(from_json(&json.replace(right, wrong)).is_err(), "{wrong} is refused");
