@@ -1,7 +1,8 @@
 //! The edges of the commands `run` and `restart`, driven in process through
 //! `solver::cli::execute_compiled` with linear advection of a uniform state: refusals that a
-//! command passes on, a run with only one kind of output, and a restart whose checkpoint has the
-//! wrong number; and the [`Sink`] of a file that cannot be flushed.
+//! command passes on, and a run with only one kind of output. Also a restart whose checkpoint has
+//! the wrong number, through `Run::init_restart`, and the [`Sink`] of a file that cannot be
+//! flushed.
 
 use core::any::type_name;
 use core::marker::PhantomData;
