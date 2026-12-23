@@ -301,7 +301,7 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
 ## Consequences
 
 - A change to a tool passes the gate with fewer rounds. The code of the rules and lints, with their
-  cases, is about 43% shorter: about 31,900 lines, from about 56,000.
+  cases, is about 41% shorter: about 33,700 lines, from about 57,600.
 - **The style guide's tags are prose,** but for `[clippy:..]` and `[rustc:..]`, which
   `clippy_fixtures.rs` holds to the lint table. Nothing checks that another tag names a mechanism
   that exists. A pull request that removes a check removes its tags.
