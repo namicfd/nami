@@ -627,8 +627,9 @@ pub const STEP_RULE_ROUNDING: f64 = 4.0 * f64::EPSILON;
 ///
 /// - the fluxes of the two faces, which do not cancel. Each is the flux of a uniform state, in
 ///   which the scheme's roundings (HLLC's are the most, about 25 in its star state and 8 in the
-///   conversion to ρ, u, v, w and p) and those of the check's own flux, about 8, stay below 64 u S
-///   `M_k`: 2ν · 64/N ≤ 2;
+///   conversion to ρ, u, v, w and p) and those of the check's own flux, about 8, stay below 64 u s
+///   `M_k`, with s the speed that sets the step, since the far state is one of its cells: 2ν · 64/N
+///   ≤ 2;
 /// - the clock, which rounds once per step, u t, and so moves the inflow N t |`F_far,L` −
 ///   `F_far,R`| ≤ 2 N t S `M_k` by 2 t S u N `M_k`. While the speed at each step is at least S/2, t
 ///   S ≤ 2νn/N ≤ ν: at most 1;
@@ -658,8 +659,8 @@ pub const CONSERVATION_CONSTANT_EULER: f64 = 25.0;
 ///   between steps, a factor on the combination and the new average;
 /// - a stage's flux is at most φ S′ `M_k`′, with S′ and `M_k`′ of the averages that the stage
 ///   starts from, while Δt / Δx ≤ ν / s has the speed s of the step's start. (S′/s)(`M_k`′/`M_k`),
-///   which multiplies δᵢ, is taken to be at most 3/2. It is largest in the first step from a jump
-///   at rest, where the gas starts to move within the step;
+///   with `M_k` the run's, multiplies δᵢ and is taken to be at most 3/2. It is largest in the first
+///   step from a jump at rest, where the gas starts to move within the step;
 /// - an outflow run adds at most 7: the 3.2 of a donor-cell step, and the drift of the far states,
 ///   which the combination rounds by at most 4u per stage. After j stages the relative drift is 4j
 ///   u, which changes a physical flux by at most 7 times as much of S `M_k`. Summed over the two
@@ -670,7 +671,8 @@ pub const CONSERVATION_CONSTANT_EULER: f64 = 25.0;
 /// rounded up. 50 covers that, and not one rounding more in δᵢ (k = 5 gives 55.5).
 ///
 /// β and the factors 5/4 and 3/2 are assumptions, as there: a model of the plan's 18 PLM schemes on
-/// its Riemann problems but the sheared one, written for this derivation and not committed, stayed
+/// its Riemann problems but the sheared one, at the runs' ν, written for this derivation and not
+/// committed, stayed
 /// within β = 2.6 and factors of 1.06 and 1.43, the last in Sod's first step.
 pub const CONSERVATION_CONSTANT_EULER_PLM_STAGE: f64 = 50.0;
 
