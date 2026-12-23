@@ -1,10 +1,10 @@
-//! The board model: every plan and task, completed plans included, with the state that
+//! The board model: every task, those of completed plans included, with the state that
 //! `task_model` computes, as `cargo xtask task status` shows it for the active plans.
 //!
 //! [`Board::read`] lists the claims on the remote and loads the plans, both through `task_model`,
 //! so that done, claimed, ready and blocked are what `status` computes. Which branches a blocked
 //! task can stack on is worked out here, by the rule that `status` applies: every dependency it
-//! waits for is claimed.
+//! waits for is claimed. A plan whose `tasks.json` lists no task is left out.
 //!
 //! [`to_json`] writes a board for `taskui state`, and [`from_json`] reads it back.
 
@@ -18,11 +18,11 @@ use task_model::json::{self, Value};
 use task_model::plan::{self, Task};
 use task_model::{State, states};
 
-/// Every plan with its tasks.
+/// Plans with their tasks.
 ///
-/// The plans of one stage, active or completed, have different names,
-/// task IDs are unique, every dependency is a task of the board, and the dependencies form no
-/// cycle: [`Board::new`] refuses any other.
+/// The plans of one stage, active or completed, have different names, task IDs are unique, every
+/// dependency is a task of the board, and the dependencies form no cycle: [`Board::new`] refuses
+/// any other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
     /// The plans, in the order given.
@@ -133,7 +133,7 @@ impl Board {
         Self::load(checkout.root, &found.claims)
     }
 
-    /// The board of the plans below `root`, with `claims`.
+    /// The board of the plans below `root` that have a task, with `claims`.
     ///
     /// # Errors
     ///
@@ -247,8 +247,11 @@ impl Plan {
 }
 
 /// The text below the heading `### <id>` in `document`, up to the next heading of level one to
-/// three, without blank lines around it. `None` without that heading. Lines in a fenced code
-/// block are no headings.
+/// three, without blank lines around it. `None` without that heading.
+///
+/// Each line that starts with three backticks, indented or not, opens or closes a code block, in
+/// which no line is a heading. Fences of tildes are not seen, nor is a fence's length: a line of
+/// three backticks inside a block that four opened closes it.
 fn section_of(document: &str, task_id: &str) -> Option<String> {
     assert!(!task_id.is_empty(), "a section is named after a task");
     let mut fenced = false;
@@ -682,7 +685,7 @@ mod tests {
         assert_eq!(sectionless, Err(expected), "the task has no section");
     }
 
-    // Goal: a section is found by its exact ID, not a longer one, and a heading in a code block
+    // Goal: a section is found by its exact ID, not a longer one, and a heading between ``` lines
     // does not count.
     #[test]
     fn sections_go_by_the_exact_heading() {
