@@ -35,10 +35,11 @@
 //! The checks that compare with an exact solution come with the system's references, and set up
 //! their own runs: moved correctly, the observed order and the error ceiling for linear
 //! advection (`crate::advection`, which also runs every check a combination's properties imply),
-//! and Burgers' own (`crate::burgers`). Euler has none yet.
+//! and Burgers' and Euler's own (`crate::burgers`, `crate::euler`).
 //! The boundary checks follow from the declared boundary types and the system
 //! ([`boundary_checks`]): translation invariance, written once (`symmetry`), and for advection
-//! also the periodic check against its exact solution (`crate::advection`).
+//! also the periodic check against its exact solution (`crate::advection`). An outflow boundary,
+//! which only Euler has, selects a check of Euler's own (`crate::euler::exact_checks`).
 //! The self-tests below prove each generic check on a bad scheme that fails it (`schemes`,
 //! `godunov`, `rusanov`), on upwind, which passes every check for advection, on Godunov's method,
 //! which passes every check for Burgers, and on Rusanov's, which passes every check for Euler.
@@ -384,10 +385,14 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
 /// correctly already holds each Riemann problem, each with a wave at x = 0, against its exact
 /// solution (`crate::burgers`). Euler's gets translation invariance alone.
 ///
+/// Euler's outflow boundary selects no [`Check`]: its check compares with the exact Riemann
+/// solution, so it is one of Euler's own, `crate::euler::EulerCheck::Outflow`, which
+/// `crate::euler::exact_checks` selects for every row that declares the boundary.
+///
 /// # Panics
 ///
-/// If a boundary is outflow, whose check comes with the exact Riemann solution (the M2 plan,
-/// `m2-reference-riemann`): until then no combination may declare it, so that none goes unchecked.
+/// If a scalar law declares an outflow boundary, which has no check there, so that none goes
+/// unchecked.
 #[must_use]
 pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
     let selected: Box<[Check]> = properties
@@ -401,7 +406,8 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
                 (Boundary::Periodic, System::Burgers | System::Euler) => {
                     &[Check::TranslationInvariance]
                 }
-                (Boundary::Outflow, system) => {
+                (Boundary::Outflow, System::Euler) => &[],
+                (Boundary::Outflow, system @ (System::Advection | System::Burgers)) => {
                     unreachable!("ERROR properties: no check of an outflow boundary for {system}")
                 }
             }

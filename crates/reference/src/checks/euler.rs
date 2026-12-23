@@ -64,7 +64,7 @@ pub(crate) fn square_root(value: f64) -> f64 {
 }
 
 /// [`square_root`] in at most `iterations_max` iterations, asserting that they converge.
-fn root_within(value: f64, iterations_max: u32) -> f64 {
+pub(crate) fn root_within(value: f64, iterations_max: u32) -> f64 {
     assert!(value.is_finite(), "a root is taken of a finite value, not {value}");
     assert!(value > 0.0, "a root is taken of a positive value, not {value}");
     let mut root = f64::midpoint(1.0, value);

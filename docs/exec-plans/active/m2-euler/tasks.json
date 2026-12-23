@@ -57,7 +57,7 @@
         "reference::euler::tests::the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_state",
         "reference::thresholds::tests::m2_riemann_constants_match_their_derivations"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m2-reference-smooth",
