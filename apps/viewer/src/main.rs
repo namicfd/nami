@@ -12,20 +12,19 @@
 //!   the directory that the command was started in.
 //!
 //! It renders on the main thread, which macOS's headless renderer needs. It exits non-zero on
-//! any failure, a headless render of one colour included, so a run is judged by its exit code. The
-//! one exception is `viewer open` on macOS once gpui has started, where gpui ends the process.
+//! any failure, a headless render of one colour included, so a run is judged by its exit code.
 
 use std::cell::Cell;
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::task::Poll;
-use std::{env, fs, future};
+use std::{env, fs};
 
 use anyhow::{Context as _, Result, anyhow, ensure};
-use gpui::{App, AsyncApp, QuitMode};
+use gpui::{QuitMode, WindowHandle};
 use viewer::app::State;
 use viewer::headless::{measurer, refuse_blank, render_state};
+use viewer::window::AppView;
 use viewer::{script, snapshot, window};
 
 /// The usage message for arguments that are no command, an empty PNG path aside.
@@ -60,39 +59,26 @@ fn main() -> ExitCode {
 /// Opens the app in a window, on the state that the script in the file `script` leaves, or on the
 /// first state without one, and returns once the window is closed.
 ///
+/// If gpui cannot make the window, as without a graphics driver, it panics with the reason: gpui
+/// is running by then, and passes no error on.
+///
 /// # Errors
 ///
-/// A script that cannot be read or is refused, no display to open a window on, an action that
-/// fails, or a window that does not open. The reason of the last two is printed as soon as it is
-/// known: on macOS gpui ends the process itself, with exit code 0, when it quits.
+/// A script that cannot be read, is refused or fails, no display to open a window on, or a window
+/// that ends without being closed, as when the compositor goes away.
 fn open(script: Option<&Path>) -> Result<()> {
     let actions = script.map_or_else(|| Ok(Vec::new()), script::read)?;
     let application = window::application()?.with_quit_mode(QuitMode::LastWindowClosed);
-    let failed = Rc::new(Cell::new(false));
-    let failing = Rc::clone(&failed);
+    let state = window::state_after(&actions, application.text_system())?;
+    let closed = Rc::new(Cell::new(false));
+    let closing = Rc::clone(&closed);
     application.run(move |app| {
-        if let Err(error) = window::open(&actions, app) {
-            eprintln!("viewer: {error:#}");
-            failing.set(true);
-            quit_later(app);
-        }
+        app.on_window_closed(move |_, _| closing.set(true)).detach();
+        let _: WindowHandle<AppView> = window::open(state, app).expect("gpui opens the window");
         app.activate(true);
     });
-    ensure!(!failed.get(), "no window was opened");
+    ensure!(closed.get(), "the connection to the compositor ended before the window was closed");
     Ok(())
-}
-
-/// Quits `app` from a task, which runs once the event loop does: on Linux the loop forgets a
-/// request to quit from before its start.
-fn quit_later(app: &App) {
-    app.spawn(|context: &mut AsyncApp| {
-        let later = context.clone();
-        future::poll_fn(move |_| {
-            later.update(|running| running.quit());
-            Poll::Ready(())
-        })
-    })
-    .detach();
 }
 
 /// Runs the script in the file `script`, and writes each step's files to `directory`, which it

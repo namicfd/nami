@@ -3,13 +3,14 @@
 
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gpui::{
     App, AppContext as _, Application, Bounds, Context, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, WindowTextSystem, div, px,
-    rgb, size,
+    TextSystem, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
+    WindowTextSystem, div, px, rgb, size,
 };
 
 use crate::app::{Action, BAR_HEIGHT, FONT_FAMILY, State, ViewKind};
@@ -89,19 +90,26 @@ pub fn application() -> Result<Application> {
     Ok(gpui_platform::application())
 }
 
-/// Opens a window on the state that `actions` leave, run from the app's first state. From then on
-/// the state follows the window's size.
+/// The state that `actions` leave, run from the app's first state, with text measured by `system`.
 ///
 /// The actions run as `viewer run` runs them, but no step files are written, and an export's
-/// relative path is taken from the current directory. The window opens at the state's size.
+/// relative path is taken from the current directory.
 ///
 /// # Errors
 ///
-/// An action fails, and then no window opens; or gpui cannot open the window.
-pub fn open(actions: &[Action], app: &mut App) -> Result<WindowHandle<AppView>> {
-    let measure = Measurer::new(Rc::new(WindowTextSystem::new(app.text_system().clone())));
+/// An action fails.
+pub fn state_after(actions: &[Action], system: Arc<TextSystem>) -> Result<State> {
+    let measure = Measurer::new(Rc::new(WindowTextSystem::new(system)));
     let steps = script::run(State::initial(), actions, Path::new(""), &measure)?;
-    let state = steps.last().map_or_else(State::initial, |step| step.state);
+    Ok(steps.last().map_or_else(State::initial, |step| step.state))
+}
+
+/// Opens a window on `state`, at its size. From then on the state follows the window's size.
+///
+/// # Errors
+///
+/// A window that gpui cannot make.
+pub fn open(state: State, app: &mut App) -> Result<WindowHandle<AppView>> {
     let WindowSize { width, height } = state.window;
     let bounds = Bounds::centered(None, size(px(f32::from(width)), px(f32::from(height))), app);
     let options = WindowOptions {
@@ -174,11 +182,12 @@ impl Render for AppView {
 /// the module is not compiled there; the others need no renderer.
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
-    use gpui::{TestAppContext, WindowHandle, px, size};
+    use anyhow::Result;
+    use gpui::{App, TestAppContext, WindowHandle, px, size};
     use image::Rgba;
 
-    use super::{AppView, open};
-    use crate::app::{BAR_HEIGHT, State};
+    use super::{AppView, open, state_after};
+    use crate::app::{Action, BAR_HEIGHT, State};
     use crate::headless::{WindowSize, render_state};
     use crate::script;
 
@@ -198,7 +207,7 @@ mod tests {
     #[test]
     fn the_window_opens_at_the_size_of_its_state() {
         let mut context = TestAppContext::single();
-        let window = context.update(|app| open(&[], app)).expect("the window opens");
+        let window = context.update(|app| open(State::initial(), app)).expect("the window opens");
         assert_eq!(context.windows().len(), 1, "one window");
         assert_eq!(
             shown(window, &mut context),
@@ -213,13 +222,19 @@ mod tests {
     #[test]
     fn a_resized_window_resizes_the_state() {
         let mut context = TestAppContext::single();
-        let window = context.update(|app| open(&[], app)).expect("the window opens");
+        let window = context.update(|app| open(State::initial(), app)).expect("the window opens");
         for (given, width, height) in [((800.0, 600.0), 800, 600), ((512.75, 300.5), 512, 300)] {
             context.simulate_window_resize(window.into(), size(px(given.0), px(given.1)));
             context.run_until_parked();
             let expected = State { window: WindowSize { width, height }, ..State::initial() };
             assert_eq!(shown(window, &mut context), (given, expected), "resized to {given:?}");
         }
+    }
+
+    /// A window on the state that `actions` leave, opened by the command's own two steps.
+    fn start(actions: &[Action], app: &mut App) -> Result<WindowHandle<AppView>> {
+        let state = state_after(actions, app.text_system().clone())?;
+        open(state, app)
     }
 
     // Goal: the window opens on the state that a script leaves, and a script that fails opens
@@ -229,7 +244,7 @@ mod tests {
     fn a_script_sets_the_state_the_window_opens_with() {
         let mut context = TestAppContext::single();
         let actions = script::parse("resize 800 600\nresize 400 300\n").expect("two sizes");
-        let window = context.update(|app| open(&actions, app)).expect("the window opens");
+        let window = context.update(|app| start(&actions, app)).expect("the window opens");
         let left = State { window: WindowSize { width: 400, height: 300 }, ..State::initial() };
         assert_eq!(
             shown(window, &mut context),
@@ -239,7 +254,7 @@ mod tests {
 
         let refusing = TestAppContext::single();
         let small = script::parse("resize 20 20").expect("a size");
-        let error = refusing.update(|app| open(&small, app)).expect_err("no room for a scene");
+        let error = refusing.update(|app| start(&small, app)).expect_err("no room for a scene");
         assert!(error.to_string().starts_with("after Resize"), "the script's error: {error:#}");
         assert!(refusing.windows().is_empty(), "no window is open");
     }

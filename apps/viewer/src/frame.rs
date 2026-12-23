@@ -76,6 +76,7 @@ fn placed(edge: ResizeEdge) -> Div {
 mod tests {
     use gpui::{Decorations, Modifiers, TestAppContext, Tiling, VisualTestContext, point, px};
 
+    use crate::app::State;
     use crate::window::open;
 
     // Goal: where the desktop draws no frame, the bar has a button at its right end that closes
@@ -88,7 +89,8 @@ mod tests {
         let client = Decorations::Client { tiling: Tiling::default() };
         for (decorations, open_after) in [(Decorations::Server, 1), (client, 0)] {
             let context = TestAppContext::single();
-            let window = context.update(|app| open(&[], app)).expect("the window opens");
+            let window =
+                context.update(|app| open(State::initial(), app)).expect("the window opens");
             context.simulate_window_decorations_change(window.into(), decorations);
             context.run_until_parked();
             let mut clicked = VisualTestContext::from_window(window.into(), &context);
