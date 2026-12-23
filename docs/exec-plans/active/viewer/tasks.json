@@ -241,7 +241,7 @@
       "acceptance": [
         "reference::public_api::exact_cell_averages_is_callable_from_another_crate"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "producer-advection",

@@ -10,8 +10,9 @@
 //! (`crate::combinations`) holds and the checks follow from (`crate::checks`); the implementer
 //! does not pick them.
 //!
-//! The initial data reaches a scheme only as cell averages ([`Initial`]). The profile they came
-//! from stays private to `reference`, so a scheme cannot evaluate the exact solution.
+//! The initial data reaches a scheme only as cell averages ([`Initial`]), without the profile they
+//! came from. Neither `kernels` nor the library of `solver` depends on `reference`, so the code
+//! under test cannot call its exact solutions, those that are public included.
 
 use core::fmt;
 
@@ -195,7 +196,7 @@ pub struct Properties {
 
 /// The initial cell averages of a run, `cells` values along the axis.
 ///
-/// Only `reference` makes one, from a profile that it keeps to itself.
+/// Only `reference` makes one, from a profile that it does not hand to the scheme.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Initial {
     /// The average of cell i over [i Δx, (i + 1) Δx), Δx = 1/N, at position i. Finite.

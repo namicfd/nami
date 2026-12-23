@@ -108,9 +108,10 @@ pub struct Properties {
 }
 ```
 
-`Initial` carries only cell averages. The profile it came from stays private to `reference`, so a
-scheme cannot evaluate the exact solution. The wiring task adapts nami's solver to `Scheme` and
-calls the suite once per combination, with one line each.
+`Initial` carries only cell averages, not the profile it came from. Neither `kernels` nor the
+library of `solver` depends on `reference`, so the code under test cannot call its exact
+solutions. The wiring task adapts nami's solver to `Scheme` and calls the suite once per
+combination, with one line each.
 
 **The parts of the closed PR #4 that carry over** (`git fetch origin pull/4/head`, that
 head's plan `advection-1d`) are the checks and their reasoning:

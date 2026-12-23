@@ -58,39 +58,55 @@ const CELLS_LIMIT: u32 = 1 << 20;
 
 /// The shape of an initial profile on [0, 1), extended with period 1.
 ///
-/// It is private to `reference`: a scheme receives only cell averages, so it cannot evaluate
-/// the exact solution.
+/// It is public so that the viewer can evaluate the exact solution next to a run
+/// (ADR-20261217-0004, point 3). A scheme still receives only cell averages: neither `kernels`
+/// nor the library of `solver`, which uses `reference` only in its tests, depends on `reference`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Shape {
+pub enum Shape {
     /// The smooth profile u₀(x) = 16 x² (1 − x)², whose value and first two derivatives match
     /// at the wrap, so it is C² periodic. Its mass over a period is 8/15.
     Smooth,
     /// The square pulse of height 1 on [start, end), and 0 elsewhere in its period.
+    ///
+    /// Its width, `end - start` as `f64` computes it, is at least 8ε (`8.0 * f64::EPSILON`) and
+    /// at most 1. [`exact_cell_averages`] asserts this and the range of each end.
     Pulse {
         /// The left end of the pulse, in [−1, 1).
         start: f64,
-        /// The right end of the pulse, above `start`, at most `start + 1` and at most 1.
+        /// The right end of the pulse, above `start` and at most 1.
         end: f64,
     },
 }
 
 /// An initial profile: a shape, moved along +x by a whole number of cells.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Profile {
+pub struct Profile {
     /// The shape on [0, 1).
-    pub(crate) shape: Shape,
-    /// How many cells the shape is moved along +x: the averages of the moved profile are those
-    /// of the shape, with average i taken from cell (i − rotation) mod N.
-    pub(crate) rotation: u32,
+    pub shape: Shape,
+    /// How many cells the shape is moved along +x, below the cell count N: the averages of the
+    /// moved profile are those of the shape, with average i taken from cell (i − rotation) mod N.
+    pub rotation: u32,
 }
 
-/// The exact cell averages at the shift a t, on `cells` cells.
+/// The exact cell averages of `profile` at the shift a t, on `cells` cells of [0, 1).
 ///
-/// The shift is at most 1 in magnitude and not in (−1/(2N), 0), and N is a power of two, at
-/// least 4. Each average is within
+/// Average i is that of cell [i/N, (i + 1)/N), with N the value of `cells`. Each is within
 /// [`EXACT_AVERAGE_ROUNDING`](crate::thresholds::EXACT_AVERAGE_ROUNDING) · N · ε of the exact
 /// value.
-pub(crate) fn exact_cell_averages(profile: Profile, cells: CellCount, shift: f64) -> Box<[f64]> {
+///
+/// # Panics
+///
+/// The function asserts each of these limits, so a caller whose input comes from outside the
+/// program checks them first:
+///
+/// - `cells` is a power of two from 4 to 2²⁰;
+/// - `shift` is finite, at most 1 in magnitude and not in (−1/(2N), 0);
+/// - the profile's `rotation` is below N;
+/// - a [`Shape::Pulse`] has its `start` in [−1, 1) and its `end` above `start` and at most 1, and
+///   its width `end - start`, as `f64` computes it, is at least 8ε (`8.0 * f64::EPSILON`) and at
+///   most 1.
+#[must_use]
+pub fn exact_cell_averages(profile: Profile, cells: CellCount, shift: f64) -> Box<[f64]> {
     let count = cells.value();
     assert!(count >= 4, "the rounding bound needs at least 4 cells, got {count}");
     assert!(count.is_power_of_two(), "the rounding bound needs N a power of two, got {count}");
