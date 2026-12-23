@@ -686,7 +686,7 @@ pub const RULES: &[Rule] = &[
                  after `cargo xtask`, wherever it stands. ADR ids are `adr-reference`'s. Not \
                  seen: block comments, a path in a longer code span or outside one, a path \
                  relative to another directory, a file name alone, an item after `::`, a link's \
-                 anchor and a link by reference.",
+                 anchor and a link by reference. A file that is not UTF-8 is a finding.",
         reference: "ADR-0033, point 10",
     },
     Rule {

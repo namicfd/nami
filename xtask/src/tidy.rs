@@ -421,7 +421,7 @@ pub enum Part {
     /// `adr-reference`: the ADRs that every walked file, document and agent file cites exist;
     /// the file-tree rules on every file of the tree (`tree_files`); and `cross-ref`, that
     /// what the sources and documents cite is in the tree. It reads every file,
-    /// so any edit reruns it; it only scans text, modes and sizes, so it is cheap.
+    /// so any edit reruns it; it checks no syntax tree, so it is cheaper than the sources.
     References,
 }
 
@@ -499,8 +499,8 @@ fn is_registry_bound(rule: &str) -> bool {
 
 /// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget and
 /// its rows (`expect-listed`), read from `policy_root` if given, each crate's assertion density,
-/// `MODULE.bazel.lock`'s digests, and `callbacks-last-imported`, which reads a crate's type
-/// aliases across its files.
+/// `MODULE.bazel.lock`'s digests, `callbacks-last-imported`, which reads a crate's type aliases
+/// across its files, and `crate-header` on the roots of the nami crates.
 fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
     let paths = files_below(root, Path::new(""))?;
     let mut tally = workspace::Tally::new();
@@ -551,8 +551,10 @@ fn cross_ref_violations(root: &Path) -> io::Result<Vec<Violation>> {
         path.extension().is_some_and(|extension| extension == "rs" || extension == "md")
     };
     for relative in files.iter().filter(|path| is_read(path) && !is_exempt(path)) {
-        // `text-bytes` and `parse` report a file that is not UTF-8.
         let Ok(text) = String::from_utf8(fs::read(root.join(relative))?) else {
+            let message = "the file is not UTF-8, so what it cites cannot be read; save it as \
+                           UTF-8 (ADR-0033, point 10)";
+            violations.push(Violation::new(relative, 0, "cross-ref", message.to_owned()));
             continue;
         };
         violations.extend(docs::check_cross_refs(relative, &text, &citable));
@@ -1574,6 +1576,21 @@ mod tests {
     fn violations_print_in_compiler_style() {
         let violation = super::Violation::new(Path::new("a.rs"), 3, "line-length", "what; fix");
         assert_eq!(violation.to_string(), "a.rs:3: error[line-length]: what; fix");
+    }
+
+    // Goal: a document that is not UTF-8, whose citations cannot be read, is reported and not
+    // skipped. Method: one byte of Latin-1 in it, beside a document that is fine.
+    #[test]
+    fn cross_ref_reports_a_document_that_is_not_utf8() {
+        let scratch = Scratch::new("cross-ref-latin");
+        scratch.write("Cargo.toml", "[workspace]\n");
+        scratch.write("docs/fine.md", "See `docs/latin.md`.\n");
+        fs::write(scratch.root().join("docs/latin.md"), b"caf\xE9 `docs/gone.md`\n").unwrap();
+        let violations = super::cross_ref_violations(scratch.root()).unwrap();
+        let found: Vec<(&Path, &str)> =
+            violations.iter().map(|violation| (violation.path.as_path(), violation.rule)).collect();
+        assert_eq!(found, [(Path::new("docs/latin.md"), "cross-ref")], "only the Latin-1 file");
+        assert!(violations[0].message.contains("not UTF-8"), "{}", violations[0].message);
     }
 
     // Goal: a suppression whose reason names no ADR and no issue is reported at its line, wherever
