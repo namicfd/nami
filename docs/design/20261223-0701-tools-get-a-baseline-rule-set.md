@@ -95,10 +95,11 @@ compute no result, and their mistakes show as a failing check.
 6. **Kept, although the report would drop or replace them:**
    - `workflow-key-job`, `expect-budget`, `expect-listed`, `gamma-reason`, `gamma-variable` and
      `document-suppression`: the maintainer's ruling;
-   - `xtask/tests/clippy_fixtures.rs`, which plants a violation for each lint of the workspace table
-     and each ban of `clippy.toml`: clippy's own warning does not replace it. For a path that does
-     not resolve, or a lint it does not know, clippy warns, `-D warnings` does not turn that into an
-     error, and the gate passes with the ban off, `f64::max` for example;
+   - `xtask/tests/clippy_fixtures.rs`, which plants a violation for each lint of the workspace
+     table's `rust` and `clippy` parts and each ban of `clippy.toml`: clippy's own warning does not
+     replace it. For a path that does not resolve, or a lint it does not know, clippy at most warns,
+     and says nothing for `f64::max`. `-D warnings` makes no error of it, and the gate passes with
+     the ban off;
    - `assertion-shape`: its replacement, `clippy::manual_assert_eq`, is silent when the assertion
      has a message, and every nami assertion has one;
    - `orphan-module` for the product, by the maintainer's ruling of 2026-12-23 on #1149: Rust
@@ -296,6 +297,8 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
 - Points 4 to 6: tidy's registry and `lints/src/lib.rs`. The ratchet fails a later change that
   removes or narrows a rule that is left.
 - Point 7: the ratchet compares the list with its findings.
+- The rule `cross-ref` lets the documents below `docs/` still cite what this ADR removes: six names
+  and three paths in the tables of `xtask/src/tidy/docs.rs`.
 - That a new rule spares the tools has no check: `docs/playbooks/add-a-guardrail.md` asks for it.
 
 ## Consequences
@@ -368,5 +371,6 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
   into `variation_total`.
 - **Trials on 2026-12-23,** with the pinned tools: `ignore_without_reason` fires on a bare
   `#[ignore]`; `disallowed_names` fires on `tmp`; a ban whose path does not resolve, and an unknown
-  lint in a lint table, give a warning and exit 0 under `-D warnings`; `manual_assert_eq` fires
-  without a message and not with one; rustfmt reports a comment and a string over 100 columns.
+  lint in a lint table, give at most a warning (none for `f64::maxx`) and exit 0 under
+  `-D warnings`; `manual_assert_eq` fires without a message and not with one; rustfmt reports a
+  comment and a string over 100 columns.

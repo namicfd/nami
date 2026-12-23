@@ -151,7 +151,8 @@ non-negotiables or the rules in "When a check fails": those hold in full.
 
 Each rule is checked mechanically or in review; the tags in `docs/TIGER_STYLE.md` say which. The
 reference says where the reason is written down. The checks hold `crates/` to all of them, and
-`apps/` to the workspace lints, the dylint lints and the tidy rules that read apps. The tools
+`apps/` to the workspace lints, the tidy rules that read apps and, but for `taskui` and `viewer`,
+the dylint lints, whose nightly cannot build those two. The tools
 (`xtask`, `agent-token`, `task-model`, `lints`) have a baseline: formatting, compiler warnings, a
 short clippy table in their own manifests, and the tidy rules that apply everywhere
 (ADR-20261223-0701).
