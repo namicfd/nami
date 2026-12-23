@@ -1295,4 +1295,22 @@ mod tests {
         let lengths = Direction::ALL.map(|direction| coordinates.cell_volume(direction, cell));
         assert_eq!(lengths.map(f64::to_bits), [0.25_f64, 0.5, 2.0].map(f64::to_bits));
     }
+
+    // Goal: a block whose origin is not finite gives no coordinates. The spacing alone, which is
+    // all that the coordinates keep, does not show it.
+    #[test]
+    #[should_panic(expected = "the origin is finite")]
+    fn a_block_at_no_finite_origin_has_no_coordinates() {
+        let axis = |origin| AxisGeometry { origin, spacing: 0.25 };
+        let geometry = Geometry { row: axis(f64::NAN), along_y: axis(0.0), along_z: axis(0.0) };
+        let coordinates = Cartesian::of_block(&geometry);
+        unreachable!("the geometry must be refused, not give {coordinates:?}");
+    }
+
+    // Goal: a scheme is shown as its three components, in the order of the `scheme` keys.
+    #[test]
+    fn a_scheme_is_shown_as_its_components() {
+        let shown = AdvectionPlmMcHlleSspRk3::SCHEME.to_string();
+        assert_eq!(shown, "PLM MC / HLLE / SSP-RK3");
+    }
 }
