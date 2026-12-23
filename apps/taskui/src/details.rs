@@ -99,7 +99,7 @@ fn paragraphs(section: &str) -> Vec<String> {
             open = false;
         } else if fence || fenced || !open || starts_block(text) {
             found.push(line.trim_end().to_owned());
-            open = !fence && !fenced;
+            open = !fence && !fenced && !is_heading(text);
         } else {
             let last = found.last_mut().expect("an open paragraph has a first line");
             last.push(' ');
@@ -115,9 +115,13 @@ fn paragraphs(section: &str) -> Vec<String> {
 fn starts_block(text: &str) -> bool {
     assert!(!text.is_empty(), "a blank line begins nothing");
     let numbered = text.split_once(". ").is_some_and(|(number, _)| number.parse::<u32>().is_ok());
-    // A `#` without a space is no heading but, say, an issue's number.
-    let heading = text.starts_with('#') && text.trim_start_matches('#').starts_with(' ');
-    numbered || heading || ["- ", "* ", "|"].iter().any(|mark| text.starts_with(mark))
+    numbered || is_heading(text) || ["- ", "* ", "|"].iter().any(|mark| text.starts_with(mark))
+}
+
+/// True if `text`, a line without the space around it, is a heading. A `#` without a space after
+/// it is none but, say, an issue's number.
+fn is_heading(text: &str) -> bool {
+    text.starts_with('#') && text.trim_start_matches('#').starts_with(' ')
 }
 
 #[cfg(test)]
@@ -167,7 +171,8 @@ mod tests {
     #[test]
     fn a_paragraph_becomes_one_line() {
         let section = "One two\n#3 four.\n\n- first\n  goes on\n- second\n1. third\n\
-                       #### Head\n| a | b |\n| c | d |\n```\nlet one;\n\n  let two;\n```\n\
+                       #### Head\n\
+                       Below\nit.\n| a | b |\n| c | d |\n```\nlet one;\n\n  let two;\n```\n\
                        Last\nline.";
         let expected = [
             "One two #3 four.",
@@ -175,6 +180,7 @@ mod tests {
             "- second",
             "1. third",
             "#### Head",
+            "Below it.",
             "| a | b |",
             "| c | d |",
             "```",

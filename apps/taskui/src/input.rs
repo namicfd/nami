@@ -159,7 +159,9 @@ fn zoomed(zoom: u16, steps: i32) -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pointer, Shown, TURN_LINE, TURN_ZOOM, zoomed};
+    use std::iter::successors;
+
+    use super::{Pointer, STEPS_MAX, Shown, TURN_LINE, TURN_ZOOM, zoomed};
     use crate::app::testing::state;
     use crate::app::{Action, Pan, Point, State, WINDOW, ZOOM_MAX, ZOOM_MIN};
 
@@ -217,6 +219,43 @@ mod tests {
         let selected = shown.after(&Action::Select("a-held".to_owned())).expect("a task");
         pointer.press(spot(1000, 400), &selected.scene(WINDOW));
         assert_eq!(pointer.drag(spot(500, 400)), None, "a press on the details");
+    }
+
+    // Goal: the wheel keeps what is under the cursor there over a whole gesture, to the half pixel
+    // that rounding costs once, and not once a step. Method: turn it by single steps from the
+    // smallest zoom to the largest and back, with the board's corner close to the cursor, where one
+    // step moves it by less than half a pixel, and farther away. After each step, the distance
+    // between them is the first one, grown with the zoom.
+    #[test]
+    fn many_small_steps_keep_the_cursors_place() {
+        let place = spot(300, 200);
+        let turned = |shown: &State, turn: i32| {
+            let scene = shown.scene(WINDOW);
+            let action =
+                Pointer::idle().turn(turn, place, Shown { state: shown, scene: &scene })?;
+            Some(shown.after(&action).expect("a zoom"))
+        };
+        let gesture = |start: State, turn: i32| {
+            let steps = successors(Some(start), |last| turned(last, turn));
+            let (views, _): (Vec<State>, Vec<i32>) = steps.zip(0..STEPS_MAX).unzip();
+            views
+        };
+        for (left, top) in [(12, 13), (-12, -13), (1, 300)] {
+            let corner = Pan { left: place.left - left, top: place.top - top };
+            let small = state().after(&Action::Zoom(ZOOM_MIN)).expect("a zoom");
+            let larger = gesture(small.after(&Action::Pan(corner)).expect("a pan"), TURN_ZOOM);
+            let smaller = gesture(larger.last().expect("the first view").clone(), -TURN_ZOOM);
+            let ends = [&larger, &smaller].map(|views| views.last().map(|last| last.view().zoom));
+            assert_eq!(ends, [Some(ZOOM_MAX), Some(ZOOM_MIN)], "to both ends of the zoom");
+            assert!(larger.len().min(smaller.len()) > 50, "the steps are small");
+            for view in larger.iter().chain(&smaller).map(State::view) {
+                let zoom = i32::from(view.zoom);
+                // In 25ths of a pixel, as the smallest zoom is 25 percent.
+                let across = (place.left - view.pan.left) * 25 - left * zoom;
+                let down = (place.top - view.pan.top) * 25 - top * zoom;
+                assert!(across.abs().max(down.abs()) <= 13, "{left}, {top}: {view:?}");
+            }
+        }
     }
 
     // Goal: small turns of the wheel add up to a step, the zoom keeps the cursor's place, stops at

@@ -11,19 +11,21 @@ use std::str::FromStr;
 use anyhow::{Context as _, Result, anyhow};
 use task_model::json::{self, Value};
 
-use crate::app::{Pan, Point, State, Theme, View};
+use crate::app::{Pan, Point, Rest, State, Theme, View};
 use crate::model::{self, list_json, object_json, string, strings};
 use crate::scene::{Area, Element, Emphasis, Kind, Scene};
 
 /// `state` as one line of JSON.
 #[must_use]
 pub fn to_json(state: &State) -> String {
-    let View { selected, pan, zoom, scroll, theme, folded } = state.view();
+    let View { selected, pan, rest, zoom, scroll, theme, folded } = state.view();
     let names: Vec<String> = folded.iter().cloned().collect();
     let distance = [("left", pan.left.to_string()), ("top", pan.top.to_string())];
+    let part = [("left", rest.left.to_string()), ("top", rest.top.to_string())];
     let view = object_json(&[
         ("selected", selected.as_deref().map_or_else(|| "null".to_owned(), json::quote)),
         ("pan", object_json(&distance)),
+        ("rest", object_json(&part)),
         ("zoom", zoom.to_string()),
         ("scroll", scroll.to_string()),
         ("theme", json::quote(theme.name())),
@@ -39,8 +41,8 @@ pub fn to_json(state: &State) -> String {
 ///
 /// # Errors
 ///
-/// As [`model::from_json`], when a key of the view other than `scroll` and `theme` is missing, when
-/// one holds another kind of value, or as [`State::new`].
+/// As [`model::from_json`], when a key of the view other than `rest`, `scroll` and `theme` is
+/// missing, when one holds another kind of value, or as [`State::new`].
 pub fn from_json(text: &str) -> Result<State> {
     let board = model::from_json(text)?;
     let document = json::parse(text)
@@ -49,7 +51,7 @@ pub fn from_json(text: &str) -> Result<State> {
     State::new(board, view.unwrap_or_else(View::initial))
 }
 
-/// The view that `value` describes. One without `scroll` or `theme` has the first view's.
+/// The view that `value` describes. One without `rest`, `scroll` or `theme` has the first view's.
 fn view_from(value: &Value) -> Result<View> {
     let first = View::initial();
     Ok(View {
@@ -58,6 +60,10 @@ fn view_from(value: &Value) -> Result<View> {
             _ => Some(string(value, "selected")?),
         },
         pan: pan_from(value.get("pan").context("there is no `pan`")?)?,
+        rest: match value.get("rest") {
+            None => first.rest,
+            Some(part) => Rest { left: integer(part, "left")?, top: integer(part, "top")? },
+        },
         zoom: integer(value, "zoom")?,
         scroll: match value.get("scroll") {
             None => first.scroll,
@@ -151,7 +157,7 @@ fn describe(element: &Element) -> String {
 mod tests {
     use super::{from_json, text, to_json};
     use crate::app::testing::state;
-    use crate::app::{Action, Pan, State, Theme, WINDOW};
+    use crate::app::{Action, Pan, Point, Rest, State, Theme, WINDOW};
     use crate::model;
 
     /// The state after `actions`.
@@ -226,8 +232,9 @@ mod tests {
         assert_eq!(from_json(&bare).expect("a board"), state(), "the first state");
     }
 
-    // Goal: a view that lacks a key other than `scroll` and `theme`, holds another kind of value or
-    // does not fit the board is an error that says which. Method: spoil the JSON of a state.
+    // Goal: a view that lacks a key other than `rest`, `scroll` and `theme`, holds another kind of
+    // value or does not fit the board is an error that says which. Method: spoil the JSON of a
+    // state.
     #[test]
     fn a_spoiled_view_is_refused() {
         let json = to_json(&after(&[Action::Select("a-held".to_owned())]));
@@ -246,6 +253,23 @@ mod tests {
             let error = from_json(&json.replacen(from, into, 1)).expect_err("it is spoiled");
             assert!(format!("{error:#}").contains(expected), "{from}: {error:#}");
         }
+    }
+
+    // Goal: what rounding the pan cut off is in the state's JSON, so that a zoom goes on from a
+    // file as it would have without one, and a view without it has none.
+    #[test]
+    fn the_rest_of_the_pan_round_trips() {
+        let place = Point { left: 13, top: -13 };
+        let changed = after(&[Action::ZoomAt { percent: 104, place }]);
+        let json = to_json(&changed);
+        // The corner lies 0.52 pixels to the left, which is 0.48 right of a whole pixel.
+        let rest = "\"rest\": {\"left\": 31457, \"top\": -31457}, ";
+        assert!(json.contains(rest), "{json}");
+        assert_eq!(from_json(&json).expect("its own JSON"), changed, "{json}");
+        let bare = from_json(&json.replace(rest, "")).expect("a state");
+        assert_eq!(bare.view().rest, Rest { left: 0, top: 0 }, "the first view's");
+        let error = from_json(&json.replace("31457", "40000")).expect_err("over half a pixel");
+        assert!(format!("{error:#}").contains("no integer in its range"), "{error:#}");
     }
 
     // Goal: the scroll and the theme are in the state's JSON, a view without them has the first

@@ -23,6 +23,9 @@ pub const ZOOM_MAX: u16 = 400;
 /// than the largest board's size at the largest zoom.
 pub const PAN_MAX: i32 = 300_000;
 
+/// The parts of a logical pixel in which a [`Rest`] counts.
+const PARTS: i64 = 65_536;
+
 /// The size of the window that shows a state, in logical pixels.
 pub const WINDOW: WindowSize = WindowSize { width: 1280, height: 800 };
 
@@ -45,6 +48,9 @@ pub struct View {
     pub selected: Option<String>,
     /// How far the board is moved from its place.
     pub pan: Pan,
+    /// What rounding the pan to whole pixels cut off. The window does not show it, but the next
+    /// zoom around a point starts from it, so that small steps do not add up their roundings.
+    pub rest: Rest,
     /// The zoom in percent, from [`ZOOM_MIN`] to [`ZOOM_MAX`]. The board grows from its top left
     /// corner, which stays where it is.
     pub zoom: u16,
@@ -65,6 +71,15 @@ pub struct Pan {
     pub left: i32,
     /// The distance down.
     pub top: i32,
+}
+
+/// A distance of at most half a logical pixel, in 65,536ths of one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rest {
+    /// The distance to the right.
+    pub left: i16,
+    /// The distance down.
+    pub top: i16,
 }
 
 /// A point of the window in logical pixels, from its top left corner.
@@ -134,6 +149,7 @@ impl View {
         Self {
             selected: None,
             pan: Pan { left: 0, top: 0 },
+            rest: Rest { left: 0, top: 0 },
             zoom: board::FULL_SIZE,
             scroll: 0,
             theme: Theme::Dark,
@@ -215,7 +231,7 @@ impl State {
             }
             Action::Zoom(percent) => view.zoom = *percent,
             Action::ZoomAt { percent, place } => {
-                view.pan = pan_around(*place, view, *percent);
+                (view.pan, view.rest) = pan_around(*place, view, *percent);
                 view.zoom = *percent;
             }
             Action::ScrollDetails(lines) => {
@@ -267,20 +283,26 @@ impl From<Point> for Pan {
     }
 }
 
-/// The pan with which the board at the zoom `percent` has at `place` what it has there in `view`,
-/// to the nearest pixel.
-fn pan_around(place: Point, view: &View, percent: u16) -> Pan {
+/// The pan and its rest with which the board at the zoom `percent` has at `place` what it has there
+/// in `view`. The pan is rounded to the nearest pixel, and the rest is what that cuts off.
+fn pan_around(place: Point, view: &View, percent: u16) -> (Pan, Rest) {
     assert!(view.zoom > 0, "a zoom is positive");
-    let moved = |spot: i32, pan: i32| {
+    let moved = |spot: i32, pan: i32, rest: i16| {
+        let corner = i64::from(pan) * PARTS + i64::from(rest);
         // The distance from the board's corner to the place grows with the zoom.
-        let distance = (i64::from(spot) - i64::from(pan)) * i64::from(percent);
+        let distance = (i64::from(spot) * PARTS - corner) * i64::from(percent);
         let old = i64::from(view.zoom);
         let grown = (2 * distance + old).div_euclid(2 * old);
-        let left = i64::from(spot) - grown;
+        let left = i64::from(spot) * PARTS - grown;
+        let whole = (left + PARTS.div_euclid(2)).div_euclid(PARTS);
+        let part = i16::try_from(left - whole * PARTS).expect("at most half a pixel is cut off");
         // One out of an i32's range is out of the pan's range too, which refuses it.
-        i32::try_from(left).unwrap_or(if left < 0 { i32::MIN } else { i32::MAX })
+        let near = i32::try_from(whole).unwrap_or(if whole < 0 { i32::MIN } else { i32::MAX });
+        (near, part)
     };
-    Pan { left: moved(place.left, view.pan.left), top: moved(place.top, view.pan.top) }
+    let (left, left_rest) = moved(place.left, view.pan.left, view.rest.left);
+    let (top, top_rest) = moved(place.top, view.pan.top, view.rest.top);
+    (Pan { left, top }, Rest { left: left_rest, top: top_rest })
 }
 
 /// A board for the tests of the modules that show one.
