@@ -46,7 +46,7 @@ use ndf::index::{
     ProblemSection, ValueType, Variable, VariableNumber,
 };
 use ndf::read::{Output as Opened, Stored};
-use ndf::write::{Layout, Values, Writer};
+use ndf::write::{Layout, OutputWrite, Values, Writer};
 
 use crate::build_fields::BuildFields;
 use crate::config::{Config, KIND_CHECKPOINT, OutputKind, Reduction, echo};
@@ -212,6 +212,15 @@ pub struct FieldWriter<Field> {
     extents: Box<[Extent]>,
     /// Where the kind puts a variable's values.
     buffers: Buffers,
+}
+
+/// Which output time is written.
+#[derive(Clone, Copy, Debug)]
+struct OutputTime {
+    /// Its number.
+    number: u32,
+    /// The time and the steps that its index records.
+    moment: Moment,
 }
 
 /// The values of a variable of a block's record.
@@ -527,17 +536,35 @@ impl<Field: FieldOutput> FieldWriter<Field> {
     where
         Gather: Fn(BlockNumber, VariableNumber, &mut [f64]),
     {
+        assert!(self.blocks > 0, "an output holds a block");
+        let time = OutputTime { number, moment };
+        self.write_through(time, gather, |output, (block, variable), values| {
+            output.write(block, variable, values)
+        })
+    }
+
+    /// [`FieldWriter::write`], with each variable of each block written through `put`:
+    /// [`OutputWrite::write`], or in a test a stand-in that refuses a write.
+    fn write_through<Gather, Put>(
+        &mut self,
+        time: OutputTime,
+        gather: Gather,
+        put: Put,
+    ) -> Result<(), WriteError>
+    where
+        Gather: Fn(BlockNumber, VariableNumber, &mut [f64]),
+        Put: Fn(&OutputWrite<'_>, (BlockNumber, VariableNumber), Values<'_>) -> Result<(), Error>,
+    {
         let Self { field, writer, blocks, extents, buffers } = self;
-        assert!(*blocks > 0, "an output holds a block");
         assert!(!extents.is_empty(), "an output holds a variable");
         let refused = |refusal: String| WriteError::Refused(refusal.into_boxed_str());
-        let output = writer.begin(number, moment)?;
+        let output = writer.begin(time.number, time.moment)?;
         for block in (0..*blocks).map(BlockNumber::new) {
             for (position, extent) in (0_u32..).zip(&*extents) {
                 let variable = VariableNumber::new(position);
                 let slot = Slot { block, variable, values: buffers.unset(*extent) };
                 field.fill(slot, &gather).map_err(refused)?;
-                output.write(block, variable, buffers.filled(*extent))?;
+                put(&output, (block, variable), buffers.filled(*extent))?;
             }
         }
         Ok(output.finish()?)
@@ -606,9 +633,9 @@ mod tests {
     use ndf::toml::Value;
 
     use super::{
-        Checkpoint, Contents, Error, FieldOutput, FieldWriter, Fields, Initialised, Output, Place,
-        Provenance, RESULTS_VERSION, Reason, Request, Slot, ValuesMut, WriteError, read, unit_mesh,
-        variables,
+        Checkpoint, Contents, Error, FieldOutput, FieldWriter, Fields, Initialised, Output,
+        OutputTime, Place, Provenance, RESULTS_VERSION, Reason, Request, Slot, ValuesMut,
+        WriteError, read, unit_mesh, variables,
     };
     use crate::build_fields::{BuildFields, TreeState};
     use crate::config::KIND_CHECKPOINT;
@@ -1196,6 +1223,33 @@ mod tests {
         };
         assert_eq!(error.reason, Reason::System, "{error}");
         assert!(error.message.starts_with(&partial.display().to_string()), "{error}");
+    }
+
+    // Goal: a write of a block's values that the disk refuses ends the output time with the
+    // container's error, not a panic, and puts no output time in place. Method: the last write
+    // goes to a stand-in for a full disk, since the container sizes its files before the first.
+    #[test]
+    fn a_refused_write_of_a_block_is_the_container_s_error() {
+        let scratch = Scratch::new("refused-write");
+        let full = || {
+            let place = Place { path: Path::new("data-000"), line: None };
+            Error::new(Reason::System, place, "no space is left", "free some")
+        };
+        let last = (BlockNumber::new(1), VariableNumber::new(1));
+        let mut writer = writer(&scratch.output(), &made_up_build());
+        let time = OutputTime { number: 0, moment: MOMENT };
+        let written = writer.write_through(time, gather, |output, place, values| {
+            if place == last {
+                return Err(full());
+            }
+            output.write(place.0, place.1, values)
+        });
+        let refused = written.expect_err("the disk is full");
+        let WriteError::Container(error) = refused else {
+            panic!("the container refuses the write, not the kind: {refused}");
+        };
+        assert_eq!(error, full(), "the disk's refusal is passed on");
+        assert!(!scratch.time(0).exists(), "a refused output time is not in place");
     }
 
     // Goal: an output time that was not written is shown as the message of what refused it.
