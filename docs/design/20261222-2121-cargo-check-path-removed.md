@@ -98,8 +98,9 @@ ratchet and the nightly's cargo-gamma on cargo for now.
     the same-seed rerun now happens only when an input changes.
   - An acceptance test has Bazel's limit, not 120 s.
   - A format, clippy, rustdoc or test failure no longer ends with the sentence of ADR-0033,
-    point 8, as it did under `just`. `bazel/check.sh` never printed it; the stop hook, which runs
-    that script, still does (point 6).
+    point 8, as it did under `just`. Under `bazel/check.sh` these failures never did, except
+    clippy's on the lints' UI cases, which still does; the stop hook, which runs that script,
+    still ends with it (point 6).
   - Tidy's `cross-ref` no longer reports a citation, below `docs/`, of the three deleted commands
     and the three deleted files named at the end of this section.
 - **`.config/nextest.toml` has no gate that reads it.** It stays as it is, by the ruling, for whoever
