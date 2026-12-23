@@ -19,10 +19,10 @@
   (Enforcement: `extern-crate-std`), ADR-20261204-1501 (point 3, "`clippy.toml` configures no
   `disallowed-names`"; point 4), ADR-20261202-2241 (Known gap, the rule `abbreviation`),
   ADR-20261202-1021 (point 5: clippy's `ignore_without_reason` in place of tidy's `ignore-reason`,
-  and no reason asked of an `ignore` in a `cfg_attr` but Miri's), ADR-20261202-2045 (Enforcement:
-  `lint-library-order`), ADR-20261204-0428 (the `planned-task` case), ADR-20261217-0827
-  (`extern-crate-std`), ADR-20261207-0215 (Consequences: `taskui-doc-example`), ADR-20261222-1448
-  (Known gap, the passing case of `doc-tag`)
+  and no reason asked of an `ignore` in a `cfg_attr` whose predicate no checked build meets, but
+  Miri's), ADR-20261202-2045 (Enforcement: `lint-library-order`), ADR-20261204-0428 (the
+  `planned-task` case), ADR-20261217-0827 (`extern-crate-std`), ADR-20261222-1448 (Known gap, the
+  passing case of `doc-tag`)
 - Summary: Supersedes ADR-20261217-0631. `crates/` and `apps/` keep the full rule set. The tools
   (`xtask`, `agent-token`, `task-model`, `lints`) get a baseline: rustfmt, compiler warnings,
   clippy's pedantic group with a few lints and the bans of `clippy.toml`, and the tidy rules that
@@ -41,9 +41,10 @@ and changes it in three places: `apps/` gets the full set, `workflow-key-job` an
   agent transcripts: 82% of the fires of clippy, dylint and rustc, and 74% of tidy's on Rust files,
   were on the tools. Nine pull requests that only changed style touched about 19,000 lines in the
   tools and 599 in `crates/`.
-- **Some rules needed large readers for cases that nami does not have.** A Markdown reader of 2,080
-  lines found the doctests that two rules judged, and the tree has no doctest that compiles. The
-  naming rules followed names through `macro_rules!` calls, which `crates/` may not contain.
+- **Some rules needed large readers for cases that nami does not have.** A Markdown reader, of about
+  2,080 lines by the report's count, found the doctests that two rules judged, and the tree has no
+  doctest that compiles. The naming rules followed names through `macro_rules!` calls, which
+  `crates/` may not contain.
 - **Some repeat a stock tool.** rustfmt reports a line over 100 columns, and clippy a long function
   and an `#[ignore]` without a reason.
 
@@ -61,8 +62,8 @@ compute no result, and their mistakes show as a failing check.
    but `lints`, on whose code the gate runs no rustdoc, also have the three rustdoc lints of the
    workspace table. The two `allow_attributes` lints are there because an `#[allow]` would otherwise
    escape `expect-budget`, which the maintainer keeps. `lints` also allows `no_mangle_with_rust_abi`
-   and `option_option`, for the entry points and the query types that dylint and rustc prescribe.
-   dylint does not run on the tools.
+   and `option_option`, for the entry points that dylint prescribes and for two helpers of
+   `nami_recursion`. dylint does not run on the tools.
 3. **These tidy rules read the product only:** `unbounded-loop`, `test-goal`, `assertion-shape` and
    `orphan-module`. Every other rule that read the tools still does: they cost the tools nothing
    today.
@@ -76,11 +77,12 @@ compute no result, and their mistakes show as a failing check.
    |---|---|
    | `line-length` | rustfmt's `error_on_line_overflow` and `error_on_unformatted` |
    | `function-length` | `clippy::too_many_lines`, 60 lines of code |
-   | `ignore-reason` | `clippy::ignore_without_reason`, in the pedantic group, for a bare `#[ignore]`; `test-integrity` for `cfg_attr(miri, ignore)`; review for the reason of an `ignore` under another predicate; in the product, adding one to an existing test still needs the `changes-tests` label, and on a new test only review sees it |
+   | `ignore-reason` | `clippy::ignore_without_reason`, in the pedantic group, for a bare `#[ignore]` and for one in a `cfg_attr` whose predicate holds in the build that clippy checks; `test-integrity` for `cfg_attr(miri, ignore)`; review for the reason of an `ignore` under any other predicate; in the product, adding one to an existing test still needs the `changes-tests` label, and on a new test only review sees it |
    | `extern-crate-std` | the build of `base` and `kernels` for a target without `std` |
    | `abbreviation` | `clippy::disallowed_names`, for the whole names of local bindings and parameters outside `#[test]` functions and `#[cfg(test)]` modules, but `buf`, `dst` and `ptr`, which traits choose; review for the rest |
    | `unasserted-function` | `assertion-density`, on a crate's average |
-   | `doc-attribute-value`, `taskui-doc-example` | nothing: they served the doctest reader |
+   | `doc-attribute-value` | nothing: it served the doctest reader |
+   | `taskui-doc-example` | the test `taskui_has_no_doc_example` in `xtask/tests/bazel_hermetic.rs` |
    | `doc-tag`, `doc-tool-name`, `planned-task` | review |
    | `qualifier-last`, `callbacks-last`, `callbacks-last-imported` | review |
    | `comment-sentence`, `float-literal-form`, `float-eq-in-eq-fn`, `kernel-float-alias` | review |
@@ -314,8 +316,9 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
 - **An abbreviation passes the checks** inside a longer name, such as `cell_idx`; as the name of a
   field, a function, a constant, a type, a variant or a module; and anywhere in a `#[test]` function
   or a `#[cfg(test)]` module.
-- **A skip under a predicate other than Miri's needs no reason,** as in
-  `#[cfg_attr(target_os = "macos", ignore)]`.
+- **A skip under a predicate that is false where clippy runs needs no reason,** but for Miri's. The
+  gate on Linux passes `#[cfg_attr(target_os = "macos", ignore)]`, and every gate passes
+  `#[cfg_attr(not(debug_assertions), ignore)]`.
 - **A `dyn` or function pointer that a macro writes** is not reported. `nami_recursion` does not
   follow a call through one, so a cycle there is a gap again. On 2026-12-17 the libraries of the
   crates and of `task-model` held six, all from core's `#[derive(Debug)]`.
@@ -367,8 +370,8 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
 
 - **`unasserted-function` and `qualifier-last` fired on the product only, and made it worse in
   places.** The first made an error type's `Display::fmt` assert while it formats an error
-  (`crates/mesh/src/pool.rs`), and the second turned `total_variation`, the term of the literature,
-  into `variation_total`.
+  (`crates/mesh/src/pool.rs`), and the second, by the report's account, turned `total_variation`,
+  the term of the literature, into `variation_total`.
 - **Trials on 2026-12-23,** with the pinned tools: `ignore_without_reason` fires on a bare
   `#[ignore]`; `disallowed_names` fires on `tmp`; a ban whose path does not resolve, and an unknown
   lint in a lint table, give at most a warning (none for `f64::maxx`) and exit 0 under

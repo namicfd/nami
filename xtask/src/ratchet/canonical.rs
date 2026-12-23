@@ -45,7 +45,7 @@ pub struct Diff {
 const CHECK_LOOP_END: &str = "\"test-goal\", message));\n        }\n    }\n";
 
 /// The registry row that `trailing-space` sorts just before, by id.
-const NEXT_ROW: &str = "    Rule {\n        identifier: \"unasserted-function\",\n";
+const NEXT_ROW: &str = "    Rule {\n        identifier: \"unbounded-loop\",\n";
 
 /// A new line rule, `trailing-space`, with its registry row and two fixtures.
 ///
@@ -90,7 +90,7 @@ fn to_line_number(",
         reference: \"TIGER_STYLE.md, Style by the numbers\",
     },
     Rule {
-        identifier: \"unasserted-function\",
+        identifier: \"unbounded-loop\",
 ",
         },
     ],
