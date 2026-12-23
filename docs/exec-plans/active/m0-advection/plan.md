@@ -112,8 +112,8 @@ pub struct Properties {
 scheme cannot evaluate the exact solution. The wiring task adapts nami's solver to `Scheme` and
 calls the suite once per combination, with one line each.
 
-**The parts of the closed PR #4 that carry over** (`git fetch origin pull/4/head`, the active
-plan `advection-1d`) are the checks and their reasoning:
+**The parts of the closed PR #4 that carry over** (`git fetch origin pull/4/head`, that
+head's plan `advection-1d`) are the checks and their reasoning:
 
 - **Run conditions.** Every check runs with both signs of a, on at least two resolutions, none
   coarser than N = 32.
