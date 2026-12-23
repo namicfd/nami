@@ -81,9 +81,10 @@ The guardrail tooling is split in two.
   - the hooks, claims, tasks and issues (`hook.rs`, `task/`, `issue/`), `pull_request.rs`, `doctor.rs` and the token crate (`agent-token/`);
   - the dylint wrapper (`dylint.rs`), the number of the `#[expect]` budget (`expect-budget.txt`), and the ratchet itself (`ratchet.rs`, `ratchet/`);
 - in `lints/`: the manifest, the lockfile and the pinned nightly;
-- the workspace rules that have no cases (ADR-20261204-0428, point 4):
-  - `tidy/assertions.rs` holds assertion density's threshold, its cut-off and its own counting walk, moved out of `rust_source.rs`;
-  - the ADR rules, and the plan rules in `task/plan.rs`;
+- `task-model/`, the plan loader and the JSON parser that xtask's checks use (ADR-20261207-0532, point 3);
+- the parts of the workspace rules that stay in the core (ADR-20261204-0428, point 4):
+  - `tidy/assertions.rs` holds assertion density's threshold, its cut-off and its own counting walk, moved out of `rust_source.rs`. The rule has a workspace case, but one case cannot prove that every change to these only tightens;
+  - the ADR rules in `adr/`, and the plan rules in `task/plan.rs`;
 - `docs/TIGER_STYLE.md`, `docs/design/`, `docs/operations/`, `AGENTS.md` and `CLAUDE.md`.
 
 ### 2. Two classes: additive and edit
@@ -327,7 +328,7 @@ The ratchet lands in shadow mode first: the core moves, then `ratchet observe` a
   - the ratchet takes about 30 s for a tidy change and a minute for a lint change, with three placements per case.
 
   CI runners are slower. On a pull request, the head job has 15 minutes and the judging job 60, which includes installing `cargo-dylint` (several minutes) when something below `lints/` changed. In a merge group they have the times of point 5.
-- The workspace rules without cases (ADR-20261204-0428, point 4) stay in the trusted core, and the lint library's manifests with the owner, because nothing in the corpus covers them (#54).
+- The parts of the workspace rules that point 1 lists stay in the trusted core, and the lint library's manifests with the owner, because the corpus does not cover them, or not enough to prove a change (#54).
 - A head tool that crashes on a base case gives no verdict, so a flaky crash shows as a red ratchet.
 
 ## Alternatives considered

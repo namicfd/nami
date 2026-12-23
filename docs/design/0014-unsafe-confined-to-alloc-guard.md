@@ -4,8 +4,6 @@
 - Deciders: maintainer
 - Amends: ADR-0004 (enforcement of "no unchecked hints")
 - Summary: `unsafe_code` is `deny`, not `forbid`; `unsafe` exists only in `crates/alloc-guard`, with the repository's single `#[expect]`.
-- Changed: 2026-12-23, #1178, ruled by the maintainer: Consequences, the guard crate's sources have
-  no code owner
 
 ## Context
 
@@ -30,7 +28,7 @@ ADR-0004 relied on `unsafe_code = "forbid"` to exclude `assert_unchecked`, `unre
 ## Consequences
 
 - ADR-0003's no-allocation proof can be implemented in about 60 lines with no new dependency.
-- The unchecked hints stay excluded. They need `unsafe`, which tidy now rejects outside the guard crate, so the guarantee moves from the compiler to tidy plus review of a single crate.
+- The unchecked hints stay excluded. They need `unsafe`, which tidy now rejects outside the guard crate, so the guarantee moves from the compiler to tidy plus review of a single code-owned file.
 - Counts are kept per thread, so tests that run in parallel threads do not disturb each other.
 
 ## Alternatives considered

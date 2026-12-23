@@ -11,7 +11,7 @@
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Amends, the Summary and point 5 are not
   conditional, since the ADR is in force (ADR-20261129-1613, point 4)
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, the `unsafe` allow-list has no
-  code owner (ADR-0022)
+  code owner (ADR-0022), and the budget rises by one, whatever it is then
 
 ## Context
 
@@ -46,9 +46,9 @@ library. ADR-0034 accepted a small binding crate in principle. This ADR gives it
 ## Enforcement
 
 - Tidy: the `unsafe` allow-list grows from `crates/alloc-guard` to also include `crates/fabric`,
-  and `xtask/expect-budget.txt` goes from 1 to 2, both in M7. The budget is a protected
-  path. The allow-list, in `xtask/src/tidy/rust_source.rs`, is a rule path without a code owner
-  (ADR-0022).
+  and `xtask/expect-budget.txt` rises by one, for `fabric`'s `#[expect(unsafe_code)]`, both in
+  M7. The budget is a protected path. The allow-list, in `xtask/src/tidy/rust_source.rs`, is a
+  rule path without a code owner (ADR-0022).
 - Clippy: `undocumented_unsafe_blocks = "deny"` (ADR-0014) already requires the `// SAFETY:`
   comments. No tidy rule duplicates it (ADR-0006).
 - The ADR-0001 dependency check is unchanged: no external crate.
