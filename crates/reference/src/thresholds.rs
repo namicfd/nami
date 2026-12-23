@@ -1758,7 +1758,7 @@ mod tests {
         [larger(larger(llf, hlle), larger(hllc, godunov)), llf]
     }
 
-    /// ½ parts the controls from the no-op, at ratio 1, by a factor of 2 on each side.
+    /// The ratio ½ parts the controls from the no-op, at ratio 1, by a factor of 2 on each side.
     fn m2_riemann_moved_correctly() {
         let flows = RiemannProblem::ALL.map(RiemannProblem::flow);
         let [most, _] = m2_controls_most(&flows);

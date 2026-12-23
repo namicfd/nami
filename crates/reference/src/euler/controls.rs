@@ -73,6 +73,8 @@ fn combine(face: &Face, [first, second, third]: [f64; 3]) -> [f64; 5] {
         let physical = first * flux_left[part] + second * flux_right[part];
         physical + third * (after[part] - before[part])
     });
+    assert!(first >= 0.0, "the left state's flux has the weight {first}, not negative");
+    assert!(second >= 0.0, "the right state's flux has the weight {second}, not negative");
     assert!(third <= 0.0, "a flux dissipates");
     assert!(flux.iter().all(|part| part.is_finite()), "the flux of admissible states is finite");
     flux
@@ -155,6 +157,8 @@ impl Flux for Hllc {
         let ([normal_left, ..], [normal_right, ..]) = (left.velocity, right.velocity);
         let mass_left = left.density * (lower - normal_left);
         let mass_right = right.density * (upper - normal_right);
+        assert!(mass_left < 0.0, "the left wave runs into the left gas");
+        assert!(mass_right > 0.0, "the right wave runs into the right gas");
         let push = mass_left * normal_left - mass_right * normal_right;
         let contact = (right.pressure - left.pressure + push) / (mass_left - mass_right);
         assert!(lower <= contact, "S* = {contact} is at least S_L = {lower}");
@@ -303,6 +307,7 @@ impl<F: Flux, E: Ends> DonorCell<F, E> {
     /// with `ratio` = Δt / Δx.
     fn update(&mut self, states: &[State], ratio: f64) {
         assert!(ratio > 0.0, "a step moves time forward");
+        assert_eq!(states.len(), self.padded[0].len(), "every cell and ghost has a state");
         let fluxes: Box<[[f64; 5]]> = states
             .windows(2)
             .map(|pair| {
@@ -360,6 +365,7 @@ impl<F: Flux, E: Ends> EulerScheme for DonorCell<F, E> {
         let remaining = time - self.time;
         let last = remaining <= full;
         let step = if last { remaining } else { full };
+        assert!(step > 0.0, "a step moves time forward, not by {step}");
         self.update(&states, step * cells);
         self.time = if last { time } else { self.time + step };
         self.steps += 1;

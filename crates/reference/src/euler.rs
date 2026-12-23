@@ -181,6 +181,7 @@ impl Flow {
     pub(crate) fn past_the_ends() -> [Self; 2] {
         let Riemann { left, right, origin } = RiemannProblem::ToroOne.riemann();
         assert_eq!(origin.to_bits(), 0.5_f64.to_bits(), "Sod's jump lies on the mirror's axis");
+        assert!(OUTFLOW_END_TIME > RiemannProblem::ToroOne.end_time(), "they outlast its run");
         let mirrored = Riemann { left: right.mirrored(), right: left.mirrored(), origin };
         let runs = [("Sod", Riemann { left, right, origin }), ("mirrored Sod", mirrored)];
         runs.map(|(label, riemann)| Self { label, riemann, end_time: OUTFLOW_END_TIME })
@@ -632,6 +633,9 @@ fn shock_position(problem: RiemannProblem, averages: [&[f64]; 5]) -> Result<(), 
 /// stopping at the first failure.
 fn outflow<S: EulerScheme>() -> Result<(), EulerFailure> {
     for flow in Flow::past_the_ends() {
+        let [first, .., last] = Solution::new(flow.riemann).places(flow.end_time);
+        assert!(first < 0.0, "the left wave's head has left through x = 0, to {first}");
+        assert!(last > 1.0, "the right wave's head has left through x = 1, to {last}");
         for cells in RESOLUTIONS.map(CellCount::new) {
             let averages = flow
                 .evolve::<S>(cells)

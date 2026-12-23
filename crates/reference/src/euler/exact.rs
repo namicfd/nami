@@ -96,6 +96,7 @@ pub(crate) fn seventh_root_within(value: f64, iterations_max: u32) -> f64 {
         root = next;
     }
     assert!(converged, "the seventh root of {value} converges within {iterations_max} iterations");
+    assert!(root > 0.0, "the root of a positive value is positive, not {root}");
     if value > 1.0 { root.recip() } else { root }
 }
 
@@ -257,6 +258,7 @@ impl Side {
             velocity: [normal, second, third],
             pressure: behind,
         };
+        assert!(star.density > 0.0, "the gas behind a wave has a density, {}", star.density);
         // A wave of no strength has its head and its tail within round-off of each other.
         let wave = Wave { head: smaller(head, tail), tail, star };
         assert!(wave.tail < normal, "the wave runs ahead of the contact");
@@ -275,6 +277,7 @@ impl Side {
     /// The normal velocity inside a rarefaction at the depth `depth`, `u_K` + 5 `c_K` (1 − s).
     fn normal_at(self, depth: f64) -> f64 {
         let [own, ..] = self.state.velocity;
+        assert!(depth > 0.0, "a fan's sound speed is positive");
         let normal = own + 5.0 * self.sound * (1.0 - depth);
         assert!(normal.is_finite(), "the velocity inside a fan is finite");
         normal
@@ -371,6 +374,7 @@ pub(crate) fn star_pressure(left: State, right: State, iterations_max: u32) -> S
         "the star pressure of {left:?} and {right:?} converges within {iterations_max} iterations"
     );
     let Some(star) = found else { unreachable!("the assertion above holds") };
+    assert!(star.pressure.is_finite(), "the star pressure is finite");
     star
 }
 
@@ -432,6 +436,7 @@ impl Solution {
         let [change_left, change_right] = sides.map(|side| side.jump(star.pressure).change);
         let ([normal_left, ..], [normal_right, ..]) = (left.velocity, right.velocity);
         let contact = f64::midpoint(normal_left, normal_right) + 0.5 * (change_right - change_left);
+        assert!(contact.is_finite(), "the contact moves at a finite speed");
         let [side_left, side_right] = sides;
         let waves =
             [side_left.wave(star.pressure, contact), side_right.wave(star.pressure, -contact)];
@@ -580,6 +585,7 @@ pub(crate) fn exact_cell_averages(
     time: f64,
 ) -> [Box<[f64]>; 5] {
     let count = cells.value();
+    assert!(time >= 0.0, "the time {time} is not negative");
     assert!(count.is_power_of_two(), "the cell edges must be exact: N = {count}");
     assert!(count <= CELLS_LIMIT, "at most {CELLS_LIMIT} cells, got {count}");
     let (solution, scale) = (Solution::new(problem), f64::from(count));
