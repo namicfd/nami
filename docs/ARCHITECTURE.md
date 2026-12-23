@@ -281,7 +281,8 @@ The topic has three parts:
 
   It also found that a copy of `kernels::math::sqrt` as written today (libm's legacy-SSE `sqrtsd`,
   with an `assert!` on every call) drops nami to 0.1× of Athena++ (below the 0.8× failure line)
-  or 0.9× (below the 1.0× target), depending on inlining. That needs its own decision before M2.
+  or 0.9× (below the 1.0× target), depending on inlining. The decision on
+  `sqrt` is deferred to M4 (the M2 plan, open question 1).
 
 ### 4(b) Extension points and how they compose (agreed)
 
@@ -347,7 +348,8 @@ combination of extension points in Rust types. The runtime configuration sets on
 
 **How this list maps onto § 2's.** Wave-speed bounds and the eigenvector trait are parts of the
 equation-system point, split into small traits, not new extension points. The equation of state
-belongs to the equation system, and its interface is designed with M2. Refinement criteria stay an
+belongs to the equation system: M2's γ-law lives in Euler's parameters, and a trait of its own
+comes with the second adiabatic one (the M2 plan, open question 2). Refinement criteria stay an
 extension point whose interface comes later, with M9 (ADR-0037). The interface of user-defined
 outputs is the trait `solver::output::FieldOutput`, which a problem composes with
 `Problem::own_outputs` ([ADR-20261222-2149](decisions/20261222-2149-outputs-interface.md)); § 6
