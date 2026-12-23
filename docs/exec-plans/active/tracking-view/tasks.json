@@ -99,7 +99,7 @@
         "taskui::snapshot::tests::the_text_snapshot_names_every_visible_card",
         "taskui::golden::the_board_matches_its_golden_image"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "taskui-board",
