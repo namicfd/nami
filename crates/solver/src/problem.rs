@@ -1202,7 +1202,8 @@ mod tests {
     // Goal: every combination allows the boundaries of its row in
     // `reference::combinations::TABLE`, in the row's order and no other, so that `Solver::init`
     // refuses a boundary that the row's checks do not run. Method: find the row of each entry's
-    // system and scheme, and compare the names of the variants, which the two enums share.
+    // system and scheme, and compare the names of the variants: a
+    // boundary's variant has the same name in both enums.
     #[test]
     fn each_combination_allows_the_boundaries_of_its_row() {
         for (name, system, scheme, _, boundaries) in entries() {
