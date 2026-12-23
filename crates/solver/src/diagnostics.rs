@@ -449,17 +449,19 @@ mod tests {
 
     // Goal: a message that fills the buffer to its last byte is written whole, and once a message
     // is cut nothing after the cut is written, even a character that would still fit. Method: the
-    // buffer has an odd number of bytes for the message, so characters of two bytes leave one.
+    // buffer has an odd number of bytes for the message, so characters of two bytes leave one, and
+    // the character of one byte comes in a piece of its own, which the escaper is given after the
+    // cut.
     #[test]
     fn a_message_is_cut_only_when_it_does_not_fit() {
         let room = ERROR_LINE_CAPACITY - "ERROR ".len() - " [truncated]\n".len();
-        assert_eq!(room % 2, 1, "characters of two bytes leave one byte");
+        assert_eq!(room.rem_euclid(2), 1, "characters of two bytes leave one byte");
         let whole = "a".repeat(room);
-        let fitting = "é".repeat(room / 2);
+        let (fitting, cut, after) = ("é".repeat(room.div_euclid(2)), "é", "a");
         let mut storage = vec![0_u8; 4096];
         let mut writer = ErrorWriter::new(Cursor::new(storage.as_mut_slice()));
         writer.write_error(format_args!("{whole}")).unwrap();
-        writer.write_error(format_args!("{fitting}éa")).unwrap();
+        writer.write_error(format_args!("{fitting}{cut}{after}")).unwrap();
         let written = usize::try_from(writer.into_sink().position()).unwrap();
         let lines = lines(&storage[..written]);
         assert_eq!(lines.len(), 2, "one line per error");

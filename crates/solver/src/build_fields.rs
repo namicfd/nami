@@ -150,9 +150,9 @@ impl TreeState {
 }
 
 /// Whether `text` is `length` lowercase hexadecimal digits.
-fn hexadecimal(text: &str, length: usize) -> bool {
+fn hexadecimal(text: &str, length: u32) -> bool {
     let digits = text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-    text.len() == length && digits
+    u32::try_from(text.len()) == Ok(length) && digits
 }
 
 /// Whether `target` has the three or four parts of a target triple, separated by hyphens.
