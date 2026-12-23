@@ -275,8 +275,12 @@ What the generic checks become for Euler (`m2-reference-contract`):
   momentum permuted cyclically along y and z;
 - **mirror:** reflect and negate the normal velocity (Numerics);
 - **conservation** of each of the five totals. On a periodic run they keep their values. On an
-  outflow run they change, while no wave has reached a boundary, by t times the difference of
-  the far states' fluxes. The margins are derived for Euler's fluxes, as M1's are for Burgers';
+  outflow run they change by t times the difference of the far states' fluxes while no signal
+  of the scheme can have reached a boundary, and the check stops the run there. The scheme's
+  signal runs ahead of the exact wave: a stage carries data one cell for donor cell and two for
+  PLM. So the check takes at most as many steps as the cells that one step crosses, over all its
+  stages, go into the far cells: those at an end that start in its far state, counted at the end
+  that has fewer. The margins are derived for Euler's fluxes, as M1's are for Burgers';
 - **admissible:** every average that a check reads has ρ > 0 and p > 0. It runs on every Euler
   row, as an invariant of ADR-0007's first tier, which lists positivity; no row can opt out of
   it;
