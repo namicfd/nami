@@ -29,6 +29,7 @@
 use base::index::CellCount;
 
 use crate::checks::euler::square_root;
+use crate::checks::invariants::sum_compensated;
 use crate::contract::EulerVariable;
 #[cfg(test)]
 use crate::contract::pressure;
@@ -51,12 +52,20 @@ pub(crate) const NEWTON_ITERATIONS_MAX: u32 = 32;
 const CELLS_LIMIT: u32 = 1 << 20;
 
 /// The larger of two values, finite or not, but no NaN.
+///
+/// # Symmetric
+///
+/// The larger of two values does not depend on their order, except for the sign of a zero.
 pub(crate) fn larger(left: f64, right: f64) -> f64 {
     assert!(left.partial_cmp(&right).is_some(), "{left} and {right} are numbers");
     if right > left { right } else { left }
 }
 
 /// The smaller of two values.
+///
+/// # Symmetric
+///
+/// The smaller of two values does not depend on their order, except for the sign of a zero.
 pub(crate) fn smaller(left: f64, right: f64) -> f64 {
     -larger(-left, -right)
 }
@@ -240,8 +249,9 @@ impl Side {
         jump
     }
 
-    /// The wave between the state and the star state of pressure `behind` and velocity `normal`.
-    fn wave(self, behind: f64, normal: f64) -> Wave {
+    /// The wave between the state and the star state, whose contact is `contact`.
+    fn wave(self, contact: Contact) -> Wave {
+        let Contact { pressure: behind, normal } = contact;
         let State { density, velocity: [own, second, third], pressure: ahead } = self.state;
         let ratio = behind / ahead;
         let (head, tail, ratio_density) = if ratio > 1.0 {
@@ -265,11 +275,11 @@ impl Side {
         wave
     }
 
-    /// The sound speed at the speed `speed` inside a rarefaction whose head moves at `head`, over
-    /// that of the state: s = 1 − (ξ − `ξ_head`)/(6 `c_K`).
-    fn depth(self, head: f64, speed: f64) -> f64 {
+    /// The sound speed at the speed `speed` inside the rarefaction `wave`, over that of the state:
+    /// s = 1 − (ξ − `ξ_head`)/(6 `c_K`).
+    fn depth(self, wave: Wave, speed: f64) -> f64 {
         assert!(speed.is_finite(), "a speed inside a fan is finite");
-        let depth = 1.0 - (speed - head) / (6.0 * self.sound);
+        let depth = 1.0 - (speed - wave.head) / (6.0 * self.sound);
         assert!(depth > 0.0, "a fan ends before the vacuum, at s = {depth}");
         depth
     }
@@ -322,7 +332,16 @@ pub(crate) fn mean_of_product(factors: &[[f64; 2]]) -> f64 {
         }
         count += 1.0;
     }
-    coefficients.iter().sum::<f64>() / count
+    sum_compensated(coefficients.iter().copied()) / count
+}
+
+/// What the two star states share, in a side's own frame.
+#[derive(Clone, Copy, Debug)]
+struct Contact {
+    /// The star pressure p*.
+    pressure: f64,
+    /// The normal velocity u*, that of the contact.
+    normal: f64,
 }
 
 /// A side's wave and the state behind it, in the side's own frame.
@@ -438,8 +457,11 @@ impl Solution {
         let contact = f64::midpoint(normal_left, normal_right) + 0.5 * (change_right - change_left);
         assert!(contact.is_finite(), "the contact moves at a finite speed");
         let [side_left, side_right] = sides;
-        let waves =
-            [side_left.wave(star.pressure, contact), side_right.wave(star.pressure, -contact)];
+        let pressure = star.pressure;
+        let waves = [
+            side_left.wave(Contact { pressure, normal: contact }),
+            side_right.wave(Contact { pressure, normal: -contact }),
+        ];
         Self { sides, waves, contact, origin }
     }
 
@@ -468,12 +490,12 @@ impl Solution {
     }
 
     /// The means of the conserved variables over `piece`, which lies in the fan of the side
-    /// `side`, whose head moves at `head`, in the side's own frame.
-    fn fan_mean(&self, side: Side, head: f64, piece: Piece) -> [f64; 5] {
+    /// `side`, whose wave is `wave`, in the side's own frame.
+    fn fan_mean(&self, side: Side, wave: Wave, piece: Piece) -> [f64; 5] {
         let Piece { start, end, time } = piece;
         assert!(time > 0.0, "a fan opens after t = 0");
         assert!(start < end, "a piece of a fan is not empty");
-        side.fan_mean([start, end].map(|place| side.depth(head, (place - self.origin) / time)))
+        side.fan_mean([start, end].map(|place| side.depth(wave, (place - self.origin) / time)))
     }
 
     /// The means of the conserved variables over `piece`, which lies in the part `part`.
@@ -483,7 +505,7 @@ impl Solution {
         assert!(piece.start < piece.end, "a mean is taken over a piece that is not empty");
         let mean = match part {
             Part::Left => left.state.conserved(),
-            Part::LeftFan => self.fan_mean(left, wave_left.head, piece),
+            Part::LeftFan => self.fan_mean(left, wave_left, piece),
             Part::LeftStar => star_left.conserved(),
             Part::RightStar => star_right.conserved(),
             Part::RightFan => {
@@ -494,8 +516,7 @@ impl Solution {
                     end: reflected(piece.start),
                     time: piece.time,
                 };
-                let [mass, normal, second, third, energy] =
-                    self.fan_mean(right, wave_right.head, own);
+                let [mass, normal, second, third, energy] = self.fan_mean(right, wave_right, own);
                 [mass, -normal, second, third, energy]
             }
             Part::Right => right.state.mirrored().conserved(),
@@ -565,7 +586,7 @@ impl Solution {
         let state = if own <= wave.head {
             side.state
         } else if own < wave.tail {
-            side.fan_state(side.depth(wave.head, own))
+            side.fan_state(side.depth(wave, own))
         } else {
             wave.star
         };
