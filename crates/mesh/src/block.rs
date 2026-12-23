@@ -52,6 +52,7 @@ impl BlockLayout {
              {interior:?} with {ghosts:?} ghost cells per side and {variables:?}"
         );
         let extents = block_layout_extents(interior, ghosts);
+        // #[gamma::skip(collection.reverse_array, reason = "`contains` ignores the order")]
         let active = [extents.row, extents.along_y, extents.along_z].map(is_active);
         assert!(active.contains(&true), "a block has at least one active axis");
         let layout = Self { shape: BlockShape::new(extents), variables };
@@ -73,6 +74,7 @@ impl BlockLayout {
         assert!(variables.value() > 0, "a block holds at least one variable");
         let extents = block_layout_extents(interior, ghosts);
         let mut checked_values = Some(variables.value());
+        // #[gamma::skip(collection.reverse_array, reason = "every order gives the same result")]
         for extent in [extents.row, extents.along_y, extents.along_z] {
             let both_sides = extent.ghosts.value().checked_mul(2);
             let axis_cells =
@@ -493,5 +495,31 @@ mod tests {
         let layout =
             BlockLayout::new(interior([4, 1, 1]), CellCount::new(1), VariableCount::new(0));
         unreachable!("BlockLayout::new must panic, not return {layout:?}");
+    }
+
+    // Goal: a view for reading refuses an inadmissible geometry too, as
+    // `a_zero_spacing_is_rejected` checks for a view for writing.
+    #[test]
+    #[should_panic(expected = "the spacing is positive")]
+    fn a_zero_spacing_is_rejected_for_reading() {
+        let layout =
+            BlockLayout::new(interior([4, 1, 1]), CellCount::new(1), VariableCount::new(1));
+        let flat = Geometry { along_y: AxisGeometry { origin: 0.0, spacing: 0.0 }, ..geometry() };
+        let values = vec![0.0; layout.values().to_usize()];
+        let block = super::Block::new(layout, flat, &values);
+        unreachable!("Block::new must panic, not return {block:?}");
+    }
+
+    // Goal: of two axes that break the rule, the message names the first, x before z, so the
+    // same geometry always gives the same message. Method: a NaN origin along x and a zero
+    // spacing along z, which fail different assertions.
+    #[test]
+    #[should_panic(expected = "the origin is finite")]
+    fn the_first_inadmissible_axis_is_named() {
+        let lost = AxisGeometry { origin: f64::NAN, spacing: 0.25 };
+        let flat = AxisGeometry { origin: 0.0, spacing: 0.0 };
+        let geometry = Geometry { row: lost, along_z: flat, ..geometry() };
+        geometry.assert_admissible();
+        unreachable!("assert_admissible must panic on {geometry:?}");
     }
 }

@@ -600,6 +600,19 @@ mod tests {
         }
     }
 
+    // Goal: as `the_flag_is_false_for_each_wrong_bound`, for a speed just below a state's signal
+    // speed: a shortfall of any size makes the flag false. Method: the states 3 and 1 on either
+    // side, whose signal speeds are 6 and 2, at the speed 5.5; the speed 6 passes.
+    #[test]
+    fn a_speed_just_below_a_states_bound_trips_the_row_backstop() {
+        let symmetric = SignalSpeeds { lower: -6.0, upper: 6.0 };
+        for (left, right) in [(3.0, 1.0), (1.0, 3.0)] {
+            let face = Face { left, right };
+            assert!(!checks_pass(face, symmetric, 5.5), "{left}, {right}: 5.5 is below 6");
+            assert!(checks_pass(face, symmetric, 6.0), "{left}, {right}: 6 reaches 6");
+        }
+    }
+
     // Goal: the positive space of the flag. Bounds that reach both states' signal speeds
     // exactly, or exceed them, give true, and so does LLF's own flag on advection's exact
     // bounds and on the wider bounds of `a_speed_at_or_above_the_bound_is_accepted`. There LLF

@@ -83,6 +83,7 @@ impl Reconstruction for DonorCell {
     fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64], face_row: FaceRow) {
         assert_eq!(face_row.direction, Direction::AlongX, "the faces within a row are normal to x");
         let cell_count = CellCount::from_usize(cells.len());
+        // #[gamma::skip(arith.mul_to_div, reason = "the ghost width is 1, so both give 2")]
         let ghosts = 2 * Self::GHOST_WIDTH.value();
         assert!(cell_count.value() > ghosts, "a row holds an interior cell and its ghost cells");
         let faces = CellCount::from_usize(left.len());
@@ -145,6 +146,7 @@ impl<L: Limiter> Reconstruction for Plm<L> {
     fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64], face_row: FaceRow) {
         assert_eq!(face_row.direction, Direction::AlongX, "the faces within a row are normal to x");
         let cell_count = CellCount::from_usize(cells.len());
+        // #[gamma::skip(arith.mul_to_add, reason = "the ghost width is 2, so both give 4")]
         let ghosts = 2 * Self::GHOST_WIDTH.value();
         assert!(cell_count.value() > ghosts, "a row holds an interior cell and its ghost cells");
         let faces = CellCount::from_usize(left.len());
@@ -781,5 +783,20 @@ mod tests {
         let row = [1.0, 2.0];
         let (mut left, mut right) = ([0.0; 2], [0.0]);
         Plm::<Minmod>::faces_across_rows(&[&row, &row, &row, &row], &mut left, &mut right, ACROSS);
+    }
+
+    // Goal: one slope outside Sweby's TVD region is enough to stop the row, whichever side of the
+    // face it is on. Method: the `Steep` limiter on averages that are flat on one side of the
+    // face. On 0, 1, 2, 2 the slope of the cell below is 3, above the bound 2, and that of the
+    // cell above is 0, inside the region; on 0, 1, 1, 2 the cell below has the slope 0, and the
+    // cell above, whose backward difference is 0, the slope 3 where only 0 is allowed.
+    #[test]
+    fn one_slope_outside_the_tvd_region_trips_the_row_backstop() {
+        for cells in [[0.0, 1.0, 2.0, 2.0], [0.0, 1.0, 1.0, 2.0]] {
+            let result = catch_unwind(|| plm_across::<Steep>(&cells));
+            let message = panic_text(result.expect_err("the row's assertion must fail"));
+            let expected = format!("TVD region, first at the averages Some({cells:?})");
+            assert!(message.contains(&expected), "{cells:?}: {message}");
+        }
     }
 }
