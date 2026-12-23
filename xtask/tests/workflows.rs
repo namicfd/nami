@@ -4467,15 +4467,31 @@ fn both_build_cache_steps_read_the_same_cache() {
     assert!(key(saving).is_some(), "the build cache has a key");
 }
 
+/// Fails unless the recipe `doc` runs rustdoc on the workspace, private items included, with
+/// warnings denied, and both `just check` and the job `gate (checks)` run it.
+fn assert_just_runs_rustdoc() {
+    let justfile = read("justfile");
+    let command = "RUSTDOCFLAGS=\"-D warnings\" cargo doc --workspace --no-deps \
+                   --document-private-items --locked --quiet || cargo xtask way-out";
+    assert_eq!(recipe_commands(&justfile, "doc"), [command], "`just doc`");
+    let check = justfile.lines().find_map(|line| line.strip_prefix("check:")).unwrap_or_default();
+    assert!(check.split_whitespace().any(|recipe| recipe == "doc"), "`just check` runs doc");
+    let job = job_named(&read(".github/workflows/ci.yml"), "gate (checks)");
+    let run = job.lines.iter().find_map(|line| line.strip_prefix("run: just ")).unwrap_or_default();
+    assert!(run.split_whitespace().any(|recipe| recipe == "doc"), "`gate (checks)` runs doc");
+}
+
 // Goal: CI's required gate runs rustdoc on every workspace package, private items included, with
-// warnings denied (the strict-rust plan, task `rustdoc-gate`). Method: follow the path from the job
-// to the flags. The Bazel gate job runs `bazel/check-full.sh`, whose `check` part builds `//...`
-// and which adds no tag filter of its own; `cargo_package`, which makes the targets of every
-// package, documents each library and each binary through `_rustdoc`, whose target denies warnings;
-// `.bazelrc` leaves the tag `rustdoc` out only of the nightly and release builds; and Cargo.toml
-// turns the three rustdoc lints on.
+// warnings denied (the strict-rust plan, task `rustdoc-gate`), on either of its paths. Method:
+// follow each path from the job to the flags. On the cargo path, `gate (checks)` runs `just doc`,
+// a recipe of `just check` too, which runs `cargo doc`. On the Bazel path, the Bazel gate job runs
+// `bazel/check-full.sh`, whose `check` part builds `//...` and which adds no tag filter of its own;
+// `cargo_package`, which makes the targets of every package, documents each library and each binary
+// through `_rustdoc`, whose target denies warnings; `.bazelrc` leaves the tag `rustdoc` out only of
+// the nightly and release builds; and Cargo.toml turns the three rustdoc lints on.
 #[test]
 fn ci_gate_runs_rustdoc_with_warnings_denied() {
+    assert_just_runs_rustdoc();
     let job = job_named(&read(".github/workflows/ci.yml"), "gate (bazel)");
     let gate = "bazel/check-full.sh --config=ci";
     assert!(job.lines.iter().any(|line| line == gate), "the job runs {gate}: {:?}", job.lines);
@@ -4492,6 +4508,7 @@ fn ci_gate_runs_rustdoc_with_warnings_denied() {
                 rustdoc_flags = [\"--document-private-items\", \"-Dwarnings\"],\n        \
                 tags = [RUSTDOC],\n    )\n";
     assert!(packages.contains(rule), "private items included, warnings denied: {rule}");
+    assert_eq!(count("RUSTDOC = \"rustdoc\""), 1, "the tag is no tag that Bazel skips");
     let settings = read(".bazelrc");
     let filters: Vec<&str> =
         settings.lines().filter(|line| line.contains("build_tag_filters")).collect();

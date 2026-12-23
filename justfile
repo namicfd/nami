@@ -10,7 +10,7 @@ default:
 # Fast gate, run before every commit (target: under 60 s). A failure of any of its recipes ends
 # with the way-out sentence, which `cargo xtask way-out` prints and tidy prints itself (ADR-0033,
 # point 8).
-check: fmt-check tidy clippy test
+check: fmt-check tidy clippy doc test
 
 # Full gate: the fast gate plus supply-chain checks, compiler-level lints, and the tests of
 # `crates/` and `apps/` in the release-checked and release profiles.
@@ -36,6 +36,11 @@ clippy:
     cargo clippy --workspace --all-targets --locked --quiet -- -D warnings || cargo xtask way-out
     cd lints || cargo xtask way-out; cargo clippy --all-targets --locked --quiet -- -D warnings || cargo xtask way-out
     cargo xtask ui-clippy --rustup lints/Cargo.toml clippy.toml lints/ui/*.rs || cargo xtask way-out
+
+# Rustdoc on every workspace crate, private items included, with warnings denied (the strict-rust
+# plan, task `rustdoc-gate`).
+doc:
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --locked --quiet || cargo xtask way-out
 
 # Unit and property tests, then doctests (nextest skips doctests), with TMPDIR set to a link to a
 # fresh directory, so that a path below it resolves elsewhere, as on macOS

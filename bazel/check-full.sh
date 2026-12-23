@@ -5,10 +5,9 @@
 # build (bazel/README.md lists what stays on cargo):
 #
 # 1. `just check`, `just deny` and `just bare-metal`: bazel test //... --config=check, which is
-#    formatting, clippy, tidy's three parts, cargo deny's graphs, every test and doctest, and
-#    `base` and `kernels` built for x86_64-unknown-none (//bazel:bare_metal). It adds what no
-#    `just` recipe runs: rustdoc on every workspace crate, private items included, with
-#    warnings denied;
+#    formatting, clippy, tidy's three parts, cargo deny's graphs, every test and doctest,
+#    rustdoc on every workspace crate, private items included, with warnings denied, and
+#    `base` and `kernels` built for x86_64-unknown-none (//bazel:bare_metal);
 # 2. `just dylint`: the dylint library on the workspace's targets, on the nightly, and clippy
 #    on the dylint library and its test code (//lints:clippy), the part of `just clippy` that
 #    needs the nightly, with the lints of its `[lints.clippy]` table on its UI cases

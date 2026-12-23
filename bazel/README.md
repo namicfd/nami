@@ -42,6 +42,7 @@ Each `just` check recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just check dylint` (the stop hook) | `bazel/check.sh` |
 | `just fmt-check` | `bazel test //:fmt_check` and `bazel build //... --config=rustfmt` |
 | `just clippy` | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy` |
+| `just doc` | `bazel build //...`, which builds the `_rustdoc` targets |
 | `just tidy` | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | `just test` | `bazel test //...` |
 | `just test-checked` | `bazel test //crates/... //apps/... --config=release-checked` |
