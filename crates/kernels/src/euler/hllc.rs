@@ -1,0 +1,470 @@
+//! The HLLC flux for the Euler equations (Toro, Spruce and Speares 1994; Toro, *Riemann Solvers and
+//! Numerical Methods for Fluid Dynamics*, chapter 10; Batten et al. 1997).
+//!
+//! HLLC puts the contact back into HLLE's fan. Two outer waves of speeds `S_L` and `S_R`, the
+//! bounds on the fan of [`crate::euler`], and a contact of speed `S*` between them separate four
+//! states: the left state, a star state on each side of the contact, and the right state. For the
+//! side K = L, R, with u the normal velocity:
+//!
+//! - `m_K = ρ_K (S_K − u_K)` is the mass that the outer wave sweeps up, negative on the left;
+//! - `S* = (p_R − p_L + m_L u_L − m_R u_R) / (m_L − m_R)`;
+//! - the star state is `ρ*_K (1, S*, v_K, w_K, E_K/ρ_K + (S* − u_K)(S* + p_K/m_K))`, with `ρ*_K =
+//!   ρ_K (S_K − u_K)/(S_K − S*)`: the transverse velocities jump only at the contact;
+//! - the flux of the star state is `F_K + S_K (U*_K − U_K)`.
+//!
+//! The flux at the face is that of the state that holds the face: `F_L` where `S_L ≥ 0`, `F_R`
+//! where `S_R ≤ 0`, and between them the left star flux where `S* > 0` and the right one where
+//! `S* < 0`. **At `S* = 0`** the two star fluxes are equal in exact arithmetic but round
+//! differently, and the flux is their average, so that no side is preferred.
+//!
+//! **Contacts.** On an isolated contact or shear `S*` is u and the star states are the face
+//! states, so the flux is the exact one where the wave stands still and the upwind one where it
+//! moves. That is exact arithmetic: here it holds up to rounding, and bit for bit only on data
+//! whose star states come out equal to the face states, such as a stationary contact between
+//! densities that are powers of two.
+//!
+//! **Mirror symmetry.** Under (left, right, u) → (right, left, −u) the fluxes of the mass, the
+//! transverse momentum and the energy change sign, and that of the normal momentum stays, bit for
+//! bit, except that a flux of zero may keep the sign of its zero.
+//!
+//! # The checks
+//!
+//! The solver folds three checks into its flag (`crate::riemann`): both face states are
+//! admissible, `S_L ≤ S* ≤ S_R`, and both star densities are positive and finite. In exact
+//! arithmetic they hold for every two admissible states, with `S*` strictly inside the fan. The
+//! bounds hold both states' ranges, so `u_L − S_L ≥ c_L`, `S_R − u_R ≥ c_R` and `u_R − S_L ≥ c_R`.
+//! With `ρc² = γp` that gives
+//! `S* − S_L = (p_L − p_R + ρ_L (u_L − S_L)² + ρ_R (S_R − u_R)(u_R − S_L)) / (m_R − m_L)
+//! ≥ ((1 + γ) p_L + (γ − 1) p_R) / (m_R − m_L) > 0`, and the mirror image gives `S_R − S* > 0`.
+//!
+//! So a false flag means a wrong bound, a state that is not admissible, or a gap between `S*` and
+//! an outer wave that rounding or overflow loses. Among the things that make the gap too small:
+//!
+//! - a sound speed that is about 1e−16 of the velocity;
+//! - γ very near 1, such as 1 + 1e−12, where a strong shock compresses the gas so much that the
+//!   contact follows right behind it.
+
+use crate::euler::{Euler, EulerConserved, EulerParameters, EulerPrimitive};
+use crate::riemann::{CheckedFlux, RiemannSolver};
+use crate::system::{AdmissibleStates, EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds};
+
+/// The HLLC flux for the Euler equations (module doc).
+#[derive(Clone, Copy, Debug)]
+pub struct Hllc;
+
+impl RiemannSolver<Euler> for Hllc {
+    fn flux(
+        left: EulerPrimitive,
+        right: EulerPrimitive,
+        parameters: &EulerParameters,
+    ) -> CheckedFlux<EulerConserved> {
+        debug_assert!(
+            Euler::is_admissible(left, parameters),
+            "the left face state must be admissible",
+        );
+        debug_assert!(
+            Euler::is_admissible(right, parameters),
+            "the right face state must be admissible",
+        );
+        let fan = Fan::new(Euler::signal_speeds(left, right, parameters), left, right);
+        debug_assert!(fan.left.speed <= fan.contact, "the contact must not be left of the fan");
+        debug_assert!(fan.contact <= fan.right.speed, "the contact must not be right of the fan");
+        debug_assert!(
+            is_density(fan.left.star_density(fan.contact)),
+            "the left star density must be positive and finite",
+        );
+        debug_assert!(
+            is_density(fan.right.star_density(fan.contact)),
+            "the right star density must be positive and finite",
+        );
+        let flux = fan.flux(*parameters);
+        debug_assert!(
+            flux.is_finite(),
+            "the HLLC flux must be finite; NaN is always a bug (ADR-0005)"
+        );
+        CheckedFlux { flux, checks_pass: fan.checks_pass(*parameters) }
+    }
+}
+
+/// The three waves of HLLC's fan and the face states outside it.
+///
+/// [`Fan::new`] and [`Fan::checks_pass`] have no `debug_assert!` on the solver's checks, so that a
+/// test can see the flag false; [`Hllc::flux`] asserts them first, per face, in checked builds.
+#[derive(Clone, Copy)]
+struct Fan {
+    /// The outer wave into the left state.
+    left: OuterWave,
+    /// The outer wave into the right state.
+    right: OuterWave,
+    /// The speed `S*` of the contact.
+    contact: f64,
+}
+
+impl Fan {
+    /// The fan between the states `left` and `right` whose outer waves have the speeds `speeds`.
+    ///
+    /// Euler's bounds are finite in every build, since `math::min` and `math::max` assert that
+    /// their arguments are.
+    fn new(speeds: SignalSpeeds, left: EulerPrimitive, right: EulerPrimitive) -> Self {
+        debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
+        debug_assert!(speeds.upper.is_finite(), "the fan's upper bound must be finite");
+        debug_assert!(speeds.lower <= speeds.upper, "the fan's bounds must be ordered");
+        let wave_left = OuterWave { ahead: left, speed: speeds.lower };
+        let wave_right = OuterWave { ahead: right, speed: speeds.upper };
+        let (mass_left, mass_right) = (wave_left.mass_swept(), wave_right.mass_swept());
+        // Each difference changes sign bit for bit under mirroring, or keeps its bits.
+        let pressure_jump = right.pressure - left.pressure;
+        let momentum_swept =
+            mass_left * left.velocity_normal() - mass_right * right.velocity_normal();
+        let contact = (pressure_jump + momentum_swept) / (mass_left - mass_right);
+        Self { left: wave_left, right: wave_right, contact }
+    }
+
+    /// The solver's checks, without a branch (ADR-20261215-1518): both face states are admissible,
+    /// the contact is inside the fan, and both star densities are positive and finite.
+    fn checks_pass(self, parameters: EulerParameters) -> bool {
+        let Self { left, right, contact } = self;
+        debug_assert!(left.speed.is_finite(), "`Fan::new` takes a finite lower bound");
+        debug_assert!(right.speed.is_finite(), "`Fan::new` takes a finite upper bound");
+        let admissible_left = Euler::is_admissible(left.ahead, &parameters);
+        let admissible_right = Euler::is_admissible(right.ahead, &parameters);
+        let held_left = left.speed <= contact;
+        let held_right = contact <= right.speed;
+        let density_left = is_density(left.star_density(contact));
+        let density_right = is_density(right.star_density(contact));
+        let held = held_left & held_right;
+        admissible_left & admissible_right & held & density_left & density_right
+    }
+
+    /// The flux of the state that holds the face, and at a contact that stands still the average
+    /// of the two star fluxes, which mirroring swaps (module doc).
+    fn flux(self, parameters: EulerParameters) -> EulerConserved {
+        debug_assert!(self.checks_pass(parameters), "the fan must pass the solver's checks");
+        let Self { left, right, contact } = self;
+        if left.speed >= 0.0 {
+            Euler::flux_physical(left.ahead, &parameters)
+        } else if right.speed <= 0.0 {
+            Euler::flux_physical(right.ahead, &parameters)
+        } else if contact > 0.0 {
+            left.star_flux(contact, parameters)
+        } else if contact < 0.0 {
+            right.star_flux(contact, parameters)
+        } else {
+            (left.star_flux(contact, parameters) + right.star_flux(contact, parameters)) * 0.5
+        }
+    }
+}
+
+/// An outer wave of the fan and the face state it moves into.
+#[derive(Clone, Copy)]
+struct OuterWave {
+    /// The face state, `U_K`.
+    ahead: EulerPrimitive,
+    /// The speed of the wave, `S_K`.
+    speed: f64,
+}
+
+impl OuterWave {
+    /// The mass `m_K = ρ_K (S_K − u_K)` that the wave sweeps up per unit time and area: negative
+    /// for the left wave, which moves left relative to its state, and positive for the right one.
+    fn mass_swept(self) -> f64 {
+        self.ahead.density * (self.speed - self.ahead.velocity_normal())
+    }
+
+    /// The density `ρ*_K = ρ_K (S_K − u_K)/(S_K − S*)` between the wave and the contact.
+    ///
+    /// The ratio comes first, so that it is exactly 1 where S* is `u_K`.
+    fn star_density(self, contact: f64) -> f64 {
+        let compression = (self.speed - self.ahead.velocity_normal()) / (self.speed - contact);
+        self.ahead.density * compression
+    }
+
+    /// The flux `F_K + S_K (U*_K − U_K)` between the wave and the contact.
+    fn star_flux(self, contact: f64, parameters: EulerParameters) -> EulerConserved {
+        let EulerPrimitive { density, velocity, pressure } = self.ahead;
+        debug_assert!(density > 0.0, "the energy per mass divides by a positive density");
+        let [normal, transverse_first, transverse_second] = velocity;
+        let state = Euler::conserved_from_primitive(self.ahead, &parameters);
+        let star_density = self.star_density(contact);
+        let work = (contact - normal) * (contact + pressure / self.mass_swept());
+        let star = EulerConserved {
+            density: star_density,
+            momentum: [contact, transverse_first, transverse_second]
+                .map(|component| star_density * component),
+            energy: star_density * (state.energy / density + work),
+        };
+        Euler::flux_physical(self.ahead, &parameters) + (star - state) * self.speed
+    }
+}
+
+/// True if `value` can be a density: positive and finite. It has no branch.
+fn is_density(value: f64) -> bool {
+    let positive = value > 0.0;
+    positive & value.is_finite()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fan, Hllc};
+    use crate::euler::{Euler, EulerConserved, EulerParameters, EulerPrimitive};
+    use crate::riemann::RiemannSolver;
+    use crate::system::{EquationSystem, SignalSpeeds, WaveSpeedBounds};
+
+    /// The ratio γ of a diatomic gas, with which the states below round.
+    const DIATOMIC: f64 = 7.0 / 5.0;
+
+    /// The ratios γ that the tests of rounding data run at.
+    const GAMMAS: [f64; 3] = [1.1, DIATOMIC, EulerParameters::GAMMA_MAX];
+
+    /// The data of Toro's tests 1 to 5 (*Riemann Solvers and Numerical Methods for Fluid
+    /// Dynamics*, table 4.1): (ρ, u, p) on the left and on the right.
+    const TORO: [[[f64; 3]; 2]; 5] = [
+        [[1.0, 0.0, 1.0], [0.125, 0.0, 0.1]],
+        [[1.0, -2.0, 0.4], [1.0, 2.0, 0.4]],
+        [[1.0, 0.0, 1000.0], [1.0, 0.0, 0.01]],
+        [[1.0, 0.0, 0.01], [1.0, 0.0, 100.0]],
+        [[5.999_24, 19.5975, 460.894], [5.992_42, -6.196_33, 46.0950]],
+    ];
+
+    /// The state of density ρ, velocity (u, v, w) and pressure p.
+    fn state(density: f64, velocity: [f64; 3], pressure: f64) -> EulerPrimitive {
+        EulerPrimitive { density, velocity, pressure }
+    }
+
+    /// The HLLC flux between two states, whose flag must be true.
+    fn hllc([left, right]: [EulerPrimitive; 2], gamma: f64) -> EulerConserved {
+        let face = Hllc::flux(left, right, &EulerParameters::new(gamma));
+        assert!(face.checks_pass, "{left:?}, {right:?}: HLLC's checks");
+        face.flux
+    }
+
+    /// The values of a flux, in variable order.
+    fn values(flux: EulerConserved) -> [f64; 5] {
+        let [normal, first, second] = flux.momentum;
+        [flux.density, normal, first, second, flux.energy]
+    }
+
+    /// The bits of five values, with a zero of either sign as `+0.0`: −0 + 0 is +0, and every
+    /// other value keeps its bits.
+    fn bits(five: [f64; 5]) -> [u64; 5] {
+        five.map(|value| (value + 0.0).to_bits())
+    }
+
+    // Goal: the flux is that of the state that holds the face, in each of the four cases and at a
+    // contact that stands still, by hand, bit for bit. Method: γ = 3/2, so that E = 2p + ½ρ|v|²,
+    // and data on which every operation is exact:
+    // - left: ρ = 1, transverse velocity (2, −4) and p = 6; right: ρ = ½, (−2, 6) and p = 3/2;
+    // - the same normal velocity u on both sides, and the outer waves at u ∓ 3.
+    //
+    // Then m_L = −3 and m_R = 3/2, so S* = u + 1, both star densities are 3/4, and the pressure
+    // between the outer waves is p* = p_L + m_L (S* − u) = 3. The star flux is
+    // ρ* S* (1, S*, v, w) + (0, p*, 0, 0) and S* (E* + p*) for the energy.
+    // - u = 4, the fan [1, 7]: F_L, with E = 12 + 18 = 30.
+    // - u = 0, S* = 1: E_L = 22 and E*_L = ¾ (22 + 1 · (1 − 2)) = 63/4.
+    // - u = −1, S* = 0: (0, p*, 0, 0, 0).
+    // - u = −5/2, S* = −3/2: E_R = 233/16 and E*_R = ¾ (233/8 + 1 · (−3/2 + 1)) = 687/32.
+    // - u = −4, the fan [−7, −1]: F_R, with E = 3 + 14 = 17.
+    #[test]
+    fn the_flux_takes_each_of_the_four_cases() {
+        let parameters = EulerParameters::new(1.5);
+        let cases = [
+            (4.0, [4.0, 22.0, 8.0, -16.0, 144.0]),
+            (0.0, [0.75, 3.75, 1.5, -3.0, 18.75]),
+            (-1.0, [0.0, 3.0, 0.0, 0.0, 0.0]),
+            (-2.5, [-1.125, 4.6875, 2.25, -6.75, -36.703_125]),
+            (-4.0, [-2.0, 9.5, 4.0, -12.0, -74.0]),
+        ];
+        for (normal, expected) in cases {
+            let left = state(1.0, [normal, 2.0, -4.0], 6.0);
+            let right = state(0.5, [normal, -2.0, 6.0], 1.5);
+            let speeds = SignalSpeeds { lower: normal - 3.0, upper: normal + 3.0 };
+            let fan = Fan::new(speeds, left, right);
+            let contact = fan.contact + 0.0;
+            assert_eq!(contact.to_bits(), f64::to_bits(normal + 1.0), "S* at u = {normal}");
+            assert!(fan.checks_pass(parameters), "the checks at u = {normal}");
+            assert_eq!(bits(values(fan.flux(parameters))), bits(expected), "u = {normal}");
+        }
+    }
+
+    // Goal: the solver takes the system's bounds as its outer waves, by hand, bit for bit. Method:
+    // γ = 3/2; left ρ = 1, u = 0, p = 6 and c = 3, right ρ = 4, u = 3/2, p = 6 and c = 3/2. The
+    // states move apart, so the outer waves are rarefactions, and the bounds are their heads'
+    // speeds, −3 and 3. Then m_L = −3 and m_R = 6, so S* = 1, ρ*_L = 3/4, p* = 3 and
+    // E*_L = ¾ (12 + 1 · (1 − 2)) = 33/4, and the flux is (ρ*, ρ* + p*, 0, 0, E* + p*).
+    #[test]
+    fn the_outer_waves_move_at_the_fan_bounds() {
+        let flux = hllc([state(1.0, [0.0; 3], 6.0), state(4.0, [1.5, 0.0, 0.0], 6.0)], 1.5);
+        assert_eq!(bits(values(flux)), bits([0.75, 3.75, 0.0, 0.0, 11.25]), "the left star flux");
+    }
+
+    // Goal: across a contact and a shear that stand still, nothing moves but the pressure: the flux
+    // is (0, p, 0, 0, 0), bit for bit, up to the signs of the zeros. Method: u = 0 and the same p
+    // give S* = ±0, so that the star densities are the face densities; those are powers of two, so
+    // that ρ (E/ρ) is E and the star states are the face states bit for bit. The pressures and the
+    // transverse velocities round.
+    #[test]
+    fn a_stationary_contact_and_shear_get_the_exact_flux() {
+        let densities = [[1.0, 0.125], [0.25, 1024.0], [2.0, 2.0]];
+        let cases = densities.map(|pair| [0.1, 1.0, 460.894].map(|pressure| (pair, pressure)));
+        for ([density_left, density_right], pressure) in cases.into_iter().flatten() {
+            let left = state(density_left, [0.0, 0.3, -0.7], pressure);
+            let right = state(density_right, [0.0, -1.1, 0.2], pressure);
+            for gamma in GAMMAS {
+                let flux = hllc([left, right], gamma);
+                let expected = [0.0, pressure, 0.0, 0.0, 0.0];
+                assert_eq!(bits(values(flux)), bits(expected), "{left:?}, {right:?}, {gamma}");
+            }
+        }
+    }
+
+    /// The mirror image of a state: its normal velocity negated.
+    fn mirrored(original: EulerPrimitive) -> EulerPrimitive {
+        let [normal, first, second] = original.velocity;
+        EulerPrimitive { velocity: [-normal, first, second], ..original }
+    }
+
+    /// Asserts that the mirrored problem gives the mirrored flux, bit for bit: the fluxes of the
+    /// mass, the transverse momentum and the energy change sign, and that of the normal momentum
+    /// keeps it.
+    fn assert_mirror_symmetric(sides: [EulerPrimitive; 2], gamma: f64) {
+        let [left, right] = sides;
+        let direct = hllc(sides, gamma);
+        let image = values(hllc([mirrored(right), mirrored(left)], gamma));
+        let [mass, normal, first, second, energy] = image;
+        let expected = [-mass, normal, -first, -second, -energy];
+        assert_eq!(bits(values(direct)), bits(expected), "{left:?}, {right:?}, γ = {gamma}");
+    }
+
+    /// The states of a Riemann problem given as (ρ, u, p) on each side, with transverse velocities
+    /// that differ.
+    fn sheared(problem: [[f64; 3]; 2]) -> [EulerPrimitive; 2] {
+        let [[density_left, normal_left, pressure_left], [density, normal, pressure]] = problem;
+        let left = state(density_left, [normal_left, 0.3, -0.7], pressure_left);
+        [left, state(density, [normal, -1.1, 0.2], pressure)]
+    }
+
+    // Goal: F(U, U) = f(U), and the mirrored problem gives the mirrored flux, bit for bit.
+    // Method:
+    // - Equal states: where ρ and |u| are powers of two, or u is 0, S* is u and the star states are
+    //   the face states bit for bit, although the bounds, the pressure and the energy round. Faster
+    //   than sound the flux is f(U) whatever the state.
+    // - Mirror: Toro's tests with transverse velocities that differ, and a face that the whole fan
+    //   has passed. Toro's test 2 is symmetric, so there S* = 0.
+    #[test]
+    fn the_flux_is_consistent_and_mirror_symmetric_bitwise() {
+        let equal = [
+            state(1.0, [0.5, 0.3, -0.7], 1.1),
+            state(0.25, [-1.0, 0.1, 0.9], 0.3),
+            state(4.0, [0.0, -0.6, 0.2], 0.7),
+            state(0.3, [2.9, 0.3, -0.7], 0.1),
+            state(0.3, [-2.9, 0.3, -0.7], 0.1),
+        ];
+        let passed = [[0.3, 2.9, 0.1], [0.7, 3.1, 0.2]];
+        for gamma in GAMMAS {
+            for both in equal {
+                let flux = hllc([both, both], gamma);
+                let physical = Euler::flux_physical(both, &EulerParameters::new(gamma));
+                assert_eq!(bits(values(flux)), bits(values(physical)), "{both:?}, γ = {gamma}");
+                assert_mirror_symmetric([both, both], gamma);
+            }
+            for problem in TORO.into_iter().chain([passed]) {
+                assert_mirror_symmetric(sheared(problem), gamma);
+            }
+        }
+    }
+
+    // Goal: at S* = 0 the flux prefers no side: it is the average of the two star fluxes, bit for
+    // bit. Method: Toro's test 2, whose symmetry gives S* = 0. The two star fluxes differ in their
+    // bits there, which the test checks, so that taking either one alone fails.
+    #[test]
+    fn a_contact_that_stands_still_averages_the_star_fluxes() {
+        let [left, right] = sheared(TORO[1]);
+        for gamma in GAMMAS {
+            let parameters = EulerParameters::new(gamma);
+            let fan = Fan::new(Euler::signal_speeds(left, right, &parameters), left, right);
+            assert_eq!((fan.contact + 0.0).to_bits(), 0, "S* is 0 at γ = {gamma}");
+            let star_left = fan.left.star_flux(fan.contact, parameters);
+            let star_right = fan.right.star_flux(fan.contact, parameters);
+            assert_ne!(
+                bits(values(star_left)),
+                bits(values(star_right)),
+                "γ = {gamma}: they round"
+            );
+            let average = (star_left + star_right) * 0.5;
+            let flux = hllc([left, right], gamma);
+            assert_eq!(bits(values(flux)), bits(values(average)), "γ = {gamma}: the average");
+        }
+    }
+
+    /// The flag for a gas of density 1 at rest on both sides, of pressure `left` and `right`, with
+    /// the outer waves at `speeds`; and that of the mirrored problem, which must agree.
+    fn flag_at_rest([left, right]: [f64; 2], [lower, upper]: [f64; 2]) -> bool {
+        let parameters = EulerParameters::new(1.5);
+        let gas = |pressure| state(1.0, [0.0; 3], pressure);
+        let direct = Fan::new(SignalSpeeds { lower, upper }, gas(left), gas(right));
+        let mirrored_speeds = SignalSpeeds { lower: -upper, upper: -lower };
+        let image = Fan::new(mirrored_speeds, gas(right), gas(left));
+        let passes = direct.checks_pass(parameters);
+        assert_eq!(passes, image.checks_pass(parameters), "[{lower}, {upper}] and its mirror");
+        passes
+    }
+
+    // Goal: the flag is false for a contact outside the fan, and for a star density that is not
+    // positive and finite. Method: with ρ = 1 and u = 0 on both sides, S* = (p_L − p_R)/(S_R − S_L)
+    // and ρ*_K = S_K/(S_K − S*), and the outer waves are chosen wrong. Each is checked with its
+    // mirror image, so that both ends of the fan and both star densities are tested.
+    // - Pressures 5 and 1: S* = 1 in the fan [−2, 2], with ρ* = 2/3 and 2. In [−1, 1] S* is 2.
+    // - Pressures 1 and 1 with the fan [1, 2]: S* = 0 lies outside, and both ρ* are 1.
+    // - Pressures 7 and 1 with the fan [1, 4]: S* = 2 lies inside, ρ*_L is −1 and ρ*_R is 2.
+    // - Pressures 4 and 1 with the fan [1, 4]: S* = 1 is at the end, and ρ*_L is infinite.
+    #[test]
+    fn a_contact_speed_outside_the_fan_clears_the_flag() {
+        assert!(flag_at_rest([5.0, 1.0], [-2.0, 2.0]), "a contact inside the fan");
+        assert!(!flag_at_rest([5.0, 1.0], [-1.0, 1.0]), "a fan too narrow for its contact");
+        assert!(!flag_at_rest([1.0, 1.0], [1.0, 2.0]), "a contact outside, the densities 1");
+        assert!(!flag_at_rest([7.0, 1.0], [1.0, 4.0]), "a contact inside, a density of −1");
+        assert!(!flag_at_rest([4.0, 1.0], [1.0, 4.0]), "a contact at the end, no finite density");
+    }
+
+    // Goal: a face state that is not admissible clears the flag, on either side. Method: outer
+    // waves at ∓4 round a gas at rest, of density 1 and pressure 1 but for one variable of one
+    // side. The wrong pressures and transverse velocities, of which 1e200 is finite but has a
+    // square that is not, leave S* inside the fan and the star densities positive, which the
+    // test checks, so that only the check of the states sees them.
+    //
+    // The checks are called directly. In a checked build the conversions' `debug_assert!`s stop
+    // such a state before the solver returns a flag.
+    #[test]
+    fn a_face_state_that_is_not_admissible_clears_the_flag() {
+        let parameters = EulerParameters::new(1.5);
+        let speeds = SignalSpeeds { lower: -4.0, upper: 4.0 };
+        let right_state = state(1.0, [0.0; 3], 1.0);
+        let fans = |wrong| [[wrong, right_state], [right_state, wrong]];
+        for [left, right] in fans(right_state) {
+            assert!(Fan::new(speeds, left, right).checks_pass(parameters), "admissible states");
+        }
+        let unseen_by_the_fan = [
+            state(1.0, [0.0; 3], 0.0),
+            state(1.0, [0.0; 3], -1.0),
+            state(1.0, [0.0, f64::NAN, 0.0], 1.0),
+            state(1.0, [0.0, 0.0, f64::INFINITY], 1.0),
+            state(1.0, [0.0, 1.0e200, 0.0], 1.0),
+        ];
+        for [left, right] in unseen_by_the_fan.into_iter().flat_map(fans) {
+            let fan = Fan::new(speeds, left, right);
+            assert!(fan.contact.abs() < 4.0, "{left:?}, {right:?}: S* is inside the fan");
+            assert!(fan.left.star_density(fan.contact) > 0.0, "{left:?}: the left star density");
+            assert!(fan.right.star_density(fan.contact) > 0.0, "{right:?}: the right one");
+            assert!(!fan.checks_pass(parameters), "{left:?}, {right:?}");
+        }
+        let seen_by_the_fan = [
+            state(0.0, [0.0; 3], 1.0),
+            state(-0.5, [0.0; 3], 1.0),
+            state(f64::NAN, [0.0; 3], 1.0),
+            state(1.0, [0.0; 3], f64::NAN),
+        ];
+        for [left, right] in seen_by_the_fan.into_iter().flat_map(fans) {
+            assert!(!Fan::new(speeds, left, right).checks_pass(parameters), "{left:?}, {right:?}");
+        }
+    }
+}
