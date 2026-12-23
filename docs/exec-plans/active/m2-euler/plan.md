@@ -278,9 +278,9 @@ What the generic checks become for Euler (`m2-reference-contract`):
   outflow run they change by t times the difference of the far states' fluxes while no signal
   of the scheme can have reached a boundary, and the check stops the run there. The scheme's
   signal runs ahead of the exact wave: a stage carries data one cell for donor cell and two for
-  PLM. So the check takes at most as many steps as the cells that one step crosses, over all its
-  stages, go into the far cells: those at an end that start in its far state, counted at the end
-  that has fewer. The margins are derived for Euler's fluxes, as M1's are for Burgers';
+  PLM. So the check takes at most ⌊far cells / cells that one step crosses over all its stages⌋
+  steps. The far cells are those at an end that start in its far state, counted at the end that
+  has fewer. The margins are derived for Euler's fluxes, as M1's are for Burgers';
 - **admissible:** every average that a check reads has ρ > 0 and p > 0. It runs on every Euler
   row, as an invariant of ADR-0007's first tier, which lists positivity; no row can opt out of
   it;
