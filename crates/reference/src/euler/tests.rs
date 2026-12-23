@@ -16,9 +16,9 @@ use super::exact::{
     seventh_root_within, star_pressure,
 };
 use super::{
-    EulerCheck, Flow, ISOLATED_SHOCKS, RESOLUTIONS, RiemannProblem, Run, cases, check_euler_exact,
-    checks, exact_checks, moved_correctly_on_averages, outflow_verdict, run_exact_check,
-    shock_errors, verdict,
+    EulerCheck, EulerFailure, Flow, ISOLATED_SHOCKS, RESOLUTIONS, RiemannProblem, Run, cases,
+    check_euler_exact, checks, exact_checks, moved_correctly_on_averages, outflow_verdict,
+    run_exact_check, shock_errors, verdict,
 };
 use crate::checks::euler::{root_within, square_root};
 use crate::checks::invariants::sum_compensated;
@@ -315,17 +315,25 @@ fn every_riemann_control_passes_every_check_of_its_properties() {
 
 // Goal: at S* = 0, as between two equal states at rest, HLLC's flux is defined and symmetric (the
 // plan's Numerics, HLLC), which the runs' checks show only through whole runs. Method: the 123
-// problem's jump, whose contact stands still by its symmetry: the flux carries no mass, no
-// transverse momentum and no energy, and the mirrored face has the same normal momentum flux, bit
-// for bit.
+// problem's jump, whose contact stands still by its symmetry, carries no mass, no transverse
+// momentum and no energy. And at a contact at rest between two densities, with transverse
+// velocities, the reflected face, which is another face, has the same normal momentum flux and the
+// others negated, bit for bit.
 #[test]
 fn hllc_is_symmetric_where_its_contact_stands_still() {
     let Riemann { left, right, .. } = RiemannProblem::ToroTwo.riemann();
-    let flux = Hllc::flux(&Face { left, right });
-    let mirrored = Hllc::flux(&Face { left: right.mirrored(), right: left.mirrored() });
+    let still = Hllc::flux(&Face { left, right });
+    for part in [0, 2, 3, 4] {
+        assert_eq!(still[part].abs().to_bits(), 0.0_f64.to_bits(), "no flux of variable {part}");
+    }
+    let dense = State { density: 1.0, velocity: [0.0, 0.5, -0.25], pressure: 0.4 };
+    let thin = State { density: 0.3, velocity: [0.0, 0.25, 0.5], pressure: 0.4 };
+    let flux = Hllc::flux(&Face { left: dense, right: thin });
+    let mirrored = Hllc::flux(&Face { left: thin.mirrored(), right: dense.mirrored() });
     assert_eq!(flux[1].to_bits(), mirrored[1].to_bits(), "the momentum flux is reflected");
     for part in [0, 2, 3, 4] {
-        assert_eq!(flux[part].abs().to_bits(), 0.0_f64.to_bits(), "no flux of variable {part}");
+        let sum = flux[part] + mirrored[part];
+        assert_eq!(sum.to_bits(), 0.0_f64.to_bits(), "the flux of variable {part} is negated");
     }
 }
 
@@ -447,9 +455,45 @@ fn periodic_or_reflecting_ghosts_at_either_face_fail_the_outflow_check() {
     }
 }
 
+// Goal: the entry points that a row's checks run report a broken scheme, so a verdict that they
+// dropped is caught. Method: `run_exact_check` fails the no-op's moved correctly and the
+// non-conservative update's shock position, each on its first run; and `check_euler_exact` reports
+// all three checks for the no-op, in their order, and two for the other: it also fails moved
+// correctly on test 5, whose two strong shocks it moves at wrong speeds, and it passes outflow.
+#[test]
+fn the_entry_points_report_each_check_that_fails() {
+    let still = run_exact_check::<Rusanov<KeepsAverages>>(EulerCheck::MovedCorrectly);
+    let line = still.expect_err("a no-op does not move the waves").to_string();
+    assert!(line.starts_with("ERROR moved-correctly: Toro 1, N = 32"), "the first run: {line}");
+    let update = run_exact_check::<Rusanov<PrimitiveUpdate>>(EulerCheck::ShockPosition);
+    let misplaced = update.expect_err("the shock moves at a wrong speed").to_string();
+    let first = "ERROR shock-position: Toro 1, N = 32";
+    assert!(misplaced.starts_with(first), "the first run: {misplaced}");
+
+    let failed = |failures: Box<[EulerFailure]>| -> Vec<EulerCheck> {
+        failures.iter().map(|failure| failure.check).collect()
+    };
+    let every = failed(check_euler_exact::<Rusanov<KeepsAverages>>(&DONOR_CELL));
+    assert_eq!(every, exact_checks(&DONOR_CELL), "a no-op fails every check");
+    let shocks = failed(check_euler_exact::<Rusanov<PrimitiveUpdate>>(&DONOR_CELL));
+    let expected = [EulerCheck::MovedCorrectly, EulerCheck::ShockPosition];
+    assert_eq!(shocks, expected, "the update moves shocks at wrong speeds");
+}
+
+// Goal: an Euler row that declares no outflow boundary is refused, not left without its checks.
+// Method: a periodic row; the selection panics.
+#[test]
+#[should_panic(expected = "ERROR properties: an Euler row declares outflow boundaries")]
+fn a_row_without_outflow_is_refused() {
+    let periodic = Properties { boundaries: &[Boundary::Periodic], ..DONOR_CELL };
+    let selected = exact_checks(&periodic);
+    assert!(selected.is_empty(), "unreachable: the row must be refused");
+}
+
 // Goal: the public moved-correctly check judges a program's own output as the check judges a
-// scheme's: it passes a correct run and fails one that has not moved, and one with an average
-// missing. Method: on every problem and N, HLLC's averages pass and the initial ones fail.
+// scheme's: it passes a correct run and fails one that has not moved, one with an average missing
+// and one with a NaN. Method: on every problem and N, HLLC's averages pass, and the initial ones,
+// HLLC's without the first density and HLLC's with a NaN for it fail.
 #[test]
 fn the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_state() {
     for problem in RiemannProblem::ALL {
@@ -467,6 +511,10 @@ fn the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_state
             let [along_x, along_y, along_z, energy] = rest;
             let short = [&density[1..], along_x, along_y, along_z, energy];
             assert!(moved_correctly_on_averages(run, short).is_err(), "a density is missing");
+            let mut broken: Box<[f64]> = density.into();
+            broken[0] = f64::NAN;
+            let not_a_number = [&*broken, along_x, along_y, along_z, energy];
+            assert!(moved_correctly_on_averages(run, not_a_number).is_err(), "a density is NaN");
         }
     }
 }

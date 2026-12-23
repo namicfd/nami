@@ -747,6 +747,10 @@ pub const EULER_EXACT_AVERAGE_ROUNDING: f64 = 256.0;
 /// The variables count in the problem's units, so on Toro's tests 3 to 5 the energy decides, and an
 /// error in the density alone may pass there: LLF's own density is at 0.753 of its initial
 /// distance on test 3 at N = 32, since the dense gas between contact and shock is 1.5 cells wide.
+/// Nor does it show that a scheme updates ρv and ρw: a donor-cell control that never does passes,
+/// on sheared Sod at 0.350 at most, measured once and held by no test, and passes the shock
+/// position, outflow and the generic checks too. The M2 plan's shear wave, a reference of its own,
+/// is to judge them.
 pub const EULER_MOVED_CORRECTLY_RATIO: f64 = 0.5;
 
 /// The largest distance, in cells, between an isolated shock's position as the integrals of ρ, ρu
