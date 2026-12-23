@@ -7,11 +7,11 @@
 - Changed: 2026-12-22, #1103, ruled by the maintainer: point 2 (b), the additive registration; point
   3, the End to end and Mutants rows and the fault-injection test; point 5, the queue's 60 minutes
   and the jobs' times; Enforcement of the End to end row; the example of a merge by the bypass
-- Changed: 2026-12-23, #1122, ruled by the maintainer: point 1's table, point 2 (f), the
-  documentation-only fields and Consequences, the rules document is not committed
-  (ADR-20261201-1517)
+- Changed: 2026-12-23, #1122, ruled by the maintainer: the note on the number, the index is
+  not committed; point 1's table, point 2 (f), the documentation-only fields and Consequences,
+  nor is the rules document (ADR-20261201-1517)
 
-**The number.** #45 also uses 0022, for `0022-purpose-users-and-success-criteria.md`, and 0023 to 0031 after it. The maintainer decided that this ADR keeps 0022 and #45 renumbers. `main` already holds ADR-0023 and ADR-0032, so #45's new numbers must avoid those as well. The ratchet's code, CODEOWNERS, the workflows, `AGENTS.md`, the playbook, the runbook and this index refer to this ADR as ADR-0022.
+**The number.** #45 also uses 0022, for `0022-purpose-users-and-success-criteria.md`, and 0023 to 0031 after it. The maintainer decided that this ADR keeps 0022 and #45 renumbers. `main` already holds ADR-0023 and ADR-0032, so #45's new numbers must avoid those as well. The ratchet's code, CODEOWNERS, the workflows, `AGENTS.md`, the playbook and the runbook refer to this ADR as ADR-0022.
 
 ## Context
 

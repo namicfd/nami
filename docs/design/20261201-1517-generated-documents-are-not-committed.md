@@ -6,7 +6,8 @@
   and `cargo xtask rules`, never committed. Tidy's `rules-doc` fails when anything exists at
   `docs/RULES.md`, and `adr-index-doc` when the `README.md` of an ADR directory holds a table.
 - Changed: 2026-12-23, #1122, ruled by the maintainer: Amends and the last paragraph of the
-  Decision are gone, since the ADRs that it amended now say themselves what holds
+  Decision are gone, since the ADRs that it amended now say themselves what holds; point 3, what a
+  foreign gate skips of `doc-tag`
 
 ## Context
 
@@ -43,8 +44,8 @@ running more agents in parallel (#162).
 3. **Tidy keeps them out of the tree.** `rules-doc` fails when anything exists at
    `docs/RULES.md`. `adr-index-doc` fails when the `README.md` of an ADR directory holds a
    table: a line that starts with a pipe, or a delimiter row. Neither compares the tree with
-   this binary's registry any more, so a foreign gate runs both; the rules it skips are
-   `doc-tag` and `planned-task`.
+   this binary's registry any more, so a foreign gate runs both. It skips the rule
+   `planned-task`, and the `[tidy:<name>]` and `[planned:<name>]` tags of `doc-tag`.
 4. **`adr-index` is retired**, with its two fixtures: the printed index lists every ADR file by
    construction, so there is no index for an ADR to be missing from.
 
