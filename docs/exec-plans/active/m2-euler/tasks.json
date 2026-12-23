@@ -185,7 +185,7 @@
         "solver::boundaries::a_boundary_outside_the_combinations_row_is_refused",
         "solver::boundaries::a_step_fills_each_faces_ghost_cells_by_its_boundary_at_either_speed_sign"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m2-combinations",
