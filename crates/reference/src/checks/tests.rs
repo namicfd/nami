@@ -385,8 +385,9 @@ fn a_case_coarser_than_32_cells_is_refused() {
 // Goal: each boundary type this test lists, declared alone, selects a check of its own
 // (ADR-0007: each boundary type gets its own reference). The guarantee for every variant is not
 // this test but the exhaustive `match` of `boundary_checks`, which fails to compile on a new
-// variant until an arm selects its checks or refuses it, as it does outflow. Method: the test lists
-// the variants by hand and asserts that each selects at least one check (`boundary_checks` itself
+// variant until an arm says what checks it. Outflow is not listed: a scalar law refuses it, and
+// Euler's check of it is not a `Check` (`crate::euler::exact_checks`). Method: the test lists the
+// variants by hand and asserts that each selects at least one check (`boundary_checks` itself
 // asserts that none is generic); its own `match` only reminds whoever adds a variant to list it.
 #[test]
 fn each_declared_boundary_has_a_check() {
