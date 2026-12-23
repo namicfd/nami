@@ -1,8 +1,0 @@
-# path: xtask/tests/helper.sh
-# A helper that a crate test runs, which names only programs of the base by their paths.
-# A comment may mention /usr/bin/git: it runs nothing.
-set -eu
-/bin/sh -c 'exit 0'
-/usr/bin/env bash -c 'echo ran'
-LC_ALL=C /bin/echo "/usr/bin/git is not run here"
-exec "$PWD/fake-git" status

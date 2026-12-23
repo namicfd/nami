@@ -52,12 +52,26 @@ for the custom BUILD files, such as xtask's.
 """
 
 load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")
-load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-# `[workspace.lints]` of Cargo.toml, as rustc and clippy flags (//:workspace_lints).
-LINTS = "//:workspace_lints"
+# `[workspace.lints]` of Cargo.toml, as rustc and clippy flags (//:workspace_lints), for the
+# packages below these directories. Any other package is a tool, whose own `[lints]` table is
+# the baseline of ADR-20261223-0701.
+WORKSPACE_LINTS = "//:workspace_lints"
+PRODUCT_DIRECTORIES = ["crates", "apps"]
+
+def _package_lints():
+    """The `lint_config` of the package in this directory: the table that its manifest names."""
+    if native.package_name().split("/")[0] in PRODUCT_DIRECTORIES:
+        return WORKSPACE_LINTS
+    extract_cargo_lints(
+        name = "cargo_lints",
+        manifest = "Cargo.toml",
+        visibility = ["//visibility:public"],
+    )
+    return ":cargo_lints"
 
 # The hermetic environment that every test wrapper sources.
 HERMETIC = "//bazel:hermetic.sh"
@@ -189,6 +203,7 @@ def cargo_package(
     has_bin = bool(native.glob(["src/main.rs"], allow_empty = True))
     if not has_lib and not has_bin:
         fail("{}: neither src/lib.rs nor src/main.rs: cargo finds no target".format(name))
+    lints = _package_lints()
     crate_name = name.replace("-", "_")
     edition = crate_edition()
     pinned = _pinned_test_tools(name)
@@ -213,7 +228,7 @@ def cargo_package(
                 "NAMI_BUILD_SYSTEM": "bazel",
                 "NAMI_CARGO_LOCK": "$(execpath //:Cargo.lock)",
             },
-            lint_config = LINTS,
+            lint_config = lints,
         )
         deps = deps + [":" + name + "_build_script"]
 
@@ -236,7 +251,7 @@ def cargo_package(
             data = data,
             rustc_env_files = BUILD_INFO if has_build_script else [],
             stamp = -1 if has_build_script else 0,
-            lint_config = LINTS,
+            lint_config = lints,
             visibility = ["//visibility:public"],
         )
         if run_tests:
@@ -247,7 +262,7 @@ def cargo_package(
                 data = test_data,
                 # It compiles the library's sources again, with the library's rustc_env_files.
                 stamp = -1 if has_build_script else 0,
-                lint_config = LINTS,
+                lint_config = lints,
                 tags = [RUN_BY_WRAPPER],
             )
             wrapped_test(
@@ -280,7 +295,7 @@ def cargo_package(
             deps = deps + ([":" + lib] if has_lib else []),
             proc_macro_deps = proc_macro_deps,
             data = data,
-            lint_config = LINTS,
+            lint_config = lints,
             visibility = ["//visibility:public"],
         )
     if has_bin and run_tests:
@@ -289,7 +304,7 @@ def cargo_package(
             crate = ":" + name,
             deps = dev_deps,
             data = test_data,
-            lint_config = LINTS,
+            lint_config = lints,
             tags = [RUN_BY_WRAPPER],
         )
         wrapped_test(
@@ -316,7 +331,7 @@ def cargo_package(
                 deps = deps + dev_deps + ([":" + lib] if has_lib else []),
                 proc_macro_deps = proc_macro_deps,
                 data = data,
-                lint_config = LINTS,
+                lint_config = lints,
                 tags = [RUN_BY_WRAPPER],
             )
             wrapped_test(
@@ -336,7 +351,7 @@ def cargo_package(
             deps = deps + dev_deps + ([":" + lib] if has_lib else []),
             proc_macro_deps = proc_macro_deps,
             data = data,
-            lint_config = LINTS,
+            lint_config = lints,
         )
     native.exports_files(["Cargo.toml"], visibility = ["//visibility:public"])
     all_files()

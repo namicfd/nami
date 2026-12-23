@@ -1,5 +1,4 @@
-//! The names that a `use` tree brings in, for the readers of type aliases in
-//! [`super::tokens`] and `callbacks-last-imported` in [`super::naming`].
+//! The names that a `use` tree brings in, for the reader of type aliases in [`super::tokens`].
 
 /// Each name that the `use` tree `tree` brings in, by name or rename, or `None` for a glob,
 /// with the path that it names as written: of the item, or of the module for a glob.

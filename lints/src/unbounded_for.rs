@@ -1,4 +1,4 @@
-//! `nami_unbounded_for`: no `for` over an iterator that never ends (TIGER_STYLE.md, Put a limit
+//! `nami_unbounded_for`: no `for` over an iterator that never ends (`TIGER_STYLE.md`, Put a limit
 //! on everything).
 //!
 //! The lint reads the type of the iterator that a `for` loop walks, the result of

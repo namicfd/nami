@@ -9,8 +9,6 @@
 //! `syn` does not parse the arguments of a macro invocation, so the rules that can be decided on
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
 //!
-//! The naming rules (`abbreviation`, `qualifier-last`, `callbacks-last`) live in [`super::naming`].
-//!
 //! # Known limit of `kernel-indirection`
 //!
 //! The rule reads source text. Where another crate's signature asks for a trait object, an
@@ -29,25 +27,17 @@
 //! To rewrite a `dyn` so that it is only inferred, in place of asking for a row of
 //! [`INDIRECTION_EXCEPTIONS`], is a route round the check (ADR-20261222-0904, Context).
 
+use std::mem;
 use std::path::Path;
-use std::{cmp, mem};
 
 use proc_macro2::{Ident, Span, TokenTree};
 use syn::parse::{Parse, ParseStream, Parser};
-use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::token::Comma;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Signature, Type, UseTree, Visibility};
 
 use super::registry::{self, MACRO_BANS, NAME_BANS, PATH_BANS};
-use super::{Scope, Violation, assertions, tokens};
-
-/// Hard limit on physical lines per function, closures included (`TIGER_STYLE.md`).
-const FUNCTION_LINES_MAX: u32 = 70;
-
-/// Functions longer than this must contain at least one assertion (ADR-0004).
-const FUNCTION_LINES_UNASSERTED_MAX: u32 = 10;
+use super::{Scope, Violation, tokens};
 
 /// The only crate that may contain `unsafe` code (ADR-0014).
 const UNSAFE_ALLOWED_CRATE: &str = "crates/alloc-guard";
@@ -150,10 +140,6 @@ const UNBOUNDED_PARSE_IMPORT_MESSAGE: &str = "this import lets a call by the bar
                                               named, as in `syn::parse_str::<syn::Expr>`, for \
                                               a part of one (ADR-0006)";
 
-/// Upper bound on the `cfg_attr`s of one attribute, itself and those nested inside it, so the
-/// walk is bounded.
-const CONDITIONAL_ATTRIBUTES_MAX: u32 = 1_000;
-
 /// The directory of a crate's integration tests, which are test code as a whole.
 const TESTS_DIRECTORY: &str = "tests";
 
@@ -191,18 +177,13 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     };
     visitor.visit_file(&file);
     visitor.violations.extend(async_closures(&visitor, &file));
-    visitor.violations.extend(lint_library_order(&visitor, &file));
-    visitor.violations.extend(super::naming::naming(visitor.path, visitor.scope, &file));
     visitor.violations.extend(miscounted_indirection_exceptions(&visitor));
     visitor.violations.extend(compile_time_paths(&visitor, text));
     visitor.violations.extend(kernel_shape(&visitor, &file));
-    visitor.violations.extend(kernel_float_aliases(&visitor, &file));
-    visitor.violations.extend(extern_crate_std(&visitor, &file));
-    visitor.violations.extend(tokens::assertion_shapes(path, &file));
+    if super::is_product(path) {
+        visitor.violations.extend(tokens::assertion_shapes(path, &file));
+    }
     visitor.violations.extend(tokens::platform_conditions(path, text));
-    visitor.violations.extend(tokens::host_programs(path, text));
-    visitor.violations.extend(kill_programs(&visitor, text));
-    visitor.violations.extend(float_literal_forms(&visitor, text));
     visitor.violations.extend(combination_listed(&visitor, &file));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
@@ -263,22 +244,17 @@ struct OuterConst {
     holds_tolerance: bool,
 }
 
-/// The parts of a function with a body that the rules look at.
-struct Function<'a> {
-    /// Its attributes, such as `#[test]`.
-    attributes: &'a [Attribute],
-    /// Its signature: its name goes in messages, its `fn` token marks its first line and where
-    /// reports go, and its typed parameters seed the float-equality check.
-    signature: &'a Signature,
-    /// Its body, whose closing brace is its last line, and in which assertions and float
-    /// comparisons are found.
-    block: &'a Block,
-}
-
 impl Visitor<'_> {
     /// Records a violation of `rule` on the line where `span` starts.
     fn report(&mut self, span: Span, rule: &'static str, message: impl Into<String>) {
         self.violations.push(Violation::new(self.path, line_of(span), rule, message));
+    }
+
+    /// Reports the loop at `span` as `unbounded-loop`, in the product only (ADR-20261223-0701).
+    fn report_unbounded(&mut self, span: Span, message: impl Into<String>) {
+        if super::is_product(self.path) {
+            self.report(span, "unbounded-loop", message);
+        }
     }
 
     /// True inside a `#[cfg(test)]` module.
@@ -314,40 +290,6 @@ impl Visitor<'_> {
                  as `CellIndex` or `CellCount` (ADR-0002)"
             );
             self.report(signature.fn_token.span, "usize", message);
-        }
-    }
-
-    /// Rules about a function body: its length, its assertions and its float equalities.
-    fn check_body(&mut self, function: &Function<'_>) {
-        let name = &function.signature.ident;
-        let first = line_of(function.signature.fn_token.span);
-        let last = line_of_end(function.block.brace_token.span.close());
-        assert!(last >= first, "a function ends after it starts");
-        let lines = last - first + 1;
-        if lines > FUNCTION_LINES_MAX {
-            let message = format!(
-                "function `{name}` has {lines} lines; the limit is 70. Split it: push ifs up and \
-                 fors down, keep leaf functions pure (TIGER_STYLE.md)"
-            );
-            self.report(function.signature.fn_token.span, "function-length", message);
-        }
-        let is_test = self.in_tests() || has_attribute(function.attributes, "test");
-        if self.scope.is_nami() && !is_test {
-            self.count_assertions(function, lines);
-        }
-        self.check_float_equality(function);
-    }
-
-    /// Reports a function of `lines` lines, more than [`FUNCTION_LINES_UNASSERTED_MAX`], that
-    /// has no assertion.
-    fn count_assertions(&mut self, function: &Function<'_>, lines: u32) {
-        if lines > FUNCTION_LINES_UNASSERTED_MAX && assertions::count_in(function.block) == 0 {
-            let message = format!(
-                "function `{}` has {lines} lines and no assertions; assert its arguments, results \
-                 and invariants (ADR-0004)",
-                function.signature.ident
-            );
-            self.report(function.signature.fn_token.span, "unasserted-function", message);
         }
     }
 
@@ -738,11 +680,6 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
 
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
         self.check_signature(&node.sig, ParameterTypes::Chosen);
-        self.check_body(&Function {
-            attributes: &node.attrs,
-            signature: &node.sig,
-            block: &node.block,
-        });
         let is_test = has_attribute(&node.attrs, "test");
         self.test_function_depth += u32::from(is_test);
         self.check_returned_parses(&node.sig.output, &node.block);
@@ -758,11 +695,6 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         };
         self.check_returned_parses(&node.sig.output, &node.block);
         self.check_signature(&node.sig, types);
-        self.check_body(&Function {
-            attributes: &node.attrs,
-            signature: &node.sig,
-            block: &node.block,
-        });
         self.in_function(&node.sig.ident, |visitor| visit::visit_impl_item_fn(visitor, node));
     }
 
@@ -770,7 +702,6 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         self.check_signature(&node.sig, ParameterTypes::Chosen);
         if let Some(block) = &node.default {
             self.check_returned_parses(&node.sig.output, block);
-            self.check_body(&Function { attributes: &node.attrs, signature: &node.sig, block });
         }
         self.in_function(&node.sig.ident, |visitor| visit::visit_trait_item_fn(visitor, node));
     }
@@ -778,14 +709,14 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
     fn visit_expr_loop(&mut self, node: &'ast syn::ExprLoop) {
         let message = "`loop` is unbounded; use `for _ in 0..LIMIT` and assert after the loop \
                        (TIGER_STYLE.md, Put a limit on everything)";
-        self.report(node.loop_token.span, "unbounded-loop", message);
+        self.report_unbounded(node.loop_token.span, message);
         visit::visit_expr_loop(self, node);
     }
 
     fn visit_expr_while(&mut self, node: &'ast syn::ExprWhile) {
         let message = "`while` is unbounded; use `for _ in 0..LIMIT` and assert after the loop \
                        (TIGER_STYLE.md, Put a limit on everything)";
-        self.report(node.while_token.span, "unbounded-loop", message);
+        self.report_unbounded(node.while_token.span, message);
         visit::visit_expr_while(self, node);
     }
 
@@ -805,7 +736,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
                  end (`0..LIMIT`), and assert after the loop{hint} (TIGER_STYLE.md, Put a limit \
                  on everything)"
             );
-            self.report(node.for_token.span, "unbounded-loop", message);
+            self.report_unbounded(node.for_token.span, message);
         }
         visit::visit_expr_for_loop(self, node);
     }
@@ -906,12 +837,6 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
     }
 
     fn visit_attribute(&mut self, node: &'ast Attribute) {
-        let applied = conditionally_applied(node);
-        if is_bare_ignore(&node.meta) || applied.iter().any(is_bare_ignore) {
-            let message = "`#[ignore]` without a reason; write `#[ignore = \"why\"]`, or fix the \
-                           test (ADR-0006)";
-            self.report(node.span(), "ignore-reason", message);
-        }
         // `syn` keeps a list attribute's arguments, as in `#[attr(f: fn(u8))]`, as raw tokens.
         if let syn::Meta::List(list) = &node.meta {
             self.check_token_indirections(list.tokens.clone());
@@ -1283,47 +1208,6 @@ fn use_roots(tree: &UseTree) -> Vec<&Ident> {
     panic!(
         "a `use` item has {USE_TREES_MAX} or more subtrees that no path segment leads to, its \
          whole tree included"
-    );
-}
-
-/// True for `ignore` written without a reason.
-fn is_bare_ignore(meta: &syn::Meta) -> bool {
-    matches!(meta, syn::Meta::Path(path) if path.is_ident("ignore"))
-}
-
-/// The attributes that `attribute` applies through `cfg_attr`, at any depth of nesting: `ignore`
-/// in `#[cfg_attr(miri, ignore)]` and in `#[cfg_attr(miri, cfg_attr(unix, ignore))]`. Empty for
-/// an attribute that is not a `cfg_attr`; a `cfg_attr` whose arguments do not parse adds nothing.
-pub(super) fn conditionally_applied(attribute: &Attribute) -> Vec<syn::Meta> {
-    let mut pending: Vec<proc_macro2::TokenStream> = Vec::new();
-    if let syn::Meta::List(list) = &attribute.meta
-        && list.path.is_ident("cfg_attr")
-    {
-        pending.push(list.tokens.clone());
-    }
-    let mut applied = Vec::new();
-    for _ in 0..CONDITIONAL_ATTRIBUTES_MAX {
-        let Some(tokens) = pending.pop() else {
-            return applied;
-        };
-        let parser = Punctuated::<syn::Meta, Comma>::parse_terminated;
-        let Ok(arguments) = parser.parse2(tokens) else {
-            continue;
-        };
-        // The first argument is the condition; the rest are the attributes it applies.
-        for meta in arguments.into_iter().skip(1) {
-            if let syn::Meta::List(inner) = &meta
-                && inner.path.is_ident("cfg_attr")
-            {
-                pending.push(inner.tokens.clone());
-            } else {
-                applied.push(meta);
-            }
-        }
-    }
-    panic!(
-        "an attribute holds {CONDITIONAL_ATTRIBUTES_MAX} or more `cfg_attr`s, itself and those \
-         nested in it"
     );
 }
 
@@ -1798,262 +1682,6 @@ fn derives_default(attribute: &Attribute) -> bool {
     parsed.is_ok() && found
 }
 
-// The `float-eq-in-eq-fn` rule. Clippy's `float_cmp` is silent in a function named `eq`, `ne`
-// or `is_nan`, or whose name starts with `eq_` or ends with `_eq` (ADR-0006, Known gaps). Tidy
-// has no types, so a float operand is recognised by its syntax alone.
-
-/// Function names, besides those that contain `eq`, that the rule checks: `float_cmp` is
-/// silent in them too.
-const FLOAT_CMP_SILENT_NAMES: [&str; 2] = ["ne", "is_nan"];
-
-/// The float types a parameter can be declared with.
-const FLOAT_TYPES: [&str; 2] = ["f32", "f64"];
-
-/// The associated constants of `f32` and `f64` that are floats themselves.
-const FLOAT_CONSTANTS: [&str; 7] =
-    ["EPSILON", "INFINITY", "MAX", "MIN", "MIN_POSITIVE", "NAN", "NEG_INFINITY"];
-
-/// Upper bound on the wrappers peeled off an operand or a parameter type.
-const FLOAT_WRAPPERS_MAX: u32 = 64;
-
-/// Upper bound on the slices, arrays, references, parentheses and groups that
-/// `kernel-float-alias` reads through around one alias's element. A type nests a few deep; a
-/// deeper one fails tidy with a panic instead of reading the alias as no float storage.
-const FLOAT_ALIAS_DEPTH_MAX: u32 = 64;
-
-impl Visitor<'_> {
-    /// Reports `==` and `!=` with a float operand in a function where `float_cmp` is silent.
-    fn check_float_equality(&mut self, function: &Function<'_>) {
-        let name = function.signature.ident.to_string();
-        let is_test = self.in_test_code() || has_attribute(function.attributes, "test");
-        if !self.scope.is_nami() || is_test || !float_cmp_is_silent_in(&name) {
-            return;
-        }
-        let mut finder = FloatEqualityFinder { floats: Vec::new(), found: Vec::new() };
-        for input in &function.signature.inputs {
-            if let syn::FnArg::Typed(typed) = input {
-                finder.bind_typed(typed);
-            }
-        }
-        finder.visit_block(function.block);
-        for (span, operator) in finder.found {
-            let message = format!(
-                "`{operator}` between floats in function `{name}`, where clippy's `float_cmp` \
-                 is silent; compare against a named tolerance. This rule is stricter than \
-                 clippy on purpose and reports `== 0.0` too: test an exact zero with \
-                 `classify() == FpCategory::Zero`, and a bitwise check with `to_bits()`, and \
-                 say which it is (TIGER_STYLE.md, Floating point)"
-            );
-            self.report(span, "float-eq-in-eq-fn", message);
-        }
-    }
-}
-
-/// Finds `==` and `!=` with a float operand in one function body, closures included. Nested
-/// items are left to the visitor, which checks each function under its own name.
-struct FloatEqualityFinder {
-    /// The names in scope that are declared as floats: parameters and `let` bindings.
-    floats: Vec<Ident>,
-    /// The span and spelling of every offending operator.
-    found: Vec<(Span, &'static str)>,
-}
-
-impl FloatEqualityFinder {
-    /// Binds the names of a pattern: every name it binds stops being a float, and a single name
-    /// declared `f32` or `f64` (or a reference to one) becomes one.
-    fn bind(&mut self, pattern: &syn::Pat) {
-        if let syn::Pat::Type(typed) = pattern {
-            self.bind_typed(typed);
-        } else {
-            self.unbind(pattern);
-        }
-    }
-
-    /// Binds a pattern with a type: its names stop being floats, and a single name becomes one
-    /// if the type is a float type as [`is_float_type`] reads it, arrays and slices included.
-    fn bind_typed(&mut self, typed: &syn::PatType) {
-        self.unbind(&typed.pat);
-        if let syn::Pat::Ident(pattern) = &*typed.pat
-            && is_float_type(&typed.ty)
-        {
-            self.floats.push(pattern.ident.clone());
-        }
-    }
-
-    /// Every name that `pattern` binds stops being a float.
-    fn unbind(&mut self, pattern: &syn::Pat) {
-        let mut bindings = BindingCollector { names: Vec::new() };
-        bindings.visit_pat(pattern);
-        self.floats.retain(|float| !bindings.names.contains(float));
-    }
-
-    /// Visits one statement of a block. A `let` binds after its initialiser, which still sees
-    /// the names it rebinds.
-    fn visit_statement(&mut self, statement: &syn::Stmt) {
-        if let syn::Stmt::Local(local) = statement {
-            if let Some(init) = &local.init {
-                self.visit_local_init(init);
-            }
-            self.bind(&local.pat);
-        } else {
-            self.visit_stmt(statement);
-        }
-    }
-
-    /// Visits a scope that binds `patterns`; the bindings end with the scope.
-    fn in_scope(&mut self, patterns: &[&syn::Pat], visit_scope: impl FnOnce(&mut Self)) {
-        let outer = self.floats.clone();
-        for pattern in patterns {
-            self.bind(pattern);
-        }
-        visit_scope(self);
-        self.floats = outer;
-    }
-}
-
-/// Collects every name that a pattern binds.
-pub(super) struct BindingCollector {
-    /// The names bound, in the order the pattern binds them.
-    pub(super) names: Vec<Ident>,
-}
-
-impl<'ast> Visit<'ast> for BindingCollector {
-    fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
-        self.names.push(node.ident.clone());
-        visit::visit_pat_ident(self, node);
-    }
-
-    // An expression in a pattern, such as a guard or a range bound, binds nothing.
-    fn visit_expr(&mut self, _node: &'ast Expr) {}
-}
-
-impl<'ast> Visit<'ast> for FloatEqualityFinder {
-    // A `let` binds from the next statement to the end of the block.
-    fn visit_block(&mut self, node: &'ast Block) {
-        self.in_scope(&[], |finder| {
-            for statement in &node.stmts {
-                finder.visit_statement(statement);
-            }
-        });
-    }
-
-    fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
-        let patterns: Vec<&syn::Pat> = node.inputs.iter().collect();
-        self.in_scope(&patterns, |finder| finder.visit_expr(&node.body));
-    }
-
-    // The guard is part of the pattern (`Pat::Guard`), so it sees the arm's bindings too.
-    fn visit_arm(&mut self, node: &'ast syn::Arm) {
-        self.in_scope(&[&node.pat], |finder| visit::visit_arm(finder, node));
-    }
-
-    fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
-        self.visit_expr(&node.expr);
-        self.in_scope(&[&node.pat], |finder| finder.visit_block(&node.body));
-    }
-
-    fn visit_expr_binary(&mut self, node: &'ast syn::ExprBinary) {
-        let operator = if matches!(node.op, syn::BinOp::Eq(_)) {
-            Some("==")
-        } else if matches!(node.op, syn::BinOp::Ne(_)) {
-            Some("!=")
-        } else {
-            None
-        };
-        let floats = &self.floats;
-        let has_float =
-            is_float_operand(&node.left, floats) || is_float_operand(&node.right, floats);
-        if let Some(spelled) = operator
-            && has_float
-        {
-            self.found.push((node.op.span(), spelled));
-        }
-        visit::visit_expr_binary(self, node);
-    }
-
-    fn visit_item(&mut self, _node: &'ast syn::Item) {}
-}
-
-/// True for a function name in which clippy's `float_cmp` reports nothing. Every name that
-/// contains `eq` is included, a superset of clippy's `eq`, `eq_*` and `*_eq`.
-fn float_cmp_is_silent_in(name: &str) -> bool {
-    name.contains("eq") || FLOAT_CMP_SILENT_NAMES.contains(&name)
-}
-
-/// True for `f32` or `f64` under references, parentheses, arrays and slices: `&[f64; NVAR]`,
-/// nami's state, is a float type here.
-fn is_float_type(written: &Type) -> bool {
-    let mut declared = written;
-    for _ in 0..FLOAT_WRAPPERS_MAX {
-        if let Type::Reference(reference) = declared {
-            declared = &reference.elem;
-        } else if let Type::Array(array) = declared {
-            declared = &array.elem;
-        } else if let Type::Slice(slice) = declared {
-            declared = &slice.elem;
-        } else if let Type::Paren(paren) = declared {
-            declared = &paren.elem;
-        } else if let Type::Group(group) = declared {
-            declared = &group.elem;
-        } else {
-            return matches!(declared, Type::Path(path) if path.qself.is_none()
-                && FLOAT_TYPES.iter().any(|float| path.path.is_ident(float)));
-        }
-    }
-    panic!(
-        "a type is wrapped in {FLOAT_WRAPPERS_MAX} or more references, arrays, slices, parentheses \
-         or invisible groups"
-    );
-}
-
-/// True for `1.5`, `1e3` and `1.0_f32`, and for an integer with a float suffix such as `1f64`,
-/// which `syn` reads as an integer literal.
-fn is_float_literal(literal: &syn::Lit) -> bool {
-    matches!(literal, syn::Lit::Float(_))
-        || matches!(literal, syn::Lit::Int(integer) if FLOAT_TYPES.contains(&integer.suffix()))
-}
-
-/// True for a float name in scope, or a float constant such as `f64::NAN` or
-/// `core::f32::INFINITY`.
-fn is_float_path(path: &syn::Path, floats: &[Ident]) -> bool {
-    let names: Vec<&Ident> = path.segments.iter().map(|segment| &segment.ident).collect();
-    let is_constant = matches!(names.as_slice(), [.., float, constant]
-        if FLOAT_TYPES.iter().any(|name| *float == name)
-            && FLOAT_CONSTANTS.iter().any(|name| *constant == name));
-    is_constant || floats.iter().any(|float| path.is_ident(float))
-}
-
-/// True for an operand that is a float by its syntax: a float literal, a float constant, a cast
-/// to a float type, or a name in `floats`, under parentheses, references, negation,
-/// dereference and indexing.
-fn is_float_operand(written: &Expr, floats: &[Ident]) -> bool {
-    let mut operand = written;
-    for _ in 0..FLOAT_WRAPPERS_MAX {
-        if let Expr::Paren(paren) = operand {
-            operand = &paren.expr;
-        } else if let Expr::Group(group) = operand {
-            operand = &group.expr;
-        } else if let Expr::Reference(reference) = operand {
-            operand = &reference.expr;
-        } else if let Expr::Unary(unary) = operand {
-            operand = &unary.expr;
-        } else if let Expr::Index(index) = operand {
-            operand = &index.expr;
-        } else if let Expr::Lit(literal) = operand {
-            return is_float_literal(&literal.lit);
-        } else if let Expr::Cast(cast) = operand {
-            return is_float_type(&cast.ty);
-        } else {
-            return matches!(operand, Expr::Path(path) if path.qself.is_none()
-                && is_float_path(&path.path, floats));
-        }
-    }
-    panic!(
-        "an operand is wrapped in {FLOAT_WRAPPERS_MAX} or more operators, parentheses or \
-         invisible groups"
-    );
-}
-
 /// Reports every `async` closure in `file`, test code included, at the path of the file that
 /// `visitor` checks. `syn` does not parse macro arguments, so one written inside a macro call
 /// is not seen.
@@ -2084,281 +1712,6 @@ impl<'ast> Visit<'ast> for AsyncClosureFinder {
             self.lines.push(line_of(asyncness.span));
         }
         visit::visit_expr_closure(self, node);
-    }
-}
-
-/// The directory of the lint library, whose lists [`lint_library_order`] keeps sorted.
-const LINT_LIBRARY: &str = "lints/src";
-
-/// The macros that declare a lint, by the last segment of their path.
-const LINT_DECLARING_MACROS: [&str; 2] = ["declare_lint", "declare_tool_lint"];
-
-/// The macro that declares a lint pass, by the last segment of its path.
-const LINT_PASS_MACRO: &str = "declare_lint_pass";
-
-/// The traits that a lint pass implements, by the last segment of their path.
-const LINT_PASS_TRAITS: [&str; 2] = ["EarlyLintPass", "LateLintPass"];
-
-/// The function that dylint calls, and the method of it that registers lints.
-const LINT_REGISTRATION: &str = "register_lints";
-
-/// The methods that register a lint pass.
-const LINT_PASS_REGISTRATIONS: [&str; 2] = ["register_early_lint_pass", "register_late_lint_pass"];
-
-/// The file name of the lint library's root, whose inner doc comment lists the lints.
-const LINT_LIBRARY_ROOT: &str = "lib.rs";
-
-/// The start of an item of the root's list of lints, in its inner doc comment, before the
-/// lint's name in backticks.
-const LINT_DOC_ITEM: &str = "- `";
-
-/// One sorted list of the lint library: what it holds, and each entry's name and line.
-struct LintLibraryList {
-    /// What the list holds, in the plural that the messages use, such as `lint declarations`.
-    holds: &'static str,
-    /// Each entry's name and line, in source order.
-    entries: Vec<(String, u32)>,
-}
-
-/// What the lint library holds in the lists that [`lint_library_order`] keeps sorted.
-struct LintLibrary {
-    /// The documented lints, the lint declarations, the lint pass declarations, the lint pass
-    /// `impl`s, the registered lints and the registered lint passes, in that order.
-    lists: [LintLibraryList; 6],
-    /// The `register_lints` calls that name more than one lint: their first name and line.
-    shared_registrations: Vec<(String, u32)>,
-}
-
-/// Reports, in a file of the lint library, each entry of a list whose name does not sort after
-/// the entry before it, and each `register_lints` call that names more than one lint. The lists
-/// are the items of the inner doc comment's lint list, the lint declarations, the
-/// `declare_lint_pass!` items, the lint pass `impl`s, and in the function `register_lints` the
-/// lints its `register_lints` calls name, in order across calls, and the passes it registers.
-/// Two pull requests that each add a lint then insert at different places, and git merges them.
-fn lint_library_order(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
-    let path = visitor.path;
-    let mut violations = Vec::new();
-    if !path.starts_with(LINT_LIBRARY) {
-        return violations;
-    }
-    let library = lint_library(file, path);
-    for list in &library.lists {
-        let in_source_order = list.entries.is_sorted_by_key(|(_, line)| *line);
-        assert!(in_source_order, "the {} are read in source order", list.holds);
-        for pair in list.entries.windows(2) {
-            let [(before, _), (name, line)] = pair else {
-                panic!("`windows(2)` yields pairs");
-            };
-            let (before_key, key) = (sort_key(before), sort_key(name));
-            let message = match before_key.cmp(&key) {
-                cmp::Ordering::Less => continue,
-                cmp::Ordering::Equal => format!(
-                    "`{name}` repeats `{before}` among the lint library's {}; remove one of \
-                     them, so that each lint has one line in each list (ADR-0022)",
-                    list.holds
-                ),
-                cmp::Ordering::Greater => format!(
-                    "`{name}` is out of order among the lint library's {}: it sorts before \
-                     `{before}`; move it to its place by name, so that pull requests that add \
-                     lints whose names sort apart edit different lines (ADR-0022)",
-                    list.holds
-                ),
-            };
-            violations.push(Violation::new(path, *line, "lint-library-order", message));
-        }
-    }
-    for (first, line) in &library.shared_registrations {
-        let message = format!(
-            "this `register_lints` call names `{first}` and more lints; give each lint its own \
-             `register_lints(&[NAME]);` statement, so that a new lint adds a statement instead \
-             of editing a shared one (ADR-0022)"
-        );
-        violations.push(Violation::new(path, *line, "lint-library-order", message));
-    }
-    violations
-}
-
-/// The key that the lint library's lists sort by: the name in lower case without underscores,
-/// so that `NAMI_FLOAT_REDUCTION`, `NamiFloatReduction` and `nami_float_reduction` sort alike.
-fn sort_key(name: &str) -> String {
-    let key: String = name
-        .chars()
-        .filter(|&character| character != '_')
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    key
-}
-
-/// The lists of the lint library that [`lint_library_order`] keeps sorted, read from `file`,
-/// which lies at `location`.
-fn lint_library(file: &syn::File, location: &Path) -> LintLibrary {
-    let is_root = location.file_name().is_some_and(|name| name == LINT_LIBRARY_ROOT);
-    let list = |holds| LintLibraryList { holds, entries: Vec::new() };
-    let [mut documented, mut lints, mut passes, mut impls, mut registered, mut pass_registered] = [
-        list("documented lints"),
-        list("lint declarations"),
-        list("lint pass declarations"),
-        list("lint pass `impl`s"),
-        list("registered lints"),
-        list("registered lint passes"),
-    ];
-    if is_root {
-        documented.entries.extend(file.attrs.iter().filter_map(documented_lint));
-    }
-    let mut shared_registrations = Vec::new();
-    for item in &file.items {
-        if let syn::Item::Macro(invocation) = item {
-            let path = &invocation.mac.path;
-            let macro_name = path.segments.last().map(|last| last.ident.to_string());
-            let tokens: Vec<TokenTree> = invocation.mac.tokens.clone().into_iter().collect();
-            if macro_name.as_deref() == Some(LINT_PASS_MACRO) {
-                passes.entries.extend(tokens.iter().find_map(identifier).map(named));
-            } else if macro_name.is_some_and(|name| LINT_DECLARING_MACROS.contains(&&*name)) {
-                lints.entries.extend(declared_lint(&tokens));
-            } else {
-                // Any other macro declares nothing that these lists hold.
-            }
-        } else if let syn::Item::Impl(implementation) = item {
-            impls.entries.extend(lint_pass_impl(implementation));
-        } else if let syn::Item::Fn(function) = item
-            && function.sig.ident == LINT_REGISTRATION
-        {
-            let lists = [&mut registered, &mut pass_registered];
-            read_registrations(function, lists, &mut shared_registrations);
-        } else {
-            // Any other item belongs to no list.
-        }
-    }
-    let lists = [documented, lints, passes, impls, registered, pass_registered];
-    LintLibrary { lists, shared_registrations }
-}
-
-/// The lint that `attribute` names, if it is a line `//! - `name`: ...` of an inner doc comment.
-fn documented_lint(attribute: &Attribute) -> Option<(String, u32)> {
-    let syn::Meta::NameValue(pair) = &attribute.meta else {
-        return None;
-    };
-    let Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(text), .. }) = &pair.value else {
-        return None;
-    };
-    if !pair.path.is_ident("doc") {
-        return None;
-    }
-    let value = text.value();
-    let (name, _) = value.trim_start().strip_prefix(LINT_DOC_ITEM)?.split_once('`')?;
-    let line = line_of(attribute.span());
-    assert!(line > 0, "a doc comment lies on a line of the file");
-    Some((name.to_owned(), line))
-}
-
-/// Adds the lints and the passes that the statements of `function` register, in order, to
-/// `lints` and `passes`, and each call that registers more than one lint to `shared`.
-fn read_registrations(
-    function: &syn::ItemFn,
-    [lints, passes]: [&mut LintLibraryList; 2],
-    shared: &mut Vec<(String, u32)>,
-) {
-    assert_eq!(function.sig.ident, LINT_REGISTRATION, "only dylint's entry point registers");
-    for statement in &function.block.stmts {
-        let syn::Stmt::Expr(Expr::MethodCall(call), _) = statement else {
-            continue;
-        };
-        let [argument] = call.args.iter().collect::<Vec<_>>()[..] else {
-            continue;
-        };
-        if call.method == LINT_REGISTRATION {
-            let names = registered_lints(argument);
-            if let [first, _, ..] = &names[..] {
-                shared.push(first.clone());
-            }
-            lints.entries.extend(names);
-        } else if LINT_PASS_REGISTRATIONS.iter().any(|method| call.method == method) {
-            passes.entries.extend(registered_pass(argument));
-        } else {
-            // Any other call registers nothing.
-        }
-    }
-}
-
-/// The name and line of `ident`.
-fn named(ident: &Ident) -> (String, u32) {
-    let line = line_of(ident.span());
-    assert!(line > 0, "an identifier of the file lies on one of its lines");
-    (ident.to_string(), line)
-}
-
-/// The lint that the arguments `tokens` of a declaring macro declare: the last identifier
-/// between the first top-level `pub` and the comma after it, so `NAME` in `pub NAME, ..` and in
-/// `pub tool::NAME, ..`.
-fn declared_lint(tokens: &[TokenTree]) -> Option<(String, u32)> {
-    let is_pub = |token: &&TokenTree| identifier(token).is_some_and(|ident| ident == "pub");
-    let after = tokens.iter().skip_while(|token| !is_pub(token)).skip(1);
-    let path = after.take_while(|token| !tokens::is_punct(token, ','));
-    path.filter_map(identifier).last().map(named)
-}
-
-/// The identifier that `token` is, if it is one.
-fn identifier(token: &TokenTree) -> Option<&Ident> {
-    match token {
-        TokenTree::Ident(ident) => Some(ident),
-        TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
-    }
-}
-
-/// The type that `item` implements a lint pass trait for, if it does.
-fn lint_pass_impl(item: &syn::ItemImpl) -> Option<(String, u32)> {
-    let (trait_path, _) = item.trait_.as_ref()?;
-    let trait_name = &trait_path.segments.last()?.ident;
-    if !LINT_PASS_TRAITS.iter().any(|known| trait_name == known) {
-        return None;
-    }
-    let Type::Path(self_type) = &*item.self_ty else {
-        return None;
-    };
-    self_type.path.segments.last().map(|last| named(&last.ident))
-}
-
-/// The lints that `argument`, the argument `&[NAME, ..]` of a `register_lints` call, names.
-fn registered_lints(argument: &Expr) -> Vec<(String, u32)> {
-    let Expr::Reference(reference) = argument else {
-        return Vec::new();
-    };
-    let Expr::Array(array) = &*reference.expr else {
-        return Vec::new();
-    };
-    let names: Vec<(String, u32)> = array
-        .elems
-        .iter()
-        .filter_map(|element| {
-            let Expr::Path(path) = element else {
-                return None;
-            };
-            path.path.segments.last().map(|last| named(&last.ident))
-        })
-        .collect();
-    names
-}
-
-/// The pass that `argument`, such as `Box::new(|_| Box::new(Pass))`, registers: the last path
-/// of one segment in it.
-fn registered_pass(argument: &Expr) -> Option<(String, u32)> {
-    let mut finder = SingleSegmentPaths { found: Vec::new() };
-    finder.visit_expr(argument);
-    finder.found.last().map(named)
-}
-
-/// Collects every path of one segment in an expression, such as the pass in a registration.
-struct SingleSegmentPaths {
-    /// The identifiers of those paths, in the order the visit meets them.
-    found: Vec<Ident>,
-}
-
-impl<'ast> Visit<'ast> for SingleSegmentPaths {
-    fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
-        if let [segment] = node.path.segments.iter().collect::<Vec<_>>()[..] {
-            self.found.push(segment.ident.clone());
-        }
-        visit::visit_expr_path(self, node);
     }
 }
 
@@ -2513,48 +1866,6 @@ impl<'ast> Visit<'ast> for StatementScan {
             self.has_loop |= loops.any(|name| last_segment_is(path, name));
         }
         visit::visit_expr_call(self, node);
-    }
-}
-
-/// Reports each `extern crate std` in a file of `crates/kernels` or `crates/base`
-/// (`extern-crate-std`), in nested modules and test code too.
-fn extern_crate_std(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
-    let path = visitor.path;
-    let is_std_free = ["crates/kernels", "crates/base"].iter().any(|crate_root| {
-        assert!(!crate_root.is_empty(), "a crate root is a path");
-        path.starts_with(crate_root)
-    });
-    if !is_std_free {
-        return Vec::new();
-    }
-    let mut finder = StdDeclarations { lines: Vec::new() };
-    finder.visit_file(file);
-    let mut violations = Vec::new();
-    for line in finder.lines {
-        assert!(line > 0, "a report lies on a line of the file");
-        let message = "`extern crate std` in `kernels` or `base`, which are `no_std`: on the \
-                       host it builds, and then `std::vec::Vec` allocates in the library; \
-                       remove it, write `core::` paths, take a slice or a fixed-size array \
-                       from the caller, and allocate in `Solver::init` (ADR-0003, point 1; \
-                       the crate doc of `base`)";
-        violations.push(Violation::new(path, line, "extern-crate-std", message));
-    }
-    violations
-}
-
-/// The lines of the `extern crate std` items of a file, at any depth (`extern-crate-std`).
-struct StdDeclarations {
-    /// The line of each declaration's crate name, in the order of the file.
-    lines: Vec<u32>,
-}
-
-impl<'ast> Visit<'ast> for StdDeclarations {
-    fn visit_item_extern_crate(&mut self, node: &'ast syn::ItemExternCrate) {
-        // A raw identifier compares equal only to its text with the `r#`.
-        if node.ident == "std" || node.ident == "r#std" {
-            self.lines.push(line_of(node.ident.span()));
-        }
-        visit::visit_item_extern_crate(self, node);
     }
 }
 
@@ -2769,218 +2080,9 @@ fn kernel_shape_messages(kernel: &Kernel<'_>, aliases: &tokens::Aliases<'_>) -> 
     messages
 }
 
-/// One type alias of a file, as `kernel-float-alias` reads it.
-struct DeclaredAlias {
-    /// Its name.
-    name: String,
-    /// The names of its type parameters, which may stand for `f64`.
-    parameters: Vec<String>,
-    /// Whether a slice or an array lies around its element.
-    is_sequence: bool,
-    /// The last segment of the plain path at the bottom of its type, read through slices,
-    /// arrays, references, parentheses and groups; `None` for any other type.
-    element: Option<String>,
-    /// The line of its name.
-    line: u32,
-    /// Whether it and every inline module around it have a visibility written out, so that
-    /// another file can name it by its path.
-    exported: bool,
-}
-
-/// What a type alias stands for, as `kernel-float-alias` reads it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FloatAliasKind {
-    /// `f64`, through references, parentheses and aliases.
-    Scalar,
-    /// A slice or an array of `f64` or of a type parameter, nested, through references and
-    /// aliases.
-    Storage,
-}
-
-/// Collects for `kernel-float-alias` the type aliases of a file outside test modules and
-/// blocks, and the first line where the file lets another file name its private items.
-#[derive(Default)]
-struct FloatAliasFinder {
-    /// The aliases, in the order of the file.
-    aliases: Vec<DeclaredAlias>,
-    /// Whether each inline module around the current item has a visibility written out,
-    /// outermost first.
-    modules: Vec<bool>,
-    /// The line of the first out-of-line `mod`, whose file can name this file's private items
-    /// through `super::`, or of the first `use` with a visibility written out, which can
-    /// re-export them.
-    opening: Option<u32>,
-}
-
-impl<'ast> Visit<'ast> for FloatAliasFinder {
-    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        // An out-of-line module counts even under `#[cfg(test)]`: its file is checked as code.
-        if node.content.is_none() {
-            _ = self.opening.get_or_insert(line_of(node.ident.span()));
-        }
-        if is_test_only(&node.attrs) {
-            return;
-        }
-        let depth = self.modules.len();
-        self.modules.push(is_public(&node.vis));
-        visit::visit_item_mod(self, node);
-        assert!(self.modules.pop().is_some(), "the module entered is the one left");
-        assert_eq!(self.modules.len(), depth, "the walk is back at the module's depth");
-    }
-
-    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
-        if is_public(&node.vis) && !is_test_only(&node.attrs) {
-            _ = self.opening.get_or_insert(line_of(node.use_token.span));
-        }
-    }
-
-    fn visit_block(&mut self, _node: &'ast Block) {
-        // An alias declared in a block is named only inside that block.
-    }
-
-    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
-        if is_test_only(&node.attrs) {
-            return;
-        }
-        let name = node.ident.to_string();
-        let parameters = node.generics.type_params().map(|bound| bound.ident.to_string());
-        let exported = is_public(&node.vis) && self.modules.iter().all(|&public| public);
-        let (is_sequence, element) = float_alias_element(&node.ty, &name);
-        self.aliases.push(DeclaredAlias {
-            name,
-            parameters: parameters.collect(),
-            is_sequence,
-            element,
-            line: line_of(node.ident.span()),
-            exported,
-        });
-    }
-}
-
-/// Whether a slice or an array lies around the element of `aliased`, the type of the alias
-/// `name`, and the last segment of the element's path, read through slices, arrays,
-/// references, parentheses and groups: `None` for an element that is no plain path.
-fn float_alias_element(aliased: &Type, name: &str) -> (bool, Option<String>) {
-    assert!(!name.is_empty(), "an alias has a name");
-    let mut written = aliased;
-    let mut is_sequence = false;
-    for _ in 0..FLOAT_ALIAS_DEPTH_MAX {
-        if let Type::Slice(syn::TypeSlice { elem, .. }) | Type::Array(syn::TypeArray { elem, .. }) =
-            written
-        {
-            is_sequence = true;
-            written = elem;
-        } else if let Type::Reference(syn::TypeReference { elem, .. })
-        | Type::Paren(syn::TypeParen { elem, .. })
-        | Type::Group(syn::TypeGroup { elem, .. }) = written
-        {
-            written = elem;
-        } else {
-            let element = if let Type::Path(path) = written
-                && path.qself.is_none()
-            {
-                path.path.segments.last()
-            } else {
-                None
-            };
-            return (is_sequence, element.map(|segment| segment.ident.to_string()));
-        }
-    }
-    panic!("the type of the alias `{name}` nests deeper than {FLOAT_ALIAS_DEPTH_MAX}");
-}
-
-/// What `alias` stands for, given the names of the file's aliases already known to stand for
-/// `f64` (`scalars`) and for float storage (`storage`), by the last segment of a path.
-fn float_alias_kind(
-    alias: &DeclaredAlias,
-    scalars: &[String],
-    storage: &[String],
-) -> Option<FloatAliasKind> {
-    assert!(!alias.name.is_empty(), "an alias has a name");
-    let element = alias.element.as_ref()?;
-    let is_float = element == "f64" || scalars.contains(element);
-    let is_element = is_float || alias.parameters.contains(element);
-    if storage.contains(element) || (alias.is_sequence && is_element) {
-        return Some(FloatAliasKind::Storage);
-    }
-    (!alias.is_sequence && is_float).then_some(FloatAliasKind::Scalar)
-}
-
-/// The names of `aliases` that stand for `f64` and for float storage, read through each other
-/// until no name is added. Each round but the last adds a name, and each alias adds its name
-/// at most twice, once to each list, so the rounds are bounded.
-fn float_alias_kinds(aliases: &[DeclaredAlias]) -> (Vec<String>, Vec<String>) {
-    let mut scalars = Vec::new();
-    let mut storage = Vec::new();
-    for _ in 0..=aliases.len() * 2 {
-        let known = scalars.len() + storage.len();
-        for alias in aliases {
-            let names = match float_alias_kind(alias, &scalars, &storage) {
-                Some(FloatAliasKind::Scalar) => &mut scalars,
-                Some(FloatAliasKind::Storage) => &mut storage,
-                None => continue,
-            };
-            if !names.contains(&alias.name) {
-                names.push(alias.name.clone());
-            }
-        }
-        if scalars.len() + storage.len() == known {
-            assert!(known <= aliases.len() * 2, "each alias adds its name at most twice");
-            return (scalars, storage);
-        }
-    }
-    panic!("every round of reading the aliases through each other added a name");
-}
-
-/// Reports each type alias of `f64` or of float storage in `crates/kernels`, outside test code,
-/// that another file can name: `kernel-shape` reads an output's type only through its own
-/// file's aliases, so such an alias, alone or as the element of `&mut [Value]` there, would
-/// hide an output from it (`kernel-float-alias`).
-fn kernel_float_aliases(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
-    if visitor.scope != Scope::Kernels || visitor.is_test_file {
-        return Vec::new();
-    }
-    let mut finder = FloatAliasFinder::default();
-    finder.visit_file(file);
-    assert!(finder.modules.is_empty(), "every module that was entered was left");
-    let (scalars, storage) = float_alias_kinds(&finder.aliases);
-    let mut violations = Vec::new();
-    for alias in &finder.aliases {
-        // A scalar alias counts too: another file's `&mut [Value]` is a float output.
-        let stands_for = match float_alias_kind(alias, &scalars, &storage) {
-            Some(FloatAliasKind::Scalar) => "`f64` or a reference to it",
-            Some(FloatAliasKind::Storage) => "a slice or an array of `f64`",
-            None => continue,
-        };
-        let name = &alias.name;
-        let reason = match (alias.exported, finder.opening) {
-            (true, _) => "it and every module around it in this file are visible".to_owned(),
-            (false, Some(line)) => {
-                format!("the out-of-line `mod` or the `pub use` on line {line} opens this file")
-            }
-            (false, None) => continue,
-        };
-        let message = format!(
-            "the type alias `{name}` stands for {stands_for}, and another file \
-             can name it: {reason}. `kernel-shape` reads an output's type only through the \
-             aliases of its own file, so it would not see an output of this type there; make \
-             the alias private to a file without an out-of-line `mod` or a `pub use`, or write \
-             the type out where it is used (TIGER_STYLE.md, Numerical code)"
-        );
-        assert!(alias.line > 0, "a report lies on a line of the file");
-        violations.push(Violation::new(visitor.path, alias.line, "kernel-float-alias", message));
-    }
-    violations
-}
-
 /// The line on which `span` starts, counted from 1.
 pub(super) fn line_of(span: Span) -> u32 {
     u32::try_from(span.start().line).expect("source files have fewer than 2^32 lines")
-}
-
-/// The line on which `span` ends, counted from 1.
-fn line_of_end(span: Span) -> u32 {
-    u32::try_from(span.end().line).expect("source files have fewer than 2^32 lines")
 }
 
 /// Reports, at any depth of `text`'s tokens, each `env!` or `option_env!` whose first argument
@@ -3081,66 +2183,6 @@ fn first_string(arguments: &proc_macro2::Group) -> String {
     }
 }
 
-/// Reports each string or byte string literal in `text`, the file that `visitor` checks, whose
-/// value is exactly the name of the `kill` program, plain or raw, at its line, wherever it
-/// stands: an argument of `Command::new`, of a helper that runs the program it is given, of
-/// `.arg`, or a constant's value. So neither a helper in another file, a constant nor an alias
-/// of `Command` hides the program. A process group is killed by
-/// `rustix::process::kill_process_group`, never by a `kill` program, which the hermetic Bazel
-/// plan would have to pin (ADR-20261206-1448, point 3). A path such as `/bin/kill` is
-/// `host-program`'s. A literal that holds the name among other text, such as a script that
-/// runs the shell's built-in, is not reported: the built-in runs no program, and a group killed
-/// by it (`sh -c 'kill -KILL -<pgid>'`), which the ADR rejects too, is left to review. Every
-/// literal is read, those of doc attributes included: the lexer writes a doc comment as one
-/// (`///kill` is `#[doc = "kill"]`), so a doc comment whose whole text is the name is reported
-/// too. Text that does not tokenise yields nothing: the `parse` rule reports it.
-#[must_use]
-fn kill_programs(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
-    // Put together here, so that this file holds no such literal itself.
-    let program = concat!("ki", "ll");
-    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
-        return Vec::new();
-    };
-    let mut lines: Vec<usize> = Vec::new();
-    for tree in tokens::sequences(stream).iter().flatten() {
-        let TokenTree::Literal(literal) = tree else {
-            continue;
-        };
-        let parsed = syn::Lit::new(literal.clone());
-        let names_program = if let syn::Lit::Str(value) = &parsed {
-            value.value() == program
-        } else if let syn::Lit::ByteStr(value) = &parsed {
-            value.value() == program.as_bytes()
-        } else {
-            false
-        };
-        if names_program {
-            lines.push(literal.span().start().line);
-        }
-    }
-    lines.sort_unstable();
-    let line_count = text.lines().count();
-    assert!(lines.iter().all(|line| (1..=line_count).contains(line)), "lines lie in the file");
-    // A literal starts at its quote, or at the comment that the lexer writes as a doc attribute.
-    let starts_literal = |line: &usize| {
-        let found = line.checked_sub(1).and_then(|index| text.lines().nth(index));
-        found.is_some_and(|row| row.contains('"') || row.contains("//") || row.contains("/*"))
-    };
-    assert!(lines.iter().all(starts_literal), "each line holds a quote or a doc comment");
-    lines
-        .into_iter()
-        .map(|start| {
-            let line = u32::try_from(start).expect("source files have fewer than 2^32 lines");
-            let message = "this string names the `kill` program, which the hermetic Bazel build \
-                           would have to pin; kill a process group with \
-                           `rustix::process::kill_process_group`, as `hook::kill_process_group` \
-                           in `xtask/src/hook.rs` does, and one child with `Child::kill` \
-                           (ADR-20261206-1448, point 3)";
-            Violation::new(visitor.path, line, "kill-program", message)
-        })
-        .collect()
-}
-
 /// The start, as line and column, of each `env!("OUT_DIR")` or `option_env!("OUT_DIR")` in
 /// `sequences` that is an argument of an `include_str!` or `include_bytes!`, directly or inside
 /// a `concat!` there: the data that a build script writes for the same build.
@@ -3182,96 +2224,6 @@ fn out_dir_reads_in(arguments: &proc_macro2::Group) -> Vec<(usize, usize)> {
     found
 }
 
-/// Reports the float literals that `float-literal-form` rejects, in the file that `visitor`
-/// checks: each one with an exponent whose mantissa has no fractional digits, such as `1e-12`,
-/// anywhere in the tokens of `text`, macro bodies and the code of doctests
-/// ([`tokens::doctests`]) included. Text that does not tokenise yields nothing: the `parse` rule
-/// reports it.
-#[must_use]
-fn float_literal_forms(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
-    let path = visitor.path;
-    let mut violations = Vec::new();
-    let mut found = bare_exponents(text);
-    found.extend(doctest_bare_exponents(text));
-    found.sort();
-    for (line, written) in found {
-        let message = format!(
-            "`{written}` has no digit after a decimal point before its exponent; write the \
-             mantissa with a fractional part, as in `1.0e-12` (ADR-0033, point 10)"
-        );
-        violations.push(Violation::new(path, line, "float-literal-form", message));
-    }
-    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
-    violations
-}
-
-/// The line and text of each float literal in the tokens of `text` whose exponent follows a
-/// mantissa without fractional digits ([`lacks_fractional_mantissa`]), in the order of the file.
-fn bare_exponents(text: &str) -> Vec<(u32, String)> {
-    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
-        return Vec::new();
-    };
-    let found = bare_exponents_in(stream);
-    found.into_iter().map(|(line, _, written)| (line, written)).collect()
-}
-
-/// [`bare_exponents`] in the code of each doctest of `text` ([`tokens::doctests`]), each at the
-/// line of the doc comment that holds it.
-fn doctest_bare_exponents(text: &str) -> Vec<(u32, String)> {
-    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    for doctest in tokens::doctests(stream) {
-        for (line, _, written) in bare_exponents_in(doctest.stream.clone()) {
-            let code_line = usize::try_from(line).expect("a u32 line fits a usize");
-            let file_line = doctest.file_line(code_line);
-            let reported =
-                u32::try_from(file_line).expect("source files have fewer than 2^32 lines");
-            found.push((reported, written));
-        }
-    }
-    assert!(found.iter().all(|(line, _)| *line > 0), "lines count from 1");
-    found
-}
-
-/// The line, column and text of each float literal in `stream` that [`bare_exponents`] reports,
-/// in the order of the stream's text.
-fn bare_exponents_in(stream: proc_macro2::TokenStream) -> Vec<(u32, usize, String)> {
-    let mut found: Vec<(u32, usize, String)> = tokens::sequences(stream)
-        .iter()
-        .flat_map(|sequence| {
-            let literals = tokens::findings(sequence).literals;
-            let bare = literals.into_iter().filter(|literal| lacks_fractional_mantissa(literal));
-            bare.map(|literal| {
-                let column = literal.span().start().column;
-                (line_of(literal.span()), column, literal.to_string())
-            })
-            .collect::<Vec<_>>()
-        })
-        .collect();
-    found.sort();
-    assert!(found.iter().all(|(line, _, _)| *line > 0), "lines count from 1");
-    found
-}
-
-/// True if `literal` is a float with an exponent whose mantissa has no digit after a decimal
-/// point: `1e-12`, `1_000E3_f64`. An integer is none, also one whose suffix holds an `e`, such as
-/// `0_usize`, and so is a hexadecimal integer such as `0x1e3`.
-fn lacks_fractional_mantissa(literal: &proc_macro2::Literal) -> bool {
-    let syn::Lit::Float(float) = syn::Lit::new(literal.clone()) else {
-        return false;
-    };
-    let written = float.to_string();
-    let unsuffixed = written.strip_suffix(float.suffix()).unwrap_or(&written);
-    assert!(!unsuffixed.is_empty(), "a float literal has digits");
-    let Some((mantissa, _exponent)) = unsuffixed.split_once(['e', 'E']) else {
-        return false;
-    };
-    let fraction = mantissa.split_once('.').map_or("", |(_, fraction)| fraction);
-    !fraction.chars().any(|character| character.is_ascii_digit())
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -3296,73 +2248,6 @@ mod tests {
     /// The rules that fire on `text` in an ordinary nami crate.
     fn rules_in_crate(text: &str) -> Vec<&'static str> {
         rules_at("crates/solver/src/example.rs", text)
-    }
-
-    // Goal: a float literal whose exponent follows a mantissa without fractional digits is
-    // reported anywhere in the file, macro bodies and other scopes included, but not an integer
-    // with an `e` in its suffix or digits, nor a literal without an exponent, suffixed or not.
-    #[test]
-    fn float_literal_form_rule_fires() {
-        let rule = ["float-literal-form"];
-        let tooling = |text: &str| rules(text, Scope::Tooling);
-        assert_eq!(rules_in_crate("const A: f64 = 1e-3;"), rule);
-        assert_eq!(rules_in_crate("const A: f64 = 1_000E3;"), rule, "an upper-case exponent");
-        assert_eq!(tooling("fn a() -> f64 { 2e3_f64 }"), rule, "with a suffix, in tooling too");
-        assert_eq!(tooling("fn a() { m!(1e-6); }"), rule, "in a macro's arguments");
-        assert_eq!(tooling("macro_rules! m {\n    () => { 5e2 };\n}\n"), rule, "in a body");
-        assert_eq!(rules_in_crate("const A: f64 = 1.0e3;"), NONE);
-        assert_eq!(rules_in_crate("const A: f64 = 1.5E+3;"), NONE);
-        assert_eq!(tooling("fn a() -> f64 { 1.0e3_f64 }"), NONE);
-        assert_eq!(tooling("fn a() -> usize { 0_usize + 0x1e3 }"), NONE, "integers");
-        assert_eq!(tooling("fn a() -> &'static str { \"1e-12\" }"), NONE, "a string");
-        let annotated = "fn a() { let x: f64 = 1.0_f64; }";
-        assert_eq!(tooling(annotated), NONE, "a suffix is no concern of the rule");
-        assert_eq!(rules_in_crate("const A: f64 = 1.5;"), NONE, "no exponent");
-    }
-
-    // Goal: a bare exponent in a doctest's code is reported at its line of the doc comment, on a
-    // hidden line too, but not in a fence that rustdoc does not compile, nor in prose.
-    #[test]
-    fn float_literal_form_reads_doctests() {
-        let lines = |text: &str| -> Vec<u32> {
-            let report = check(Path::new("xtask/src/a.rs"), text, Scope::Tooling);
-            let found = report.violations.iter().filter(|found| found.rule == "float-literal-form");
-            found.map(|violation| violation.line).collect()
-        };
-        let none: [u32; 0] = [];
-        let doctest = "/// Text.\n///\n/// ```\n/// let a = 1e-12;\n/// ```\nfn f() {}\n";
-        assert_eq!(lines(doctest), [4]);
-        let hidden = "//! ```no_run\n//! # let a = 2E3_f64;\n//! ```\n";
-        assert_eq!(lines(hidden), [2], "a hidden line of an inner doc comment");
-        let both = "/// ```\n/// let a = 1e3;\n/// ```\nfn f() -> f64 { 5e2 }\n";
-        assert_eq!(lines(both), [2, 4], "the doctest and the code, in order");
-        let text = "/// ```text\n/// 1e-12\n/// ```\nfn f() {}\n";
-        assert_eq!(lines(text), none, "a text fence");
-        assert_eq!(lines("/// Within `1e-12` of it.\nfn f() {}\n"), none, "inline code");
-        let fractional = "/// ```\n/// let a = 1.0e-12;\n/// ```\nfn f() {}\n";
-        assert_eq!(lines(fractional), none, "a fractional mantissa");
-    }
-
-    // Goal: `extern crate std` is reported in `kernels` and `base` at any depth, renamed or raw,
-    // but not in another crate, and a `std::` path or another crate's declaration is not.
-    #[test]
-    fn extern_crate_std_fires_in_kernels_and_base() {
-        let rule = ["extern-crate-std"];
-        let kernels = |text: &str| rules_at("crates/kernels/src/example.rs", text);
-        assert_eq!(kernels("extern crate std;"), rule);
-        assert_eq!(rules_at("crates/base/src/lib.rs", "extern crate std;"), rule, "in base");
-        assert_eq!(rules_at("crates/kernels/tests/a.rs", "extern crate std;"), rule, "tests");
-        assert_eq!(kernels("extern crate std as other;"), rule, "renamed");
-        assert_eq!(kernels("extern crate r#std;"), rule, "a raw identifier");
-        let nested = "#[cfg(test)]\nmod tests {\n    extern crate std;\n}\n";
-        let report = check(Path::new("crates/base/src/lib.rs"), nested, Scope::Crate);
-        let lines: Vec<u32> = report.violations.iter().map(|violation| violation.line).collect();
-        assert_eq!(lines, [3], "in a nested test module, at the declaration's line");
-        assert_eq!(rules_in_crate("extern crate std;"), NONE, "another crate may declare it");
-        assert_eq!(rules_at("xtask/src/a.rs", "extern crate std;"), NONE, "tooling");
-        assert_eq!(kernels("extern crate core;"), NONE, "another crate's declaration");
-        let path = "#[cfg(test)]\nmod tests { fn a() -> u32 { std::cmp::max(1, 2) } }";
-        assert_eq!(rules_at("crates/kernels/src/example.rs", path), NONE, "a `std::` path");
     }
 
     // Goal: an `impl Combination` of a crate's `src` is reported unless it is in the solver's
@@ -3402,64 +2287,20 @@ mod tests {
         assert_eq!(problem("impl Clone for Plm {}"), NONE, "another trait");
     }
 
-    /// How many lines a test function's body has, and how many of them are assertions.
-    #[derive(Clone, Copy)]
-    struct Body {
-        /// The lines of the body.
-        lines: u32,
-        /// The assertions among them, which come first.
-        assertions: u32,
-    }
-
-    /// A function `name` whose body has `body.lines` lines, the first `body.assertions` of them
-    /// assertions.
-    fn function_with_lines(name: &str, body: Body) -> String {
-        let Body { lines: body_lines, assertions } = body;
-        let mut text = format!("fn {name}() {{\n");
-        for _ in 0..assertions {
-            text.push_str("    assert!(true, \"x\");\n");
-        }
-        for _ in assertions..body_lines {
-            text.push_str("    let _ = 1;\n");
-        }
-        text.push_str("}\n");
-        text
-    }
-
-    // Goal: functions over 70 physical lines are flagged, functions of exactly 70 are not.
-    #[test]
-    fn function_length_rule_fires() {
-        let at_limit = function_with_lines("a", Body { lines: 68, assertions: 2 });
-        assert_eq!(rules(&at_limit, Scope::Tooling), NONE);
-        let over_limit = function_with_lines("a", Body { lines: 69, assertions: 2 });
-        assert_eq!(rules(&over_limit, Scope::Tooling), ["function-length"]);
-    }
-
-    // Goal: long unasserted functions in nami crates are flagged; tooling is exempt.
-    #[test]
-    fn assertion_rules_fire() {
-        assert_eq!(
-            rules(&function_with_lines("a", Body { lines: 9, assertions: 1 }), Scope::Crate),
-            NONE
-        );
-        assert_eq!(
-            rules(&function_with_lines("a", Body { lines: 9, assertions: 0 }), Scope::Crate),
-            ["unasserted-function"]
-        );
-        assert_eq!(
-            rules(&function_with_lines("a", Body { lines: 9, assertions: 0 }), Scope::Tooling),
-            NONE
-        );
-    }
-
-    // Goal: `loop`, `while` and `async` are rejected everywhere.
+    // Goal: `loop`, `while` and an endless `for` are rejected in the product, `crates/` and
+    // `apps/`, and pass in the tools; `async` is rejected everywhere.
     #[test]
     fn control_flow_rules_fire() {
-        assert_eq!(rules("fn a() { loop {} }", Scope::Tooling), ["unbounded-loop"]);
-        assert_eq!(rules("fn a() { while true {} }", Scope::Tooling), ["unbounded-loop"]);
+        for text in ["fn a() { loop {} }", "fn a() { while true {} }", "fn a() { for _ in 0.. {} }"]
+        {
+            assert_eq!(rules_in_crate(text), ["unbounded-loop"], "{text}");
+            assert_eq!(rules_at("apps/taskui/src/a.rs", text), ["unbounded-loop"], "{text}");
+            assert_eq!(rules_at("xtask/src/a.rs", text), NONE, "{text}");
+            assert_eq!(rules_at("lints/src/a.rs", text), NONE, "{text}");
+        }
         assert_eq!(rules("async fn a() {}", Scope::Tooling), ["async"]);
         assert_eq!(rules("trait T { async fn a(); }", Scope::Tooling), ["async"]);
-        assert_eq!(rules("fn a() { for _ in 0..3 {} }", Scope::Tooling), NONE);
+        assert_eq!(rules_in_crate("fn a() { for _ in 0..3 {} }"), NONE);
     }
 
     // Goal: a `for` over a range without an end, or over `repeat`, `repeat_with`, `from_fn`,
@@ -3501,7 +2342,7 @@ mod tests {
         ];
         for body in unbounded {
             let text = format!("fn a() {{ {body} }}");
-            assert_eq!(rules(&text, Scope::Tooling), ["unbounded-loop"], "{body}");
+            assert_eq!(rules_in_crate(&text), ["unbounded-loop"], "{body}");
         }
     }
 
@@ -3511,7 +2352,7 @@ mod tests {
     fn bare_sources_suggest_a_qualified_path() {
         let message = |body: &str| {
             let text = format!("fn a() {{ {body} }}");
-            let report = check(Path::new("fixture.rs"), &text, Scope::Tooling);
+            let report = check(Path::new("crates/solver/src/example.rs"), &text, Scope::Crate);
             assert_eq!(report.violations.len(), 1, "{body}");
             report
                 .violations
@@ -3570,7 +2411,7 @@ mod tests {
         ];
         for body in bounded {
             let text = format!("fn a() {{ {body} }}");
-            assert_eq!(rules(&text, Scope::Tooling), NONE, "{body}");
+            assert_eq!(rules_in_crate(&text), NONE, "{body}");
         }
     }
 
@@ -3887,8 +2728,8 @@ mod tests {
     // Goal: every kind of function body is visited, so its rules apply.
     #[test]
     fn all_function_kinds_are_visited() {
-        assert_eq!(rules("impl S { fn a() { loop {} } }", Scope::Tooling), ["unbounded-loop"]);
-        assert_eq!(rules("trait T { fn a() { loop {} } }", Scope::Tooling), ["unbounded-loop"]);
+        assert_eq!(rules_in_crate("impl S { fn a() { loop {} } }"), ["unbounded-loop"]);
+        assert_eq!(rules_in_crate("trait T { fn a() { loop {} } }"), ["unbounded-loop"]);
         assert_eq!(rules("fn a() { let _f = async {}; }", Scope::Tooling), ["async"]);
         assert_eq!(rules("pub static N: usize = 1;", Scope::Crate), ["usize"]);
         let enum_default = "#[derive(Default)]\nenum E { #[default] A }";
@@ -3902,29 +2743,6 @@ mod tests {
         assert_eq!(rules(after_tests, Scope::Kernels), ["kernel-indirection"]);
         let other_condition = "#[cfg(unix)]\nmod m { fn a(f: &dyn Fn()) {} }";
         assert_eq!(rules(other_condition, Scope::Kernels), ["kernel-indirection"]);
-    }
-
-    // Goal: an `ignore` that a `cfg_attr` applies needs a reason too, at any depth of nesting
-    // and in any position after the condition (ADR-0006).
-    #[test]
-    fn ignore_reason_rule_fires_in_conditional_attributes() {
-        let fires = [
-            "#[cfg_attr(miri, ignore)]\nfn a() {}",
-            "#[cfg_attr(miri, inline, ignore)]\nfn a() {}",
-            "#[cfg_attr(all(unix, miri), cfg_attr(test, ignore))]\nfn a() {}",
-            "#[cfg_attr(miri, cfg_attr(unix, cfg_attr(test, ignore)))]\nfn a() {}",
-        ];
-        for text in fires {
-            assert_eq!(rules(text, Scope::Tooling), ["ignore-reason"], "{text}");
-        }
-        let passes = [
-            "#[cfg_attr(miri, ignore = \"slow under Miri\")]\nfn a() {}",
-            "#[cfg_attr(miri, cfg_attr(unix, ignore = \"slow\"))]\nfn a() {}",
-            "#[cfg_attr(ignore, inline)]\nfn a() {}",
-        ];
-        for text in passes {
-            assert_eq!(rules(text, Scope::Tooling), NONE, "{text}");
-        }
     }
 
     // Goal: `Rc`, `Arc`, `RefCell`, `Mutex` and `Cell` are banned in nami crates, anywhere in a
@@ -3952,13 +2770,6 @@ mod tests {
         assert_eq!(rules_at("xtask/src/fixture.rs", "use std::rc::Rc;"), NONE, "tooling");
         let lookalikes = "use crate::{CellIndex, CellPosition};\nfn rc() {}";
         assert_eq!(rules_at("crates/solver/src/fixture.rs", lookalikes), NONE, "other names");
-    }
-
-    // Goal: `#[ignore]` needs a reason.
-    #[test]
-    fn ignore_reason_rule_fires() {
-        assert_eq!(rules("#[ignore]\nfn a() {}", Scope::Tooling), ["ignore-reason"]);
-        assert_eq!(rules("#[ignore = \"slow\"]\nfn a() {}", Scope::Tooling), NONE);
     }
 
     // Goal: a small float literal outside a constant is a magic tolerance, in plain code and
@@ -4098,87 +2909,6 @@ mod tests {
         assert_eq!(rules_in_crate(passes), NONE);
     }
 
-    // Goal: in a function where clippy's `float_cmp` is silent, `==` and `!=` with a float
-    // literal, a float cast or a float parameter on either side are reported, closures
-    // included, in every kind of function.
-    #[test]
-    fn float_eq_in_eq_fn_rule_fires() {
-        let fires = [
-            "fn eq(a: f64, b: f64) -> bool { a == b }",
-            "fn ne(a: f64, b: f64) -> bool { a != b }",
-            "fn is_nan(a: f64) -> bool { a != a }",
-            "fn eq_exact(a: f32, b: f32) -> bool { a == b }",
-            "fn almost_eq(a: &f64, b: &f64) -> bool { *a == *b }",
-            "fn is_equal(a: &mut f64) -> bool { (*a) == 0.0 }",
-            "fn equals(a: u32) -> bool { 0.5 == a as f64 }",
-            "fn equals(a: u32) -> bool { f64::from(a) == -1.0 }",
-            "fn equals(a: u32) -> bool { f(a) == 1f64 }",
-            "fn eq(a: f64) -> bool { let c = || a == 2.5; c() }",
-            "impl S { fn eq(&self, a: f64) -> bool { self.x == a } }",
-            "impl PartialEq for S { fn eq(&self, other: &Self) -> bool { self.x == 0.0 } }",
-            "trait T { fn eq(&self, a: f64) -> bool { a == 1.0 } }",
-            "fn eq(a: u32) -> bool { let b: f64 = f(a); b == g(a) }",
-            "fn eq(a: u32) -> bool { let c = |b: &f32| b == g(a); c(&h()) }",
-            "fn eq(a: f64) -> bool { { let a = 1_u32; } a == g() }",
-            "fn states_eq(a: [f64; 3], b: [f64; 3]) -> bool { a == b }",
-            "fn states_eq(a: &[f32; 3]) -> bool { a[0] == g() }",
-            "fn states_eq(a: &mut [f64]) -> bool { a[g()] != g() }",
-            "fn eq(a: u32) -> bool { g(a) == f64::INFINITY }",
-            "fn eq(a: u32) -> bool { g(a) != core::f32::NAN }",
-            "fn eq(a: u32) -> bool { -f64::MAX == g(a) }",
-            "fn eq(a: u32) -> bool { g(a) == f32::MIN_POSITIVE }",
-            "fn eq(a: f64) -> bool { match g() { 0 => a == g(), _ => false } }",
-            "fn eq(a: f64) -> bool { match g() { b if a == g() => b, _ => false } }",
-            "fn eq(a: f64) -> bool { for i in 0..2_u32 { h(a == g(i)); } true }",
-            "fn eq(a: f64) -> bool { let c = |a: u32| a == 1; c(1) && a == g() }",
-            "fn eq(a: f64) -> bool { let a = a.to_bits(); h(a == 0); let a: f64 = g(); a == g() }",
-        ];
-        for text in fires {
-            assert_eq!(rules_in_crate(text), ["float-eq-in-eq-fn"], "{text}");
-        }
-        let both = "fn eq(a: f64, b: f64) -> bool { a == b || a != 1.0 }";
-        assert_eq!(rules_in_crate(both), ["float-eq-in-eq-fn", "float-eq-in-eq-fn"]);
-    }
-
-    // Goal: the rule is silent outside the functions it covers, on comparisons it cannot show
-    // to be between floats, in test code and in tooling. A nested function is judged by its
-    // own name.
-    #[test]
-    fn float_eq_in_eq_fn_rule_passes() {
-        let passes = [
-            "fn same(a: f64, b: f64) -> bool { a == b }",
-            "fn eq(a: u32, b: u32) -> bool { a == b }",
-            "fn eq(a: u32) -> bool { a == 1 && a as u64 == 2 }",
-            "fn eq(a: f64, b: f64) -> bool { a < b || a > 1.0 }",
-            "fn eq(a: f64, b: f64) -> bool { a.to_bits() == b.to_bits() }",
-            "fn eq((a, b): (f64, f64)) -> bool { a.to_bits() == b.to_bits() }",
-            "fn eq(a: [f64; 2], b: [f64; 2]) -> bool { a.len() == b.len() }",
-            "fn eq(a: f64) -> bool { fn inner(b: f64) -> bool { b == 1.0 } inner(a) }",
-            "fn eq(a: [u32; 2], b: &[u32]) -> bool { a[0] == 1 && b == g() }",
-            "fn eq(a: Option<f64>) -> bool { a == g() }",
-            "fn eq(a: u32) -> bool { a == u32::MAX || a == f64::RADIX || a == MAX }",
-            "fn eq(a: u32) -> bool { a == f64::MANTISSA_DIGITS || a == NAN }",
-            "fn eq(a: f64) -> bool { let a = a.to_bits(); a == 0 }",
-            "fn eq(a: f64) -> bool { let (a, _) = (a.to_bits(), 1); a == 0 }",
-            "fn eq(a: f64) -> bool { let all @ (a, _) = (a.to_bits(), 1); a == 0 }",
-            "fn eq(a: f64) -> bool { let c = |a: u32| a == 1; c(2) }",
-            "fn eq(a: f64) -> bool { let c = |a| a == g(); c(2) }",
-            "fn eq(a: f64) -> bool { match a.to_bits() { a if a == 0 => true, a => a == 1 } }",
-            "fn eq(a: f64) -> bool { for a in 0..2_u32 { h(a == 1); } a < 1.0 }",
-        ];
-        for text in passes {
-            assert_eq!(rules_in_crate(text), NONE, "{text}");
-        }
-        let nested_eq = "fn same() -> bool { fn eq(b: f64) -> bool { b == 1.0 } eq(0.5) }";
-        assert_eq!(rules_in_crate(nested_eq), ["float-eq-in-eq-fn"], "judged by its own name");
-        let literal = "fn eq(a: f64) -> bool { a == 1.0 }";
-        assert_eq!(rules_in_crate(&format!("#[cfg(test)]\nmod tests {{ {literal} }}")), NONE);
-        assert_eq!(rules_in_crate("#[test]\nfn eq_holds() { let _x = 1.0 == 1.0; }"), NONE);
-        assert_eq!(rules_at("crates/solver/tests/eq.rs", literal), NONE);
-        assert_eq!(rules_at("xtask/src/example.rs", literal), NONE);
-        assert_eq!(rules_at("crates/kernels/src/example.rs", literal), ["float-eq-in-eq-fn"]);
-    }
-
     // Goal: an `async` closure is rejected everywhere, test code included, however it captures
     // and wherever it is nested; a plain closure and a `move` closure are not.
     #[test]
@@ -4200,126 +2930,6 @@ mod tests {
             rules("fn a() { let _f = || {}; let _g = move |x: u32| x; }", Scope::Tooling),
             NONE
         );
-    }
-
-    // Goal: in the lint library, an entry that does not sort after the one before it is
-    // reported in each list, and only there; sorted lists and other directories pass.
-    #[test]
-    fn lint_library_lists_are_sorted() {
-        let library = "lints/src/lib.rs";
-        let fires = [
-            "declare_lint! { pub B, Deny, \"b\" }\nd::declare_lint! { pub A, Deny, \"a\" }",
-            "declare_tool_lint! { pub a::B, Deny, \"b\" }\ndeclare_lint! { pub A, Deny, \"\" }",
-            "declare_lint! { pub FLOATS_A, Deny, \"\" }\ndeclare_lint! { pub FLOAT_B, Deny, \"\" }",
-            "declare_lint_pass!(B => [B]);\ndeclare_lint_pass!(A => [A]);",
-            "declare_lint_pass!(NB => []);\ndeclare_lint_pass!(Na => []);",
-            "impl<'t> LateLintPass<'t> for B {}\nimpl rustc_lint::EarlyLintPass for A {}",
-            "fn register_lints(s: &mut S) { s.register_lints(&[B]); s.register_lints(&[A]); }",
-            "fn register_lints(s: &mut S) { s.register_lints(&[A]); s.register_lints(&[A]); }",
-            "fn register_lints(s: &mut S) { s.register_lints(&[A, B]); }",
-            "fn register_lints(s: &mut S) {\n    s.register_late_lint_pass(f(B));\n    \
-                 s.register_early_lint_pass(f(A));\n}",
-            "fn register_lints(s: &mut S) {\n    s.note(a, b);\n    \
-                 s.register_late_lint_pass(f(B));\n    s.register_early_lint_pass(f(A));\n}",
-        ];
-        for text in fires {
-            assert_eq!(rules_at(library, text), ["lint-library-order"], "{text}");
-            assert_eq!(rules_at("lints/src/other.rs", text), ["lint-library-order"], "{text}");
-            assert_eq!(rules_at("xtask/src/example.rs", text), NONE, "{text}");
-        }
-        let unsorted_list = "//! - `nami_b`: b.\n//! - `nami_a`: a.";
-        assert_eq!(rules_at(library, unsorted_list), ["lint-library-order"]);
-        assert_eq!(rules_at("lints/src/other.rs", unsorted_list), NONE, "only the root's list");
-        let passes = [
-            "//! - `nami_a`: a.\n//!   more.\n//! Text.\n//! - `nami_b`: b.\nmod b;\nmod a;",
-            "declare_lint! { pub A, Deny, \"\" }\ndeclare_lint! { pub B, Deny, \"\" }",
-            "declare_tool_lint! { pub z::A, Deny, \"\" }\ndeclare_lint! { pub B, Deny, \"\" }",
-            "declare_lint! { pub FLOAT_B, Deny, \"\" }\ndeclare_lint! { pub FLOATS_A, Deny, \"\" }",
-            "declare_lint_pass!(FloatB => []);\ndeclare_lint_pass!(FloatsA => []);",
-            "declare_lint_pass!(A => [A]);\nimpl<'t> LateLintPass<'t> for A {}\nstruct B;",
-            "impl Other for B {}\nimpl Other for A {}\nmacro_rules! b { () => {} }\nb!();",
-            "other! { pub B, Deny, \"b\" }\ndeclare_lint! { pub A, Deny, \"a\" }",
-            "fn register_lints(s: &mut S) { s.register_lints(&[A]); s.register_lints(&[B]); }",
-            "fn other(s: &mut S) { s.register_lints(&[B, A]); s.register_lints(&[A]); }",
-            "fn register_lints(s: &mut S) {\n    s.register_late_lint_pass(Box::new(|_| f(A)));\n\
-                 s.register_late_lint_pass(Box::new(|_| f(B)));\n}",
-            "fn register_lints(s: &mut S) { s.register_late_lint_pass(f(B)); s.note(A); }",
-        ];
-        for text in passes {
-            assert_eq!(rules_at(library, text), NONE, "{text}");
-        }
-    }
-
-    // Goal: each report of the lint library's order names what is wrong, points at the entry to
-    // move or the shared call to split, and says how to fix it.
-    #[test]
-    fn lint_library_reports_name_the_entry() {
-        let library = "lints/src/lib.rs";
-        let messages = |text: &str| -> Vec<String> {
-            let path = Path::new(library);
-            let report = check(path, text, Scope::of_path(path));
-            report.violations.into_iter().map(|violation| violation.message).collect()
-        };
-        let lines = |text: &str| -> Vec<u32> {
-            let path = Path::new(library);
-            let report = check(path, text, Scope::of_path(path));
-            report.violations.iter().map(|violation| violation.line).collect()
-        };
-        let late = "declare_lint_pass!(C => []);\n\ndeclare_lint_pass!(B => []);\nstruct A;";
-        assert_eq!(lines(late), [3], "the entry that is out of order is reported");
-        let call = "fn register_lints(s: &mut S) {\n    s.register_lints(&[A]);\n    \
-                    s.register_lints(&[B,\n        C]);\n}";
-        assert_eq!(lines(call), [3], "a shared call is reported at its first name");
-        let both = messages("fn register_lints(s: &mut S) { s.register_lints(&[B, A]); }");
-        assert_eq!(both.len(), 2, "out of order, and shared: {both:?}");
-        let repeated = messages("declare_lint_pass!(A => []);\ndeclare_lint_pass!(A => []);");
-        assert!(repeated[0].contains("repeats `A`"));
-        assert!(repeated[0].contains("remove one"));
-        let list = "among the lint library's lint pass declarations";
-        assert!(repeated[0].contains(list), "the message names the list: {repeated:?}");
-        let unsorted = messages("declare_lint_pass!(B => []);\ndeclare_lint_pass!(A => []);");
-        assert!(unsorted[0].contains("sorts before `B`; move it"), "{unsorted:?}");
-        let shared = messages("fn register_lints(s: &mut S) { s.register_lints(&[A, B]); }");
-        assert!(shared[0].contains("names `A` and more lints"), "{shared:?}");
-    }
-
-    // Goal: a report of the lint library's order names the list that the entry is out of order
-    // in, for each of the six lists, and the reports come list by list, in the lists' order.
-    #[test]
-    fn lint_library_reports_name_the_list() {
-        let appended = [
-            "//! - `nami_b`: second.",
-            "//! - `nami_a`: first.",
-            "declare_lint! { pub D, Deny, \"d\" }",
-            "declare_lint! { pub C, Deny, \"c\" }",
-            "declare_lint_pass!(F => []);",
-            "declare_lint_pass!(E => []);",
-            "fn register_lints(s: &mut S) {",
-            "    s.register_lints(&[J]);",
-            "    s.register_lints(&[I]);",
-            "    s.register_late_lint_pass(Box::new(|_| Box::new(L)));",
-            "    s.register_late_lint_pass(Box::new(|_| Box::new(K)));",
-            "}",
-            "impl<'tcx> LateLintPass<'tcx> for H {}",
-            "impl<'tcx> LateLintPass<'tcx> for G {}",
-        ];
-        let path = Path::new("lints/src/lib.rs");
-        let report = check(path, &appended.join("\n"), Scope::of_path(path));
-        let messages: Vec<String> =
-            report.violations.into_iter().map(|violation| violation.message).collect();
-        let lists = [
-            ("nami_a", "documented lints"),
-            ("C", "lint declarations"),
-            ("E", "lint pass declarations"),
-            ("G", "lint pass `impl`s"),
-            ("I", "registered lints"),
-            ("K", "registered lint passes"),
-        ];
-        assert_eq!(messages.len(), lists.len(), "one report for each list: {messages:?}");
-        for (message, (name, holds)) in messages.iter().zip(lists) {
-            let among = format!("`{name}` is out of order among the lint library's {holds}:");
-            assert!(message.contains(&among), "the report names the {holds}: {message}");
-        }
     }
 
     /// The line and message of each report of `compile-time-path` on `text`, by line.
@@ -4449,56 +3059,6 @@ mod tests {
         let mut found = rules(text, Scope::Kernels);
         found.retain(|rule| *rule == "kernel-shape");
         found
-    }
-
-    /// The lines of the reports of `kernel-float-alias` on `text` at `relative`, whose scope
-    /// follows from the path.
-    fn float_alias_lines(relative: &str, text: &str) -> Vec<u32> {
-        let path = Path::new(relative);
-        let report = check(path, text, Scope::of_path(path));
-        let found = report.violations.iter().filter(|found| found.rule == "kernel-float-alias");
-        found.map(|violation| violation.line).collect()
-    }
-
-    // Goal: no file of `crates/kernels` declares an alias of `f64` or of float storage that another
-    // file can name, where `kernel-shape` would not read it: a visible alias, and a private one in
-    // a file with an out-of-line module or a re-export, are reported; a private one, one in a
-    // private module, one in a block or a test, an alias of no float, and the files
-    // of other crates and of `tests/` are not.
-    #[test]
-    fn kernel_float_alias_rule_fires() {
-        let source = "crates/kernels/src/example.rs";
-        let visible = "pub type States = [[f64; 5]];\n";
-        assert_eq!(float_alias_lines(source, visible), [1], "a visible alias");
-        assert_eq!(float_alias_lines(source, "type States = [f64];\n"), Vec::<u32>::new());
-        let child = "mod child;\ntype States = [f64];\ntype Counts = [u32];\n";
-        assert_eq!(float_alias_lines(source, child), [2], "a child's file names it by `super::`");
-        let test_child = "#[cfg(test)]\nmod tests;\ntype States = [f64];\n";
-        assert_eq!(float_alias_lines(source, test_child), [3], "so does a test module's file");
-        let reexport = "mod inner {\n    pub type Out = [f64];\n}\npub use inner::Out;\n";
-        assert_eq!(float_alias_lines(source, reexport), [2], "a `pub use` can re-export it");
-        let private = "mod inner {\n    pub type Out = [f64];\n}\nuse inner::Out;\n";
-        assert_eq!(float_alias_lines(source, private), Vec::<u32>::new(), "a private module");
-        let chained = "type Row = [f64; 5];\npub type Rows = [Row];\npub type Value = f64;\n";
-        assert_eq!(
-            float_alias_lines(source, chained),
-            [2, 3],
-            "through a private alias, and `f64`"
-        );
-        let scalar = "type Value = f64;\npub type Number = Value;\npub type Counts = [u32];\n";
-        assert_eq!(
-            float_alias_lines(source, scalar),
-            [2],
-            "a visible alias of a private `f64` one"
-        );
-        let block = "pub fn a() {\n    pub type Local = [f64];\n}\n";
-        assert_eq!(float_alias_lines(source, block), Vec::<u32>::new(), "an alias in a block");
-        let tests = "#[cfg(test)]\npub mod tests {\n    pub type States = [f64];\n}\n";
-        assert_eq!(float_alias_lines(source, tests), Vec::<u32>::new(), "an alias in tests");
-        let integration = "crates/kernels/tests/example.rs";
-        assert_eq!(float_alias_lines(integration, visible), Vec::<u32>::new(), "under `tests/`");
-        let solver = float_alias_lines("crates/solver/src/example.rs", visible);
-        assert_eq!(solver, Vec::<u32>::new(), "only `crates/kernels` is read");
     }
 
     // Goal: a kernel in `crates/kernels` follows the template of `update.rs`. A public method

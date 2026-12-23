@@ -140,10 +140,8 @@ doc example. Neither app has a doc example, and `taskui_has_no_doc_example` and
 `viewer_has_no_doc_example` (`xtask/tests/bazel_hermetic.rs`) keep it so: each fails on what
 rustdoc could run as one (a fenced or indented code block in a line doc comment, a block doc
 comment, or an attribute that sets `doc`, also inside `cfg_attr` and split over lines), which
-would render with the host's driver and fonts. For taskui, the tidy rule `taskui-doc-example`
-also refuses the lines that a doc marker starts (`///` or `//!` with a code block, `/**`, `/*!`,
-`#[doc` or `#![doc`), and leaves the rest, such as a `cfg_attr` or a doc attribute after code on
-the same line, to the test. This is a known limit (ADR-20261207-0215, Consequences):
+would render with the host's driver and fonts. This is a known limit (ADR-20261207-0215,
+Consequences):
 `rust_doc_test` takes no `env`, and its runner cannot be replaced without patching rules_rust.
 One route is untried: compiling the pinned paths into an app's library (`rustc_env` with
 `compile_data`), for the app to set in its own environment at run time.

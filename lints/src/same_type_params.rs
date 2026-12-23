@@ -1,5 +1,5 @@
 //! `nami_same_type_params`: no two adjacent parameters of the same scalar type, newtype or
-//! struct of scalars, which a caller can swap without a compiler error (TIGER_STYLE.md, Naming,
+//! struct of scalars, which a caller can swap without a compiler error (`TIGER_STYLE.md`, Naming,
 //! "Make arguments impossible to mix up").
 //!
 //! The lint reads the signature of every function and method that has a name: free functions,

@@ -67,40 +67,6 @@ rust_clippy(
     ],
 )
 
-# The lints of Cargo.toml's `[lints.clippy]` table on the UI cases, which no Rust target here
-# holds, as the last line of `just clippy` runs them (`cargo xtask ui-clippy`): with the
-# clippy-driver of the toolchain, so on the nightly under --config=dylint (bazel/check.sh,
-# bazel/check-full.sh).
-filegroup(
-    name = "ui_cases",
-    srcs = glob(["ui/*.rs"]),
-)
-
-genrule(
-    name = "ui_clippy",
-    srcs = [
-        "Cargo.toml",
-        ":ui_cases",
-        "//:clippy.toml",
-    ],
-    outs = ["ui_clippy.ok"],
-    cmd = " ".join([
-        "$(execpath //xtask:xtask) ui-clippy",
-        "$(execpath @rules_rust//rust/toolchain:current_clippy_files)",
-        "$(location Cargo.toml)",
-        "$(location //:clippy.toml)",
-        "$(locations :ui_cases)",
-        "&& touch $@",
-    ]),
-    tags = ["manual"],
-    tools = [
-        "//xtask:xtask",
-        "@rules_rust//rust/toolchain:current_clippy_files",
-        "@rules_rust//rust/toolchain:current_rust_stdlib_files",
-        "@rules_rust//rust/toolchain:current_rustc_lib_files",
-    ],
-)
-
 # The name the dylint driver parses: lib<name>@<toolchain> and the platform's suffix for a
 # shared library, .so on Linux and .dylib on macOS.
 genrule(

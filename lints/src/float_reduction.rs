@@ -354,13 +354,13 @@ impl<'tcx> AdditionFinder<'_, 'tcx> {
                     ExprKind::Path(ref path) => callee_def_id(self.context, path, function.hir_id),
                     _ => None,
                 };
-                return self.call_combination(method?, arguments.iter().collect());
+                return self.call_combination(method?, &arguments.iter().collect::<Vec<_>>());
             }
             ExprKind::MethodCall(_, receiver, arguments, _) => {
                 let method = self.context.typeck_results().type_dependent_def_id(expression.hir_id);
-                let operands = std::iter::once(receiver).chain(arguments).collect();
+                let operands: Vec<_> = std::iter::once(receiver).chain(arguments).collect();
                 // Typeck resolves every method call in a crate that compiles.
-                return self.call_combination(method?, operands);
+                return self.call_combination(method?, &operands);
             }
             _ => return None,
         };
@@ -372,7 +372,7 @@ impl<'tcx> AdditionFinder<'_, 'tcx> {
     fn call_combination(
         &self,
         method: DefId,
-        operands: Vec<&'tcx Expr<'tcx>>,
+        operands: &[&'tcx Expr<'tcx>],
     ) -> Option<Combination> {
         let tcx = self.context.tcx;
         let has_accumulator = || {
@@ -494,9 +494,10 @@ fn is_constructor(context: &LateContext<'_>, function: &Expr<'_>) -> bool {
 /// True if `function` takes a `&mut` argument (or receiver), or one containing a `&mut`.
 fn takes_mutable_reference(tcx: TyCtxt<'_>, function: DefId) -> bool {
     let signature = tcx.fn_sig(function).skip_binder().skip_binder();
-    signature.inputs().iter().any(|input| {
-        input.walk().any(|part| part.as_type().is_some_and(|part| part.is_mutable_ptr()))
-    })
+    signature
+        .inputs()
+        .iter()
+        .any(|input| input.walk().any(|part| part.as_type().is_some_and(Ty::is_mutable_ptr)))
 }
 
 /// True if typeck adds a mutable borrow to `expression`, as autoref does for
@@ -505,13 +506,14 @@ fn is_mutably_adjusted(context: &LateContext<'_>, expression: &Expr<'_>) -> bool
     context.typeck_results().expr_adjustments(expression).iter().any(|adjustment| {
         matches!(
             adjustment.kind,
-            Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Mut { .. }))
-                | Adjust::Borrow(AutoBorrow::RawPtr(Mutability::Mut))
-                | Adjust::Borrow(AutoBorrow::Pin(Mutability::Mut))
-                | Adjust::Deref(DerefAdjustKind::Overloaded(OverloadedDeref {
-                    mutbl: Mutability::Mut,
-                    ..
-                }))
+            Adjust::Borrow(
+                AutoBorrow::Ref(AutoBorrowMutability::Mut { .. })
+                    | AutoBorrow::RawPtr(Mutability::Mut)
+                    | AutoBorrow::Pin(Mutability::Mut)
+            ) | Adjust::Deref(DerefAdjustKind::Overloaded(OverloadedDeref {
+                mutbl: Mutability::Mut,
+                ..
+            }))
         )
     })
 }

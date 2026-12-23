@@ -1,5 +1,5 @@
 //! `nami_underscore_must_use`: no `#[must_use]` value bound to an `_name` and dropped unread
-//! (TIGER_STYLE.md, Errors).
+//! (`TIGER_STYLE.md`, Errors).
 //!
 //! clippy's `let_underscore_must_use` reports `let _ = fallible();`, but only for the bare `_`
 //! pattern. `let _written = fallible();` drops the error just the same, and the leading

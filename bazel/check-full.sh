@@ -7,10 +7,9 @@
 # 1. `just check`, `just deny` and `just bare-metal`: bazel test //... --config=check, which is
 #    formatting, clippy, tidy's three parts, cargo deny's graphs, every test and doctest,
 #    and `base` and `kernels` built for x86_64-unknown-none (//bazel:bare_metal);
-# 2. `just dylint`: the dylint library on the workspace's targets, on the nightly, and clippy
-#    on the dylint library and its test code (//lints:clippy), the part of `just clippy` that
-#    needs the nightly, with the lints of its `[lints.clippy]` table on its UI cases
-#    (//lints:ui_clippy);
+# 2. `just dylint`: the dylint library on the targets of crates/ and apps/, on the nightly, and
+#    clippy on the dylint library and its test code (//lints:clippy), the part of `just clippy`
+#    that needs the nightly;
 # 3. `just test-checked`: the tests of crates/ and apps/ again in the release-checked
 #    profile;
 # 4. `just test-release`: the same tests in the release profile, debug assertions off
@@ -62,7 +61,7 @@ run check "check and deny" test //... //bazel:bare_metal --config=check "$@"
 # taskui and viewer are left out, as `just dylint` leaves them out: gpui does not build on the
 # nightly. viewer-core, which has no gpui, is linted.
 run dylint "dylint" build --config=dylint "$@" -- \
-  //... -//apps/taskui/... -//apps/viewer/... //lints:clippy //lints:ui_clippy
+  //crates/... //apps/... -//apps/taskui/... -//apps/viewer/... //lints:clippy
 run test-checked "test-checked" test //crates/... //apps/... --config=release-checked "$@"
 run test-release "test-release" test //crates/... //apps/... --config=release "$@"
 

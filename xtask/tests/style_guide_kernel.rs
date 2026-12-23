@@ -3,8 +3,8 @@
 //! The guide's template, which agents copy for a new kernel, shows `update_row`, the row kernel
 //! of `crates/kernels/src/update.rs`. Neither the guide nor the kernels' sources name
 //! `update_pencil`, a kernel over pencils, which the row design does not have.
-//! `style_guide_examples` checks that the excerpt equals its source; this test checks which
-//! function the template shows.
+//! Whether the excerpt equals its source is left to review; this test checks which function the
+//! template shows.
 
 use std::fs;
 use std::path::{Path, PathBuf};
