@@ -473,8 +473,8 @@ impl Citable {
 }
 
 /// The tidy rule whose firing the acceptance test `test` checks: `xtask::tidy::a::b_c_rule_fires`
-/// checks `b-c`. `None` for any other name, one that is no test's path included: a plan may hold
-/// any text there.
+/// checks `b-c`. Only the part after the last `::` is checked: `None` means that this part is not
+/// `<rule>_rule_fires`, and what stands before it is not read.
 fn tested_rule(test: &str) -> Option<String> {
     let name = test.rsplit("::").next().unwrap_or_default();
     let rule = name.strip_suffix("_rule_fires")?.replace('_', "-");
@@ -985,8 +985,9 @@ mod tests {
         assert_eq!(cross_ref_lines("docs/b.md", "Tidy rule `soon`.\n"), [1], "in no test");
     }
 
-    // Goal: a name in a plan that is no path of a test `<rule>_rule_fires` plans no rule, and
-    // does not stop tidy: a single colon, a space, a capital, and no rule at all.
+    // Goal: a name in a plan whose part after the last `::` is not `<rule>_rule_fires` plans no
+    // rule, and does not stop tidy: that part holds a single colon, a space or a capital, or
+    // names no rule. Only that part is checked, not the path before it.
     #[test]
     fn only_a_rule_test_plans_a_rule() {
         assert_eq!(super::tested_rule("xtask::tidy::a::b_c_rule_fires"), Some("b-c".to_owned()));
