@@ -5,8 +5,9 @@
 //! [`Problem`] and read back the cell averages, the cells along each axis, the step count and
 //! the wave-speed bound. A scheme for Burgers' equation implements [`BurgersScheme`], set up
 //! from a [`BurgersProblem`]: its speed is its state's, so its time step changes from step to
-//! step, and the checks drive it one step at a time and read it between steps. What a
-//! combination claims is its [`Properties`], which the table of combinations
+//! step, and the checks drive it one step at a time and read it between steps. A scheme for the
+//! Euler equations implements [`EulerScheme`], set up from an [`EulerProblem`] and driven the same
+//! way. What a combination claims is its [`Properties`], which the table of combinations
 //! (`crate::combinations`) holds and the checks follow from (`crate::checks`); the implementer
 //! does not pick them.
 //!
@@ -47,15 +48,44 @@ impl fmt::Display for Axis {
 
 /// A boundary type that a combination can declare.
 ///
-/// Each type is to get its own reference (ADR-0007, Rules for writing references). The generic
-/// checks do not read the declared boundaries: the mapping from declared types to boundary
-/// checks, an exhaustive `match` so that a new variant does not compile without its check, and
-/// the periodic check come with `m0-reference-advection`
-/// (`docs/exec-plans/active/m0-advection/plan.md`).
+/// Each type gets its own reference (ADR-0007, Rules for writing references): the declared types
+/// select the boundary checks through an exhaustive `match` (`crate::checks::boundary_checks`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Boundary {
     /// Periodic on [0, 1): the cell after the last is the first.
     Periodic,
+    /// Outflow at both ends of [0, 1], by zero gradient: every ghost cell of a face copies the
+    /// interior cell next to it, in every variable (FVM §7.2).
+    Outflow,
+}
+
+impl Boundary {
+    /// Fills the `ghosts` ghost cells at each end of `row`, one variable's cells along the axis
+    /// with its ghost cells, from the interior cells between them.
+    ///
+    /// An outflow face's copy the interior cell next to it. A periodic one's are the interior
+    /// cells next to the other face, in order.
+    pub fn fill_ghosts(self, row: &mut [f64], ghosts: CellCount) {
+        assert!(ghosts.value() > 0, "a face has at least one ghost cell");
+        let wide = row.len() >= 3 * ghosts.to_usize();
+        assert!(wide, "the interior is at least as wide as the ghosts of one face");
+        let cells = row.len() - 2 * ghosts.to_usize();
+        let (low, rest) = row.split_at_mut(ghosts.to_usize());
+        let (interior, high) = rest.split_at_mut(cells);
+        match self {
+            Self::Periodic => {
+                low.copy_from_slice(interior.split_at(cells - ghosts.to_usize()).1);
+                high.copy_from_slice(interior.split_at(ghosts.to_usize()).0);
+            }
+            Self::Outflow => {
+                let (Some(first), Some(last)) = (interior.first(), interior.last()) else {
+                    unreachable!("the interior has at least one cell")
+                };
+                low.fill(*first);
+                high.fill(*last);
+            }
+        }
+    }
 }
 
 /// The slope limiter of a PLM reconstruction (van Leer 1979; Sweby 1984).
@@ -101,6 +131,19 @@ pub enum System {
     Advection,
     /// Inviscid Burgers' equation ∂u/∂t + ∂(½u²)/∂x = 0, through [`BurgersScheme`].
     Burgers,
+    /// The Euler equations of gas dynamics with the γ-law, through [`EulerScheme`].
+    Euler,
+}
+
+impl System {
+    /// The number of conserved variables.
+    #[must_use]
+    pub const fn variables(self) -> u32 {
+        match self {
+            Self::Advection | Self::Burgers => 1,
+            Self::Euler => 5,
+        }
+    }
 }
 
 impl fmt::Display for System {
@@ -108,6 +151,7 @@ impl fmt::Display for System {
         let name = match self {
             Self::Advection => "advection",
             Self::Burgers => "Burgers",
+            Self::Euler => "Euler",
         };
         f.write_str(name)
     }
@@ -122,7 +166,8 @@ impl fmt::Display for System {
 /// For linear advection the Riemann solver does not enter: LLF and HLLE are both the upwind
 /// flux in exact arithmetic, and the margins count the roundings of either. For Burgers it
 /// does, through each flux's own roundings, and the margins of each method count those of the
-/// flux that rounds most of LLF, HLLE and the exact solver, so the method still picks them.
+/// flux that rounds most of LLF, HLLE and the exact solver, so the method still picks them. For
+/// Euler only conservation has a margin, which bounds the largest flux of LLF, HLLE and HLLC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Method {
     /// Donor-cell reconstruction with forward Euler: upwind, one stage per step.
@@ -185,13 +230,24 @@ pub struct Properties {
     pub monotone: bool,
     /// Whether the scheme is total-variation diminishing (ADR-0042, point 1): the total
     /// variation of the averages never grows, and no average leaves the range of the initial
-    /// data (the maximum principle).
+    /// data (the maximum principle). A property of scalar laws, like [`Self::monotone`]:
+    /// `crate::checks::select` refuses both for a system of several variables.
     pub tvd: bool,
     /// The scheme's family, which picks its thresholds.
     pub method: Method,
-    /// The boundary types the combination supports. The boundary checks they select come with
-    /// `m0-reference-advection`; the generic checks of `crate::checks` do not read them.
+    /// The boundary types the combination supports. They select the boundary checks
+    /// (`crate::checks::boundary_checks`); the generic checks do not read them.
     pub boundaries: &'static [Boundary],
+}
+
+/// The start of a run of any system, as the checks that are written once read it.
+pub trait InitialAverages {
+    /// The number of cells N along the axis.
+    fn cells(&self) -> CellCount;
+
+    /// Every initial average: the N cells of each conserved variable, one variable after another
+    /// in the system's order.
+    fn values(&self) -> &[f64];
 }
 
 /// The initial cell averages of a run, `cells` values along the axis.
@@ -261,6 +317,16 @@ impl Initial {
     pub fn averages(&self) -> &[f64] {
         assert!(!self.averages.is_empty(), "the initial data has at least one cell");
         &self.averages
+    }
+}
+
+impl InitialAverages for Initial {
+    fn cells(&self) -> CellCount {
+        Self::cells(self)
+    }
+
+    fn values(&self) -> &[f64] {
+        self.averages()
     }
 }
 
@@ -450,6 +516,318 @@ pub trait BurgersScheme {
     fn wave_speed_max(&self) -> f64;
 }
 
+/// A conserved variable of the Euler equations, in the global frame: the momentum's components
+/// are those along x, y and z, whatever the axis of the problem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EulerVariable {
+    /// The density ρ.
+    Density,
+    /// The momentum density along x.
+    MomentumX,
+    /// The momentum density along y.
+    MomentumY,
+    /// The momentum density along z.
+    MomentumZ,
+    /// The total energy density E = p/(γ − 1) + ½ρ|v|².
+    Energy,
+}
+
+impl EulerVariable {
+    /// The five variables, in the system's order.
+    pub const ALL: [Self; 5] =
+        [Self::Density, Self::MomentumX, Self::MomentumY, Self::MomentumZ, Self::Energy];
+
+    /// The five variables in the face frame of `axis`: the density, the momentum normal to the
+    /// faces, the two transverse ones in cyclic order (for y: z, then x), and the energy.
+    ///
+    /// It is the frame of ADR-0037, point 3, and what the rotation check rotates by.
+    #[must_use]
+    pub const fn in_frame(axis: Axis) -> [Self; 5] {
+        let [normal, second, third] = match axis {
+            Axis::AlongX => [Self::MomentumX, Self::MomentumY, Self::MomentumZ],
+            Axis::AlongY => [Self::MomentumY, Self::MomentumZ, Self::MomentumX],
+            Axis::AlongZ => [Self::MomentumZ, Self::MomentumX, Self::MomentumY],
+        };
+        [Self::Density, normal, second, third, Self::Energy]
+    }
+}
+
+impl fmt::Display for EulerVariable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Density => "density",
+            Self::MomentumX => "x momentum",
+            Self::MomentumY => "y momentum",
+            Self::MomentumZ => "z momentum",
+            Self::Energy => "energy",
+        };
+        f.write_str(name)
+    }
+}
+
+/// The pressure p = (γ − 1)(E − ½|m|²/ρ) of the γ-law, from a cell's conserved averages `cell`:
+/// ρ, the three components of the momentum m in any order, and E. Not positive for a state that
+/// is not admissible.
+pub(crate) fn pressure(gamma: f64, cell: [f64; 5]) -> f64 {
+    let [density, first, second, third, energy] = cell;
+    assert!(gamma > 1.0, "the γ-law has γ = {gamma} above 1");
+    assert!(density > 0.0, "a pressure is taken at a positive density, not {density}");
+    let kinetic = 0.5 * (first * first + second * second + third * third) / density;
+    (gamma - 1.0) * (energy - kinetic)
+}
+
+/// The start of a run of the Euler equations: the initial cell averages of the five conserved
+/// variables, with the gas and the boundaries they are for.
+///
+/// Every average is finite, and every cell admissible: ρ > 0 and p > 0. Only `reference` makes
+/// one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EulerInitial {
+    /// The ratio of specific heats γ, in (1, 5/3].
+    gamma: f64,
+    /// The boundary at both ends of the axis.
+    boundary: Boundary,
+    /// The averages of the five variables, N each, in the order of [`EulerVariable::ALL`].
+    averages: Box<[f64]>,
+}
+
+impl EulerInitial {
+    /// Wraps the cell averages `rows` of the five variables in the order of
+    /// [`EulerVariable::ALL`], asserting that γ lies in (1, 5/3], where the plan's bounds on the
+    /// fan are proven (Guermond and Popov 2016), and that every cell is finite and admissible.
+    pub(crate) fn new(gamma: f64, boundary: Boundary, rows: [Box<[f64]>; 5]) -> Self {
+        assert!(gamma > 1.0, "the γ-law has γ = {gamma} above 1");
+        assert!(gamma <= 5.0 / 3.0, "the fan bounds hold for γ up to 5/3, not {gamma}");
+        let [density, first, second, third, energy] = &rows;
+        let cells = density.len();
+        assert!(cells > 0, "the initial data has at least one cell");
+        assert!(rows.iter().all(|row| row.len() == cells), "every variable has the same cells");
+        assert!(rows.iter().flatten().all(|average| average.is_finite()), "the data is finite");
+        let momenta = first.iter().zip(second).zip(third);
+        for ((mass, ((along, across), upward)), total) in density.iter().zip(momenta).zip(energy) {
+            assert!(*mass > 0.0, "the initial density {mass} is positive");
+            let start = pressure(gamma, [*mass, *along, *across, *upward, *total]);
+            assert!(start > 0.0, "the initial pressure {start} is positive");
+        }
+        Self { gamma, boundary, averages: rows.into_iter().flatten().collect() }
+    }
+
+    /// The ratio of specific heats γ, in (1, 5/3].
+    #[must_use]
+    pub fn gamma(&self) -> f64 {
+        assert!(self.gamma > 1.0, "γ is above 1");
+        self.gamma
+    }
+
+    /// The boundary at both ends of the axis.
+    #[must_use]
+    pub fn boundary(&self) -> Boundary {
+        self.boundary
+    }
+
+    /// The number of cells N along the axis.
+    #[must_use]
+    pub fn cells(&self) -> CellCount {
+        let variables = CellCount::new(System::Euler.variables()).to_usize();
+        assert!(self.averages.len().is_multiple_of(variables), "each variable has N averages");
+        let cells = CellCount::from_usize(self.averages.len().div_euclid(variables));
+        assert!(cells.value() > 0, "the initial data has at least one cell");
+        cells
+    }
+
+    /// The cell averages of `variable`, cell i at position i.
+    #[must_use]
+    pub fn averages(&self, variable: EulerVariable) -> &[f64] {
+        let row = euler_row(&self.averages, variable);
+        assert_eq!(CellCount::from_usize(row.len()), self.cells(), "one average per cell");
+        row
+    }
+
+    /// The same gas and boundaries with each variable's cells taken from `row`.
+    fn with_rows<R>(&self, row: R) -> Self
+    where
+        R: Fn(EulerVariable) -> Box<[f64]>,
+    {
+        let moved = Self::new(self.gamma, self.boundary, EulerVariable::ALL.map(row));
+        assert_eq!(moved.cells(), self.cells(), "the cells are kept");
+        assert_eq!(moved.gamma.to_bits(), self.gamma.to_bits(), "the gas is kept");
+        moved
+    }
+
+    /// Data along x reflected about x = ½, with the x momentum negated: cell i takes the averages
+    /// of cell N − 1 − i, a zero x momentum staying +0. (ρ, −u, v, w, p)(1 − x, t) solves the
+    /// Euler equations if (ρ, u, v, w, p)(x, t) does.
+    pub(crate) fn mirrored(&self) -> Self {
+        let mirrored = self.with_rows(|variable| {
+            let reversed = self.averages(variable).iter().rev();
+            if variable == EulerVariable::MomentumX {
+                reversed.map(|average| 0.0 - average).collect()
+            } else {
+                reversed.copied().collect()
+            }
+        });
+        let ends = [self, &mirrored].map(|averages| {
+            let density = averages.averages(EulerVariable::Density);
+            (density.first().copied(), density.last().copied())
+        });
+        let [(first, last), (mirrored_first, mirrored_last)] = ends;
+        assert_eq!(first, mirrored_last, "the first cell becomes the last");
+        assert_eq!(last, mirrored_first, "the last cell becomes the first");
+        mirrored
+    }
+
+    /// Data along x turned to lie along `axis`, by the cyclic permutation of the axes that takes x
+    /// to it: the momentum along x becomes the one along `axis`, and the transverse ones follow.
+    pub(crate) fn turned(&self, axis: Axis) -> Self {
+        let turned = self.with_rows(|variable| {
+            let mut frame = EulerVariable::in_frame(axis).into_iter().zip(EulerVariable::ALL);
+            let source = frame.find(|(target, _)| *target == variable);
+            let Some((_, along_x)) = source else {
+                unreachable!("a face frame holds every variable")
+            };
+            self.averages(along_x).into()
+        });
+        let [_, normal, ..] = EulerVariable::in_frame(axis);
+        let along_x = self.averages(EulerVariable::MomentumX);
+        assert_eq!(turned.averages(normal), along_x, "the x momentum becomes the normal one");
+        turned
+    }
+
+    /// The data moved along the axis by `rotation` whole cells of the periodic grid, fewer than
+    /// N, as [`Initial::rotated`] moves each variable.
+    pub(crate) fn rotated(&self, rotation: u32) -> Self {
+        assert_eq!(self.boundary, Boundary::Periodic, "only periodic data moves round the grid");
+        assert!(rotation < self.cells().value(), "a rotation is by fewer than N cells");
+        self.with_rows(|variable| {
+            Initial::new(self.averages(variable).into()).rotated(rotation).averages
+        })
+    }
+}
+
+impl InitialAverages for EulerInitial {
+    fn cells(&self) -> CellCount {
+        Self::cells(self)
+    }
+
+    fn values(&self) -> &[f64] {
+        &self.averages
+    }
+}
+
+/// The cells of `variable` in `averages`, the averages of the five variables one after another in
+/// the order of [`EulerVariable::ALL`].
+pub(crate) fn euler_row(averages: &[f64], variable: EulerVariable) -> &[f64] {
+    let variables = CellCount::new(System::Euler.variables()).to_usize();
+    assert!(averages.len() >= variables, "every variable has at least one cell");
+    assert!(averages.len().is_multiple_of(variables), "every variable has the same cells");
+    let rows = averages.chunks_exact(averages.len().div_euclid(variables));
+    let found = rows.zip(EulerVariable::ALL).find(|(_, named)| *named == variable);
+    let Some((row, _)) = found else { unreachable!("every variable has a row") };
+    row
+}
+
+/// One run of the Euler equations that a check sets up: a problem on [0, 1] along an axis, with
+/// the gas and the boundaries of its initial data.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerProblem<'initial> {
+    /// The axis the problem varies along.
+    axis: Axis,
+    /// The Courant number ν: each step is ν Δx / max(|ū| + c) of the state it starts from, but
+    /// for a shortened last step.
+    courant: f64,
+    /// The initial cell averages in the global frame, which also give the cell count N, with γ and
+    /// the boundary.
+    initial: &'initial EulerInitial,
+}
+
+impl<'initial> EulerProblem<'initial> {
+    /// Sets up a run, asserting a Courant number in (0, 1].
+    pub(crate) fn new(
+        axis: Axis,
+        Courant(courant): Courant,
+        initial: &'initial EulerInitial,
+    ) -> Self {
+        assert!(courant > 0.0, "the Courant number {courant} is positive");
+        assert!(courant <= 1.0, "the Courant number {courant} is at most 1");
+        Self { axis, courant, initial }
+    }
+
+    /// The axis the problem varies along.
+    #[must_use]
+    pub fn axis(&self) -> Axis {
+        self.axis
+    }
+
+    /// The Courant number ν, in (0, 1]: each step is ν Δx / max(|ū| + c) of the state it starts
+    /// from, with ū the velocity along the axis, but for a shortened last step.
+    #[must_use]
+    pub fn courant(&self) -> f64 {
+        assert!(self.courant > 0.0, "the Courant number is positive");
+        self.courant
+    }
+
+    /// The ratio of specific heats γ, in (1, 5/3].
+    #[must_use]
+    pub fn gamma(&self) -> f64 {
+        self.initial.gamma()
+    }
+
+    /// The boundary at both ends of the axis.
+    #[must_use]
+    pub fn boundary(&self) -> Boundary {
+        self.initial.boundary()
+    }
+
+    /// The initial cell averages along the axis, in the global frame.
+    #[must_use]
+    pub fn initial(&self) -> &'initial EulerInitial {
+        self.initial
+    }
+
+    /// The number of cells N along the axis; Δx = 1/N.
+    #[must_use]
+    pub fn cells(&self) -> CellCount {
+        self.initial.cells()
+    }
+}
+
+/// What the checks need from a scheme for the Euler equations of gas dynamics in 1D.
+///
+/// With the γ-law, U = (ρ, ρv, E) and p = (γ − 1)(E − ½ρ|v|²); the signal speed of a state is
+/// |u| + c, with u the velocity along the problem's axis and c = √(γp/ρ), so the time step
+/// ν Δx / max(|ū| + c) changes from step to step. The checks drive the scheme one step at a time,
+/// as they do a [`BurgersScheme`]: they read the averages before each step, and the averages, the
+/// wave-speed bound, the steps and the time after it.
+pub trait EulerScheme {
+    /// Sets up the run `problem`, at time 0 with no step taken.
+    fn new(problem: &EulerProblem<'_>) -> Self;
+
+    /// Takes one step toward `time`, which is later than the current time: of length
+    /// ν Δx / max(|ū| + c) of the current averages, or, if that reaches or passes `time`, the
+    /// shortened step that ends exactly at `time`. The step rule holds every step to that length
+    /// from both sides, up to round-off.
+    fn step_toward(&mut self, time: f64);
+
+    /// The current cell averages of `variable`, in the global frame: `cells` values, cell i at
+    /// position i along the problem's axis.
+    fn cell_averages(&self, variable: EulerVariable) -> &[f64];
+
+    /// The number of cells along `axis` of the 3D data model that the scheme runs on, as
+    /// [`Scheme::cells_along`] reports it: N along [`EulerProblem::axis`], 1 along the others,
+    /// from the state the scheme runs on.
+    fn cells_along(&self, axis: Axis) -> CellCount;
+
+    /// The number of steps taken so far: one more after each [`EulerScheme::step_toward`].
+    fn steps(&self) -> u32;
+
+    /// The time reached: 0 before the first step, then the end of the last one.
+    fn time(&self) -> f64;
+
+    /// The largest signal speed the scheme used in its last step: its wave-speed bound, which
+    /// must be at least max(|ū| + c) of the averages that step started from, up to round-off.
+    fn wave_speed_max(&self) -> f64;
+}
+
 /// The largest magnitude max |ū| of `averages`, which are finite and not empty. A maximum is
 /// exact, so a scheme that computes it from the same averages gets the same bits.
 pub(crate) fn largest_magnitude(averages: &[f64]) -> f64 {
@@ -464,7 +842,29 @@ pub(crate) fn largest_magnitude(averages: &[f64]) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, BurgersProblem, Courant, Initial, Problem};
+    use base::index::CellCount;
+
+    use super::{
+        Axis, Boundary, BurgersProblem, Courant, EulerInitial, EulerProblem, EulerVariable,
+        Initial, Problem,
+    };
+
+    /// The five variables of three cells, each average another value: ρ, the momenta along x, y
+    /// and z, and E, all exact, with p > 0 in each cell.
+    fn euler_rows() -> [Box<[f64]>; 5] {
+        [
+            Box::new([1.0, 2.0, 4.0]),
+            Box::new([0.5, 0.0, -1.0]),
+            Box::new([0.25, 0.75, 1.25]),
+            Box::new([-0.125, 0.375, 1.5]),
+            Box::new([8.0, 16.0, 32.0]),
+        ]
+    }
+
+    /// The bits of `averages`, for bitwise comparisons.
+    fn bits(averages: &[f64]) -> Vec<u64> {
+        averages.iter().map(|average| average.to_bits()).collect()
+    }
 
     // Goal: the mirror reverses the cells and a problem reports what it was set up with, so the
     // checks hand a scheme the run they mean. Method: a three-cell profile, mirrored and wrapped
@@ -531,5 +931,87 @@ mod tests {
     fn a_burgers_problem_at_rest_is_refused() {
         let initial = Initial::new(Box::new([0.0, 0.0, 0.0]));
         let _: BurgersProblem<'_> = BurgersProblem::new(Axis::AlongX, Courant(0.5), &initial);
+    }
+
+    // Goal: every ghost cell of an outflow face copies the interior cell next to the face, in
+    // every variable, and the interior stays (the M2 plan, Numerics: zero gradient, FVM §7.2).
+    // Method: each variable of a three-cell row of distinct values, with one and with two ghost
+    // cells per face that hold a sentinel, filled and compared bitwise.
+    #[test]
+    fn outflow_ghost_cells_copy_the_interior_cell_next_to_each_face() {
+        let rows = euler_rows();
+        assert_eq!(rows.len(), EulerVariable::ALL.len(), "every variable has a row");
+        for row in rows {
+            let [first, middle, last] = *row else { unreachable!("a row has three cells") };
+            let mut single = [-9.0, first, middle, last, -9.0];
+            Boundary::Outflow.fill_ghosts(&mut single, CellCount::new(1));
+            assert_eq!(bits(&single), bits(&[first, first, middle, last, last]), "one ghost");
+            let mut double = [-9.0, -9.0, first, middle, last, 7.0, -9.0, -9.0];
+            Boundary::Outflow.fill_ghosts(&mut double, CellCount::new(2));
+            let expected = [first, first, first, middle, last, 7.0, 7.0, 7.0];
+            assert_eq!(bits(&double), bits(&expected), "two ghosts");
+        }
+    }
+
+    // Goal: the ghost cells of a periodic row hold the cells at its other end, in order. Method:
+    // four distinct cells with two ghosts per face, compared bitwise.
+    #[test]
+    fn periodic_ghost_cells_copy_the_other_end() {
+        let mut row = [-9.0, -9.0, 1.0, 2.0, 3.0, 4.0, -9.0, -9.0];
+        Boundary::Periodic.fill_ghosts(&mut row, CellCount::new(2));
+        let expected = [3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0];
+        assert_eq!(bits(&row), bits(&expected), "the row wraps round");
+    }
+
+    // Goal: the runs that the symmetry checks compare start from the data they mean: the mirror
+    // reverses every variable and negates the x momentum alone, a zero staying +0; a turn to y
+    // moves the momentum along x to y, y's to z and z's to x; and a rotation moves every variable
+    // by whole cells (the M2 plan, Checks; ADR-0042, point 4). Method: three cells of distinct
+    // exact values, compared bitwise.
+    #[test]
+    fn euler_averages_mirror_turn_and_move() {
+        let initial = EulerInitial::new(1.5, Boundary::Periodic, euler_rows());
+        let row = |start: &EulerInitial, variable| bits(start.averages(variable));
+        let mirrored = initial.mirrored();
+        assert_eq!(row(&mirrored, EulerVariable::MomentumX), bits(&[1.0, 0.0, -0.5]), "−ρu");
+        assert_eq!(row(&mirrored, EulerVariable::MomentumY), bits(&[1.25, 0.75, 0.25]), "ρv");
+        assert_eq!(row(&mirrored, EulerVariable::Energy), bits(&[32.0, 16.0, 8.0]), "E");
+        let turned = initial.turned(Axis::AlongY);
+        let moves = [
+            (EulerVariable::Density, EulerVariable::Density),
+            (EulerVariable::MomentumX, EulerVariable::MomentumY),
+            (EulerVariable::MomentumY, EulerVariable::MomentumZ),
+            (EulerVariable::MomentumZ, EulerVariable::MomentumX),
+            (EulerVariable::Energy, EulerVariable::Energy),
+        ];
+        for (source, target) in moves {
+            assert_eq!(row(&turned, target), row(&initial, source), "{source} becomes {target}");
+        }
+        assert_eq!(initial.turned(Axis::AlongX), initial, "a turn to x changes nothing");
+        let moved = initial.rotated(1);
+        assert_eq!(row(&moved, EulerVariable::Density), bits(&[4.0, 1.0, 2.0]), "one cell on");
+        let problem = EulerProblem::new(Axis::AlongZ, Courant(0.5), &initial);
+        assert_eq!(problem.axis(), Axis::AlongZ, "the axis is kept");
+        assert_eq!(problem.gamma().to_bits(), 1.5_f64.to_bits(), "γ is kept");
+        assert_eq!(problem.boundary(), Boundary::Periodic, "the boundary is kept");
+        assert_eq!(problem.cells().value(), 3, "the cell count comes from the initial data");
+    }
+
+    // Goal: initial data whose pressure is not positive is refused, so that a failure of
+    // admissible states is the scheme's. Method: a cell whose energy is its kinetic energy; the
+    // constructor's assertion must fire.
+    #[test]
+    #[should_panic(expected = "the initial pressure 0 is positive")]
+    fn inadmissible_euler_averages_are_refused() {
+        let rows = [1.0, 2.0, 0.0, 0.0, 2.0].map(|average| -> Box<[f64]> { Box::new([average]) });
+        let _: EulerInitial = EulerInitial::new(1.5, Boundary::Outflow, rows);
+    }
+
+    // Goal: a γ above 5/3, for which the fan bounds are not proven, is refused (the M2 plan,
+    // Numerics). Method: γ = 2; the constructor's assertion must fire.
+    #[test]
+    #[should_panic(expected = "the fan bounds hold for γ up to 5/3")]
+    fn a_gamma_above_five_thirds_is_refused() {
+        let _: EulerInitial = EulerInitial::new(2.0, Boundary::Periodic, euler_rows());
     }
 }

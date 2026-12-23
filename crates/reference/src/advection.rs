@@ -597,6 +597,7 @@ pub(crate) fn run_advection_check<S: Scheme>(check: Check) -> Result<(), Failure
         Check::ErrorCeiling { formal_order, method } => error_ceiling::<S>(formal_order, method),
         Check::Periodic => moved::<S>(PULSE_ACROSS, check),
         Check::Finite
+        | Check::Admissible
         | Check::Conservation { .. }
         | Check::StepCount
         | Check::Determinism

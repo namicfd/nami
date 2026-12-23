@@ -16,10 +16,18 @@
 //! Godunov's passing them is no evidence that it moves the solution correctly. The checks
 //! against the exact solution that show that come with `m1-reference-exact`. The wrong wraps run
 //! on `crate::burgers::cases` itself, the cases a Burgers row's checks run on.
+//!
+//! The Euler tests do the same for Euler's contract: Rusanov's scheme (`super::rusanov`) passes
+//! every check that a donor-cell row selects, and each of its bad variants fails the check that
+//! targets it, on a smooth profile and three Riemann problems, periodic and with outflow
+//! boundaries, at N = 32, 64 and 128. As for Burgers, that is no evidence that a scheme moves the
+//! solution correctly.
 
 use super::contracts::Stepped;
+use super::euler::SteppedEuler;
 use super::godunov::{self, Godunov};
 use super::plm::{Central, Fromm, Plm, Rk3};
+use super::rusanov::{self, Rusanov};
 use super::schemes::{
     AlwaysAlongY, AxisDependent, CountsStages, Flaw, IgnoresAxis, LargeStep, Leaks,
     MirrorAsymmetric, NoOp, NonMonotone, Nondeterministic, ProducesNan, Shift, ShortStep, Sound,
@@ -27,14 +35,14 @@ use super::schemes::{
 };
 use super::{
     Case, Check, Report, boundary_checks, run, run_burgers_check, run_burgers_checks, run_check,
-    run_checks, select,
+    run_checks, run_euler_check, run_euler_checks, select,
 };
 use crate::advection::{Profile, Shape, initial};
 use crate::burgers;
 use crate::combinations::TABLE;
 use crate::contract::{
-    Axis, Boundary, BurgersProblem, Courant, Initial, Limiter, Method, Properties, SspRungeKutta,
-    System,
+    Axis, Boundary, BurgersProblem, Courant, EulerInitial, EulerProblem, EulerVariable, Initial,
+    Limiter, Method, Properties, SspRungeKutta, System, euler_row,
 };
 use crate::thresholds::COURANT_NUMBER;
 
@@ -386,6 +394,8 @@ fn each_declared_boundary_has_a_check() {
     for boundary in every {
         let declared: &'static [Boundary] = match boundary {
             Boundary::Periodic => &[Boundary::Periodic],
+            // Refused until its check lands (`a_declared_outflow_boundary_is_refused`).
+            Boundary::Outflow => &[Boundary::Outflow],
         };
         let properties = Properties { boundaries: declared, ..TABLE[0].properties };
         let selected = boundary_checks(&properties);
@@ -724,4 +734,282 @@ fn an_off_by_one_burgers_wrap_fails_translation_invariance() {
     );
     let why = "without the negated data, no flux at x = 0 depends on its right state";
     assert_eq!(missed, Ok(()), "{why}");
+}
+
+/// The properties of a donor-cell Euler row on a periodic grid, such as Rusanov's.
+const DONOR_CELL_EULER: Properties = Properties {
+    system: System::Euler,
+    formal_order: 1,
+    monotone: false,
+    tvd: false,
+    method: M0_METHOD,
+    boundaries: &[Boundary::Periodic],
+};
+
+/// The γ of the Euler runs.
+const GAMMA: f64 = 1.4;
+
+/// The primitive variables ρ, u, v, w and p of one cell, along x.
+type Primitive = [f64; 5];
+
+/// Sod's left and right states, sheared: with transverse velocities whose squares sum to less
+/// than the square of the largest |u| + c, as the conservation margin assumes.
+const SHEARED_SOD: [Primitive; 2] = [[1.0, 0.0, 0.5, -0.25, 1.0], [0.125, 0.0, 0.25, 0.5, 0.1]];
+
+/// Toro's test 2, two rarefactions that leave a near vacuum, sheared alike.
+const SHEARED_123: [Primitive; 2] = [[1.0, -2.0, 0.5, -0.25, 0.4], [1.0, 2.0, 0.25, 0.5, 0.4]];
+
+/// Euler data with the primitive variables `cells`, one per cell.
+fn euler_initial(boundary: Boundary, cells: &[Primitive]) -> EulerInitial {
+    let conserve = |[density, u, second, third, pressure]: &Primitive| -> [f64; 5] {
+        let kinetic = 0.5 * density * (u * u + second * second + third * third);
+        let energy = pressure / (GAMMA - 1.0) + kinetic;
+        [*density, density * u, density * second, density * third, energy]
+    };
+    let conserved: Box<[[f64; 5]]> = cells.iter().map(conserve).collect();
+    let rows = [0, 1, 2, 3, 4].map(|row| conserved.iter().map(|cell| cell[row]).collect());
+    let initial = EulerInitial::new(GAMMA, boundary, rows);
+    assert_eq!(initial.cells().to_usize(), cells.len(), "one average per cell");
+    initial
+}
+
+/// The smooth Euler data at `cells` cells, periodic: with b the advection runs' smooth profile,
+/// 0 ≤ b ≤ 1, a density, a pressure and each velocity that vary with it.
+fn euler_smooth(cells: u32) -> EulerInitial {
+    let smooth = initial(Profile { shape: Shape::Smooth, rotation: 0 }, cells);
+    let states: Box<[Primitive]> = smooth
+        .averages()
+        .iter()
+        .map(|bump| {
+            let velocity = [0.25 + 0.5 * bump, 0.5 - 0.25 * bump, 0.25 * bump - 0.5];
+            let [u, second, third] = velocity;
+            [1.0 + 0.5 * bump, u, second, third, 1.0 + 0.25 * bump]
+        })
+        .collect();
+    assert!(states.iter().all(|[density, ..]| *density >= 1.0), "the density is at least 1");
+    euler_initial(Boundary::Periodic, &states)
+}
+
+/// The Riemann data `states`, the first on [0, ½) and the second on [½, 1), at `cells` cells.
+fn euler_riemann(cells: u32, boundary: Boundary, [left, right]: [Primitive; 2]) -> EulerInitial {
+    assert!(cells.is_multiple_of(2), "x = ½ is a cell edge");
+    let states: Box<[Primitive]> =
+        (0..cells).map(|cell| if 2 * cell < cells { left } else { right }).collect();
+    euler_initial(boundary, &states)
+}
+
+/// The periodic Euler cases: the smooth profile and sheared Sod, whose jump at x = 0 is the
+/// reversed problem.
+fn euler_periodic_cases() -> [Case<EulerInitial>; 2] {
+    let smooth: Box<[EulerInitial]> = BURGERS_RESOLUTIONS.into_iter().map(euler_smooth).collect();
+    let cases = [
+        Case::new("smooth", BURGERS_END_TIME, smooth),
+        Case::new("periodic sod", BURGERS_END_TIME, jumps(Boundary::Periodic, SHEARED_SOD)),
+    ];
+    assert_ne!(cases[0].label(), cases[1].label(), "a label names one case");
+    cases
+}
+
+/// The Riemann data `states` at every resolution.
+fn jumps(boundary: Boundary, states: [Primitive; 2]) -> Box<[EulerInitial]> {
+    let initials: Box<[EulerInitial]> = BURGERS_RESOLUTIONS
+        .into_iter()
+        .map(|cells| euler_riemann(cells, boundary, states))
+        .collect();
+    assert_eq!(initials.len(), BURGERS_RESOLUTIONS.len(), "every resolution runs");
+    initials
+}
+
+/// The Euler cases with outflow boundaries: sheared Sod to t = ¼ and the 123 problem to t = 0.15,
+/// the plan's end times.
+fn euler_outflow_cases() -> [Case<EulerInitial>; 2] {
+    let cases = [
+        Case::new("sod", 0.25, jumps(Boundary::Outflow, SHEARED_SOD)),
+        Case::new("123", 0.15, jumps(Boundary::Outflow, SHEARED_123)),
+    ];
+    assert_ne!(cases[0].label(), cases[1].label(), "a label names one case");
+    cases
+}
+
+/// Every Euler case, the periodic ones first.
+fn euler_cases() -> Box<[Case<EulerInitial>]> {
+    let cases: Box<[Case<EulerInitial>]> =
+        euler_periodic_cases().into_iter().chain(euler_outflow_cases()).collect();
+    assert_eq!(cases.len(), 4, "two periodic cases and two outflow ones");
+    cases
+}
+
+/// Runs the checks that a donor-cell Euler row selects on Rusanov's scheme with defect `F`.
+fn euler_report<F: rusanov::Flaw>(cases: &[Case<EulerInitial>]) -> Report {
+    run_euler_checks::<Rusanov<F>>(&select(&DONOR_CELL_EULER), cases)
+}
+
+// Goal: the positive control, donor cell with Rusanov's flux and forward Euler at ν = 9/20,
+// written independently of `kernels`, passes every generic check that a donor-cell Euler row
+// selects, and the periodic boundary's check, so none fails a correct scheme (the M2 plan's
+// Controls). Method: run the selection on the smooth profile, sheared Sod, periodic and with
+// outflow, and the sheared 123 problem.
+#[test]
+fn rusanov_euler_passes_every_generic_check_of_its_properties() {
+    let selected = select(&DONOR_CELL_EULER);
+    assert_eq!(selected, Check::generic(System::Euler, M0_METHOD), "every generic check");
+    assert!(selected.contains(&Check::Admissible), "admissible states among them");
+    let passed = euler_report::<rusanov::Sound>(&euler_cases());
+    assert_failed(&passed, &[]);
+    let boundary = boundary_checks(&DONOR_CELL_EULER);
+    assert_eq!(&*boundary, [Check::TranslationInvariance], "the periodic boundary's check");
+    let moved = run_euler_checks::<Rusanov<rusanov::Sound>>(&boundary, &euler_cases());
+    assert_failed(&moved, &[]);
+}
+
+// Goal: a scheme that reflects without negating the normal velocity fails Euler's mirror check,
+// which reverses the cells and negates that velocity (symmetry tier; the M2 plan, Controls).
+// Method: the scheme with an antisymmetric flux runs the smooth data reversed, its velocity kept,
+// to its forward run reversed, bit for bit, so a check that only reversed would pass it; it fails
+// mirror symmetry and nothing else on the periodic cases. And Rusanov's run from the reversed data
+// is not its forward run reversed, so a check that only reversed would fail the correct scheme.
+#[test]
+fn an_euler_mirror_without_negating_the_normal_velocity_fails() {
+    let reflects = euler_reflects_bitwise::<rusanov::ReflectsWithoutNegating>();
+    assert!(reflects, "the antisymmetric flux's run of reversed data is its run reversed");
+    let failed = euler_report::<rusanov::ReflectsWithoutNegating>(&euler_periodic_cases());
+    assert_failed(&failed, &[Check::MirrorSymmetry]);
+    let rusanov = euler_reflects_bitwise::<rusanov::Sound>();
+    assert!(!rusanov, "a reversal without negation is not an Euler run's mirror image");
+}
+
+/// Whether the run of Rusanov's scheme with defect `F` from sheared Sod's states with u = ¼ and
+/// −½, at N = 32 on the periodic grid and reversed, no velocity negated, is its forward run
+/// reversed, bit for bit.
+fn euler_reflects_bitwise<F: rusanov::Flaw>() -> bool {
+    let [mut left, mut right] = SHEARED_SOD;
+    (left[1], right[1]) = (0.25, -0.5);
+    let starts =
+        [[left, right], [right, left]].map(|states| euler_riemann(32, Boundary::Periodic, states));
+    assert_ne!(starts[0], starts[1], "the reversed data differ from the forward data");
+    let [forward, reversed] = starts.map(|start| {
+        let problem = EulerProblem::new(Axis::AlongX, Courant(COURANT_NUMBER), &start);
+        run::<SteppedEuler<Rusanov<F>>>(&problem, 0.25, Check::MirrorSymmetry, "moving sod")
+            .expect("the runs from the Riemann data are finite and admissible")
+    });
+    EulerVariable::ALL.into_iter().all(|variable| {
+        let (own, other) =
+            (euler_row(&forward.averages, variable), euler_row(&reversed.averages, variable));
+        own.iter().zip(other.iter().rev()).all(|(one, two)| one.to_bits() == two.to_bits())
+    })
+}
+
+// Goal: a scheme that takes the x velocity as the normal one along every axis fails rotation
+// (symmetry tier; ADR-0042, point 4). Method: Rusanov's scheme that keeps the frame of x fails
+// rotation and nothing else, on the sheared cases, whose three velocities differ.
+#[test]
+fn a_scheme_that_ignores_the_face_frame_fails_the_rotation_check() {
+    let failed = euler_report::<rusanov::IgnoresFrame>(&euler_cases());
+    assert_failed(&failed, &[Check::Rotation]);
+}
+
+// Goal: a wave-speed bound that leaves out the sound speed fails the bound (invariants tier, CFL
+// ≥ true maximum eigenvalue). Method: Rusanov's scheme reporting max |ū|, and otherwise stepping
+// correctly, fails the wave-speed bound and nothing else, in its first step.
+#[test]
+fn an_euler_wave_speed_without_the_sound_speed_fails_the_bound() {
+    let failed = euler_report::<rusanov::SpeedWithoutSound>(&euler_cases());
+    assert_failed(&failed, &[Check::WaveSpeedBound]);
+    let message = &failed.failures()[0].message;
+    assert!(message.contains("in step 1 "), "the first step fails: {message}");
+}
+
+// Goal: a step longer than ν Δx / max(|ū| + c) of the state it starts from fails the step rule
+// (the M2 plan, Checks). Method: Rusanov's scheme at 2ν = 9/10, still stable, fails the step rule
+// and nothing else.
+#[test]
+fn an_euler_step_longer_than_the_cfl_limit_fails_the_step_rule() {
+    let failed = euler_report::<rusanov::LargeStep>(&euler_cases());
+    assert_failed(&failed, &[Check::StepRule]);
+    let line = failed.failures()[0].to_string();
+    assert!(line.starts_with("ERROR step-rule: smooth, N = 32"), "the line: {line}");
+}
+
+// Goal: an update of the primitive variables, not in flux-difference form, fails conservation
+// (invariants tier; FVM §12.9). Method: the quasi-linear update of ρ, u, v, w and p, which changes
+// the totals by terms of second order in the data's differences per step; the conservation check
+// alone fails it, as itself, on the first case.
+#[test]
+fn an_update_of_the_primitive_variables_fails_conservation() {
+    let failure =
+        run_euler_check::<Rusanov<rusanov::PrimitiveUpdate>>(CONSERVATION, &euler_cases())
+            .expect_err("the quasi-linear form does not conserve");
+    assert_eq!(failure.check, CONSERVATION, "it fails conservation itself: {failure}");
+    assert!(failure.message.starts_with("smooth, N = 32"), "on the first run: {failure}");
+}
+
+// Goal: a scheme that drives a pressure negative fails admissible states, whichever check runs
+// it, so that no check compares an unphysical state (invariants tier, positivity). Method:
+// Rusanov's scheme that negates the first cell's energy after each step fails every check of the
+// selection as admissible, in its first step.
+#[test]
+fn a_negative_pressure_fails_admissibility() {
+    let failed = euler_report::<rusanov::NegativePressure>(&euler_cases());
+    assert_failed(&failed, &[Check::Admissible]);
+    let selected = select(&DONOR_CELL_EULER);
+    assert_eq!(failed.failures().len(), selected.len(), "every check of the selection fails");
+    let line = failed.failures()[0].to_string();
+    assert!(line.starts_with("ERROR admissible: smooth, N = 32"), "the line: {line}");
+    assert!(line.contains("after step 1: the pressure of cell 0 is -"), "the cell: {line}");
+}
+
+// Goal: an Euler run that produces a NaN fails finite first, whichever check runs it, before the
+// state is judged admissible. Method: Rusanov's scheme that writes a NaN fails every check of the
+// selection as finite first, naming the variable.
+#[test]
+fn an_euler_nan_fails_finite_first() {
+    let failed = euler_report::<rusanov::ProducesNan>(&euler_cases());
+    assert_failed(&failed, &[Check::Finite]);
+    let message = &failed.failures()[0].message;
+    assert!(message.contains("in ρ, "), "the variable: {message}");
+}
+
+// Goal: on an outflow run the totals are held to what the far states' fluxes bring in, not only
+// to each other, so that a flux that telescopes but is not consistent fails conservation. Method:
+// the antisymmetric flux, 0 between equal states, passes conservation on the periodic cases and
+// fails it on the outflow ones, as itself.
+#[test]
+fn an_inconsistent_euler_flux_fails_conservation_on_an_outflow_run() {
+    type Antisymmetric = Rusanov<rusanov::ReflectsWithoutNegating>;
+    let periodic = run_euler_check::<Antisymmetric>(CONSERVATION, &euler_periodic_cases());
+    assert_eq!(periodic, Ok(()), "the flux telescopes round the grid");
+    let failure = run_euler_check::<Antisymmetric>(CONSERVATION, &euler_outflow_cases())
+        .expect_err("nothing flows in where the momentum flux p should");
+    assert_eq!(failure.check, CONSERVATION, "it fails conservation itself: {failure}");
+    assert!(failure.message.contains("inflow"), "the line names the inflow: {failure}");
+}
+
+// Goal: a system of several variables that claims to be TVD is refused, with an `ERROR` line, not
+// left without the check it claims (the M2 plan, Checks). Method: the donor-cell Euler row
+// with tvd true; the assertion fires.
+#[test]
+#[should_panic(expected = "ERROR properties: Euler has 5 variables")]
+fn a_system_of_several_variables_claiming_tvd_is_refused() {
+    let selected = select(&Properties { tvd: true, ..DONOR_CELL_EULER });
+    assert!(selected.is_empty(), "unreachable: the claim must be refused");
+}
+
+// Goal: a system of several variables that claims to be monotone is refused alike. Method: the
+// donor-cell Euler row with monotone true and tvd false; the assertion fires.
+#[test]
+#[should_panic(expected = "ERROR properties: Euler has 5 variables")]
+fn a_system_of_several_variables_claiming_monotone_is_refused() {
+    let selected = select(&Properties { monotone: true, ..DONOR_CELL_EULER });
+    assert!(selected.is_empty(), "unreachable: the claim must be refused");
+}
+
+// Goal: a combination cannot declare an outflow boundary while no check of it exists, so none
+// goes unchecked (ADR-0007: each boundary type gets its own reference). Method: the donor-cell
+// Euler row with an outflow boundary; the selection panics.
+#[test]
+#[should_panic(expected = "no check of an outflow boundary for Euler")]
+fn a_declared_outflow_boundary_is_refused() {
+    let declared = Properties { boundaries: &[Boundary::Outflow], ..DONOR_CELL_EULER };
+    let selected = boundary_checks(&declared);
+    assert!(selected.is_empty(), "unreachable: the boundary must be refused");
 }
