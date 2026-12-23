@@ -23,6 +23,8 @@ use std::{env, fs};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use gpui::{QuitMode, WindowHandle};
 use viewer::app::State;
+#[cfg(target_os = "linux")]
+use viewer::display;
 use viewer::headless::{measurer, refuse_blank, render_state};
 use viewer::window::AppView;
 use viewer::{script, snapshot, window};
@@ -69,7 +71,9 @@ fn main() -> ExitCode {
 /// that ends without being closed, as when the compositor goes away.
 fn open(script: Option<&Path>) -> Result<()> {
     let actions = script.map_or_else(|| Ok(Vec::new()), script::read)?;
-    let application = window::application()?.with_quit_mode(QuitMode::LastWindowClosed);
+    #[cfg(target_os = "linux")]
+    display::check(&gpui::GraphicalEnvironment::detect())?;
+    let application = window::application().with_quit_mode(QuitMode::LastWindowClosed);
     let state = window::state_after(&actions, application.text_system())?;
     let closed = Rc::new(Cell::new(false));
     let closing = Rc::clone(&closed);
