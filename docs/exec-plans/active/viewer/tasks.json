@@ -289,7 +289,7 @@
         "viewer_core::compare::tests::the_norms_sum_the_block_partials_in_tree_order",
         "viewer::views::compare::tests::the_compare_view_shows_the_difference_and_its_norms"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "convergence-view",

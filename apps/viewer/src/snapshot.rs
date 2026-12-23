@@ -2,9 +2,10 @@
 //!
 //! The JSON holds the whole [`State`], so [`from_json`] restores it: of open runs it holds their
 //! directories and the slider's position, and of an open scalars file its path and what is plotted
-//! of it. Reading it opens them again. So it restores the same view only while the files are the
-//! same: a run's new output time can move the later positions, and a scalars file may have grown.
-//! Where a path is relative, it does so only from the same current directory.
+//! of it; of a comparison it holds what is compared. Reading it opens the runs and the file again,
+//! but a comparison's runs only when it is shown. So it restores the same view only while the files
+//! are the same: a run's new output time can move the later positions, and a scalars file may have
+//! grown. Where a path is relative, it does so only from the same current directory.
 //!
 //! The text says what the window shows, one line for each item of the scene, in the order they are
 //! drawn.
@@ -18,19 +19,22 @@ use viewer_core::scene::{Anchor, Colour, Item, Point, Scene};
 
 use crate::app::{State, ViewKind};
 use crate::headless::WindowSize;
+use crate::views::compare::Comparison;
 use crate::views::profile::{Overlay, Profiles};
 use crate::views::scalars::{OpenScalars, ScalarsChoice};
 
-/// `state` as one line of JSON, with a key `profile` only if runs are open, and `scalars` only if
-/// a scalars file is.
+/// `state` as one line of JSON, with a key `profile` only if runs are open, `scalars` only if a
+/// scalars file is, and `compare` only if something is compared.
 #[must_use]
 pub fn to_json(state: &State) -> String {
     let view = json::quote(state.view.name());
     let WindowSize { width, height } = state.window;
     let profile = state.profile.as_ref().map_or_else(String::new, profile_json);
     let scalars = state.scalars.as_ref().map_or_else(String::new, scalars_json);
+    let compare = state.compare.as_ref().map_or_else(String::new, compare_json);
+    let open = [profile, scalars, compare].concat();
     let sides = format!(r#"{{"width": {width}, "height": {height}}}"#);
-    let text = format!(r#"{{"view": {view}, "window": {sides}{profile}{scalars}}}"#) + "\n";
+    let text = format!(r#"{{"view": {view}, "window": {sides}{open}}}"#) + "\n";
     assert_eq!(text.lines().count(), 1, "the state is one line: {text}");
     text
 }
@@ -62,6 +66,17 @@ fn scalars_json(open: &OpenScalars) -> String {
     )
 }
 
+/// The key `compare` of the state's JSON, after a comma: what `comparison` compares, with `other`
+/// `null` for the exact solution.
+fn compare_json(comparison: &Comparison) -> String {
+    let Comparison { output, number, variable, run, other } = comparison;
+    let subtracted = other.as_ref().map_or_else(|| "null".to_owned(), |path| json::quote(path));
+    let named = format!(r#""output": {}, "number": {number}"#, json::quote(output));
+    let sides = format!(r#""run": {}, "other": {subtracted}"#, json::quote(run));
+    assert!(!sides.contains('\n'), "a quoted path is one line");
+    format!(r#", "compare": {{{named}, "variable": {}, {sides}}}"#, json::quote(variable))
+}
+
 /// The state that `text`, as [`to_json`] writes it, holds, with its runs and its
 /// scalars file opened.
 ///
@@ -80,7 +95,8 @@ pub fn from_json(text: &str) -> Result<State> {
     let window_size = WindowSize { width: side(window, "width")?, height: side(window, "height")? };
     let profile = document.get("profile").map(profiles).transpose()?;
     let scalars = document.get("scalars").map(open_scalars).transpose()?;
-    Ok(State { view, window: window_size, profile, scalars })
+    let compare = document.get("compare").map(comparison).transpose()?;
+    Ok(State { view, window: window_size, profile, scalars, compare })
 }
 
 /// The open runs that `value`, the state's `profile`, describes.
@@ -115,6 +131,30 @@ fn open_scalars(value: &Value) -> Result<OpenScalars> {
         file: text("file")?.into(),
         quantity: Quantity::from_name(text("quantity")?)?,
         against: Against::from_name(text("against")?)?,
+    })
+}
+
+/// The comparison that `value`, the state's `compare`, describes.
+fn comparison(value: &Value) -> Result<Comparison> {
+    let text = |key: &str| {
+        let found = value.get(key).and_then(Value::as_str);
+        found.with_context(|| format!("the comparison's `{key}` is not a string"))
+    };
+    let Some(Value::Number(digits)) = value.get("number") else {
+        return Err(anyhow!("the comparison's `number` is not a number"));
+    };
+    let number =
+        digits.parse().with_context(|| format!("the comparison's `number` is {digits}"))?;
+    let other = match value.get("other") {
+        Some(Value::Null) => None,
+        _ => Some(text("other")?.into()),
+    };
+    Ok(Comparison {
+        output: text("output")?.into(),
+        number,
+        variable: text("variable")?.into(),
+        run: text("run")?.into(),
+        other,
     })
 }
 
@@ -209,6 +249,7 @@ mod tests {
     use super::{from_json, text, to_json};
     use crate::app::{Action, State, ViewKind};
     use crate::headless::WindowSize;
+    use crate::views::compare::Comparison;
     use crate::views::profile::testing::Scratch;
     use crate::views::scalars::testing::ScalarsFile;
 
@@ -287,6 +328,36 @@ mod tests {
         ] {
             assert!(json.contains(right), "{json} has {right}");
             assert!(from_json(&json.replace(right, wrong)).is_err(), "{wrong} is refused");
+        }
+    }
+
+    // Goal: the JSON also holds what is compared, with another run or with the exact solution, so
+    // that reading it back compares the same; a missing key or another kind of value is an error.
+    #[test]
+    fn a_comparison_round_trips_through_json() {
+        for other in [Some("runs/two".into()), None] {
+            let comparison = Comparison {
+                output: "field".into(),
+                number: 3,
+                variable: "u".into(),
+                run: "runs/one".into(),
+                other,
+            };
+            let open = Action::Compare(comparison);
+            let state = State::initial().after(&open).expect("a comparison");
+            let json = to_json(&state);
+            assert_eq!(from_json(&json).expect("its own JSON"), state, "{json}");
+            for (right, wrong) in [
+                (r#""output": "field""#, r#""output": 1"#),
+                (r#""number": 3"#, r#""number": "3""#),
+                (r#""number": 3"#, r#""number": -3"#),
+                (r#""variable""#, r#""name""#),
+                (r#""run""#, r#""runs""#),
+                (r#""other""#, r#""against""#),
+            ] {
+                assert!(json.contains(right), "{json} has {right}");
+                assert!(from_json(&json.replace(right, wrong)).is_err(), "{wrong} is refused");
+            }
         }
     }
 

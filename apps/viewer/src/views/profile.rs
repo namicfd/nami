@@ -305,7 +305,7 @@ fn refuse_twice(directories: &[Box<str>]) -> Result<()> {
 
 /// The name of each of the runs in `directories` in the legend: the directory's own name, or
 /// every path as it is written if two of those are the same.
-fn legend_names(directories: &[Box<str>]) -> Box<[Box<str>]> {
+pub(crate) fn legend_names(directories: &[Box<str>]) -> Box<[Box<str>]> {
     let short: Box<[Box<str>]> = directories
         .iter()
         .map(|directory| {
