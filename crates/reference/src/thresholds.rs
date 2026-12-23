@@ -659,8 +659,8 @@ pub const CONSERVATION_CONSTANT_EULER: f64 = 25.0;
 ///   between steps, a factor on the combination and the new average;
 /// - a stage's flux is at most φ S′ `M_k`′, with S′ and `M_k`′ of the averages that the stage
 ///   starts from, while Δt / Δx ≤ ν / s has the speed s of the step's start. (S′/s)(`M_k`′/`M_k`),
-///   with `M_k` the run's, multiplies δᵢ and is taken to be at most 3/2. It is largest in the first
-///   step from a jump at rest, where the gas starts to move within the step;
+///   with `M_k` the run's, multiplies δᵢ and is taken to be at most 3/2. It can exceed 1, as in the
+///   first step from a jump at rest, where the gas starts to move within the step;
 /// - an outflow run adds at most 7: the 3.2 of a donor-cell step, and the drift of the far states,
 ///   which the combination rounds by at most 4u per stage. After j stages the relative drift is 4j
 ///   u, which changes a physical flux by at most 7 times as much of S `M_k`. Summed over the two
@@ -670,9 +670,9 @@ pub const CONSERVATION_CONSTANT_EULER: f64 = 25.0;
 /// In all (5 · 5/4 + 4 + 7 + 2kφν · 3/2)/2 · ε per stage, which is 46.2 at ν = ½ and k = 4,
 /// rounded up. 50 covers that, and not one rounding more in δᵢ (k = 5 gives 55.5).
 ///
-/// β and the factors 5/4 and 3/2 are assumptions, as there: a model of the plan's 18 PLM schemes on
-/// its Riemann problems but the sheared one, at the runs' ν, written for this derivation and not
-/// committed, stayed within β = 2.6 and factors of 1.06 and 1.43, the last in Sod's first step.
+/// β = 3 and the factors 5/4 and 3/2 are unverified assumptions on the run: no proof and no test
+/// here bounds them. As there, a run that breaks one may fail a correct scheme; no flaw passes by
+/// it.
 pub const CONSERVATION_CONSTANT_EULER_PLM_STAGE: f64 = 50.0;
 
 /// The round-off factor of the largest signal speed max(|ū| + c) of a state of the Euler
@@ -1475,8 +1475,8 @@ mod tests {
         assert!(step_bound(4.0) <= single, "it must allow the k = 4 counted");
         assert!(step_bound(5.0) <= single, "and one more");
         assert!(single < step_bound(6.0), "not two more");
-        // One PLM stage, with the averages inside a step up to 5/4 of those between steps, and
-        // their fluxes up to 3/2 of what the speed that sets the step allows.
+        // One PLM stage. Assumed, not tested: the averages inside a step are at most 5/4 of those
+        // between steps, and their fluxes at most 3/2 of what the step's speed allows.
         let (growth, growth_flux) = (1.25, 1.5);
         let stage_bound = |roundings: f64| {
             0.5 * (5.0 * growth + 4.0 + 7.0 + 2.0 * roundings * flux_stage * courant * growth_flux)
