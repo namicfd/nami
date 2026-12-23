@@ -8,6 +8,8 @@
   dependencies and is guarded like xtask, and never depends on `xtask`.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: `task-model`'s own tests run its git code
   against a stand-in
+- Changed: 2026-12-23, #1178, ruled by the maintainer: point 3 and its Enforcement, `task-model/`
+  has no code owner but for its manifest (ADR-20261222-1353); the alternative of splitting xtask
 
 ## Context
 
@@ -38,9 +40,10 @@ most pull requests.
    that `cargo xtask task` uses". The reason stays the same: an app and `task status` never
    drift apart.
 3. **`task-model/` is guarded like xtask.** `task check-pr` and tidy read the plans with it,
-   and the ratchet, the AI review and the queue parse JSON with it. So it is a protected path
-   with the code owner as its owner, and the ratchet runs its checks on a change below it, as
-   it does on a change to xtask's core.
+   and the ratchet, the AI review and the queue parse JSON with it. So the ratchet runs
+   its checks on a change below it, as it does on a change to xtask's core. Like most of `xtask/`,
+   it has no code owner, its `Cargo.toml` aside: a change to it merges on the checks and the
+   reviewer app's approval (ADR-20261222-1353).
 
 ## Enforcement
 
@@ -52,14 +55,13 @@ most pull requests.
   `bazel_workspace_deps_match_the_path_dependencies` fails if a package's `BUILD.bazel` names
   a workspace package that its `Cargo.toml` does not, such as `//xtask:xtask_lib` left in
   taskui's, which builds fine and keeps the relink.
-- Point 3: `/task-model/ @cxkoda` in `.github/CODEOWNERS`, which
-  `real_codeowners_protects_the_documented_paths` (`xtask/src/pull_request.rs`) pins;
-  `task-model/` in the ratchet's `TOOLING_DIRECTORIES` (`xtask/src/ratchet/scope.rs`), so that
-  the ratchet runs on a change there; `task-model` among the ratchet's scope classes
-  (`TOOLING_CLASSES` in `xtask/src/ratchet/plant.rs`, `CLASS_DIRECTORIES` in
+- Point 3: `real_codeowners_leaves_the_rest_without_an_owner` (`xtask/src/pull_request.rs`) pins
+  that `task-model/` has no owner; `task-model/` in the ratchet's `TOOLING_DIRECTORIES`
+  (`xtask/src/ratchet/scope.rs`), so that the ratchet runs on a change there; `task-model` among the
+  ratchet's scope classes (`TOOLING_CLASSES` in `xtask/src/ratchet/plant.rs`, `CLASS_DIRECTORIES` in
   `xtask/src/ratchet/snapshot.rs`), so that a rule narrowed to spare it meets a planted case;
-  the path in AGENTS.md's protected paths; and in the tigerstyle reviewer's list of guarded
-  paths (`.claude/agents/tigerstyle-reviewer.md`).
+  the path in AGENTS.md's list of the tooling without an owner; and in the tigerstyle reviewer's
+  list of guarded paths (`.claude/agents/tigerstyle-reviewer.md`).
 
 ## Consequences
 
@@ -85,10 +87,10 @@ most pull requests.
 ## Alternatives considered
 
 - **Keep the dependency on xtask, and split xtask's crate in two inside `xtask/`.** The library
-  taskui links would still be owned, protected and reviewed as xtask, but a package in
+  taskui links would still be guarded and reviewed as xtask, but a package in
   `xtask/` would share its directory with xtask's tests and fixtures, and the ratchet's rule
-  paths below `xtask/`. A package of its own is simpler to name in CODEOWNERS and in the crate
-  graph's tests.
+  paths below `xtask/`. A package of its own is simpler to name in the ratchet's scope and in the
+  crate graph's tests.
 - **Copy the few types taskui needs into taskui.** The board could then drift from
   `task status`, which point 2 of ADR-20261201-2115 exists to prevent.
 - **Let taskui read `cargo xtask task status` output.** It would run cargo and the xtask binary

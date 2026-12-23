@@ -2,7 +2,9 @@
 
 - Date: 2026-11-24
 - Deciders: maintainer
-- Summary: Humans approve guardrails, references, ADRs and any change to output bits. Everything else auto-merges after the gates and an AI review.
+- Summary: Humans approve the guardrails that CODEOWNERS names, references, ADRs and any change to output bits. Everything else auto-merges after the gates and an AI review.
+- Changed: 2026-12-23, #1178, ruled by the maintainer: the Summary and "Always requires human
+  approval", most of the tooling has no code owner (ADR-20261222-1353)
 
 ## Context
 
@@ -17,9 +19,11 @@ These are enforced through CODEOWNERS and required reviews.
 - **Guardrails:**
   - `Cargo.toml` (all of them) and `Cargo.lock`;
   - `deny.toml`, `clippy.toml`, the lint tables, `rust-toolchain.toml` and `.cargo/`;
-  - `xtask/` (tidy and fixtures), `lints/` (dylint) and the expect-budget file;
-  - `justfile`, `.github/` and `.claude/` (hooks, settings, agents, skills);
+  - in `xtask/`, the expect-budget file and the other files that `.github/CODEOWNERS` names, such as the ratchet's own code;
+  - `.github/` and `.claude/` (hooks, settings, agents, skills);
   - `AGENTS.md` and `CLAUDE.md`.
+
+  The rest of `xtask/`, `lints/` and the `justfile` have no owner: they merge on the checks and the reviewer app's approval (ADR-20261222-1353).
 - **References:** `reference/`, `thresholds.toml`, reference data and `tools/reference-gen/` (ADR-0007).
 - **Decisions:** `docs/design/` (ADR-0000).
 - **Output changes:** any PR that changes output bits. The determinism hash (ADR-0005) changes, CI labels the PR `changes-results`, and CI posts before/after convergence and error numbers. The PR waits for a human, whatever paths it touches.

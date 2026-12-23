@@ -14,6 +14,9 @@
   Consequences, the ratchet runs no mutation testing and carries no evidence into the merge group
   (ADR-20261204-2002, ADR-20261205-1116); point 3, "Registry rows", a changed snapshot is an edit
   (ADR-20261204-1253); Evidence says that it is a record
+- Changed: 2026-12-23, #1178, ruled by the maintainer: point 1 and Consequences, only a part of the
+  trusted core has a code owner (ADR-20261222-1353), and which workspace rules are in it
+  (ADR-20261204-0428)
 
 **The number.** #45 also uses 0022, for `0022-purpose-users-and-success-criteria.md`, and 0023 to 0031 after it. The maintainer decided that this ADR keeps 0022 and #45 renumbers. `main` already holds ADR-0023 and ADR-0032, so #45's new numbers must avoid those as well. The ratchet's code, CODEOWNERS, the workflows, `AGENTS.md`, the playbook and the runbook refer to this ADR as ADR-0022.
 
@@ -67,7 +70,7 @@ The guardrail tooling is split in two.
 
 **Every rule whose code is in a rule path has a case.** A rule's id appears as a string literal in the module that reports it. The ratchet looks for each id of the base's registry in the rule-path modules of both trees; if one appears there and has no `<id>.fires.fixture` in the base, that is a finding (`rules_without_cases`). A new rule, registered only in the head, needs its `<id>.fires.fixture` in the head instead (`new_rules_without_cases`, #55's review, thread 2): its cases come with the PR, as the canonical new rule's do, so the base's corpus does not hold them. The head's own fixture tests run them. A core test keeps `main` free of rules without a case.
 
-**The trusted core** stays code-owned and always needs the maintainer:
+**The trusted core** is what the ratchet does not vouch for. A change to a part of it that `.github/CODEOWNERS` names needs the maintainer; the rest has no owner, and a change to it merges on the checks and the reviewer app's approval (ADR-20261222-1353, points 1 and 2). The core is:
 
 - `.github/` (workflows, CODEOWNERS, the setup action), `.claude/` (hooks, settings, agents, the `review-pr` skill), every `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, `clippy.toml`, `rustfmt.toml`, `.cargo/`, `.config/`, the `justfile`. A manifest or build file under a rule path (as `class::BUILD_FILES` lists them: a file named `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain.toml`, `rust-toolchain` or `config.toml`, or anything below a `.cargo/` directory) has no code owner by its path, but the ratchet makes it an edit that only a code owner's approval of the head settles; the reviewer app's `APPROVE` is not enough (maintainer's decision, #55's review, round 3);
 - in `xtask/`:
@@ -324,7 +327,7 @@ The ratchet lands in shadow mode first: the core moves, then `ratchet observe` a
   - the ratchet takes about 30 s for a tidy change and a minute for a lint change, with three placements per case.
 
   CI runners are slower. On a pull request, the head job has 15 minutes and the judging job 60, which includes installing `cargo-dylint` (several minutes) when something below `lints/` changed. In a merge group they have the times of point 5.
-- The workspace rules and the lint library's manifests stay with the owner, because nothing in the corpus covers them (#54).
+- The workspace rules without cases (ADR-20261204-0428, point 4) stay in the trusted core, and the lint library's manifests with the owner, because nothing in the corpus covers them (#54).
 - A head tool that crashes on a base case gives no verdict, so a flaky crash shows as a red ratchet.
 
 ## Alternatives considered
