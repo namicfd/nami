@@ -1671,6 +1671,13 @@ impl Timer {
     }
 }
 
+/// An upper bound on the passes of the loop in [`Run::complete`] before its last one, for a run
+/// with `outputs` checkpoint outputs and reductions: each of these passes writes an output numbered
+/// below [`NUMBER_MAX`].
+fn passes_max(outputs: u64) -> u64 {
+    outputs * u64::from(NUMBER_MAX)
+}
+
 /// Checks `schedule`, whose interval is the value of `key`, for a run that ends at `end`: the
 /// interval is positive, and the end time's output has a number of six digits.
 fn schedule_checked(key: &str, schedule: Schedule, end: f64) -> Result<Schedule, String> {
@@ -2016,7 +2023,7 @@ where
         // #[gamma::skip(expr.increment, reason = "a larger bound is never reached")]
         let outputs = u64::try_from(self.timers().count()).expect("a count fits in u64");
         // #[gamma::skip(expr.increment, reason = "a larger bound is never reached")]
-        let passes = 0..=outputs * u64::from(NUMBER_MAX);
+        let passes = 0..=passes_max(outputs);
         for _ in passes {
             let target = self.target();
             self.advance_to(target)?;
@@ -2449,7 +2456,7 @@ mod tests {
         BEFORE_SCHEME_KEYS, CheckpointTable, Command, CommandReason, KEY_OUTPUTS, Part,
         SCHEME_KEYS, Schedule, Times, Uncompiled, arguments_after_program, arguments_parse,
         blocks_text, checkpoint_number, ended_between, interior_span, key_changed, outputs_read,
-        recorded_refused, same_output, schedule_checked, schema_holds_cli_keys,
+        passes_max, recorded_refused, same_output, schedule_checked, schema_holds_cli_keys,
         schema_holds_scheme_keys, schema_lacks_scheme_keys, scheme_chosen,
     };
     use crate::config::{Config, Input, Key, Kind};
@@ -2792,6 +2799,15 @@ mod tests {
         let numbered = checkpoint_number(&parse(&text, &[]), "small", 0.25, "c.ndf");
         let error = numbered.expect_err("a cast is no checkpoint");
         assert!(error.message.contains("no checkpoint output `small`"), "{}", error.message);
+    }
+
+    // Goal: the bound of a run's loop grows by the 999999 numbers below `NUMBER_MAX` with each
+    // output. Only a run with two or more outputs and more than about a million stops would tell
+    // this bound from the sum of the two numbers, which is too slow for a test.
+    #[test]
+    fn the_pass_bound_is_a_multiple_of_the_outputs() {
+        let bounds = [0, 1, 2, 3].map(passes_max);
+        assert_eq!(bounds, [0, 999_999, 1_999_998, 2_999_997], "999999 passes for each output");
     }
 
     // Goal: the search finds the first output in the largest schedule that init accepts, whose
