@@ -65,7 +65,7 @@ pub enum Origin {
 /// not grow with its width; on a domain of width 1 they are the integral norms.
 ///
 /// A difference below about 1.5e-154 has a square that is subnormal or zero, so if no cell has a
-/// larger one, the L2 norm is too small.
+/// larger one, the L2 norm is inaccurate, and may be 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Norms {
     /// L1: Σ|d| / N.
@@ -522,8 +522,9 @@ mod tests {
     // Goal: with fewer samples than cells the answer has the samples asked for, each the average
     // of its cells' differences on the edges that a profile of as many samples has, summed block
     // by block; the norms stay those of every cell. Method: 8 cells at 3 samples, which start at
-    // cells 0, 2 and 5, in blocks of 4; then the grouping data of the norms' test in one sample,
-    // and as the sum of a sample that starts inside a block.
+    // cells 0, 2 and 5, in blocks of 4; every count from 1 to 8 against the run's own profile; then
+    // the grouping data of the norms' test in one sample, and as the sum of a sample that
+    // starts inside a block.
     #[test]
     fn samples_average_the_differences_and_leave_the_norms() {
         let scratch = scratch("samples_average");
@@ -541,6 +542,14 @@ mod tests {
         let run_profile = request::profile(&request).expect("the run answers");
         assert_eq!(bits(&uneven.profile.edges), bits(&run_profile.edges), "a profile's edges");
         assert_eq!(uneven.profile.request, request, "the request it answers");
+        // The other run is 0, so the samples are those of the run's own profile at every count.
+        for samples in 1..=8 {
+            let own = request::profile(&ProfileRequest { samples, ..request.clone() });
+            let dealt = own.expect("the run answers");
+            let answer = sampled(samples).profile;
+            assert_eq!(bits(&answer.edges), bits(&dealt.edges), "{samples} samples: the edges");
+            assert_eq!(bits(&answer.values), bits(&dealt.values), "{samples} samples: the values");
+        }
 
         let half = f64::EPSILON / 2.0;
         let _: Difference = against_zeros(&scratch, &[1.0, half, half, 0.0], 2);

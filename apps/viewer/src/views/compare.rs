@@ -5,7 +5,8 @@
 //! solution, or another run at the same time ([`mod@viewer_core::compare`]). The difference is
 //! drawn as steps, with at most one sample per logical pixel of the window's width, each the
 //! average of its cells' differences. The label above the plot gives the norms, which are over
-//! every cell, so an L∞ norm above the highest step says that a sample hides a larger difference.
+//! every cell, so an L∞ norm above the magnitude of every step says that a sample hides a larger
+//! difference.
 //!
 //! The runs are read each time the view is drawn.
 
