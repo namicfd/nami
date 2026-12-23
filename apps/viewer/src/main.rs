@@ -57,7 +57,8 @@ fn main() -> ExitCode {
 }
 
 /// Opens the app in a window, on the state that the script in the file `script` leaves, or on the
-/// first state without one, and returns once the window is closed.
+/// first state without one, and returns once the window is closed. On macOS it does not return:
+/// gpui ends the process itself then, with exit code 0.
 ///
 /// If gpui cannot make the window, as without a graphics driver, it panics with the reason: gpui
 /// is running by then, and passes no error on.
