@@ -17,8 +17,9 @@ use task_model::json::{self, Value};
 use task_model::plan::{self, Task};
 use task_model::{State, states};
 
-/// Every plan with its tasks. Task IDs are unique, every dependency is a task of the board, and
-/// the dependencies form no cycle: [`Board::new`] refuses any other.
+/// Every plan with its tasks. The plans of one stage, active or completed, have different names,
+/// task IDs are unique, every dependency is a task of the board, and the dependencies form no
+/// cycle: [`Board::new`] refuses any other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
     /// The plans, in the order given.
@@ -95,8 +96,14 @@ impl Board {
     ///
     /// # Errors
     ///
-    /// When two tasks share an ID, or a dependency is unknown or part of a cycle.
+    /// When two plans of one stage share a name, two tasks share an ID, or a dependency is unknown
+    /// or part of a cycle.
     pub fn new(plans: Vec<Plan>) -> Result<Self> {
+        let mut named = BTreeSet::new();
+        for plan in &plans {
+            let name = plan.name.as_str();
+            ensure!(named.insert((plan.active, name)), "two plans of one stage are named `{name}`");
+        }
         let mut known = BTreeSet::new();
         for task in plans.iter().flat_map(|plan| &plan.tasks) {
             let task_id = task.identifier.as_str();
@@ -127,8 +134,9 @@ impl Board {
     ///
     /// # Errors
     ///
-    /// When a plan cannot be read or is invalid, a task has no section in its `plan.md`, or as
-    /// [`Board::new`].
+    /// When a plan cannot be read or does not load, a task has no section in its `plan.md`, or as
+    /// [`Board::new`]. The other rules on plans, such as that a completed plan has no open task,
+    /// are xtask's, and tidy checks them.
     pub fn load(root: &Path, claims: &[Claim]) -> Result<Self> {
         let (tasks, problems) = plan::load(root).context("cannot read the plans")?;
         if !problems.is_empty() {
@@ -620,6 +628,18 @@ mod tests {
         };
         let tasks = entries.iter().map(task).collect();
         vec![Plan { name: "p".to_owned(), active: true, tasks }]
+    }
+
+    // Goal: a board refuses two plans of one stage with one name, which a layout could not tell
+    // apart, and takes an active and a completed one.
+    #[test]
+    fn repeated_plan_names_are_refused() {
+        let twice = [plan(&[("a", &[])]), plan(&[("b", &[])])].concat();
+        let mut stages = twice.clone();
+        let error = Board::new(twice).expect_err("two active plans share a name");
+        assert_eq!(error.to_string(), "two plans of one stage are named `p`");
+        stages[1].active = false;
+        assert_eq!(Board::new(stages).expect("one plan a stage").plans().len(), 2, "both plans");
     }
 
     // Goal: a board refuses the graphs that have no layers: a repeated ID, an unknown
