@@ -140,7 +140,8 @@ point 1's: parking (point 4 above), and a ready event that started no `ci` run o
 
 Apply AGENTS.md's "Be pragmatic" when you brief agents and decide: the simplest path, less
 machinery and not quieter failure, fail hard with one plain switch back. Old and new never run
-side by side (ADR-20261205-0442 defines old and new, the switch back and the exceptions). Do
+side by side (ADR-20261205-0442 defines old and new, the switch back and the exceptions), and
+the switch back ends when the old path is removed (ADR-20261217-0159, point 5). Do
 not propose quiet skips, shadow or side-by-side runs, trial periods, extra toggles or an
 expensive check on every PR, and push back, citing ADR-20261204-1959 and ADR-20261205-0442,
 on an agent or reviewer that adds or asks for them. A

@@ -12,16 +12,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::{env, fs, iter, process, slice};
 
-use xtask::hook::{Gate, base_trees, gate_decision, gate_state, tree_fingerprint};
+use xtask::hook::{BAZELISK_SHA256, Gate, base_trees, gate_decision, gate_state, tree_fingerprint};
 use xtask::issue::github::{Comment, Edits, GitHub, Issue, LabelEvent};
 use xtask::pull_request::{Description, body_problems, changed_protected};
 
-/// A stand-in for `just`: it records its arguments and the toolchain overrides it inherits, and
-/// fails while `violation.txt` exists.
-const FAKE_JUST: &str = r#"#!/bin/sh
+/// A stand-in for the stop gate, `bazel/check.sh`: it records its arguments and the toolchain
+/// overrides it inherits, and fails while `violation.txt` exists.
+const FAKE_GATE: &str = r#"#!/bin/sh
 mkdir -p target
-echo "$*" >> target/just-calls
-echo "$RUSTUP_TOOLCHAIN|$RUSTUP_TOOLCHAIN_SOURCE" >> target/just-environment
+echo "gate$*" >> target/gate-calls
+echo "$RUSTUP_TOOLCHAIN|$RUSTUP_TOOLCHAIN_SOURCE" >> target/gate-environment
 if [ -e violation.txt ]; then
     echo "error: violation.txt must not exist"
     exit 1
@@ -138,7 +138,8 @@ fn write_program(path: &Path, text: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("it is ours");
 }
 
-/// A throwaway directory with a checkout on `main` and a fake `just`. Removed on drop.
+/// A throwaway directory with a checkout on `main`, whose gate is [`FAKE_GATE`], and fake tools
+/// first on `PATH`. Removed on drop.
 struct Scratch {
     directory: PathBuf,
 }
@@ -156,11 +157,21 @@ impl Scratch {
         scratch.write("lints/rust-toolchain.toml", &nightly);
         scratch.write("Cargo.toml", "[workspace]\n");
         scratch.write("xtask/Cargo.toml", "[package]\n");
+        fs::create_dir_all(scratch.root().join("bazel")).expect("the checkout is writable");
+        write_program(&scratch.root().join("bazel/check.sh"), FAKE_GATE);
         scratch.git(&["init", "--quiet", "--initial-branch=main"]);
         scratch.commit("base");
         fs::create_dir_all(scratch.directory.join("bin"))
             .expect("the scratch directory is writable");
-        let tools = [("just", FAKE_JUST), ("cargo", FAKE_CARGO), ("rustfmt", FAKE_RUSTFMT)];
+        // The hook runs the gate only with the pinned bazelisk, which it knows by the hash that
+        // `sha256sum` gives: this one gives every file the pinned hash.
+        let sha256sum = format!("#!/bin/sh\necho \"{BAZELISK_SHA256}  $1\"\n");
+        let tools = [
+            ("bazelisk", "#!/bin/sh\nexit 1\n"),
+            ("sha256sum", sha256sum.as_str()),
+            ("cargo", FAKE_CARGO),
+            ("rustfmt", FAKE_RUSTFMT),
+        ];
         for (tool_name, script) in tools {
             write_program(&scratch.directory.join("bin").join(tool_name), script);
         }
@@ -218,7 +229,7 @@ impl Scratch {
     }
 
     /// Runs `xtask hook <event>` in the checkout, as `.claude/settings.json` does in the project
-    /// directory, with `payload` on stdin and the fake `just` and `cargo` first on `PATH`.
+    /// directory, with `payload` on stdin and the fake tools first on `PATH`.
     fn hook(&self, event: &str, payload: &str, environment: &[(&str, &Path)]) -> Output {
         // Read at run time, not with `env!`: under sccache a compile-time path can name the
         // binary of another worktree.
@@ -242,7 +253,7 @@ impl Scratch {
         child.wait_with_output().expect("xtask finishes")
     }
 
-    /// The `PATH` with the fake `just` and `cargo` first.
+    /// The `PATH` with the fake tools first.
     fn path(&self) -> String {
         let path = env::var("PATH").expect("PATH is set");
         format!("{}:{path}", self.directory.join("bin").display())
@@ -263,9 +274,9 @@ impl Scratch {
         Ran { code: output.status.code(), stderr }
     }
 
-    /// How often the gate ran: the fake `just` writes one line per call.
+    /// How often the gate ran: the fake gate writes one line per call.
     fn gate_runs(&self) -> usize {
-        self.read("target/just-calls").lines().count()
+        self.read("target/gate-calls").lines().count()
     }
 }
 
@@ -424,7 +435,7 @@ fn an_unchanged_worktree_is_skipped_while_main_lags() {
 }
 
 // Goal: the stop hook is a real gate, end to end. Method: pipe Stop payloads into the xtask
-// binary, in a checkout whose fake `just` fails while `violation.txt` exists. The unchanged base
+// binary, in a checkout whose fake gate fails while `violation.txt` exists. The unchanged base
 // may stop. A committed violation blocks three times, whatever `stop_hook_active` says; the
 // fourth stop gives up with exit code 1; then the count starts again.
 #[test]
@@ -462,7 +473,7 @@ fn stop_blocks_a_committed_violation_then_gives_up() {
     assert!(!counter.exists(), "giving up clears the counter");
 
     assert_eq!(scratch.gate_runs(), 5, "every one of these stops ran the gate");
-    assert_eq!(scratch.read("target/just-calls").lines().next(), Some("check dylint"));
+    assert_eq!(scratch.read("target/gate-calls").lines().next(), Some("gate"), "without arguments");
     let fifth = scratch.stop(Some("s1"), StopHook::Active);
     assert_eq!(fifth.code, Some(2), "the next failure blocks again: {}", fifth.stderr);
     assert!(fifth.stderr.contains("blocked stop 1 of 3"), "and the count starts again");
@@ -513,8 +524,6 @@ fn stop_without_a_session_follows_stop_hook_active() {
     let first = scratch.stop(None, StopHook::Inactive);
     assert_eq!(first.code, Some(2), "the first failure blocks: {}", first.stderr);
     assert!(first.stderr.contains("blocked stop 3 of 3"), "and says it is the last block");
-    let fallback = "(Not run with Bazel: the checkout has no `MODULE.bazel`.)";
-    assert!(first.stderr.contains(fallback), "and why Bazel did not run: {}", first.stderr);
     let second = scratch.stop(None, StopHook::Active);
     assert_eq!(second.code, Some(1), "the second failure gives up: {}", second.stderr);
     assert!(second.stderr.starts_with("STOP GATE STILL FAILING"), "{}", second.stderr);
@@ -702,7 +711,7 @@ fn edit_payload(project: &Path, file: &Path) -> String {
 // Goal: a subagent in its own worktree is gated in that worktree, with the toolchain it pins and
 // state of its own, by the project's hook alone: the hook command runs in the project
 // directory, and the worktree's code runs only as the gate. Method: Stop payloads whose `cwd`
-// is in a second worktree, with a fake `just` that records where and how it ran.
+// is in a second worktree, with a fake gate that records where and how it ran.
 #[test]
 fn stop_gates_the_worktree_in_the_payload() {
     let scratch = Scratch::new("stop-worktree");
@@ -725,10 +734,10 @@ fn stop_gates_the_worktree_in_the_payload() {
     assert_eq!(gave_up.status.code(), Some(1), "the fourth stop gives up: {stderr}");
     assert!(stderr.starts_with("STOP GATE STILL FAILING"), "{stderr}");
     assert!(!gate_state(&worktree).join("attempts-s1").exists(), "giving up clears the count");
-    assert_eq!(lines_of(&worktree, "target/just-calls"), vec!["check dylint"; 4], "every stop");
-    assert_eq!(lines_of(&worktree, "target/just-environment"), vec!["|"; 4], "its own toolchain");
+    assert_eq!(lines_of(&worktree, "target/gate-calls"), vec!["gate"; 4], "every stop");
+    assert_eq!(lines_of(&worktree, "target/gate-environment"), vec!["|"; 4], "its own toolchain");
     assert_eq!(cargo_calls(&worktree), Vec::<String>::new(), "no other code of the worktree ran");
-    assert!(!project.join("target/just-calls").exists(), "the project was not gated");
+    assert!(!project.join("target/gate-calls").exists(), "the project was not gated");
 
     fs::remove_file(worktree.join("violation.txt")).unwrap();
     assert_eq!(scratch.hook("stop", &payload, &[]).status.code(), Some(0), "fixed");
@@ -745,41 +754,35 @@ fn stop_gates_the_worktree_in_the_payload() {
 }
 
 // Goal: a gate that cannot start is a failed gate: it blocks within the limit and then gives up
-// loudly, and is never a pass. Method: the fake `just` loses its execute permission.
+// loudly, and is never a pass. Method: the fake gate loses its execute permission.
 #[test]
 fn a_gate_that_cannot_start_is_a_failed_gate() {
-    let scratch = Scratch::new("stop-no-just");
+    let scratch = Scratch::new("stop-no-gate");
     let (worktree, payload) = worktree_with_violation(&scratch);
     fs::remove_file(worktree.join("violation.txt")).unwrap();
-    let just = scratch.directory.join("bin/just");
-    fs::set_permissions(&just, fs::Permissions::from_mode(0o644)).expect("it is ours");
-    // No other `just` may be found further down `PATH`.
-    let system_path = env::var_os("PATH").expect("PATH is set");
-    let others = env::split_paths(&system_path).filter(|entry| !entry.join("just").exists());
-    let entries = iter::once(scratch.directory.join("bin")).chain(others);
-    let path = PathBuf::from(env::join_paths(entries).expect("the entries join"));
-    let without_just = [("PATH", path.as_path())];
+    let gate = worktree.join("bazel/check.sh");
+    fs::set_permissions(&gate, fs::Permissions::from_mode(0o644)).expect("it is ours");
     for attempt in 1..=3 {
-        let blocked = scratch.hook("stop", &payload, &without_just);
+        let blocked = scratch.hook("stop", &payload, &[]);
         let stderr = String::from_utf8_lossy(&blocked.stderr);
         assert_eq!(blocked.status.code(), Some(2), "a gate that cannot start blocks: {stderr}");
-        assert!(stderr.contains("`just check dylint` cannot start: "), "{stderr}");
+        assert!(stderr.contains("`bazel/check.sh` cannot start: "), "{stderr}");
         assert!(stderr.contains(&format!("blocked stop {attempt} of 3")), "{stderr}");
     }
-    let gave_up = scratch.hook("stop", &payload, &without_just);
+    let gave_up = scratch.hook("stop", &payload, &[]);
     assert_eq!(gave_up.status.code(), Some(1), "then it gives up, loudly");
     assert!(String::from_utf8_lossy(&gave_up.stderr).starts_with("STOP GATE STILL FAILING"));
     assert!(!gate_state(&worktree).join("passed").exists(), "and nothing passed");
 }
 
-// Goal: a checkout with a Bazel build but no pinned bazelisk fails the stop, with a message that
-// names the fix, and never falls back to `just` (ADR-20261205-1211). Method: a scratch checkout
-// with `MODULE.bazel`, and a `PATH` without any bazelisk.
+// Goal: a stop without the pinned bazelisk is blocked, with a message that names the fix, and
+// the gate does not run (ADR-20261205-1211). Method: a `PATH` without any bazelisk.
 #[test]
-fn a_bazel_build_without_bazelisk_fails_the_stop() {
+fn a_missing_bazelisk_fails_the_stop() {
     let scratch = Scratch::new("stop-no-bazelisk");
     scratch.git(&["switch", "--quiet", "--create", "work"]);
-    scratch.write("MODULE.bazel", "module(name = \"nami\")\n");
+    scratch.write("work.rs", "fn work() {}\n");
+    fs::remove_file(scratch.directory.join("bin/bazelisk")).expect("it is ours");
     let system_path = env::var_os("PATH").expect("PATH is set");
     let others = env::split_paths(&system_path).filter(|entry| !entry.join("bazelisk").exists());
     let entries = iter::once(scratch.directory.join("bin")).chain(others);
@@ -789,7 +792,7 @@ fn a_bazel_build_without_bazelisk_fails_the_stop() {
     let stderr = String::from_utf8_lossy(&blocked.stderr);
     assert_eq!(blocked.status.code(), Some(2), "the stop is blocked: {stderr}");
     assert!(stderr.contains("Install the pinned bazelisk at `~/.cargo/bin/bazelisk`"), "{stderr}");
-    assert!(!scratch.root().join("target/just-calls").exists(), "and `just` never ran");
+    assert!(!scratch.root().join("target/gate-calls").exists(), "and the gate never ran");
 }
 
 // Goal: an edit in another worktree of the project's repository is checked by that worktree's

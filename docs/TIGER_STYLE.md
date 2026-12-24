@@ -34,7 +34,7 @@ then leaves this file alone.
 | `[rustc:<lint>]` | a rustc lint set to `warn` or `deny` in the workspace lint table |
 | `[tidy:<rule-id>]` | a rule of `cargo xtask tidy` (ADR-0006) |
 | `[dylint:<lint>]` | a lint of the project dylint library (ADR-0006) |
-| `[fmt]` | `just fmt-check`, with the nightly that `lints/rust-toolchain.toml` pins (ADR-0033) |
+| `[fmt]` | `cargo xtask fmt --check`, with the nightly that `lints/rust-toolchain.toml` pins (ADR-0033) |
 | `[deny]` | `cargo-deny` (ADR-0001) |
 | `[planned:<id>]` | a mechanism that is promised but not built yet; each has a task in `docs/exec-plans/` |
 | `[review]` | judgement: AI reviewer and human review (ADR-0008) |
@@ -640,7 +640,7 @@ finite-volume codes, and especially in agent-written ones.
 
 ### Style by the numbers
 
-- **Run `just fmt`.** Indentation is 4 spaces, the formatter's default. `[fmt]`
+- **Run `cargo xtask fmt`.** Indentation is 4 spaces, the formatter's default. `[fmt]`
 - **Lines are at most 100 columns, without exception.** That is two copies of the code side by side
   on one screen. `[fmt]`
 - **A function's body has at most 60 lines of code,** without blank lines and comments.
@@ -665,7 +665,6 @@ file under `crates/`. `[review]`
 - **A small, standard toolbox beats a cabinet of specialist instruments.**
   - Our primary tool is Rust, so project scripts are `cargo xtask` subcommands, not shell scripts.
     That makes them portable, typed and testable.
-  - `justfile` recipes are one-line entry points.
   - The only planned exceptions are the offline Python reference generators (ADR-0007).
 
   `[review]`
