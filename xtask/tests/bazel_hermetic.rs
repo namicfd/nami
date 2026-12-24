@@ -15,8 +15,8 @@
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base, and both as
 //!   `TMPDIR` a symbolic link to a fresh, empty directory below `$TEST_TMPDIR` in place of the
 //!   caller's, and a doc test that link as its `TEST_TMPDIR` too;
-//! - on Linux, the build gets the pinned C toolchain, and no C toolchain of the host's is
-//!   detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
+//! - on Linux, the build gets the pinned C toolchain, and no C toolchain of the host's is detected:
+//!   `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
 //! - `cargo_package.bzl` gives the tests of the GUI apps, taskui and viewer, on Linux, the
 //!   environment that loads the pinned lavapipe driver and fonts, and no other package's tests get
 //!   it, and gives taskui's alone the path of the pinned git: read as text; their doc tests, which
