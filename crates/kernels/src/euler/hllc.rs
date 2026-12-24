@@ -38,12 +38,12 @@
 //! ≥ ((1 + γ) p_L + (γ − 1) p_R) / (m_R − m_L) > 0`, and the mirror image gives `S_R − S* > 0`.
 //!
 //! So a false flag means a wrong bound, a state that is not admissible, or a fan that rounding or
-//! overflow loses, such as one whose sound speeds are about 1e−16 of the velocity. Where Euler has
-//! no finite bounds on the fan ([`SignalSpeeds::UNBOUNDED`]), the solver computes no fan and
-//! returns a false flag, as LLF and HLLE do.
+//! overflow loses, such as one whose sound speeds are about 1e−16 of the velocity. It is false
+//! too where Euler has no finite bounds on the fan ([`SignalSpeeds::UNBOUNDED`]), as LLF's and
+//! HLLE's are (`crate::riemann`).
 
 use crate::euler::{Euler, EulerConserved, EulerParameters, EulerPrimitive};
-use crate::riemann::{CheckedFlux, RiemannSolver};
+use crate::riemann::{CheckedFlux, RiemannSolver, bounded_or_still};
 use crate::system::{AdmissibleStates, EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds};
 
 /// The HLLC flux for the Euler equations (module doc).
@@ -64,8 +64,8 @@ impl RiemannSolver<Euler> for Hllc {
             Euler::is_admissible(right, parameters),
             "the right face state must be admissible",
         );
-        let speeds = Euler::signal_speeds(left, right, parameters);
-        if speeds.is_unbounded() {
+        let (speeds, bounded) = bounded_or_still(Euler::signal_speeds(left, right, parameters));
+        if cfg!(debug_assertions) && !bounded {
             return CheckedFlux::REFUSED;
         }
         let fan = Fan::new(speeds, Sides { left, right });
@@ -84,7 +84,7 @@ impl RiemannSolver<Euler> for Hllc {
             flux.is_finite(),
             "the HLLC flux must be finite; NaN is always a bug (ADR-0005)"
         );
-        CheckedFlux { flux, checks_pass: fan.checks_pass(*parameters) }
+        CheckedFlux { flux, checks_pass: fan.checks_pass(*parameters) & bounded }
     }
 }
 
@@ -116,8 +116,8 @@ struct Fan {
 impl Fan {
     /// The fan between the states on both `sides` whose outer waves have the speeds `speeds`.
     ///
-    /// Euler's bounds are finite here in every build: [`Hllc::flux`] refuses the unbounded ones
-    /// first, and `math::min` and `math::max` assert that the arguments of the others are finite.
+    /// Euler's bounds are finite here in every build: [`bounded_or_still`] replaces the unbounded
+    /// ones, and `math::min` and `math::max` assert that the arguments of the others are finite.
     fn new(speeds: SignalSpeeds, sides: Sides) -> Self {
         debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
         debug_assert!(speeds.upper.is_finite(), "the fan's upper bound must be finite");
@@ -425,11 +425,12 @@ mod tests {
     }
 
     // Goal: at S* = 0 the flux prefers no side: it is the average of the two star fluxes, bit for
-    // bit. Method: Toro's test 2, whose symmetry gives S* = 0. The two star fluxes differ in their
-    // bits there, which the test checks, so that taking either one alone fails.
+    // bit. Method: Toro's test 2 with the pressure 1.3 for 0.4, whose symmetry gives S* = 0. The
+    // two star fluxes differ in their bits there, which the test checks, so that taking either
+    // one alone fails. At the pressure 0.4 they round alike for γ = 7/5.
     #[test]
     fn a_contact_that_stands_still_averages_the_star_fluxes() {
-        let sides = sheared(TORO[1]);
+        let sides = sheared([[1.0, -2.0, 1.3], [1.0, 2.0, 1.3]]);
         for gamma in GAMMAS {
             let parameters = EulerParameters::new(gamma);
             let speeds = Euler::signal_speeds(sides.left, sides.right, &parameters);

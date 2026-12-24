@@ -53,8 +53,9 @@
 //! **Overflow.** Where two streams collide fast at a γ near 1, p̂ can be too large for an `f64`,
 //! such as at γ = 1.001 for u = ±1000 at ρ = p = 1. Then the bounds are
 //! [`SignalSpeeds::UNBOUNDED`], and the run stops with a message that names the cell and the cause.
-//! So they are for a sound speed near the largest `f64`, and can be for pressures more than about
-//! 10⁷⁸ apart (`fan`, Where the run stops).
+//! So they are where γp or the squared sound speed γp/ρ is near the largest `f64`, and can be where
+//! one of these is subnormal or the pressures are more than about 10⁷⁸ apart (`fan`, Where the run
+//! stops).
 //!
 //! **Mirror symmetry.** Under (left, right, u) → (right, left, −u) the bounds change places and
 //! signs bit for bit, except that a bound of zero may keep the sign of its zero.

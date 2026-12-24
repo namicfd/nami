@@ -72,7 +72,8 @@
 //!   rounding error of 1 + e, a few 2⁻⁵³. The bounds on g are crude there. The limit depends on γ:
 //!   between gases at rest the first such stops are at pressures 10⁷⁸ apart for γ = 5/3 and 10¹⁰⁹
 //!   for 7/5, and further apart for a smaller γ;
-//! - in some fans where a pressure is subnormal, whose rounding error is a large part of it.
+//! - in some fans where γp or γp/ρ of a state is subnormal, whose rounding error is a large part of
+//!   it.
 //!
 //! **The assumption about `libm`.** `log`, `log1p` and `expm1` are assumed to be off by at most one
 //! unit in the last place, not to be correctly rounded. They are the pure-Rust `libm` 0.2.16's,
@@ -489,7 +490,8 @@ mod tests {
     // flags. Method: the issue's streams at ±1000 and γ = 1.001, whose ln(p̂/p) is 811; faster
     // ones, whose physical flux is too large for an `f64` too; a sound speed whose square is one
     // step below the largest `f64`; a γp that rounds to the largest `f64`, though its sound speed
-    // is 1.3e4; and pressures 1e620 apart, between which p̂ lies. Just inside, at ±846, where
+    // is 1.3e4; pressures 1e620 apart, between which p̂ lies; and the smallest pressure and a
+    // squared sound speed of 4e-324, whose lower bounds are 0. Just inside, at ±846, where
     // ln(p̂/p) is 706, the bounds are finite.
     #[test]
     fn a_pressure_too_large_for_an_f64_is_unbounded() {
@@ -501,6 +503,8 @@ mod tests {
             (1.5, [[tiny, 0.0, tiny * (f64::MAX / 1.5).next_down()], [1.0, 0.0, 1.0]]),
             (1.2, [[1.0e300, 0.0, 1.498_077_612_385_263_1e308]; 2]),
             (1.001, [[1.0, 0.0, 1.0e-320], [1.0, 0.0, 1.0e300]]),
+            (1.4, [[1.0, 0.0, 5.0e-324]; 2]),
+            (1.4, [[1.0e308, 0.0, 3.0e-16]; 2]),
         ];
         for (gamma, sides) in cases {
             let parameters = EulerParameters::new(gamma);

@@ -1283,7 +1283,7 @@ impl fmt::Display for RowChecksFailed {
                 "at the low face of cell ({along_x}, {along_y}, {along_z}): no finite f64 bounds \
                  are known for the waves between the states on its two sides: they collide too \
                  fast, their pressures are too far apart, or a pressure or a sound speed is too \
-                 large",
+                 large or too small",
             ),
             None => write!(
                 f,
@@ -2155,7 +2155,8 @@ mod tests {
     #[should_panic(
         expected = "at the low face of cell (3, 0, 0): no finite f64 bounds are known for the \
                     waves between the states on its two sides: they collide too fast, their \
-                    pressures are too far apart, or a pressure or a sound speed is too large"
+                    pressures are too far apart, or a pressure or a sound speed is too large \
+                    or too small"
     )]
     fn an_unbounded_fan_names_the_cell_and_the_cause_along_x() {
         let averages = unbounded_step(Direction::AlongX);
@@ -2167,7 +2168,8 @@ mod tests {
     #[should_panic(
         expected = "at the low face of cell (0, 0, 3): no finite f64 bounds are known for the \
                     waves between the states on its two sides: they collide too fast, their \
-                    pressures are too far apart, or a pressure or a sound speed is too large"
+                    pressures are too far apart, or a pressure or a sound speed is too large \
+                    or too small"
     )]
     fn an_unbounded_fan_names_the_cell_and_the_cause_across_rows() {
         let averages = unbounded_step(Direction::AlongZ);

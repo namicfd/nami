@@ -176,7 +176,8 @@ impl SignalSpeeds {
     /// the system that gives them, and false here.
     #[must_use]
     pub fn is_unbounded(self) -> bool {
-        self.lower <= f64::NEG_INFINITY && self.upper >= f64::INFINITY
+        // `&`, not `&&`: the solvers fold it into their flags without a branch.
+        (self.lower <= f64::NEG_INFINITY) & (self.upper >= f64::INFINITY)
     }
 }
 

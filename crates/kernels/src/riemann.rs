@@ -26,9 +26,13 @@
 //! dissipation. The second check trips on it.
 //!
 //! Where a system has no finite bounds ([`SignalSpeeds::UNBOUNDED`]), such as Euler where two
-//! streams collide too fast for an `f64`, the solver computes no flux. It returns a false flag
+//! streams collide too fast for an `f64`, there is no flux. The solver returns a false flag
 //! without a panic of its own, in every build, so that the assertion of the row, which knows the
-//! cell, names it and the cause.
+//! cell, names it and the cause. The flag is folded without a branch, as every check is
+//! (ADR-20261215-1518): [`bounded_or_still`] selects finite bounds to compute with, and the flux
+//! that comes of them means nothing. A checked build returns [`CheckedFlux::REFUSED`] first, since
+//! the solver's `debug_assert!`s on the fan, or that of the physical flux, which can overflow
+//! there, would stop the run without naming the cell.
 
 use crate::math;
 use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds, Zero};
@@ -63,11 +67,22 @@ pub struct CheckedFlux<Conserved> {
 }
 
 impl<Conserved: Zero> CheckedFlux<Conserved> {
-    /// The answer at a face whose fan has no finite bounds ([`SignalSpeeds::UNBOUNDED`]): a false
-    /// flag. Zero fills the place of the flux that does not exist: the physical flux of a state
-    /// can overflow there too, and its own assertion would name no cell. The run stops at the flag
-    /// before the update reads the flux.
+    /// The answer of a checked build at a face whose fan has no finite bounds
+    /// ([`SignalSpeeds::UNBOUNDED`]): a false flag, and zero in the place of the flux that does not
+    /// exist. The run stops at the flag before the update reads the flux.
     pub(crate) const REFUSED: Self = Self { flux: Conserved::ZERO, checks_pass: false };
+}
+
+/// The bounds `speeds` on a fan and true, or, where they are [`SignalSpeeds::UNBOUNDED`], those of
+/// a fan that stands still and false.
+///
+/// The caller folds the second value into its flag with `&`. It is a select between two values,
+/// not an exit from the face loop, and the bounds are finite, so that `math::max` and `math::min`
+/// do not stop the run before the flag does.
+pub(crate) fn bounded_or_still(speeds: SignalSpeeds) -> (SignalSpeeds, bool) {
+    let bounded = !speeds.is_unbounded();
+    let still = SignalSpeeds { lower: 0.0, upper: 0.0 };
+    (if bounded { speeds } else { still }, bounded)
 }
 
 /// The local Lax-Friedrichs flux.
@@ -88,8 +103,8 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
         right: E::Primitive,
         parameters: &E::Parameters,
     ) -> CheckedFlux<E::Conserved> {
-        let speeds = E::signal_speeds(left, right, parameters);
-        if speeds.is_unbounded() {
+        let (speeds, bounded) = bounded_or_still(E::signal_speeds(left, right, parameters));
+        if cfg!(debug_assertions) && !bounded {
             return CheckedFlux::REFUSED;
         }
         debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
@@ -110,7 +125,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
             face.flux.is_finite(),
             "the LLF flux must be finite; NaN is always a bug (ADR-0005)"
         );
-        face
+        CheckedFlux { checks_pass: face.checks_pass & bounded, ..face }
     }
 }
 
@@ -251,8 +266,8 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for Hlle {
         right: E::Primitive,
         parameters: &E::Parameters,
     ) -> CheckedFlux<E::Conserved> {
-        let speeds = E::signal_speeds(left, right, parameters);
-        if speeds.is_unbounded() {
+        let (speeds, bounded) = bounded_or_still(E::signal_speeds(left, right, parameters));
+        if cfg!(debug_assertions) && !bounded {
             return CheckedFlux::REFUSED;
         }
         debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
@@ -273,7 +288,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for Hlle {
             face.flux.is_finite(),
             "the HLLE flux must be finite; NaN is always a bug (ADR-0005)"
         );
-        face
+        CheckedFlux { checks_pass: face.checks_pass & bounded, ..face }
     }
 }
 

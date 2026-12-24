@@ -141,10 +141,11 @@ each session checks the ones it uses against the source, as ADR-0007 asks for To
     range because `min` and `max` return one of their computed arguments, and for the bound's own
     state because rounding is monotone and the bound is computed as the range is, but rounded
     outward and with a factor of at least 1.
-  - **Overflow.** Where two streams collide so fast that p̂ is too large for an `f64`, or a sound
-    speed is, or where the pressures are so far apart that rounding leaves no finite bound, the
-    bounds are `SignalSpeeds::UNBOUNDED`, LLF, HLLE and HLLC return a false flag, and the row's
-    assertion stops the run with a message that names the cell and the possible causes.
+  - **Overflow.** Where two streams collide so fast that p̂ is too large for an `f64`, or where γp
+    or γp/ρ is near an end of the range of `f64` or the pressures are so far apart that rounding
+    leaves no finite bound, the bounds are `SignalSpeeds::UNBOUNDED`, LLF, HLLE and HLLC return
+    a false flag, and the row's assertion stops the run with a message that names the cell and
+    the possible causes.
 - **LLF and HLLE on Euler** are M0's and M0b's generic solvers over these bounds. Euler is the
   first system whose fan has waves in both directions at once in M2's problems, so HLLE's
   b⁺b⁻ term acts in every Riemann problem, not only at a transonic face as in M1.
