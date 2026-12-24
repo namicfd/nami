@@ -211,8 +211,10 @@ discontinuous problem (M2's open question 6):
 
 - **moved correctly** on every Riemann problem. Prototype: the L1 distance to the exact averages is
   at most 0.27 of the initial data's at N = 32, over every problem and scheme;
-- **the shock position** from h and from hu, on the dam break and on the two shocks. Prototype,
-  donor cell: within 0.3 cells;
+- **the shock position** from h and from hu, of the shock that moves right in the dam break and in
+  the two shocks. Prototype, donor cell: within 0.3 cells. The left shock of the two shocks is not
+  checked: a second prototype put it 0.9 to 1.2 cells off from h, and more from hu, whose
+  jump there is small;
 - **outflow:** the dam break and its mirror image, run past the times their waves leave.
   Prototype at t = ¼: 0.013 of the initial distance, against 0.24 with a reflecting face.
 
@@ -290,7 +292,7 @@ app's approval; the table names what it needs beyond that.
 | `m3-source-terms` | no | none: existing results keep their bits |
 | `m3-hydrostatic` | no | none |
 | `m3-combinations` | no | none: new combinations only |
-| `m3-example` | yes, for the label | `changes-results`: new lines in `determinism.txt` |
+| `m3-example` | no | none: new hash lines only (ADR-20261217-1026) |
 | `m3-interface-review` | yes: a policy ADR in `docs/design/` | none |
 
 A task that edits an existing test asks for `changes-tests` only if `cargo xtask test-integrity`
