@@ -10,6 +10,8 @@
 - Changed: 2026-12-24, #1253, ruled by the maintainer: Enforcement names the three tests that
   re-measure the ceilings, one per equation system, where it named only advection's, and says
   which test anchors each system's control
+- Changed: 2026-12-24, #1259, ruled by the maintainer: Enforcement no longer counts the tests that
+  re-measure the ceilings, so a new equation system does not make it wrong
 
 ## Context
 
