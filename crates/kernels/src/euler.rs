@@ -40,20 +40,15 @@
 //! (`crate::riemann`). The physical fan need not: where two streams collide fast, `u_R − c_R` lies
 //! left of the left shock. So the bounds are `min(λ⁻, u_R − c_R)` and `max(λ⁺, u_L + c_L)`.
 //!
-//! **Rounding.** The bounds on the waves are proven in exact arithmetic, and hold here only up to
-//! rounding: a computed bound can lie inside the speed of a shock. No check sees that: LLF and HLLE
-//! compare the fan with the states' own ranges only. At γ = 7/5 and pressures of order 1 the
-//! largest shortfall measured against an exact solve is about ten units in the last place, at a
-//! weak shock, where p̂ − p* is small. Three things amplify it:
+//! **Rounding.** The bounds on the waves are proven in exact arithmetic. Here they hold only up to
+//! rounding: a computed bound can lie inside the speed of a shock. No limit on the shortfall is
+//! proven, and no check sees it: LLF and HLLE compare the fan with the states' own ranges only.
+//! Among the things that amplify it:
 //!
-//! - γ near 1: the power 1/z = 2γ/(γ − 1) multiplies the relative error of N / D, there at stronger
-//!   shocks too. At γ = 1 + 1e−12 the shortfall can be more than 1e−4 of the speed, and at the
-//!   smallest γ above 1 more than a tenth;
-//! - N small beside `c_L + c_R`: N is then a small difference of large terms, as where two gases
-//!   separate fast and one pressure is far below the other. At γ = 7/5 and a ratio of 1e12 between
-//!   the pressures, the shortfall can be more than a hundred units in the last place;
-//! - a pressure far from 1: the rounding of the exponents counts in proportion to `|ln p|`. With γ
-//!   = 7/5 and pressures of about 1e150, the shortfall can again be more than a hundred units.
+//! - γ near 1, where the power 1/z = 2γ/(γ − 1) multiplies the relative error of N / D. The
+//!   shortfall can be more than 1e−4 of the speed at γ = 1 + 1e−12, and more than a tenth at the
+//!   smallest γ above 1;
+//! - cancellation in N, where two gases separate fast and one pressure is far below the other.
 //!
 //! That the bounds hold both states' ranges is exact: `min` and `max` return one of their
 //! arguments, and for a bound's own state the root of a number that is at least 1 rounds to at
