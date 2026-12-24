@@ -29,8 +29,8 @@
 //! streams collide too fast for an `f64`, there is no flux. The solver returns a false flag
 //! without a panic of its own, in every build, so that the assertion of the row, which knows the
 //! cell, names it and the cause. The flag is folded without a branch, as every check is
-//! (ADR-20261215-1518): [`bounded_or_still`] selects finite bounds to compute with, and the flux
-//! that comes of them means nothing. A checked build returns [`CheckedFlux::REFUSED`] first, since
+//! (ADR-20261215-1518): `bounded_or_still` selects finite bounds to compute with, and the flux
+//! that comes of them means nothing. A checked build returns `CheckedFlux::REFUSED` first, since
 //! the solver's `debug_assert!`s on the fan, or that of the physical flux, which can overflow
 //! there, would stop the run without naming the cell.
 
@@ -707,16 +707,19 @@ mod tests {
     }
 
     // Goal: a fan without finite bounds is refused by the flag of LLF and of HLLE, in every build,
-    // and not by a panic at the face, which could not name the cell.
+    // and not by a panic at the face, which could not name the cell. At the speed 0 the fan that
+    // stands in for it passes every other check, so that only the refusal itself clears the flag.
     #[test]
     fn an_unbounded_fan_is_refused_by_the_flag() {
-        let parameters = misreported(2.0, SignalSpeeds::UNBOUNDED);
         let (left, right) = (Scalar { value: 1.0 }, Scalar { value: 3.0 });
-        let llf =
-            <LocalLaxFriedrichs as RiemannSolver<Misreported>>::flux(left, right, &parameters);
-        let hlle = <Hlle as RiemannSolver<Misreported>>::flux(left, right, &parameters);
-        assert!(!llf.checks_pass, "LLF's flag");
-        assert!(!hlle.checks_pass, "HLLE's flag");
+        for speed in [2.0, 0.0] {
+            let parameters = misreported(speed, SignalSpeeds::UNBOUNDED);
+            let llf =
+                <LocalLaxFriedrichs as RiemannSolver<Misreported>>::flux(left, right, &parameters);
+            let hlle = <Hlle as RiemannSolver<Misreported>>::flux(left, right, &parameters);
+            assert!(!llf.checks_pass, "LLF's flag at the speed {speed}");
+            assert!(!hlle.checks_pass, "HLLE's flag at the speed {speed}");
+        }
     }
 
     // Goal: a NaN bound is rejected at the face with a message that names it (checked builds).
