@@ -593,6 +593,7 @@ fn l1_distance_over(left: &[f64], right: &[f64], window: Window) -> f64 {
     let Window { first, count } = window;
     assert!(first < cells, "a window starts at one of the {cells} cells, not {first}");
     assert!(count <= cells, "a window of {count} cells fits in {cells}");
+    // #[gamma::skip(iter.take_to_skip, reason = "without take, cycle() never ends")]
     let terms = left
         .iter()
         .zip(right)
@@ -712,6 +713,7 @@ fn shock_position(problem: RiemannProblem, averages: &[f64]) -> Result<(), Strin
     let Window { first, count } = window(interval, cells);
     assert!(count < cells, "the window holds only the shock's neighbourhood");
     assert!(shock.left > shock.right, "a shock is compressive");
+    // #[gamma::skip(iter.take_to_skip, reason = "without take, cycle() never ends")]
     let mass = sum_compensated(
         averages
             .iter()
