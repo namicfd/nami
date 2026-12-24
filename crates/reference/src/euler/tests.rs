@@ -590,7 +590,7 @@ fn mean_of_power(power: u32, cell: GridCell) -> f64 {
 // the averages at t = ¼ are the initial ones N/4 cells to the left, bit for bit; and the initial
 // ones are the plan's formulas in the means of φ, φ² and φ³, which come from the monomials,
 // a second way that shares no code: ρv = ¼ (φ + ½ φ²), ρw = −½ ρv and E = 5/2 + ½ ρ + ½ · 5/64
-// (φ² + ½ φ³). The monomials' rounding, below 64 N ε on a half of [0, 1], and the averages' own, 77
+// (φ² + ½ φ³). The monomials' rounding, below 64 N ε on a half of [0, 1], and the averages' own, 84
 // N ε, lie within `EULER_SMOOTH_AVERAGE_ROUNDING`.
 #[test]
 fn the_entropy_and_shear_wave_averages_are_the_translated_profile() {

@@ -807,12 +807,18 @@ pub const EULER_OUTFLOW_RATIO: f64 = 0.15;
 ///   two feet move the cell's integral by at most 2 · 8 · 3.62 < 58, and the average by 58 N;
 /// - the ends y of a piece, which lie 9 off with their own rounding, and move the mean of U J,
 ///   whose slope is at most 13.6 (4 · 1.29 from U and 2.8 · 3 from J), by 123;
-/// - the coefficients. Each product of [`crate::euler`]'s polynomials convolves terms of one sign,
-///   of which at most 5 add up, 6 a product: 1.4 for c₀ and 45 for its seventh power, 13.6 for u₀²
-///   and J, and 10 for the binomials, the mean and the sums. That is at most 70 of the value, 254.
+/// - the coefficients. Those of every polynomial but 1 − 2y and its product with y (1 − y) are not
+///   negative, on a whole period and so on each piece. A coefficient of a product that adds m terms
+///   takes m roundings more than its two factors have. So y (1 − y) errs by 1 + 2 of its value, and
+///   its square φ by 9. φ's coefficients are at most 8/3, which makes φ/16 at most 1/7 of c₀: c₀
+///   errs by 9/7 + 1 < 2.3, and c₀², c₀⁴, c₀⁵ and c₀⁷, with at most 5, 9, 5 and 9 terms, by 9.6,
+///   28.2, 35.5 and 54.1. The factors 1/γ and 1/(γ − 1) add 6.3, the product with J 4, and J itself
+///   13: 6 of 3 y (1 − y)(1 − 2y), whose terms add up to at most 3/2, and two roundings of its own.
+///   The mean, the lengths of the pieces and the sums add 8. The kinetic energy, at most 2.6 % of
+///   E, errs by 7.3 more than the rest. In all that is at most 86 of the value, 312.
 ///
-/// So an average errs by at most 58 N + 377, below 77 N ε at N ≥ 4. In the mean the feet between
-/// cells cancel, and the two outer ones and the rest count: 58 + 377, or 218 ε. 256 covers both.
+/// So an average errs by at most 58 N + 435, below 84 N ε at N ≥ 4. In the mean the feet between
+/// cells cancel, and the two outer ones and the rest count: 58 + 435, or 247 ε. 256 covers both.
 /// The checks compare L1 distances of order 10⁻⁵ and more, so this bound matters only to the tests
 /// of the averages themselves.
 pub const EULER_SMOOTH_AVERAGE_ROUNDING: f64 = 256.0;
@@ -827,8 +833,8 @@ pub const EULER_SMOOTH_AVERAGE_ROUNDING: f64 = 256.0;
 /// J = 1 + k φ′ ≥ 0.711:
 ///
 /// - θ′ = φ′/J, θ″ = φ″/J³, θ‴ = φ‴/J⁴ − 3k φ″²/J⁵ and θ⁗ = φ⁗/J⁵ − 10k φ″ φ‴/J⁶ + 15k² φ″³/J⁷.
-///   From |φ′| ≤ 16√3/9, |φ″| ≤ 32, |φ‴| ≤ 192 and φ⁗ = 384 they are at most 4.33, 88.9, 2331 and
-///   93 455;
+///   From |φ′| ≤ 16√3/9, |φ″| ≤ 32, |φ‴| ≤ 192 and φ⁗ = 384 they are at most 4.33, 89, 2332 and 93
+///   500;
 /// - U is a polynomial P of θ, by c₀ = 1 + θ/16, with ∂⁴U/∂x⁴ = P′ θ⁗ + P″ (4 θ′ θ‴ + 3 θ″²) + 6 P‴
 ///   θ′² θ″ + P⁗ θ′⁴. Every coefficient of ρ, ρu and E in powers of c₀ − 1 is positive, so their
 ///   derivatives are largest at the crest, θ = 1. E's bound is the largest, 161 039.
@@ -3176,15 +3182,45 @@ mod tests {
         assert!(steepest <= 4.0, "the slope of E is at most {steepest}");
         let ends = 9.0 * (4.0 * 1.29 + 2.8 * 3.0);
         assert!(ends <= 123.0, "the ends of a piece move the mean by {ends}");
-        let coefficients = (1.4 + 45.0 + 13.6 + 10.0) * 3.62;
-        let rest = ends + coefficients;
-        assert!(rest <= 377.0, "the rest is {rest}");
-        let average = f64::midpoint(58.0, 377.0 / 4.0);
-        let mean = f64::midpoint(58.0, 377.0);
-        assert!(average <= 77.0, "an average errs by {average} N ε");
-        assert!(mean <= 218.0, "the mean errs by {mean} ε");
+        let kinetic = 12.5 * fifth * (0.0625 * 0.0625) / simple;
+        let coefficients = m2_coefficient_roundings(kinetic) * 3.62;
+        assert!(coefficients <= 312.0, "the coefficients move the average by {coefficients}");
+        let rest = 123.0 + 312.0;
+        let average = f64::midpoint(58.0, rest / 4.0);
+        let mean = f64::midpoint(58.0, rest);
+        assert!(average <= 84.0, "an average errs by {average} N ε");
+        assert!(mean <= 247.0, "the mean errs by {mean} ε");
         assert!(mean < EULER_SMOOTH_AVERAGE_ROUNDING, "the bound covers both");
         assert_eq!(EULER_SMOOTH_AVERAGE_ROUNDING.to_bits(), 256.0_f64.to_bits(), "256");
+    }
+
+    /// The relative error in units of u that the products, the quotients and the mean give the
+    /// simple wave's E, of which `kinetic` is the part of the kinetic energy: at most 86.
+    fn m2_coefficient_roundings(kinetic: f64) -> f64 {
+        assert!(kinetic <= 0.026, "the kinetic energy is at most {kinetic} of E");
+        // A product adds the errors of its factors, and one per term.
+        let product = |one: f64, other: f64, terms: f64| one + other + terms;
+        let parabola = product(0.0, 1.0, 2.0);
+        let profile = product(parabola, parabola, 3.0);
+        let sound = profile / 7.0 + 1.0;
+        let square = product(sound, sound, 5.0);
+        let fifth = product(product(square, square, 9.0), sound, 5.0);
+        let seventh = product(fifth, square, 9.0);
+        // The constant 7/5 errs by u, so by 5/7 of itself, and γ − 1 by 5/2: with 1/γ and its
+        // product, and with the quotient by γ − 1.
+        let gas = 5.0 / 7.0 + 2.0 + 5.0 / 2.0 + 1.0;
+        assert!(gas <= 6.3, "γ adds {gas}");
+        let slope = product(parabola, 1.0, 2.0);
+        let jacobian = slope * 1.5 + 1.5 + 2.0;
+        assert!(jacobian <= 13.0, "J errs by {jacobian}");
+        let internal = product(seventh + gas, 0.0, 4.0);
+        let velocity = profile + 1.0;
+        let momentum = product(product(fifth, 0.0, 4.0), velocity, 5.0);
+        let motion = product(momentum, velocity, 5.0) + 2.0;
+        assert!(motion - internal <= 7.3, "the kinetic energy errs by {motion}, not {internal}");
+        let energy = internal + kinetic * 7.3 + jacobian + 8.0;
+        assert!(energy <= 86.0, "E errs by {energy} of itself");
+        energy
     }
 
     /// The first four derivatives in θ of Σ `coefficients[j]` (θ/16)ʲ at θ = 1.
