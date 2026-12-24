@@ -62,7 +62,8 @@ impl RiemannSolver<Euler> for Hllc {
             Euler::is_admissible(right, parameters),
             "the right face state must be admissible",
         );
-        let fan = Fan::new(Euler::signal_speeds(left, right, parameters), left, right);
+        let speeds = Euler::signal_speeds(left, right, parameters);
+        let fan = Fan::new(speeds, Sides { left, right });
         debug_assert!(fan.left.speed <= fan.contact, "the contact must not be left of the fan");
         debug_assert!(fan.contact <= fan.right.speed, "the contact must not be right of the fan");
         debug_assert!(
@@ -82,6 +83,15 @@ impl RiemannSolver<Euler> for Hllc {
     }
 }
 
+/// The states on the two sides of a face, named at the call site.
+#[derive(Clone, Copy, Debug)]
+struct Sides {
+    /// The state on the side the normal points away from.
+    left: EulerPrimitive,
+    /// The state on the side the normal points to.
+    right: EulerPrimitive,
+}
+
 /// The three waves of HLLC's fan and the face states outside it.
 ///
 /// [`Fan::new`] and [`Fan::checks_pass`] have no `debug_assert!` on the solver's checks, so that a
@@ -99,14 +109,15 @@ struct Fan {
 }
 
 impl Fan {
-    /// The fan between the states `left` and `right` whose outer waves have the speeds `speeds`.
+    /// The fan between the states on both `sides` whose outer waves have the speeds `speeds`.
     ///
     /// Euler's bounds are finite in every build, since `math::min` and `math::max` assert that
     /// their arguments are.
-    fn new(speeds: SignalSpeeds, left: EulerPrimitive, right: EulerPrimitive) -> Self {
+    fn new(speeds: SignalSpeeds, sides: Sides) -> Self {
         debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
         debug_assert!(speeds.upper.is_finite(), "the fan's upper bound must be finite");
         debug_assert!(speeds.lower <= speeds.upper, "the fan's bounds must be ordered");
+        let Sides { left, right } = sides;
         let wave_left = OuterWave { ahead: left, speed: speeds.lower };
         let wave_right = OuterWave { ahead: right, speed: speeds.upper };
         let (mass_left, mass_right) = (wave_left.mass_swept(), wave_right.mass_swept());
@@ -203,8 +214,9 @@ fn is_density(value: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fan, Hllc};
+    use super::{Fan, Hllc, Sides};
     use crate::euler::{Euler, EulerConserved, EulerParameters, EulerPrimitive};
+    use crate::math;
     use crate::riemann::RiemannSolver;
     use crate::system::{EquationSystem, SignalSpeeds, WaveSpeedBounds};
 
@@ -229,10 +241,10 @@ mod tests {
         EulerPrimitive { density, velocity, pressure }
     }
 
-    /// The HLLC flux between two states, whose flag must be true.
-    fn hllc([left, right]: [EulerPrimitive; 2], gamma: f64) -> EulerConserved {
-        let face = Hllc::flux(left, right, &EulerParameters::new(gamma));
-        assert!(face.checks_pass, "{left:?}, {right:?}: HLLC's checks");
+    /// The HLLC flux between the states on both `sides`, whose flag must be true.
+    fn hllc(sides: Sides, gamma: f64) -> EulerConserved {
+        let face = Hllc::flux(sides.left, sides.right, &EulerParameters::new(gamma));
+        assert!(face.checks_pass, "{sides:?}: HLLC's checks");
         face.flux
     }
 
@@ -276,7 +288,7 @@ mod tests {
             let left = state(1.0, [normal, 2.0, -4.0], 6.0);
             let right = state(0.5, [normal, -2.0, 6.0], 1.5);
             let speeds = SignalSpeeds { lower: normal - 3.0, upper: normal + 3.0 };
-            let fan = Fan::new(speeds, left, right);
+            let fan = Fan::new(speeds, Sides { left, right });
             let contact = fan.contact + 0.0;
             assert_eq!(contact.to_bits(), f64::to_bits(normal + 1.0), "S* at u = {normal}");
             assert!(fan.checks_pass(parameters), "the checks at u = {normal}");
@@ -284,15 +296,38 @@ mod tests {
         }
     }
 
-    // Goal: the solver takes the system's bounds as its outer waves, by hand, bit for bit. Method:
-    // γ = 3/2; left ρ = 1, u = 0, p = 6 and c = 3, right ρ = 4, u = 3/2, p = 6 and c = 3/2. The
-    // states move apart, so the outer waves are rarefactions, and the bounds are their heads'
-    // speeds, −3 and 3. Then m_L = −3 and m_R = 6, so S* = 1, ρ*_L = 3/4, p* = 3 and
-    // E*_L = ¾ (12 + 1 · (1 − 2)) = 33/4, and the flux is (ρ*, ρ* + p*, 0, 0, E* + p*).
+    // Goal: the solver takes the system's bounds as its outer waves, bit for bit. Method:
+    // - By hand, where the bounds are exact: γ = 3/2; left ρ = 1, u = 0, p = 6 and c = 3, right ρ =
+    //   4, u = 3/2, p = 6 and c = 3/2. The states move apart, p̂ is below both pressures, and the
+    //   bounds are the ends of the states' ranges, −3 and 3. Then m_L = −3 and m_R = 6, so S* = 1,
+    //   ρ*_L = 3/4, p* = 3 and E*_L = ¾ (12 + 1 · (1 − 2)) = 33/4, and the flux is (ρ*, ρ* + p*, 0,
+    //   0, E* + p*).
+    // - At a shock, where a bound lies outside the states' ranges: Toro's test 1, Sod's, whose
+    //   shock moves right, with the upper bound 1.762 where the ranges end at 1.183, and its mirror
+    //   image, whose shock moves left. The flux is that of the fan at the bounds, and not that of
+    //   the fan at the ends of the ranges, which the first case cannot tell apart. The tests of
+    //   `crate::euler` compare Sod's bounds themselves with published values.
     #[test]
     fn the_outer_waves_move_at_the_fan_bounds() {
-        let flux = hllc([state(1.0, [0.0; 3], 6.0), state(4.0, [1.5, 0.0, 0.0], 6.0)], 1.5);
+        let left = state(1.0, [0.0; 3], 6.0);
+        let right = state(4.0, [1.5, 0.0, 0.0], 6.0);
+        let flux = hllc(Sides { left, right }, 1.5);
         assert_eq!(bits(values(flux)), bits([0.75, 3.75, 0.0, 0.0, 11.25]), "the left star flux");
+        let parameters = EulerParameters::new(DIATOMIC);
+        let sod = sheared(TORO[0]);
+        for sides in [sod, mirrored(sod)] {
+            let bounds = Euler::signal_speeds(sides.left, sides.right, &parameters);
+            let range_left = Euler::signal_range(sides.left, &parameters);
+            let range_right = Euler::signal_range(sides.right, &parameters);
+            let ranges = SignalSpeeds {
+                lower: math::min(range_left.lower, range_right.lower),
+                upper: math::max(range_left.upper, range_right.upper),
+            };
+            let flux_at = |speeds| bits(values(Fan::new(speeds, sides).flux(parameters)));
+            let shocked = bits(values(hllc(sides, DIATOMIC)));
+            assert_eq!(shocked, flux_at(bounds), "{sides:?}: the fan at the bounds");
+            assert_ne!(shocked, flux_at(ranges), "{sides:?}: the fan at the ends of the ranges");
+        }
     }
 
     // Goal: across a contact and a shear that stand still, nothing moves but the pressure: the flux
@@ -308,37 +343,41 @@ mod tests {
             let left = state(density_left, [0.0, 0.3, -0.7], pressure);
             let right = state(density_right, [0.0, -1.1, 0.2], pressure);
             for gamma in GAMMAS {
-                let flux = hllc([left, right], gamma);
+                let flux = hllc(Sides { left, right }, gamma);
                 let expected = [0.0, pressure, 0.0, 0.0, 0.0];
                 assert_eq!(bits(values(flux)), bits(expected), "{left:?}, {right:?}, {gamma}");
             }
         }
     }
 
-    /// The mirror image of a state: its normal velocity negated.
-    fn mirrored(original: EulerPrimitive) -> EulerPrimitive {
-        let [normal, first, second] = original.velocity;
-        EulerPrimitive { velocity: [-normal, first, second], ..original }
+    /// The mirror image of the states on both sides: their places swapped, and their normal
+    /// velocities negated.
+    fn mirrored(sides: Sides) -> Sides {
+        let reflect = |original: EulerPrimitive| {
+            let [normal, first, second] = original.velocity;
+            EulerPrimitive { velocity: [-normal, first, second], ..original }
+        };
+        Sides { left: reflect(sides.right), right: reflect(sides.left) }
     }
 
     /// Asserts that the mirrored problem gives the mirrored flux, bit for bit: the fluxes of the
     /// mass, the transverse momentum and the energy change sign, and that of the normal momentum
     /// keeps it.
-    fn assert_mirror_symmetric(sides: [EulerPrimitive; 2], gamma: f64) {
-        let [left, right] = sides;
+    fn assert_mirror_symmetric(sides: Sides, gamma: f64) {
         let direct = hllc(sides, gamma);
-        let image = values(hllc([mirrored(right), mirrored(left)], gamma));
+        let image = values(hllc(mirrored(sides), gamma));
         let [mass, normal, first, second, energy] = image;
         let expected = [-mass, normal, -first, -second, -energy];
-        assert_eq!(bits(values(direct)), bits(expected), "{left:?}, {right:?}, γ = {gamma}");
+        assert_eq!(bits(values(direct)), bits(expected), "{sides:?}, γ = {gamma}");
     }
 
     /// The states of a Riemann problem given as (ρ, u, p) on each side, with transverse velocities
     /// that differ.
-    fn sheared(problem: [[f64; 3]; 2]) -> [EulerPrimitive; 2] {
-        let [[density_left, normal_left, pressure_left], [density, normal, pressure]] = problem;
-        let left = state(density_left, [normal_left, 0.3, -0.7], pressure_left);
-        [left, state(density, [normal, -1.1, 0.2], pressure)]
+    fn sheared([left, right]: [[f64; 3]; 2]) -> Sides {
+        let side = |[density, normal, pressure]: [f64; 3], [first, second]: [f64; 2]| {
+            state(density, [normal, first, second], pressure)
+        };
+        Sides { left: side(left, [0.3, -0.7]), right: side(right, [-1.1, 0.2]) }
     }
 
     // Goal: F(U, U) = f(U), and the mirrored problem gives the mirrored flux, bit for bit.
@@ -360,10 +399,11 @@ mod tests {
         let passed = [[0.3, 2.9, 0.1], [0.7, 3.1, 0.2]];
         for gamma in GAMMAS {
             for both in equal {
-                let flux = hllc([both, both], gamma);
+                let sides = Sides { left: both, right: both };
+                let flux = hllc(sides, gamma);
                 let physical = Euler::flux_physical(both, &EulerParameters::new(gamma));
                 assert_eq!(bits(values(flux)), bits(values(physical)), "{both:?}, γ = {gamma}");
-                assert_mirror_symmetric([both, both], gamma);
+                assert_mirror_symmetric(sides, gamma);
             }
             for problem in TORO.into_iter().chain([passed]) {
                 assert_mirror_symmetric(sheared(problem), gamma);
@@ -376,10 +416,11 @@ mod tests {
     // bits there, which the test checks, so that taking either one alone fails.
     #[test]
     fn a_contact_that_stands_still_averages_the_star_fluxes() {
-        let [left, right] = sheared(TORO[1]);
+        let sides = sheared(TORO[1]);
         for gamma in GAMMAS {
             let parameters = EulerParameters::new(gamma);
-            let fan = Fan::new(Euler::signal_speeds(left, right, &parameters), left, right);
+            let speeds = Euler::signal_speeds(sides.left, sides.right, &parameters);
+            let fan = Fan::new(speeds, sides);
             assert_eq!((fan.contact + 0.0).to_bits(), 0, "S* is 0 at γ = {gamma}");
             let star_left = fan.left.star_flux(fan.contact, parameters);
             let star_right = fan.right.star_flux(fan.contact, parameters);
@@ -389,21 +430,30 @@ mod tests {
                 "γ = {gamma}: they round"
             );
             let average = (star_left + star_right) * 0.5;
-            let flux = hllc([left, right], gamma);
+            let flux = hllc(sides, gamma);
             assert_eq!(bits(values(flux)), bits(values(average)), "γ = {gamma}: the average");
         }
     }
 
-    /// The flag for a gas of density 1 at rest on both sides, of pressure `left` and `right`, with
-    /// the outer waves at `speeds`; and that of the mirrored problem, which must agree.
-    fn flag_at_rest([left, right]: [f64; 2], [lower, upper]: [f64; 2]) -> bool {
+    /// The pressures on the two sides of a face, named at the call site.
+    #[derive(Clone, Copy, Debug)]
+    struct Pressures {
+        /// The pressure on the left of the face.
+        left: f64,
+        /// The pressure on the right of the face.
+        right: f64,
+    }
+
+    /// The flag for a gas of density 1 at rest on both sides, of the given `pressures`, with the
+    /// outer waves at `speeds`; and that of the mirrored problem, which must agree.
+    fn flag_at_rest(pressures: Pressures, speeds: SignalSpeeds) -> bool {
         let parameters = EulerParameters::new(1.5);
         let gas = |pressure| state(1.0, [0.0; 3], pressure);
-        let direct = Fan::new(SignalSpeeds { lower, upper }, gas(left), gas(right));
-        let mirrored_speeds = SignalSpeeds { lower: -upper, upper: -lower };
-        let image = Fan::new(mirrored_speeds, gas(right), gas(left));
-        let passes = direct.checks_pass(parameters);
-        assert_eq!(passes, image.checks_pass(parameters), "[{lower}, {upper}] and its mirror");
+        let sides = Sides { left: gas(pressures.left), right: gas(pressures.right) };
+        let mirrored_speeds = SignalSpeeds { lower: -speeds.upper, upper: -speeds.lower };
+        let passes = Fan::new(speeds, sides).checks_pass(parameters);
+        let image = Fan::new(mirrored_speeds, mirrored(sides)).checks_pass(parameters);
+        assert_eq!(passes, image, "{pressures:?}, {speeds:?} and its mirror image");
         passes
     }
 
@@ -417,11 +467,19 @@ mod tests {
     // - Pressures 4 and 1 with the fan [1, 4]: S* = 1 is at the end, and ρ*_L is infinite.
     #[test]
     fn a_contact_speed_outside_the_fan_clears_the_flag() {
-        assert!(flag_at_rest([5.0, 1.0], [-2.0, 2.0]), "a contact inside the fan");
-        assert!(!flag_at_rest([5.0, 1.0], [-1.0, 1.0]), "a fan too narrow for its contact");
-        assert!(!flag_at_rest([1.0, 1.0], [1.0, 2.0]), "a contact outside, the densities 1");
-        assert!(!flag_at_rest([7.0, 1.0], [1.0, 4.0]), "a contact inside, a density of −1");
-        assert!(!flag_at_rest([4.0, 1.0], [1.0, 4.0]), "a contact at the end, no finite density");
+        let five_to_one = Pressures { left: 5.0, right: 1.0 };
+        let wide = SignalSpeeds { lower: -2.0, upper: 2.0 };
+        assert!(flag_at_rest(five_to_one, wide), "a contact inside the fan");
+        let narrow = SignalSpeeds { lower: -1.0, upper: 1.0 };
+        assert!(!flag_at_rest(five_to_one, narrow), "a fan too narrow for its contact");
+        let equal = Pressures { left: 1.0, right: 1.0 };
+        let beside = SignalSpeeds { lower: 1.0, upper: 2.0 };
+        assert!(!flag_at_rest(equal, beside), "a contact outside, the densities 1");
+        let shifted = SignalSpeeds { lower: 1.0, upper: 4.0 };
+        let seven_to_one = Pressures { left: 7.0, right: 1.0 };
+        assert!(!flag_at_rest(seven_to_one, shifted), "a contact inside, a density of −1");
+        let four_to_one = Pressures { left: 4.0, right: 1.0 };
+        assert!(!flag_at_rest(four_to_one, shifted), "a contact at the end, no finite density");
     }
 
     // Goal: a face state that is not admissible clears the flag, on either side. Method: outer
@@ -436,11 +494,11 @@ mod tests {
     fn a_face_state_that_is_not_admissible_clears_the_flag() {
         let parameters = EulerParameters::new(1.5);
         let speeds = SignalSpeeds { lower: -4.0, upper: 4.0 };
-        let right_state = state(1.0, [0.0; 3], 1.0);
-        let fans = |wrong| [[wrong, right_state], [right_state, wrong]];
-        for [left, right] in fans(right_state) {
-            assert!(Fan::new(speeds, left, right).checks_pass(parameters), "admissible states");
-        }
+        let good = state(1.0, [0.0; 3], 1.0);
+        let admissible = Fan::new(speeds, Sides { left: good, right: good });
+        assert!(admissible.checks_pass(parameters), "admissible states");
+        let on_either_side =
+            |wrong| [Sides { left: wrong, right: good }, Sides { left: good, right: wrong }];
         let unseen_by_the_fan = [
             state(1.0, [0.0; 3], 0.0),
             state(1.0, [0.0; 3], -1.0),
@@ -448,12 +506,12 @@ mod tests {
             state(1.0, [0.0, 0.0, f64::INFINITY], 1.0),
             state(1.0, [0.0, 1.0e200, 0.0], 1.0),
         ];
-        for [left, right] in unseen_by_the_fan.into_iter().flat_map(fans) {
-            let fan = Fan::new(speeds, left, right);
-            assert!(fan.contact.abs() < 4.0, "{left:?}, {right:?}: S* is inside the fan");
-            assert!(fan.left.star_density(fan.contact) > 0.0, "{left:?}: the left star density");
-            assert!(fan.right.star_density(fan.contact) > 0.0, "{right:?}: the right one");
-            assert!(!fan.checks_pass(parameters), "{left:?}, {right:?}");
+        for sides in unseen_by_the_fan.into_iter().flat_map(on_either_side) {
+            let fan = Fan::new(speeds, sides);
+            assert!(fan.contact.abs() < 4.0, "{sides:?}: S* is inside the fan");
+            assert!(fan.left.star_density(fan.contact) > 0.0, "{sides:?}: the left star density");
+            assert!(fan.right.star_density(fan.contact) > 0.0, "{sides:?}: the right one");
+            assert!(!fan.checks_pass(parameters), "{sides:?}");
         }
         let seen_by_the_fan = [
             state(0.0, [0.0; 3], 1.0),
@@ -461,8 +519,8 @@ mod tests {
             state(f64::NAN, [0.0; 3], 1.0),
             state(1.0, [0.0; 3], f64::NAN),
         ];
-        for [left, right] in seen_by_the_fan.into_iter().flat_map(fans) {
-            assert!(!Fan::new(speeds, left, right).checks_pass(parameters), "{left:?}, {right:?}");
+        for sides in seen_by_the_fan.into_iter().flat_map(on_either_side) {
+            assert!(!Fan::new(speeds, sides).checks_pass(parameters), "{sides:?}");
         }
     }
 }
