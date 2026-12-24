@@ -511,6 +511,7 @@ mod platform_tests {
 
     use super::{AppView, open, state_after};
     use crate::app::{Action, BAR_HEIGHT, State};
+    use crate::headless::WindowSize;
     use crate::views::profile::SLIDER_HEIGHT;
     use crate::views::profile::testing::Scratch;
 
@@ -544,6 +545,19 @@ mod platform_tests {
         });
         let error = headless.update(|app| open(State::initial(), app)).expect_err("no window");
         assert_eq!(format!("{error:#}"), "open a window: no renderer", "the reason");
+    }
+
+    // Goal: a state larger than the desktop's display is laid out for the window it gets, not for
+    // the one it asks for. Method: gpui makes no window larger than its test display, 1920x1080.
+    #[test]
+    fn a_state_larger_than_the_display_takes_the_size_of_its_window() {
+        let large = WindowSize { width: 3000, height: 2000 };
+        let mut context = TestAppContext::single();
+        let state = State { window: large, ..State::initial() };
+        let window = context.update(|app| open(state, app)).expect("the window opens");
+        let fitted = window.update(&mut context, |view, _, _| view.state().window);
+        let expected = WindowSize { width: 1920, height: 1080 };
+        assert_eq!(fitted.expect("the window is open"), expected, "the display's size");
     }
 
     // Goal: an export in the script that `viewer open` runs lands at its path from the current
