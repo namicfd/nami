@@ -245,13 +245,12 @@ impl Sampling {
     fn new(cells: CellCount, samples: u32) -> Self {
         assert!(cells.value() > 0, "a line has cells");
         assert!(samples > 0, "a profile has samples");
-        let sampling = Self { cells, samples: samples.min(cells.value()) };
-        assert!(sampling.samples <= cells.value(), "each sample holds a cell");
-        sampling
+        Self { cells, samples: samples.min(cells.value()) }
     }
 
     /// The first cell of `sample`, or the count of cells for the sample past the last.
     fn start(self, sample: u32) -> u32 {
+        assert!(self.samples <= self.cells.value(), "each sample holds a cell");
         assert!(sample <= self.samples, "sample {sample} is at most one past the last");
         let scaled = u64::from(sample) * u64::from(self.cells.value());
         let start = u32::try_from(scaled.div_euclid(u64::from(self.samples)));

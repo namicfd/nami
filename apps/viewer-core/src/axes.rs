@@ -387,8 +387,10 @@ impl Step {
         for decade in DECADE_LOWEST..=DECADE_HIGHEST {
             let fit =
                 MANTISSAS.into_iter().map(|mantissa| Self { mantissa, decade }).find(|step| {
-                    // #[gamma::skip(arith.mul_to_add, relational.ge_to_gt, reason = "no fit lost")]
-                    2.0 * step.mantissa * power >= target && step.ends(extent).intervals() <= limit
+                    // #[gamma::skip(arith.mul_to_add, reason = "no step that fits is lost")]
+                    let twice = 2.0 * step.mantissa;
+                    // #[gamma::skip(relational.ge_to_gt, reason = "half the target never fits")]
+                    twice * power >= target && step.ends(extent).intervals() <= limit
                 });
             if let Some(step) = fit {
                 return step;
@@ -442,9 +444,10 @@ impl Step {
     fn at_or_below(self, value: f64) -> f64 {
         // The quotient is rounded twice, so its floor may be one off either way.
         let mut index = (scaled(value, -self.decade) / self.mantissa).floor();
-        // #[gamma::skip(arith.add_to_mul, expr.decrement, reason = "a step too many is undone")]
-        // #[gamma::skip(literal.float_to_zero, reason = "a step too many is undone")]
-        if self.tick(index + 1.0) <= value {
+        // #[gamma::skip(arith.add_to_mul, literal.float_to_zero, reason = "it is undone below")]
+        let next = index + 1.0;
+        // #[gamma::skip(expr.decrement, reason = "it is undone below")]
+        if self.tick(next) <= value {
             index += 1.0;
         }
         if self.tick(index) > value {
@@ -459,9 +462,10 @@ impl Step {
     fn at_or_above(self, value: f64) -> f64 {
         // The quotient is rounded twice, so its ceiling may be one off either way.
         let mut index = (scaled(value, -self.decade) / self.mantissa).ceil();
-        // #[gamma::skip(arith.sub_to_div, expr.increment, reason = "a step too many is undone")]
-        // #[gamma::skip(literal.float_to_zero, reason = "a step too many is undone")]
-        if self.tick(index - 1.0) >= value {
+        // #[gamma::skip(arith.sub_to_div, literal.float_to_zero, reason = "it is undone below")]
+        let previous = index - 1.0;
+        // #[gamma::skip(expr.increment, reason = "it is undone below")]
+        if self.tick(previous) >= value {
             index -= 1.0;
         }
         if self.tick(index) < value {
