@@ -469,7 +469,7 @@
       "acceptance": [
         "xtask::tidy::registry::tests::strict_rust_rules_are_tagged"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "review-tag-ratchet",
