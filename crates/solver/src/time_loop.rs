@@ -458,7 +458,8 @@ impl<P: Problem> Solver<P> {
     /// [`Combination::BOUNDARIES`] does not list, a run's directory that is empty or too long, or a
     /// time step that is not a positive finite number. The problem's own refusal of a parameter
     /// or setting, from [`Problem::parameters`], as it returned it. And one that names the
-    /// block, for initial conditions that are not finite.
+    /// block, the cell and the variable, for initial conditions that are not finite or not
+    /// admissible.
     pub fn init(config: &Config, problem: P) -> Result<Self, InitError> {
         assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
         let settings = settings_read::<P::Combination>(config)?;
