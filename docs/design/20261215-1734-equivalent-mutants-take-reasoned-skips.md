@@ -8,11 +8,13 @@
   deleting the code that holds it if that code is dead or redundant, never by reshaping live code
   only so the mutant disappears; an unreachable `?` keeps its `?` and takes a skip, not an
   `expect`. A pull request that answers survivors may raise `xtask/expect-budget.txt` by exactly
-  the reasoned skips it adds.
+  the reasoned skips it adds. A mutant that is shown to hang takes a reasoned skip too.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: point 4, which pull requests the budget raise
   covers
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement of point 4, the expect budget
   has a line of its own in CODEOWNERS (ADR-20261222-1353)
+- Changed: 2026-12-24, #1242, ruled by the maintainer: point 6, a mutant that is shown to hang takes
+  a reasoned skip, which loosens what a skip may answer
 
 ## Context
 
@@ -47,6 +49,13 @@ with skips raises the budget, which only a human may do (ADR-0006).
    changes with its reason. #812's raise is 4, from 98 to 102. ADR-20261217-1032 gives every pull
    request that fixes nightly survivors the same. Any other raise goes to the maintainer.
 5. **Merged pull requests stay as they are,** also those that reshaped code for a mutant.
+6. **A mutant that is shown to hang takes a reasoned skip,** though it is not equivalent. It is
+   shown to hang when its run reaches the time limit on a machine that is not overloaded, and the
+   reason says why it does not end or runs far longer. One that ends and fails a test when it gets
+   more time is not such a mutant. The `gamma::skip` names the mutator and gives that reason. It
+   counts in `xtask/expect-budget.txt`, which the pull request may raise by exactly the skips
+   added, and it is listed under Rule changes, like the skips of point 4. A timeout without such a
+   skip still fails the nightly.
 
 The maintainer decided points 1, 2, 3 and 5 in a code-owner comment on pull request #812 on
 2026-12-15 (<https://github.com/namicfd/nami/pull/812#issuecomment-7739312645>, option (c)), and
@@ -55,6 +64,9 @@ point 4 in another on the same day
 #817, #818 and #819 as pull requests, but the last three are issues; the pull request that recorded
 the reading of point 4, #885, asked a code owner to confirm it. ADR-20261204-1501 is the precedent:
 a budget raise that the maintainer approved for named suppressions only.
+
+The maintainer decided point 6 on 2026-12-24, in a comment by the code owner `cxkoda` on issue #1242
+(<https://github.com/namicfd/nami/issues/1242>), through their Chief of Staff.
 
 ## Enforcement
 
@@ -65,6 +77,8 @@ a budget raise that the maintainer approved for named suppressions only.
   skip, fails `just check`. CODEOWNERS has a line for `xtask/expect-budget.txt`, so a
   raise goes to the code owner, who checks that it matches the listed skips.
 - Point 5: none needed; no check reopens merged code.
+- Point 6: the count as for point 4. That the mutant hangs, and why: review, since no check can tell
+  a hang from a run that would end.
 
 ## Consequences
 
@@ -72,6 +86,8 @@ a budget raise that the maintainer approved for named suppressions only.
   with such skips, and each one is reviewed with its reason.
 - The code keeps the form its authors chose; a reader sees the skip and its reason where the
   mutant would be.
+- A mutant skipped under point 6 is not run again: if a later change made it end, nothing would
+  report that.
 - A raise beyond the pull requests of point 4 still waits for the maintainer.
 
 ## Alternatives considered
