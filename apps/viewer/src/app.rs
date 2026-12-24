@@ -438,7 +438,8 @@ mod tests {
     // first state's window, 640 wide, two runs of 1000 cells, whose samples are drawn as two
     // points each in the profile and the comparison and as a pixel each in the diagram; and a
     // file of 20 000 steps, all 2 but for one spike, of which the line keeps the first and the
-    // last step of every column, the spike, and the last step of all, a column of its own.
+    // last step of every column; the step after the spike, the lowest of the column that the spike
+    // begins; and the last step of all, a column of its own.
     #[test]
     fn a_view_is_thinned_to_the_columns_of_the_window() {
         let scratch = Scratch::new("app-columns");
