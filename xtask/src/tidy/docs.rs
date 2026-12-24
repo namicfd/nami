@@ -239,8 +239,8 @@ pub(crate) fn check_markdown_title(relative: &Path, text: &str) -> Vec<Violation
     violations
 }
 
-/// The rule `review-ratchet` (ADR-0020): the style guide leaves at most as many rules to review as
-/// the number written here, so that the number goes up only by an edit of this rule.
+/// The rule `review-ratchet` (ADR-0033, point 10): the style guide has at most as many `[review]`
+/// tags as the number written here. Raising it is a deliberate loosening (ADR-20261222-1448).
 ///
 /// A tag is counted as `cargo xtask rules` counts it: below the guide's first section heading,
 /// since the text before it explains the tags. The report names no line, because any of the tags
@@ -258,9 +258,10 @@ fn review_ratchet(relative: &Path, text: &str) -> Vec<Violation> {
     }
     let message = format!(
         "{count} `[review]` tags, and at most {limit} are allowed; give the new rule a mechanism \
-         and tag it with that instead (docs/playbooks/add-a-guardrail.md), or, if only review can \
-         hold it, raise `limit` in `review_ratchet` in xtask/src/tidy/docs.rs and say why under \
-         `Rule changes` in the pull request (ADR-0020)"
+         and tag it with that instead (docs/playbooks/add-a-guardrail.md). If only review can hold \
+         it, raising `limit` in `review_ratchet` in xtask/src/tidy/docs.rs loosens this rule: it \
+         needs a policy ADR that lists the cut, and a code owner's approval (that playbook, \
+         A deliberate loosening; ADR-0033, point 10)"
     );
     vec![Violation::new(relative, 0, "review-ratchet", message)]
 }
