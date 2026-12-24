@@ -207,7 +207,121 @@ fn condition_at(job: &Job, index: usize) -> Option<String> {
     found
 }
 
-// Goal: the macOS job builds and tests taskui as ADR-20261201-2115, point 5, says: on
+/// The workflow that holds the macOS job of every gpui app.
+const GPUI_APPS: &str = ".github/workflows/gpui-apps.yml";
+
+/// What the macOS job of one gpui app runs, where the apps differ.
+struct MacosJob {
+    /// The app: its package, its directory under `apps/` and its binary. The job is
+    /// `<app> (macos)`.
+    app: &'static str,
+    /// The packages whose tests it runs, as Bazel patterns.
+    tested: &'static str,
+    /// The binary's arguments that render a state to `$png`.
+    render: &'static str,
+    /// The PNG's name in the runner's temporary directory.
+    png: &'static str,
+}
+
+/// The macOS job of each gpui app, sorted by app.
+const MACOS_JOBS: [MacosJob; 2] = [
+    MacosJob {
+        app: "taskui",
+        tested: "//apps/taskui/...",
+        render: r#""$png""#,
+        png: "taskui-board.png",
+    },
+    MacosJob {
+        app: "viewer",
+        tested: "//apps/viewer/... //apps/viewer-core/...",
+        render: r#"render "$png""#,
+        png: "viewer-state.png",
+    },
+];
+
+/// The path dependencies of the package in `directory`, relative to the repository root, read
+/// from the lines of its manifest that hold `path = "<path>"`, in either quotes, spaced or not,
+/// in any dependency table.
+///
+/// A dependency inherited with `workspace = true` is not followed: [`assert_no_inherited_path`]
+/// checks that none has a path.
+fn path_dependencies(directory: &str) -> Vec<String> {
+    let manifest = read(&format!("{directory}/Cargo.toml"));
+    let lines = manifest.lines().filter(|line| !line.trim_start().starts_with('#'));
+    let unspaced: Vec<String> =
+        lines.map(|line| line.replace(' ', "").replace('\'', "\"")).collect();
+    let values = unspaced.iter().filter_map(|line| line.split_once("path=\"")?.1.split_once('"'));
+    let resolved = values.map(|(value, _)| {
+        let mut parts: Vec<&str> = directory.split('/').collect();
+        for part in value.split('/') {
+            if part == ".." {
+                assert!(parts.pop().is_some(), "{directory}: `{value}` stays in the repository");
+            } else {
+                parts.push(part);
+            }
+        }
+        parts.join("/")
+    });
+    resolved.collect()
+}
+
+/// Fails if the root manifest's `[workspace.dependencies]` holds a path, which a package could
+/// inherit unseen by [`path_dependencies`].
+fn assert_no_inherited_path() {
+    let root = read("Cargo.toml");
+    let table = "\n[workspace.dependencies";
+    let (_, after) = root.split_once(table).expect("the root has `[workspace.dependencies]`");
+    let (entries, rest) = after.split_once("\n[").expect("a table follows it");
+    assert!(entries.starts_with("]\n"), "its entries are inline: [workspace.dependencies{entries}");
+    assert!(!rest.contains("workspace.dependencies"), "its entries are in one table");
+    let path = entries.lines().find(|line| !line.starts_with('#') && line.contains("path"));
+    assert_eq!(path, None, "write a path dependency in each package's own manifest");
+}
+
+/// The directories of the packages that `app` builds from, its own first: its path
+/// dependencies, and theirs.
+fn built_from(app: &str) -> Vec<String> {
+    let mut found = vec![format!("apps/{app}")];
+    for next in 0..100 {
+        let Some(directory) = found.get(next).cloned() else { return found };
+        for dependency in path_dependencies(&directory) {
+            if !found.contains(&dependency) {
+                found.push(dependency);
+            }
+        }
+    }
+    panic!("`{app}` builds from fewer than 100 packages: {found:?}");
+}
+
+/// The patterns of the `paths:` list of `event` in `workflow`, one quoted pattern a line. Blank
+/// lines and comments are skipped, and any other line in the list fails.
+fn paths_of<'text>(workflow: &'text str, event: &str) -> Vec<&'text str> {
+    let opener = format!("  {event}:");
+    let text = workflow.lines().filter(|line| {
+        let trimmed = line.trim_start();
+        !trimmed.is_empty() && !trimmed.starts_with('#')
+    });
+    let after = text.skip_while(|line| *line != opener).skip(1);
+    let block = after.take_while(|line| line.starts_with("    "));
+    let list = block.skip_while(|line| *line != "    paths:").skip(1);
+    let items = list.take_while(|line| line.starts_with("     "));
+    let unquoted = items.map(|line| {
+        let inner = line.strip_prefix("      - '").and_then(|rest| rest.strip_suffix('\''));
+        inner.unwrap_or_else(|| panic!("a pattern in single quotes: {line}"))
+    });
+    let patterns: Vec<&str> = unquoted.collect();
+    assert!(!patterns.is_empty(), "`{event}` has `paths:`");
+    patterns
+}
+
+/// Whether one of `patterns` is `<directory>/**`, for `directory` or a directory above it.
+fn covers(patterns: &[&str], directory: &str) -> bool {
+    assert!(!directory.is_empty(), "a package has a directory");
+    let mut roots = patterns.iter().filter_map(|pattern| pattern.strip_suffix("/**"));
+    roots.any(|root| Path::new(directory).starts_with(root))
+}
+
+// Goal: the macOS job of each gpui app builds and tests it as ADR-20261201-2115, point 5, says: on
 // `macos-latest`, the tests that do not render, then the binary, which renders on the main
 // thread, and a check that its PNG was written. The binary exits non-zero when the render is one
 // colour. Bazel tests the app's targets and builds the binary. Each step comes after the one it
@@ -216,14 +330,23 @@ fn condition_at(job: &Job, index: usize) -> Option<String> {
 // cache (ADR-20261205-1214, point 3).
 #[test]
 fn the_macos_job_runs_the_tests_and_the_binary() {
-    let job = job_named(&read(".github/workflows/taskui.yml"), "taskui (macos)");
+    let workflow = read(GPUI_APPS);
+    for expected in &MACOS_JOBS {
+        assert_tests_and_renders(&workflow, expected);
+    }
+}
+
+/// Fails unless `workflow` holds the job that `expected` describes.
+fn assert_tests_and_renders(workflow: &str, expected: &MacosJob) {
+    let MacosJob { app, tested, render: arguments, png } = expected;
+    let job = job_named(workflow, &format!("{app} (macos)"));
     assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
     assert_unconditional(&job, &["continue-on-error"]);
     assert_eq!(check_conditions(&job, &[]), Ok(()), "nothing is skipped");
     let prepare = job.position("- uses: ./.github/actions/bazel-macos");
-    let tests = job.position("bazel/bazel.sh test --config=ci //apps/taskui/...");
-    let build = job.position("bazel/bazel.sh build --config=ci //apps/taskui:taskui");
-    let render = job.position(r#".bazel/bin/apps/taskui/taskui "$png""#);
+    let tests = job.position(&format!("bazel/bazel.sh test --config=ci {tested}"));
+    let build = job.position(&format!("bazel/bazel.sh build --config=ci //apps/{app}:{app}"));
+    let render = job.position(&format!(".bazel/bin/apps/{app}/{app} {arguments}"));
     let written = job.position(r#"test -s "$png""#);
     let ordered = [prepare, tests, build, render, written];
     assert!(ordered.is_sorted(), "in order: {:?}", job.lines);
@@ -238,9 +361,44 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
     let output = job.lines.get(render - 2..render).expect("the render's block has a start");
     assert_eq!(
         output,
-        ["run: |", r#"png="${RUNNER_TEMP}/taskui-board.png""#],
+        ["run: |".to_owned(), format!(r#"png="${{RUNNER_TEMP}}/{png}""#)],
         "the binary writes into the runner's temporary directory, in a step of its own"
     );
+}
+
+// Goal: every app that depends on gpui has a macOS job that the test above checks, and a change
+// to any package it builds from starts the workflow, on a pull request and on a push to `main`
+// (ADR-20261217-0004, Enforcement, point 7). Method: the apps and the packages they build from are
+// read from the manifests, so a new gpui app, or a new path dependency of one, fails this test
+// until the workflow has it. A gpui app is one whose manifest names gpui outside a comment, in
+// whatever form the dependency has. A `!` pattern could take a covered path out again, so none
+// is allowed.
+#[test]
+fn the_macos_jobs_cover_every_gpui_app_and_what_it_builds_from() {
+    let on_gpui = |app: &String| {
+        let manifest = read(&format!("apps/{app}/Cargo.toml"));
+        manifest.lines().any(|line| !line.trim_start().starts_with('#') && line.contains("gpui"))
+    };
+    let apps: Vec<String> = app_names().into_iter().filter(on_gpui).collect();
+    assert_eq!(apps, MACOS_JOBS.map(|job| job.app), "each gpui app has its row in `MACOS_JOBS`");
+    let workflow = read(GPUI_APPS);
+    let paths = paths_of(&workflow, "pull_request");
+    assert_eq!(paths, paths_of(&workflow, "push"), "both events have the same `paths`");
+    let push = "\n  push:\n    branches: [main]\n    paths:\n";
+    assert!(workflow.contains(push), "a push to `main` runs it, filtered by `paths` alone");
+    let pull_request = "\n  pull_request:\n    types: [opened, synchronize, reopened, \
+                        ready_for_review]\n    paths:\n";
+    assert!(workflow.contains(pull_request), "every push to a pull request runs it");
+    assert_no_inherited_path();
+    assert!(!paths.iter().any(|path| path.starts_with('!')), "no path is left out: {paths:?}");
+    assert!(paths.contains(&GPUI_APPS), "a change to the workflow runs it: {paths:?}");
+    for app in &apps {
+        let packages = built_from(app);
+        assert!(packages.len() > 1, "`{app}` builds from other packages too: {packages:?}");
+        for package in &packages {
+            assert!(covers(&paths, package), "`{app}` builds from {package}, not in {paths:?}");
+        }
+    }
 }
 
 // Goal: the macOS gate runs the whole gate on `macos-latest`, `bazel/check-full.sh --config=ci`,

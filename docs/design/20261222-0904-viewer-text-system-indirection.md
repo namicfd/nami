@@ -70,7 +70,7 @@ The rest of ADR-20261204-1111, ADR-20261217-0625 and ADR-20261217-0631 stands.
 ## Consequences
 
 - The viewer renders headlessly as taskui does: on Linux in its tests, through Mesa's software
-  Vulkan, and on macOS through its binary in `.github/workflows/taskui.yml`'s `viewer (macos)`
+  Vulkan, and on macOS through its binary in `.github/workflows/gpui-apps.yml`'s `viewer (macos)`
   job.
 - Two rows hold one reason. When gpui's headless API stops asking for a trait object and the
   apps' `text_system`s drop their `dyn`, each row that no longer matches its file is reported,

@@ -170,29 +170,29 @@ build gpui (`str::trim_prefix` is unstable there), so dylint skips `taskui` unti
 
 - The `ci` workflow builds and tests on Linux as now; the app comes with the workspace. Its
   Vulkan is Mesa's software driver, installed by the job if the runner lacks it.
-- `.github/workflows/taskui.yml` holds a `taskui (macos)` job on `macos-latest`. It runs `cargo
-  nextest run --locked --no-tests=fail -p taskui`, where the tests that render are compiled only off
-  macOS: on macOS, headless rendering panics off the main thread, and every test runs on a worker
-  thread (zed#67713). Then it builds the app and runs the binary, which renders on the main thread
-  (zed#67713), and checks that the PNG exists and is not one colour. The maintainer's MacBook
+- `.github/workflows/gpui-apps.yml` holds a `taskui (macos)` job on `macos-latest`. It runs
+  `bazel/bazel.sh test --config=ci //apps/taskui/...`, where the tests that render are compiled only
+  off macOS: on macOS, headless rendering panics off the main thread, and every test runs on a
+  worker thread (zed#67713). Then it builds the app and runs the binary, which renders on the main
+  thread (zed#67713), and checks that the PNG exists and is not one colour. The maintainer's MacBook
   rendered the spike's board this way, labels included.
 - **The acceptance tests read the workflows the scaffold changes,** in
   `xtask/tests/workflows.rs`, as strict-rust's rule asks of a CI task. The scaffold comes before
   every other open owner of that file in the line, so it creates the file, and strict-rust's
   `test-integrity` adds its own tests to it.
 
-Acceptance: `a_shot_draws_every_label` renders a board, then the same board with empty labels,
-and fails unless the two images differ inside every card's label area, which catches the missing
-glyphs. `a_shot_has_the_window_size` checks the image size against the window size and scale.
-Both render, so they are compiled only off macOS. `the_fixed_board_has_three_lanes` renders
-nothing and runs on macOS too, so the macOS job always runs a test.
-`the_macos_job_runs_the_tests_and_the_binary` reads `taskui.yml` and fails unless its
-`taskui (macos)` job runs on `macos-latest`, runs `cargo nextest run --locked --no-tests=fail -p
-taskui`, and runs the binary and checks its PNG. `ci_installs_software_vulkan` reads `ci.yml`
-and fails unless the job that tests the workspace installs Mesa's software Vulkan driver when the
-runner lacks it. `the_lints_skip_only_taskui` builds the arguments `cargo xtask dylint` passes
-for a workspace with `taskui`, another member under `apps/` and one outside it, and fails unless
-`taskui` is left out and the other two are linted.
+Acceptance: `a_shot_draws_every_label` renders a board, then the same board with empty labels, and
+fails unless the two images differ inside every card's label area, which catches the missing glyphs.
+`a_shot_has_the_window_size` checks the image size against the window size and scale. Both render,
+so they are compiled only off macOS. `the_fixed_board_has_three_lanes` renders nothing and runs on
+macOS too, so the macOS job always runs a test. `the_macos_job_runs_the_tests_and_the_binary` reads
+`gpui-apps.yml` and fails unless its `taskui (macos)` job runs on `macos-latest`, runs
+`bazel/bazel.sh test --config=ci //apps/taskui/...`, and runs the binary and checks that its PNG was
+written. `ci_installs_software_vulkan` read `ci.yml` and failed unless the job that tests the
+workspace installed Mesa's software Vulkan driver; #1174 removed it with the cargo jobs.
+`the_lints_skip_only_taskui`, now `the_lints_skip_only_the_tools_taskui_and_viewer`, builds the
+arguments `cargo xtask dylint` passes, and fails unless it leaves out exactly the packages that
+its name lists.
 
 Out of scope: the real task data (`taskui-model`), any interaction, and moving the lints to a
 nightly that builds gpui (`lints-nightly-port`).
