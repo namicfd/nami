@@ -188,11 +188,11 @@ so they are compiled only off macOS. `the_fixed_board_has_three_lanes` renders n
 macOS too, so the macOS job always runs a test. `the_macos_job_runs_the_tests_and_the_binary` reads
 `gpui-apps.yml` and fails unless its `taskui (macos)` job runs on `macos-latest`, runs
 `bazel/bazel.sh test --config=ci //apps/taskui/...`, and runs the binary and checks that its PNG was
-written. `ci_installs_software_vulkan` reads `ci.yml` and fails unless the job that tests the
-workspace installs Mesa's software Vulkan driver when the runner lacks it.
-`the_lints_skip_only_taskui` builds the arguments `cargo xtask dylint` passes for a workspace with
-`taskui`, another member under `apps/` and one outside it, and fails unless `taskui` is left out and
-the other two are linted.
+written. `ci_installs_software_vulkan` read `ci.yml` and failed unless the job that tests the
+workspace installed Mesa's software Vulkan driver; #1174 removed it with the cargo jobs.
+`the_lints_skip_only_taskui`, now `the_lints_skip_only_the_tools_taskui_and_viewer`, builds the
+arguments `cargo xtask dylint` passes, and fails unless it leaves out exactly the packages that
+its name lists.
 
 Out of scope: the real task data (`taskui-model`), any interaction, and moving the lints to a
 nightly that builds gpui (`lints-nightly-port`).
