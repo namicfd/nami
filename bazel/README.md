@@ -242,7 +242,7 @@ that part reads:
 | Test | Part | Reads | Reruns on |
 |---|---|---|---|
 | `//:tidy_sources` | every walked file's rules, the `#[expect]` budget, assertion density | everything but `docs/` and `.claude/` | a source edit |
-| `//:tidy_documents` | the ADRs, plans, style guide and generated documents | `docs/design`, `docs/decisions`, `docs/exec-plans`, the style guide, the manifests, `lints/src` | an edit to those |
+| `//:tidy_documents` | the documents: titles, ADRs, plans and generated documents | the Markdown below `docs/`, all of `docs/design`, `docs/decisions` and `docs/exec-plans`, the manifests, `lints/src` | an edit to those |
 | `//:tidy_references` | `adr-reference` and `cross-ref`: what a file cites exists; the file-tree rules | the whole checkout | any edit |
 
 Their violations together are plain `cargo xtask tidy`'s; a unit test of tidy checks that.
@@ -537,7 +537,8 @@ leaves `tidy_sources` and `tidy_documents` cached (the file is in neither), and 
 leaves `tidy_documents` cached. The table predates the guard of ADR-20261207-0215: since then
 `bazel_hermetic` reads the whole checkout, so a crate or docs edit reruns it too, which takes
 about a second. It also predates `unit_test_documents`, which a docs edit now reruns in place
-of `unit_test`. Before the hermetic environment, the first row reran
+of `unit_test`, and the rule `markdown-title`, for which a Markdown edit below `docs/` reruns
+`tidy_documents`. Before the hermetic environment, the first row reran
 `task_passes_rustup`, which was never cached. On 2026-12-04, `bazel/check-full.sh`, warm, took
 11 s for check and deny and 2 s for dylint; release-checked from cold, 181 s. A fresh output
 base resolves the crates and fetches the toolchains first: about half a minute with warm shared

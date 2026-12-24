@@ -1,0 +1,8 @@
+<!-- path: docs/example.md -->
+# A document with one H1, on its first line
+
+```sh
+# a comment, not a heading
+```
+
+## A section

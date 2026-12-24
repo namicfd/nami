@@ -817,7 +817,7 @@ fn edits_in_a_worktree_use_its_own_check() {
     assert_eq!(cargo_calls(&worktree), [checked], "by the worktree's xtask and toolchain");
 
     let notes = worktree.join("notes.md");
-    fs::write(&notes, "notes\n").unwrap();
+    fs::write(&notes, "# Notes\n").unwrap();
     let clean = scratch.hook("post-edit", &edit_payload(&project, &notes), &[]);
     let clean_stderr = String::from_utf8_lossy(&clean.stderr);
     assert_eq!((clean.status.code(), clean_stderr.as_ref()), (Some(0), ""), "a clean file passes");
@@ -841,7 +841,7 @@ fn the_worktree_verdict_wins_for_its_own_files() {
     let project = fs::canonicalize(scratch.root()).expect("the checkout exists");
     let worktree = scratch.worktree("work");
     let notes = worktree.join("notes.md");
-    fs::write(&notes, "notes\n").unwrap();
+    fs::write(&notes, "# Notes\n").unwrap();
     let draft = worktree.join("a.snap.new");
     fs::write(&draft, "draft\n").unwrap();
 
@@ -937,7 +937,7 @@ fn a_worktree_check_that_cannot_run_falls_back_to_the_project() {
     let draft = worktree.join("a.snap.new");
     fs::write(&draft, "draft\n").unwrap();
     let notes = worktree.join("notes.md");
-    fs::write(&notes, "notes\n").unwrap();
+    fs::write(&notes, "# Notes\n").unwrap();
     let cases = [
         ("missing-toolchain", "exited 1: error: toolchain 'pinned' is not installed"),
         ("broken-xtask", "exited 101: error: could not compile xtask"),

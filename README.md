@@ -1,3 +1,5 @@
+# nami
+
 <p align="center">
   <img src="docs/branding/wordmark-dark.png" alt="nami" width="640">
 </p>

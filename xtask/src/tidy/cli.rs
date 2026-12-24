@@ -164,7 +164,7 @@ mod tests {
         let scratch = Scratch::new("cli-file");
         scratch.write("Cargo.toml", "[workspace]\n");
         scratch.write("xtask/Cargo.toml", "[package]\n");
-        scratch.write("notes.md", "notes\n");
+        scratch.write("notes.md", "# Notes\n");
         scratch.write("a.snap.new", "draft\n");
         let file = |name: &str| scratch.root().join(name).display().to_string();
         assert!(exits_with(tidy_file(&file("notes.md")), ExitCode::SUCCESS), "a clean file");

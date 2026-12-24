@@ -523,12 +523,13 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Workspace,
         summary: "No document holds a suppression, an `expect(...)` lint suppression or a \
                   cargo-gamma directive.",
-        detail: "The documents are the entries directly in `docs/design/` and `docs/decisions/` \
-                 and the style guide. A `.rs` file among them is counted as `expect-budget` \
-                 counts a source. Nothing compiles a document, so a suppression in one \
-                 suppresses nothing, and `expect-budget`, whose walk skips `docs/`, does not \
-                 count it. One violation per document, for the whole file. Its code is core, \
-                 in `xtask/src/tidy.rs`, beside the walk over the documents.",
+        detail: "The documents are the files directly in `docs/design/` and `docs/decisions/`, \
+                 and every `.md` file below `docs/`, at any depth. A `.rs` file among them is \
+                 counted as `expect-budget` counts a source. Nothing compiles a document, so a \
+                 suppression in one suppresses nothing, and `expect-budget`, whose walk skips \
+                 `docs/`, does not count it. One violation per document, for the whole \
+                 file. Its code is core, in `xtask/src/tidy.rs`, beside the walk over the \
+                 documents.",
         reference: "ADR-0006, ADR-20261204-1926",
     },
     Rule {
@@ -711,6 +712,22 @@ pub const RULES: &[Rule] = &[
                   initialiser of a `const` item that has a doc comment.",
         detail: "",
         reference: "TIGER_STYLE.md, Floating point",
+    },
+    Rule {
+        identifier: "markdown-title",
+        kind: RuleKind::Source,
+        summary: "A Markdown document has exactly one H1, on its first line.",
+        detail: "Reads the `.md` files below `docs/` and at the root but `CLAUDE.md`, which only \
+                 includes `AGENTS.md`. A file that starts with YAML frontmatter is exempt. The \
+                 title is `# <title>`, without indentation. A further H1 is seen as `# <heading>`, \
+                 indented up to three spaces, or as a line underlined with `=`. Lines in fenced \
+                 code blocks are not read. A line `# ...` in an HTML comment counts as an H1, and \
+                 so does a line of `=` right after a list item or a block quote. A first line \
+                 `<!-- path: .. -->`, as a fixture has, may precede the title. Not seen: an HTML \
+                 `<h1>`, a heading on a list item's first line or in a block quote, and a code \
+                 fence that opens on a list item's first line, whose closing fence then counts \
+                 as an opening one.",
+        reference: "ADR-0033",
     },
     Rule {
         identifier: "orphan-module",
