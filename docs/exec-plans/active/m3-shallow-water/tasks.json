@@ -26,6 +26,8 @@
         "reference::checks::tests::a_scheme_without_the_bed_source_fails_the_lake_at_rest",
         "reference::checks::tests::a_centred_bed_source_fails_the_lake_at_rest",
         "reference::checks::tests::a_shallow_water_scheme_that_ignores_the_face_frame_fails_the_rotation_check",
+        "reference::checks::tests::a_shallow_water_mirror_without_negating_the_velocity_fails",
+        "reference::checks::tests::a_shallow_water_mirror_without_reflecting_the_bed_fails",
         "reference::checks::tests::a_shallow_water_bound_without_the_wave_celerity_fails_the_bound",
         "reference::checks::tests::an_update_of_the_velocity_fails_conservation_of_momentum",
         "reference::checks::tests::a_negative_depth_fails_admissibility",
@@ -77,6 +79,7 @@
         "reference::shallow_water::tests::a_control_with_half_the_gravity_fails_the_simple_wave_ceilings",
         "reference::shallow_water::tests::the_public_error_ceiling_passes_a_control_and_fails_a_wrong_amplitude",
         "reference::thresholds::tests::the_shallow_water_order_one_ceilings_match_their_derivation",
+        "reference::thresholds::tests::the_shallow_water_fromm_controls_match_their_leading_terms",
         "reference::thresholds::tests::the_shallow_water_measured_ceilings_match_their_controls"
       ],
       "passes": false
@@ -180,6 +183,7 @@
       "acceptance": [
         "kernels::shallow_water::hydrostatic::tests::on_a_flat_bed_the_flux_is_the_inner_solvers_bitwise",
         "kernels::shallow_water::hydrostatic::tests::at_rest_the_source_equals_the_flux_difference_bitwise",
+        "kernels::shallow_water::hydrostatic::tests::the_source_matches_hand_computed_values_where_the_level_differs",
         "kernels::shallow_water::hydrostatic::tests::the_bed_has_no_flux",
         "kernels::shallow_water::hydrostatic::tests::the_flux_and_the_source_are_mirror_symmetric_bitwise",
         "kernels::shallow_water::hydrostatic::tests::a_bed_step_that_reaches_the_surface_clears_the_flag"
@@ -211,23 +215,23 @@
     },
     {
       "id": "m3-example",
-      "title": "The example problem shallow_water (dam breaks, the lake at rest, the shear wave, the steady flow over a bump), and the determinism hash's canonical problems for shallow water",
+      "title": "The example problem shallow (dam breaks, the lake at rest, the shear wave, the steady flow over a bump), and the determinism hash's canonical problems for shallow water",
       "depends_on": ["m3-combinations", "m2-example"],
       "owner_paths": [
-        "crates/solver/examples/shallow_water.rs",
+        "crates/solver/examples/shallow.rs",
         "crates/solver/src/lib.rs",
-        "crates/solver/src/shallow_water.rs",
+        "crates/solver/src/shallow.rs",
         "crates/solver/src/cli.rs",
-        "crates/solver/tests/shallow_water_example.rs",
+        "crates/solver/tests/shallow_example.rs",
         "crates/solver/determinism.txt",
         "xtask/src/determinism.rs"
       ],
       "acceptance": [
-        "solver::shallow_water_example::a_missing_or_unknown_key_is_refused_with_its_name",
-        "solver::shallow_water_example::a_gravity_that_is_not_positive_is_refused_with_its_key",
-        "solver::shallow_water_example::the_dam_break_moves_correctly",
-        "solver::shallow_water_example::the_lake_stays_at_rest_over_both_beds",
-        "solver::shallow_water_example::the_shear_wave_meets_its_rows_error_ceiling",
+        "solver::shallow_example::a_missing_or_unknown_key_is_refused_with_its_name",
+        "solver::shallow_example::a_gravity_that_is_not_positive_is_refused_with_its_key",
+        "solver::shallow_example::the_dam_break_moves_correctly",
+        "solver::shallow_example::the_lake_stays_at_rest_over_both_beds",
+        "solver::shallow_example::the_shear_wave_meets_its_rows_error_ceiling",
         "xtask::determinism::tests::the_canonical_set_covers_every_m3_component"
       ],
       "passes": false

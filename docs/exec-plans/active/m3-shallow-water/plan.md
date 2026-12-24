@@ -25,9 +25,10 @@ M3 reuses donor cell, PLM with its three limiters, the SSP Runge–Kutta integra
 boundary and the admissibility trait. It stays 1D, along x or y, on one Cartesian block that
 covers the unit cube.
 
-"Open questions", at the end, holds the six questions that this plan asked the code owner, each with
-its options. All six are decided, five as the plan recommended and question 2 with one more
-reference, and the plan is written to those decisions.
+"Open questions", at the end, holds the questions to the code owner, each with its options.
+Questions 1 to 6 are decided, five as the plan recommended and question 2 with one more reference,
+and the plan is written to those decisions. **Questions 7 and 8 are open:** each is a departure
+from an ADR's text that waits for the code owner's confirmation.
 
 **Out of scope:**
 
@@ -48,8 +49,8 @@ feasible. They are no thresholds: each task derives or measures its own.
 - **The system.** Along the face normal, ∂U/∂t + ∂F(U)/∂x = S with U = (h, hu, hv, b),
   F = (hu, hu² + ½gh², huv, 0) and S = (0, −g h ∂b/∂x, 0, 0): the depth h, the normal and
   transverse velocities u and v, and the height b of the bed. The primitive state is (h, u, v, b).
-  The parameter is g, spelt out in the configuration as `shallow_water.gravity`, positive and
-  finite, with no default.
+  The parameter is g, spelt out in the configuration as `shallow.gravity`, positive and finite,
+  with no default.
 - **The bed is a variable of the state,** with zero flux and no source, so that it is constant in
   time (open question 1). Outputs, checkpoints and ghost fills then carry it with no new code, and
   PLM reconstructs it as it does every variable.
@@ -104,6 +105,13 @@ feasible. They are no thresholds: each task derives or measures its own.
   - Audusse et al. take h* = max(0, h − (b* − b)), which handles a bed step that rises above the
     water. That maximum is a silent clamp in the sense of non-negotiable 8, and the case is a dry
     front. So a face with h*_K ≤ 0 fails the row's flag, and the run stops (open question 4).
+  - **Such a face never reaches the inner solver.** `math::sqrt` asserts in every build that its
+    argument is not negative, so √(gh*) would panic with its own message before the flag is
+    returned. `Hydrostatic` returns a zero flux with the flag false instead. It has no
+    `debug_assert!` on h*, so that every build stops with the same message.
+  - **The message** is the row's, `RowChecksFailed` in `time_loop.rs`, which names the sweep and the
+    row. Today it gives a wave-speed bound as its only example, so `m3-combinations` adds a bed step
+    that reaches the water's surface.
 - **The source term** of a cell, with its states "lo" and "hi" at its low and high face and the
   h* of its own side of those faces, enters the momentum only:
 
@@ -211,7 +219,8 @@ From `m3-reference-contract`:
 
 - **finite, determinism, admissible, wave-speed bound and step rule,** as M2's checks have them,
   with |u| + √(gh);
-- **rotation** between x and y only, and **mirror** with u negated and the bed reflected;
+- **rotation** between x and y only, since z is the vertical (open question 8), and **mirror** with
+  u negated and the bed reflected, from a state with u ≠ 0 over a bed that is not symmetric;
 - **conservation** of h and hv on every run but the wave on a slope, whose state at the boundaries
   is not constant, and of hu on a flat bed only, since the bed exerts a force. The bed keeps its
   values up to round-off. The margins count the source's rounding;
@@ -223,15 +232,19 @@ From `m3-reference-contract`:
   with h + b ≤ 1.
   A centred source without the hydrostatic step gives |hu|/√g = 0.016 at N = 64, some 10¹⁴ units.
 
-From `m3-reference-riemann`, for every row, derived as M2's are, with no measured ceiling on a
-discontinuous problem (M2's open question 6):
+From `m3-reference-riemann`, for every row, derived as M2's are. No Riemann problem has an L1 error
+ceiling or a rate bound, although ADR-0007's table names both for the dam break (open question 7):
 
 - **moved correctly** on every Riemann problem. Prototype: the L1 distance to the exact averages is
   at most 0.27 of the initial data's at N = 32, over every problem and scheme;
 - **the shock position** from h and from hu, of the shock that moves right in the dam break and in
   the two shocks. Prototype, donor cell: within 0.3 cells. The left shock of the two shocks is not
   checked: at N = 64 and 128 a prototype put it 0.9 to 1.2 cells off from h, and more from hu, whose
-  jump there is small;
+  jump there is small. Nor is the near-dry bore's, which moves left: the state behind it is only
+  0.07 wide, 4.5 cells at N = 64, so donor cell smears it, and the prototype put the shock 2.1 to
+  2.7 cells off from h there and further at N = 128 and 256. "Moved correctly" covers both
+  problems, and the mirror check, which compares bits, covers a scheme that treats shocks to the
+  left differently;
 - **outflow:** the dam break and its mirror image, run past the times their waves leave.
   Prototype at t = ¼: 0.013 of the initial distance, against 0.24 with a reflecting face.
 
@@ -247,7 +260,15 @@ bed, at N = 64, 128 and 256:
   error ratio is 3.62 or more for minmod, above `ERROR_RATIO_SECOND_ORDER_MINMOD` = 3.482, and
   4.12 or more for van Leer and MC. At t = 1 minmod's margin almost vanishes, hence t = ¼. On the
   slope it is 1.99 or more for donor cell, 3.66 or more for minmod, and 4.05 or more for van Leer
-  and MC.
+  and MC;
+- **the anchor of the measured ceilings** (ADR-20261215-2128, rule 3) is Fromm's scheme on the shear
+  wave: the same control code with the unlimited central slope, held within a factor of 1.5 either
+  way of its derived leading error. That is tuΔx²(1/12 + μ²/6)‖v₀‴‖₁ for SSP-RK2, with
+  μ = νu/(|u| + c), and tuΔx²‖v₀‴‖₁/12 for SSP-RK3, as for M0b's advection: v is advected at speed
+  u, and the flux's dissipation enters only at Δx³. Prototype: 1.00 to 1.13 times the derived error
+  for both fluxes and integrators at N = 64 to 256. For the simple wave, the steady flow and the
+  wave on a slope no derived term is known, so the anchor covers only the code that their controls
+  share with the shear wave's. The PRs that record their ceilings say so.
 
 **What each source check can and cannot see.**
 
@@ -352,7 +373,8 @@ Shallow water's contract in `reference`, and the generic checks on it.
 - **Positive control,** independent of `kernels`: donor cell with Rusanov's flux, hydrostatic
   reconstruction, the source and forward Euler.
 - **Negative controls:** no source, and a centred one, −g h̄ Δb, each fail the lake; a scheme that
-  takes the x velocity as normal along y fails rotation; a bound without c fails the wave-speed
+  takes the x velocity as normal along y fails rotation; a mirror that does not negate u, and one
+  that does not reflect the bed, each fail the mirror check; a bound without c fails the wave-speed
   bound; a scheme that updates h and u in place of h and hu fails conservation; a negative depth
   fails admissibility.
 
@@ -378,6 +400,8 @@ The two waves over a flat bed, shear and simple: exact averages, observed order 
 
 - **Positive controls:** the donor-cell controls, and PLM with each limiter and each of LLF and
   HLLE under SSP-RK2 and SSP-RK3.
+- **Fromm's anchor** of the measured ceilings on the shear wave, with the derivation in the doc
+  comments of its constants (Checks).
 - **Negative controls:** twice the dissipation fails each order-1 ceiling; g halved in the flux
   fails the simple wave's ceilings.
 - The error ceiling is also public on averages, for `m3-example`.
@@ -465,8 +489,12 @@ Numerics. Both compute b* and h* with one shared function, so that they agree bi
 Tests: on a flat bed the flux is the inner solver's, bitwise; at rest over a submerged step the
 flux difference equals the source, bitwise, with g = 9.8 and dyadic h and b for which
 ½g(h*²_hi − h*²_lo) rounds differently, which the test asserts, such as h* = 0.75 and 0.6875; the
-flux of the bed is zero; the flux and the source are mirror symmetric; h*_K ≤ 0 on either side
-clears the flag.
+flux of the bed is zero; the flux and the source are mirror symmetric; h*_K = 0 and h*_K < 0, on
+either side, clear the flag without a panic, in every build (Numerics).
+
+One more test compares the source with hand-computed values for face states whose level h + b
+differs. No other test here sees a source that omits the centred term or flips its sign: the term
+is zero at rest, and mirror symmetry holds either way.
 
 ### m3-combinations
 
@@ -475,16 +503,22 @@ clears the flag.
   the others, x and y here. Init refuses another active axis, naming the key and the system.
 - `crates/solver/tests/shallow_water_reference.rs` (new): the contract over the solver, and every
   combination against its row. The listing test sees one more file.
-- Tests that a step onto an unsubmerged bed step stops the run, that a depth that is not positive
-  is refused naming its cell, and that every combination steps without allocating.
+- `RowChecksFailed`'s text also gives a bed step that reaches the water's surface as a cause.
+- Tests: an unsubmerged bed step stops the run, and the test asserts on that message with its
+  sweep and row, so that an unrelated panic does not pass; a depth that is not positive is refused
+  naming its cell; every combination steps without allocating.
 - The PR reports the suite's time in CI. If it binds, the lever is ADR-0042's split gate
   (point 6), not fewer combinations.
 
 ### m3-example
 
-- `crates/solver/examples/shallow_water.rs` and `solver::shallow_water` (new), built as
-  `m2-example`'s are. The keys choose a dam break (h, u, v on each side and x₀), the lake at rest
-  over the bump or the step, the shear wave, or the steady flow. Every key is spelt out.
+- **The example is named `shallow`:** `crates/solver/examples/shallow.rs`, `solver::shallow` (new),
+  the table `[shallow]` and canonical problems such as `shallow-dam-break`. Two existing tests of
+  `xtask/src/determinism.rs` need one lower-case word: each problem's name is words of letters
+  joined by dashes, and starts with its example's name and a dash.
+- It is built as `m2-example`'s are. The keys choose a dam break (h, u, v on each side and x₀),
+  the lake at rest over the bump or the step, the shear wave, or the steady flow. Every key is
+  spelt out.
 - Tests through `solver::cli::execute`: a missing or unknown key and a g that is not positive are
   refused by name; an active z axis is refused; the dam break passes the public moved-correctly
   check; the lake stays at rest; the shear wave meets its row's public ceiling.
@@ -542,9 +576,12 @@ The session that uses a statement checks it against its source, as in M2.
 
 ## Open questions for the code owner
 
-All six are decided (the code owner's answers of 2026-12-24):
-<https://github.com/namicfd/nami/pull/1235#issuecomment-8025869016>. Each question keeps its
-options and their reasons, and ends with the option that holds.
+Questions 1 to 6 are decided (the code owner's answers of 2026-12-24):
+<https://github.com/namicfd/nami/pull/1235#issuecomment-8025869016>. Each keeps its options and
+their reasons, and ends with the option that holds. Questions 7 and 8 came up in review after those
+answers, which do not cover them. **They are open.** The plan is written to option (a) of each, and
+no ADR is edited for either unless the code owner asks for it: the answer to question 2 limits
+`m3-reference-contract`'s edits.
 
 1. **Where the bed lives.**
    - (a) **In the state, as a fourth variable with zero flux.** Pro: outputs, checkpoints, ghost
@@ -607,3 +644,28 @@ options and their reasons, and ends with the option that holds.
    - (c) **No freeze:** the ADR records the review, and traits change like any code.
 
    Decided: (a), as recommended, with no new check.
+
+7. **The dam break without an L1 error ceiling.** ADR-0007's table lists the dam break among the
+   exact solutions of discontinuous problems, compared by "L1 error ceiling, one-sided rate
+   bounds". The plan has neither. No derivation of a captured shock's L1 error is known, and
+   ADR-20261215-2128 admits a measured ceiling only for formal order 2, as error · N², which the
+   error at a shock does not follow. M2's open question 6 settled the same point for Euler; it does
+   not speak of shallow water.
+   - (a) **Derived checks only,** as in M2: moved correctly, the shock position and outflow. Pro: no
+     new policy, and a wrong wave speed or star state still fails. Con: a bug that only adds
+     dissipation at a shock passes while it stays under the separation ratios.
+   - (b) **A measured L1 ceiling per row on each Riemann problem,** by a policy ADR that extends
+     ADR-20261215-2128 to discontinuous problems. Pro: ADR-0007's row as written. Con: a policy
+     change, and 14 rows times five problems of pinned ceilings.
+
+   Open. Recommended: (a).
+
+8. **Rotation between x and y only.** ADR-0007's table asks for "a 1D problem rotated to y and z",
+   and ADR-0042, point 4, for rotation along x, y and z. Shallow water has no velocity along z,
+   which is the vertical, and init refuses an active z axis.
+   - (a) **x and y only, for this system.** Pro: it is all that the equations have. Con: the two
+     ADRs' text is not met to the letter.
+   - (b) **(a), and a sentence in ADR-0042, point 4, that records it.** Pro: the ADR and the check
+     agree. Con: one more policy edit in `m3-reference-contract`.
+
+   Open. Recommended: (a), or (b) if the code owner wants it on record.
