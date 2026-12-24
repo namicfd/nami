@@ -15,7 +15,10 @@
         "crates/reference/src/euler.rs",
         "crates/reference/src/euler",
         "crates/reference/src/thresholds.rs",
-        "crates/reference/src/combinations.rs"
+        "crates/reference/src/combinations.rs",
+        "docs/design/0007-numerical-references.md",
+        "docs/design/0042-verification-strategy.md",
+        "docs/ARCHITECTURE.md"
       ],
       "acceptance": [
         "reference::thresholds::tests::m3_margins_match_their_derivations",
@@ -32,7 +35,7 @@
     },
     {
       "id": "m3-reference-riemann",
-      "title": "The exact Riemann solver for shallow water in arithmetic only, anchored to the published star states of Toro, Mueller and Siviglia's Table 10, exact averages of five Riemann problems, and the checks against them",
+      "title": "The exact Riemann solver for shallow water in arithmetic only, anchored to the published star states and outer wave speeds of Toro, Mueller and Siviglia, exact averages of five Riemann problems, and the checks against them",
       "depends_on": ["m3-reference-contract"],
       "owner_paths": [
         "crates/reference/src/lib.rs",
@@ -43,7 +46,7 @@
         "crates/reference/src/thresholds.rs"
       ],
       "acceptance": [
-        "reference::shallow_water::tests::the_star_states_match_the_published_table_to_its_last_digit",
+        "reference::shallow_water::tests::the_star_states_and_outer_speeds_match_the_published_tables",
         "reference::shallow_water::tests::the_dam_break_satisfies_stokers_polynomial",
         "reference::shallow_water::tests::the_star_depth_fails_its_assertion_with_too_few_iterations",
         "reference::shallow_water::tests::fan_averages_match_a_quadrature_of_the_sampled_solution",

@@ -67,17 +67,18 @@ feasible. They are no thresholds: each task derives or measures its own.
 - **Signal speeds.** c = √(gh). A state's range is [u − c, u + c]; `signal_speed_max` is |u| + c.
 - **Bounds on the fan.** The depth h* between the outer waves is the root of
   φ(h) = f_L(h) + f_R(h) + u_R − u_L, where f_K(h) is 2(√(gh) − √(gh_K)) for h ≤ h_K, a
-  rarefaction, and (h − h_K) √(½g (h + h_K)/(h h_K)) above it, a shock.
+  rarefaction, and (h − h_K) √(½g (h + h_K)/(h h_K)) above it, a shock. (x)₊ is max(x, 0).
   - **The two-rarefaction depth** h_RR = (2c_L + 2c_R + u_L − u_R)₊² / (16g) is at least h*
     (Muñoz-Moncayo, Quezada de Luna and Ketcheson, arXiv:2209.12235, Lemma 2.1; Toro, Müller and
     Siviglia, arXiv:2005.04898, Lemma 3). For a shock into a shallow state it is far too large:
     the speed it gives grows without limit as the depth ratio falls, while the exact one tends
     to 2c of the deep side.
-  - **So the bound uses a chord.** φ is increasing and concave: each f_K is, on both branches,
-    with the slope √(g/h_K) from both sides at h_K. Where φ is not negative at the smaller of h_L
-    and h_R, both waves are rarefactions and ĥ = h_RR is exact. Otherwise let a be the larger
-    depth if φ is negative there, else the smaller one. The chord of φ from a to h_RR lies below
-    φ, so its root ĥ satisfies h* ≤ ĥ ≤ h_RR.
+  - **So the bound uses a chord,** as method TMSb of the latter paper does (its Theorem 5). φ is
+    increasing and concave: each f_K is, on both branches, with the slope √(g/h_K) from both sides
+    at h_K. With a the smaller of h_L and h_R, φ(a) ≥ 0 means two rarefactions, and ĥ = h_RR is
+    exact. Otherwise the chord of φ from a to h_RR lies below φ, so its root
+    ĥ = a − φ(a) (h_RR − a)/(φ(h_RR) − φ(a)) satisfies h* ≤ ĥ ≤ h_RR. The paper leaves out the
+    proof of concavity (its Lemma 5), so the module doc gives it.
   - Then λ⁻ = u_L − c_L √(½ĥ(ĥ + h_L))/h_L where ĥ > h_L, else u_L − c_L; λ⁺ mirrors it. As for
     Euler, the bounds are widened to hold both states' ranges: min(λ⁻, u_R − c_R) and
     max(λ⁺, u_L + c_L). Even a plain dam break needs that: its shock is slower than the deep
@@ -85,9 +86,10 @@ feasible. They are no thresholds: each task derives or measures its own.
   - **Why not h_RR itself.** Prototype: with the dam break 0.001 | 1 at N = 32 and ν = 0.45, the
     step comes from the cells' |u| + c = 3.13 while h_RR bounds the fan by 18.7, so the face's
     Courant number is near 2.7 and LLF drives a depth negative in the first steps. The chord
-    gives 5.31 (the exact shock is at 4.71), and every scheme stays positive. On 200 000 random
-    pairs of states, with depth ratios down to 10⁻⁸ and speeds up to about c, the chord's bound
-    stayed below twice the larger |u| + c of the pair. That factor is an observation, not a proof.
+    gives 5.31, the paper's 5.3080 (the exact shock is at 4.71), and every scheme stays
+    positive. On 200 000 random pairs of states, with depth ratios down to 10⁻⁸ and speeds up to
+    about c, the chord's bound stayed below twice the larger |u| + c of the pair. That factor is
+    an observation, not a proof.
   - The bound holds up to rounding only, as Euler's does (`crates/kernels/src/euler.rs`,
     Rounding). It needs `math::sqrt` and arithmetic, and no other function.
 - **Hydrostatic reconstruction** (Audusse, Bouchut, Bristeau, Klein and Perthame, SIAM J. Sci.
@@ -101,14 +103,17 @@ feasible. They are no thresholds: each task derives or measures its own.
 - **The source term** of a cell, with its states "lo" and "hi" at its low and high face and the
   h* of its own side of those faces, enters the momentum only:
 
-  S = ½g(h*²_hi − h*²_lo) − ½g(h_hi + h_lo)((h_hi + b_hi) − (h_lo + b_lo)).
+  S = (½g h*²_hi − ½g h*²_lo) − ½g(h_hi + h_lo)((h_hi + b_hi) − (h_lo + b_lo)).
 
   This is the sum of Audusse et al.'s interface and centred terms (their 2.14 and the second-order
   S_c), written with the surface level h + b.
   - **At rest** the second term is zero, and the first is the difference of the two faces' fluxes
     ½gh*². S is in units of a flux difference, and the update multiplies it by the same factor
-    βΔt/Δx as the flux difference. Where h + b is exact in `f64`, donor cell then keeps the lake
-    bit for bit; elsewhere rounding moves it (Checks).
+    βΔt/Δx as the flux difference. **Each pressure ½gh*² is computed and rounded exactly as the
+    physical flux computes it,** and only then subtracted: ½g(h*²_hi − h*²_lo) rounds
+    differently, and leaves a momentum of round-off. With that, donor cell keeps the lake bit for
+    bit where h + b and h* are exact in `f64`, g = 9.8 included; elsewhere rounding moves it
+    (Checks).
   - **On a flat bed** h* = h, and S is zero for donor cell and round-off for PLM.
 - **PLM** reconstructs h, u, v and b. At rest the slopes of h and b are opposite, because every
   limiter is an odd function, so h + b keeps its level at the faces up to rounding. Audusse et al.
@@ -146,7 +151,7 @@ outflow boundaries; the others are periodic.
 - **Steady flow over a bump:** the flow hu = q, h = h₀(1 − ¼ · 16x²(1 − x)²), v = 0, and b from
   Bernoulli's relation u²/2 + g(h + b) = const (SWASHES, arXiv:1110.0288, equation 8; choosing h
   and solving for b is its inverse method, § 3.2). With h₀ = 1/g and q = 0.3 h₀ it is subcritical
-  everywhere, with a Froude number of at most 0.46. To t = ¼.
+  everywhere, with a Froude number of at most 0.3/0.75^1.5 ≈ 0.462. To t = ¼.
 
 **The anchor** (ADR-0007, point 3) is Toro, Müller and Siviglia, *Bounds for wave speeds in the
 Riemann problem*, 2020, arXiv:2005.04898, Table 10: the star depth and velocity of five tests at
@@ -157,14 +162,24 @@ g = 9.8. The planner solved all five from the data in the paper:
 | 1 | 1, 0, 0.7, 0 | 0.843087 | 0.8430 | 0.512163 | 0.5121 |
 | 2 | 0.001, 0, 1, 0 | 0.066830 | 0.0668 | −4.642433 | −4.6424 |
 | 3 | 1, 3, 0.5, 0 | 1.167107 | 1.1671 | 2.495945 | 2.4959 |
-| 4 | 1, 100, 0.5, 0 | 19.083932 | 19.0839 | 58.934100 | 58.9341 |
+| 4 | 1, 100, 0.5, 0 | 19.083932 | 19.0839 | 58.934100 | 58.9340 |
 | 5 | 1, −5, 1, 5 | 0.040564 | 0.0406 | 0 | 0 |
 
-Tests 2 to 5 round to the table. **Test 1 does not: the table truncates it** (rounding gives
-0.8431 and 0.5122). So the comparison is that each solved value lies within one unit of the last
-printed digit, for all five. As a second anchor for test 1, its star state satisfies Stoker's
-polynomial for the dam break as SWASHES § 4.1.1 prints it. Tests 1, 2, 3 and 5 are also runs;
-test 4 anchors the solver only.
+**The table does not round consistently.** Test 1's exact values round to 0.8431 and 0.5122, and
+test 4's velocity to 58.9341. So "to the printed digits" becomes: a solved value lies within one
+unit of the last printed digit. That holds for every h* and u* of the table but test 4's u*, which
+is off by 1.003 units.
+
+- **The anchor is** the nine other values, and the exact outer wave speeds S_L and S_R of all five
+  tests, printed to four decimals in the paper's Tables 12 and 11. The planner's ten speeds agree
+  to 0.51 units or better, test 4's 56.6632 and 60.5197 included, and those two depend on its u*
+  only through h*.
+- **Test 4's printed u* is left out by name,** with this reason in the test, instead of a wider
+  tolerance for all.
+- As a second source for test 1, its star state satisfies Stoker's polynomial for the dam break as
+  SWASHES § 4.1.1 prints it.
+
+Tests 1, 2, 3 and 5 are also runs; test 4 anchors the solver only.
 
 **The exact solver** follows M2's `reference::euler`: arithmetic only, the root of φ and square
 roots by iterations with named limits and asserted convergence. Inside a rarefaction c is linear in
@@ -181,9 +196,9 @@ From `m3-reference-contract`:
   force. The bed keeps its values up to round-off. The margins count the source's rounding;
 - **lake at rest,** for every row that declares `well_balanced`: |hu| and |h + b − η₀| stay below
   a rounding bound that the session derives, as a number of units 2⁻⁵³ per step times the steps
-  taken. `docs/ARCHITECTURE.md` § 7.2 says "to a few ULP"; this plan reads it as a few ULP a step
-  (open question 2). Prototype: over 2 beds, 3 water levels, 3 grids and every scheme of the
-  rows, |hu|/√g and |h + b − η₀| stayed within 2 units of 2⁻⁵³ per step taken, with h + b ≤ 1.
+  taken. ADR-0007's table asks for "exact or a few ULP"; a few ULP a step is looser, and needs that
+  row edited (open question 2). Prototype: over 2 beds, 3 water levels, 3 grids, every scheme
+  of the rows: |hu|/√g and |h + b − η₀| stayed within 2 units of 2⁻⁵³ per step taken, with h + b ≤ 1.
   A centred source without the hydrostatic step gives |hu|/√g = 0.016 at N = 64, some 10¹⁴ units.
 
 From `m3-reference-riemann`, for every row, derived as M2's are, with no measured ceiling on a
@@ -262,7 +277,7 @@ app's approval; the table names what it needs beyond that.
 
 | Task | Code owner's approval | Label |
 |---|---|---|
-| `m3-reference-contract` | yes: `crates/reference/` | none |
+| `m3-reference-contract` | yes: `crates/reference/`, ADR-0007 and ADR-0042 | none |
 | `m3-reference-riemann` | yes: `crates/reference/` | none |
 | `m3-reference-smooth` | yes: `crates/reference/` | none |
 | `m3-reference-rows` | yes: `crates/reference/` | none |
@@ -287,6 +302,10 @@ Shallow water's contract in `reference`, and the generic checks on it.
   existing row. The property selects the lake's check; a row of another system that claims it is
   refused.
 - The derived margins: conservation with the source's rounding, and the lake's units per step.
+- **The policy edits that open question 2 asks for,** in place (ADR-20261222-1352): ADR-0007's row
+  on invariants, for the lake's bound per step; ADR-0042, point 2, for the steady flow as an anchor
+  of the bed's source term; and `docs/ARCHITECTURE.md` § 7.2 to match. If the answer is another
+  option, the edits follow it.
 - **Positive control,** independent of `kernels`: donor cell with Rusanov's flux, hydrostatic
   reconstruction, the source and forward Euler.
 - **Negative controls:** no source, and a centred one, −g h̄ Δb, each fail the lake; a scheme that
@@ -299,7 +318,7 @@ Shallow water's contract in `reference`, and the generic checks on it.
 `reference::shallow_water`: the exact solver, the exact averages of the five Riemann problems, and
 the checks "moved correctly", shock position and outflow.
 
-- Self-tests: the anchor's five star states to one unit of the last printed digit; Stoker's
+- Self-tests: the anchor's star states and outer wave speeds, as "The anchor" says; Stoker's
   polynomial at test 1; the iterations converge within their limits and fail their assertions with
   too few; averages match a quadrature of the sampled solution and conserve each total.
 - **Positive controls:** donor cell with LLF and with HLLE over the chord's bound, and with
@@ -343,7 +362,8 @@ bound, and `AdmissibleStates` (Numerics). It has no source yet. The module doc d
 with the concavity of φ.
 
 The face frame asserts that the direction is x or y. The tests compare bits where the values are
-dyadic; the bounds are compared with the outer wave speeds of the anchor's five tests.
+dyadic. The bounds hold the exact outer wave speeds of the anchor's five tests, and before the
+widening they are the paper's TMSb values (its Tables 11 and 12).
 
 ### m3-source-terms
 
@@ -373,9 +393,10 @@ In `kernels::shallow_water::hydrostatic` (new): `Hydrostatic<R>`, a
 `RiemannSolver<ShallowWater>` over an inner `R`, LLF or HLLE, and `BedSource`, the `SourceTerm` of
 Numerics. Both compute b* and h* with one shared function, so that they agree bit for bit.
 
-Tests: on a flat bed the flux is the inner solver's, bitwise; at rest over a submerged step with
-dyadic data the flux difference equals the source, bitwise; the flux of the bed is zero; the flux
-and the source are mirror symmetric; h*_K ≤ 0 on either side clears the flag.
+Tests: on a flat bed the flux is the inner solver's, bitwise; at rest over a submerged step the
+flux difference equals the source, bitwise, with dyadic h and b and g = 9.8, so that a source that
+rounds its pressures in another way fails; the flux of the bed is zero; the flux and the source
+are mirror symmetric; h*_K ≤ 0 on either side clears the flag.
 
 ### m3-combinations
 
@@ -456,18 +477,20 @@ The session that uses a statement checks it against its source, as in M2.
 
    Recommended: (a). The interface review takes it up again with M4 in view.
 
-2. **The references for the source term.** ADR-0042, point 2, anchors shallow water in the exact
-   dam break and the lake at rest, and in another line "source terms" in manufactured solutions
-   generated with SymPy.
-   - (a) **The lake and the exact steady flow over a bump,** with "a few ULP" read as a few ULP a
-     step. Pro: both exact, no new tool. Con: neither is a moving solution over a bed; the
-     per-stage test of `m3-source-terms` covers the error that this could hide.
+2. **The references for the source term.** Two ADRs bear on it. ADR-0042, point 2, anchors shallow
+   water in "the exact dam break and the lake at rest", and in another line "source terms" in
+   "SymPy-generated manufactured solutions". ADR-0007's table compares the lake at rest "exact or a
+   few ULP", which nobody may change without you; round-off builds up over a run's steps.
+   - (a) **The lake, to a few ULP a step, and the exact steady flow over a bump.**
+     `m3-reference-contract` edits both ADRs to say so. Pro: both exact, no new tool. Con: it
+     loosens ADR-0007's row, and neither problem is a moving solution over a bed; the per-stage
+     test of `m3-source-terms` covers the error that this could hide.
    - (b) **(a), and an exact wave on a uniform slope:** a flat-bed solution seen from a frame that
      accelerates with the slope. Pro: it moves. Con: it is not periodic, so it needs a window away
      from the boundaries and more reference code.
    - (c) **(a), and a SymPy manufactured solution.** Pro: ADR-0042's line read literally. Con: the
      Python toolchain, a protected task in `tools/`, and a forcing term in the solver that depends
-     on place and time.
+     on place and time. The lake's bound needs its edit under every option.
 
    Recommended: (a). (c) comes with the first source term that has no exact solution.
 
