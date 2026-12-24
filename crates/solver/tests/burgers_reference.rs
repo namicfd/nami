@@ -10,9 +10,10 @@
 //! name a test gives must be the name of the types it runs ([`name_of`]), so a combination cannot
 //! run under another's row.
 //!
-//! The entries of `solver::problem::COMBINATIONS` are run against their rows by two test files,
+//! The entries of `solver::problem::COMBINATIONS` are run against their rows by three test files,
 //! split by the system whose type's name starts each entry's ([`RUNNERS`]):
-//! `advection_reference.rs` runs linear advection's, and this file Burgers'.
+//! `advection_reference.rs` runs linear advection's, this file Burgers', and `euler_reference.rs`
+//! those of the Euler equations.
 //! [`combinations_listed`] lists every combination that a test here runs, and
 //! [`every_entry_of_combinations_is_run_against_its_row`] fails unless each entry of
 //! `COMBINATIONS` starts with the name of exactly one system of [`RUNNERS`], the list holds each
@@ -25,8 +26,7 @@
 //! a line with no arm fails.
 //!
 //! Unlike `advection_reference.rs`, whose listing test runs its lines too, this file runs each
-//! line once, [`LINES_PER_THREAD`] lines to a thread, all threads at once: a debug build takes over
-//! 120 s to run the Burgers lines one after another, let alone twice.
+//! line once, [`LINES_PER_THREAD`] lines to a thread, all threads at once, to keep the suite short.
 
 use core::any;
 use core::marker::PhantomData;
@@ -110,8 +110,11 @@ const THIS_FILE: &str = "tests/burgers_reference.rs";
 /// each with the name of the system whose combinations it runs: the last segment of the path of
 /// the system's type, with which each of its combinations' type names starts. A new system's
 /// combinations need a test file of their own and a line here and in the other files' copies.
-const RUNNERS: [(&str, &str); 2] =
-    [("Advection", "tests/advection_reference.rs"), ("Burgers", THIS_FILE)];
+const RUNNERS: [(&str, &str); 3] = [
+    ("Advection", "tests/advection_reference.rs"),
+    ("Burgers", THIS_FILE),
+    ("Euler", "tests/euler_reference.rs"),
+];
 
 /// The test file of [`RUNNERS`] that runs the entry `type_name` of
 /// `solver::problem::COMBINATIONS`: the one whose system's name starts it. It fails an entry
@@ -535,8 +538,8 @@ fn combinations_listed() -> [Listed; 21] {
 }
 
 // Goal: every entry of `solver::problem::COMBINATIONS` is run against its row by exactly one of
-// the two reference test files, so that a new combination of the solver cannot go unverified
-// (ADR-0042, point 1): an entry that neither file runs fails, and so do one that both run and a
+// the three reference test files, so that a new combination of the solver cannot go unverified
+// (ADR-0042, point 1): an entry that no file runs fails, and so do one that two run and a
 // listed type that is not an entry. This file's entries are the lines of
 // `combinations_listed`, each with a row in the table, and
 // `every_burgers_combination_passes_the_checks_of_its_row` runs every line against its row, so

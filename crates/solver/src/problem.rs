@@ -26,6 +26,10 @@
 //! (`docs/exec-plans/active/m1-burgers/plan.md`, decision 1): donor cell under forward Euler with
 //! LLF, HLLE or the exact Riemann solver, such as [`BurgersDonorCellExact`], and PLM with each
 //! limiter and each of the three under SSP-RK2 or SSP-RK3, such as [`BurgersPlmMcExactSspRk3`].
+//! M2 adds twenty-one for the Euler equations of gas dynamics, one per Euler row of that table
+//! (`docs/exec-plans/active/m2-euler/plan.md`, `m2-reference-rows`), paired as Burgers' are with
+//! HLLC in place of the exact solver, such as [`EulerDonorCellHllc`] and [`EulerPlmMcHllcSspRk3`],
+//! each with periodic or outflow boundaries.
 //! [`COMBINATIONS`] lists them all, as it lists every combination declared here.
 //!
 //! A problem binary may compile several combinations and run the one that its configuration
@@ -40,11 +44,13 @@ use base::rows::{VariableCount, VariableIndex};
 use kernels::advection::{Advection, Scalar};
 use kernels::burgers::{Burgers, ExactBurgers};
 use kernels::coordinates::{Cartesian, Coordinates};
+use kernels::euler::hllc::Hllc;
+use kernels::euler::{Euler, EulerConserved, EulerPrimitive};
 use kernels::integrator::{FORWARD_EULER, SSP_RK2, SSP_RK3, Table};
 use kernels::limiter::{Minmod, MonotonizedCentral, VanLeer};
 use kernels::reconstruct::{DonorCell, Plm, Reconstruction};
 use kernels::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
-use kernels::system::{EquationSystem, WaveSpeedBounds};
+use kernels::system::{AdmissibleStates, EquationSystem, WaveSpeedBounds};
 use mesh::block::{BlockMut, Geometry};
 
 use crate::config::{Config, Key};
@@ -57,8 +63,9 @@ use crate::time_loop::InitError;
 /// The boundary condition of a run is not part of it: the configuration chooses it at init, for
 /// each block face, among those that the combination allows ([`Combination::BOUNDARIES`]).
 pub trait Combination {
-    /// The equation system, with the bounds on its Riemann fan and its variables.
-    type System: WaveSpeedBounds + Variables;
+    /// The equation system, with the bounds on its Riemann fan, its admissible states, which the
+    /// solver holds every state it converts to, and its variables.
+    type System: WaveSpeedBounds + AdmissibleStates + Variables;
     /// The reconstruction of face states from cell averages; its ghost width sets the block's.
     type Reconstruction: Reconstruction;
     /// The numerical flux at a face.
@@ -76,8 +83,8 @@ pub trait Combination {
     /// doc comment derives. For linear advection it is 1 for donor cell under forward Euler,
     /// which is monotone for ν ≤ 1, and ½ for PLM under SSP-RK2 or SSP-RK3, which is TVD for
     /// ν ≤ ½ (the M0b plan, Numerics); Burgers' rows derive theirs per Riemann solver (the M1
-    /// plan, Courant limits). `Solver::init` refuses a larger `time.courant`. It has no
-    /// default, so that each combination states its own.
+    /// plan, Courant limits), and Euler's on the linearised system. `Solver::init` refuses a larger
+    /// `time.courant`. It has no default, so that each combination states its own.
     const COURANT_MAX: f64;
 }
 
@@ -143,12 +150,20 @@ impl Named for ExactBurgers {
     const NAME: &'static str = "exact";
 }
 
+impl Named for Hllc {
+    const NAME: &'static str = "HLLC";
+}
+
 impl Named for Advection {
     const NAME: &'static str = "advection";
 }
 
 impl Named for Burgers {
     const NAME: &'static str = "burgers";
+}
+
+impl Named for Euler {
+    const NAME: &'static str = "euler";
 }
 
 /// The components of a combination that a configuration chooses (ADR-0035, point 2), each
@@ -337,6 +352,53 @@ impl Variables for Burgers {
     }
 }
 
+/// The density of the Euler equations, conserved and primitive.
+const EULER_DENSITY: VariableIndex = VariableIndex::new(0);
+
+/// The components along x, y and z of the momentum of the Euler equations in a conserved state, and
+/// of the velocity in a primitive one.
+const EULER_VECTOR: [VariableIndex; 3] =
+    [VariableIndex::new(1), VariableIndex::new(2), VariableIndex::new(3)];
+
+/// The total energy of the Euler equations in a conserved state, and the pressure in a primitive
+/// one.
+const EULER_ENERGY: VariableIndex = VariableIndex::new(4);
+
+/// The five values of a state of the Euler equations, in variable order: the density, the vector
+/// and the energy or the pressure.
+fn euler_load<Read: FnMut(VariableIndex) -> f64>(mut value: Read) -> (f64, [f64; 3], f64) {
+    (value(EULER_DENSITY), EULER_VECTOR.map(&mut value), value(EULER_ENERGY))
+}
+
+/// Hands the five values of a state of the Euler equations to `store`, in variable order.
+fn euler_store<Write: FnMut(VariableIndex, f64)>(state: (f64, [f64; 3], f64), mut store: Write) {
+    store(EULER_DENSITY, state.0);
+    EULER_VECTOR.into_iter().zip(state.1).for_each(|(index, value)| store(index, value));
+    store(EULER_ENERGY, state.2);
+}
+
+impl Variables for Euler {
+    const COUNT: VariableCount = VariableCount::new(5);
+
+    fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> EulerConserved {
+        let (density, momentum, energy) = euler_load(value);
+        EulerConserved { density, momentum, energy }
+    }
+
+    fn primitive_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> EulerPrimitive {
+        let (density, velocity, pressure) = euler_load(value);
+        EulerPrimitive { density, velocity, pressure }
+    }
+
+    fn conserved_store<Write: FnMut(VariableIndex, f64)>(state: EulerConserved, store: Write) {
+        euler_store((state.density, state.momentum, state.energy), store);
+    }
+
+    fn primitive_store<Write: FnMut(VariableIndex, f64)>(state: EulerPrimitive, store: Write) {
+        euler_store((state.density, state.velocity, state.pressure), store);
+    }
+}
+
 /// A coordinate system that the solver builds for each block from its geometry.
 pub trait BlockCoordinates: Coordinates + Sized {
     /// The coordinates of a block at `geometry`.
@@ -357,14 +419,15 @@ impl BlockCoordinates for Cartesian {
 /// Every selectable combination is verified (ADR-0042, point 1), and this is the list that a new
 /// one cannot avoid: tidy's `combination-listed` rule fails an `impl Combination` in the `src`
 /// of any crate under `crates/`, outside test code, that is not in this file or whose type is
-/// not named here. Each entry's type name starts with its system's, `Advection` or `Burgers`,
-/// and that picks the one test file that runs it: `tests/advection_reference.rs` for linear
-/// advection, `tests/burgers_reference.rs` for Burgers' equation. Each fails an entry of its
+/// not named here. Each entry's type name starts with its system's, `Advection`, `Burgers` or
+/// `Euler`, and that picks the one test file that runs it: `tests/advection_reference.rs` for
+/// linear advection, `tests/burgers_reference.rs` for Burgers' equation,
+/// `tests/euler_reference.rs` for the Euler equations. Each fails an entry of its
 /// system that has no line in its list of the combinations it runs or no row in
-/// `reference::combinations::TABLE`, and an entry that neither file runs, and runs the checks of
-/// each entry's row on it. A row with no entry does not fail, since a reference lands before the
+/// `reference::combinations::TABLE`, and an entry that none of the files runs, and runs the checks
+/// of each entry's row on it. A row with no entry does not fail, since a reference lands before the
 /// combination it tests.
-pub const COMBINATIONS: [&str; 35] = [
+pub const COMBINATIONS: [&str; 56] = [
     "AdvectionDonorCellLlf",
     "AdvectionDonorCellHlle",
     "AdvectionPlmMinmodLlfSspRk2",
@@ -400,6 +463,27 @@ pub const COMBINATIONS: [&str; 35] = [
     "BurgersPlmMcHlleSspRk3",
     "BurgersPlmMcExactSspRk2",
     "BurgersPlmMcExactSspRk3",
+    "EulerDonorCellLlf",
+    "EulerDonorCellHlle",
+    "EulerDonorCellHllc",
+    "EulerPlmMinmodLlfSspRk2",
+    "EulerPlmMinmodLlfSspRk3",
+    "EulerPlmMinmodHlleSspRk2",
+    "EulerPlmMinmodHlleSspRk3",
+    "EulerPlmMinmodHllcSspRk2",
+    "EulerPlmMinmodHllcSspRk3",
+    "EulerPlmVanLeerLlfSspRk2",
+    "EulerPlmVanLeerLlfSspRk3",
+    "EulerPlmVanLeerHlleSspRk2",
+    "EulerPlmVanLeerHlleSspRk3",
+    "EulerPlmVanLeerHllcSspRk2",
+    "EulerPlmVanLeerHllcSspRk3",
+    "EulerPlmMcLlfSspRk2",
+    "EulerPlmMcLlfSspRk3",
+    "EulerPlmMcHlleSspRk2",
+    "EulerPlmMcHlleSspRk3",
+    "EulerPlmMcHllcSspRk2",
+    "EulerPlmMcHllcSspRk3",
 ];
 
 /// The boundary conditions of every combination of linear advection and of Burgers' equation: their
@@ -1014,6 +1098,361 @@ impl Combination for BurgersPlmMcExactSspRk3 {
     const INTEGRATOR: Table = SSP_RK3;
 }
 
+/// The boundary conditions of every combination of the Euler equations: their rows in
+/// `reference::combinations::TABLE` list both.
+const BOUNDARIES_PERIODIC_OUTFLOW: &[Boundary] = &[Boundary::Periodic, Boundary::Outflow];
+
+/// The largest Courant number of the Euler equations with donor cell, LLF, HLLE or HLLC, and
+/// forward Euler: 1, the `courant_limit` of their rows in `reference::combinations::TABLE`, whose
+/// doc comment derives it on the linearised system: no weight of a characteristic field's update
+/// is negative for ν ≤ 1, and the scheme is unstable above. Nothing is proven of the nonlinear
+/// scheme at a strong shock.
+const COURANT_MAX_EULER_DONOR_CELL: f64 = 1.0;
+
+/// The largest Courant number of the Euler equations with PLM, any of the three limiters, LLF, HLLE
+/// or HLLC, and SSP-RK2 or SSP-RK3: ½, the `courant_limit` of their rows in
+/// `reference::combinations::TABLE`, whose doc comment derives it on the linearised system: a
+/// field's new average in a forward-Euler stage is a convex combination of its values in four face
+/// states for ν ≤ ½, which the SSP integrators keep. The row proves ½; it does not show it to be
+/// sharp.
+const COURANT_MAX_EULER_PLM: f64 = 0.5;
+
+/// The Euler equations with donor cell, LLF and forward Euler, in Cartesian coordinates with
+/// periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerDonorCellLlf;
+
+impl Combination for EulerDonorCellLlf {
+    type Coordinates = Cartesian;
+    type Reconstruction = DonorCell;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_DONOR_CELL;
+    const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// The Euler equations with donor cell, HLLE and forward Euler, in Cartesian coordinates with
+/// periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerDonorCellHlle;
+
+impl Combination for EulerDonorCellHlle {
+    type Coordinates = Cartesian;
+    type Reconstruction = DonorCell;
+    type Riemann = Hlle;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_DONOR_CELL;
+    const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// The Euler equations with donor cell, HLLC and forward Euler, in Cartesian coordinates with
+/// periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerDonorCellHllc;
+
+impl Combination for EulerDonorCellHllc {
+    type Coordinates = Cartesian;
+    type Reconstruction = DonorCell;
+    type Riemann = Hllc;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_DONOR_CELL;
+    const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// The Euler equations with PLM and the minmod limiter, LLF and SSP-RK2, in Cartesian coordinates
+/// with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMinmodLlfSspRk2;
+
+impl Combination for EulerPlmMinmodLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The Euler equations with PLM and the minmod limiter, LLF and SSP-RK3, in Cartesian coordinates
+/// with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMinmodLlfSspRk3;
+
+impl Combination for EulerPlmMinmodLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The Euler equations with PLM and the minmod limiter, HLLE and SSP-RK2, in Cartesian coordinates
+/// with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMinmodHlleSspRk2;
+
+impl Combination for EulerPlmMinmodHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hlle;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The Euler equations with PLM and the minmod limiter, HLLE and SSP-RK3, in Cartesian coordinates
+/// with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMinmodHlleSspRk3;
+
+impl Combination for EulerPlmMinmodHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hlle;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The Euler equations with PLM and the minmod limiter, HLLC and SSP-RK2, in Cartesian coordinates
+/// with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMinmodHllcSspRk2;
+
+impl Combination for EulerPlmMinmodHllcSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hllc;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The Euler equations with PLM and the minmod limiter, HLLC and SSP-RK3, in Cartesian coordinates
+/// with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMinmodHllcSspRk3;
+
+impl Combination for EulerPlmMinmodHllcSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hllc;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The Euler equations with PLM and the van Leer limiter, LLF and SSP-RK2, in Cartesian coordinates
+/// with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmVanLeerLlfSspRk2;
+
+impl Combination for EulerPlmVanLeerLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The Euler equations with PLM and the van Leer limiter, LLF and SSP-RK3, in Cartesian coordinates
+/// with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmVanLeerLlfSspRk3;
+
+impl Combination for EulerPlmVanLeerLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The Euler equations with PLM and the van Leer limiter, HLLE and SSP-RK2, in Cartesian
+/// coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmVanLeerHlleSspRk2;
+
+impl Combination for EulerPlmVanLeerHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hlle;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The Euler equations with PLM and the van Leer limiter, HLLE and SSP-RK3, in Cartesian
+/// coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmVanLeerHlleSspRk3;
+
+impl Combination for EulerPlmVanLeerHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hlle;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The Euler equations with PLM and the van Leer limiter, HLLC and SSP-RK2, in Cartesian
+/// coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmVanLeerHllcSspRk2;
+
+impl Combination for EulerPlmVanLeerHllcSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hllc;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The Euler equations with PLM and the van Leer limiter, HLLC and SSP-RK3, in Cartesian
+/// coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmVanLeerHllcSspRk3;
+
+impl Combination for EulerPlmVanLeerHllcSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hllc;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The Euler equations with PLM and the MC limiter, LLF and SSP-RK2, in Cartesian coordinates with
+/// periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMcLlfSspRk2;
+
+impl Combination for EulerPlmMcLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The Euler equations with PLM and the MC limiter, LLF and SSP-RK3, in Cartesian coordinates with
+/// periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMcLlfSspRk3;
+
+impl Combination for EulerPlmMcLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The Euler equations with PLM and the MC limiter, HLLE and SSP-RK2, in Cartesian coordinates with
+/// periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMcHlleSspRk2;
+
+impl Combination for EulerPlmMcHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hlle;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The Euler equations with PLM and the MC limiter, HLLE and SSP-RK3, in Cartesian coordinates with
+/// periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMcHlleSspRk3;
+
+impl Combination for EulerPlmMcHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hlle;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The Euler equations with PLM and the MC limiter, HLLC and SSP-RK2, in Cartesian coordinates with
+/// periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMcHllcSspRk2;
+
+impl Combination for EulerPlmMcHllcSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hllc;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The Euler equations with PLM and the MC limiter, HLLC and SSP-RK3, in Cartesian coordinates with
+/// periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct EulerPlmMcHllcSspRk3;
+
+impl Combination for EulerPlmMcHllcSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hllc;
+    type System = Euler;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_EULER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
 #[cfg(test)]
 mod tests {
     use core::any::type_name;
@@ -1023,6 +1462,7 @@ mod tests {
     use kernels::advection::{Advection, Scalar};
     use kernels::burgers::Burgers;
     use kernels::coordinates::{Cartesian, CellPosition, Coordinates as _};
+    use kernels::euler::{Euler, EulerConserved, EulerPrimitive};
     use kernels::system::Direction;
     use mesh::block::{AxisGeometry, Geometry};
     use reference::combinations::TABLE;
@@ -1040,7 +1480,13 @@ mod tests {
         BurgersPlmMinmodHlleSspRk3, BurgersPlmMinmodLlfSspRk2, BurgersPlmMinmodLlfSspRk3,
         BurgersPlmVanLeerExactSspRk2, BurgersPlmVanLeerExactSspRk3, BurgersPlmVanLeerHlleSspRk2,
         BurgersPlmVanLeerHlleSspRk3, BurgersPlmVanLeerLlfSspRk2, BurgersPlmVanLeerLlfSspRk3,
-        COMBINATIONS, Scheme, Selectable, Variables as _,
+        COMBINATIONS, EulerDonorCellHllc, EulerDonorCellHlle, EulerDonorCellLlf,
+        EulerPlmMcHllcSspRk2, EulerPlmMcHllcSspRk3, EulerPlmMcHlleSspRk2, EulerPlmMcHlleSspRk3,
+        EulerPlmMcLlfSspRk2, EulerPlmMcLlfSspRk3, EulerPlmMinmodHllcSspRk2,
+        EulerPlmMinmodHllcSspRk3, EulerPlmMinmodHlleSspRk2, EulerPlmMinmodHlleSspRk3,
+        EulerPlmMinmodLlfSspRk2, EulerPlmMinmodLlfSspRk3, EulerPlmVanLeerHllcSspRk2,
+        EulerPlmVanLeerHllcSspRk3, EulerPlmVanLeerHlleSspRk2, EulerPlmVanLeerHlleSspRk3,
+        EulerPlmVanLeerLlfSspRk2, EulerPlmVanLeerLlfSspRk3, Scheme, Selectable, Variables as _,
     };
 
     /// The name of an equation system as `reference::combinations::TABLE` spells it.
@@ -1055,6 +1501,10 @@ mod tests {
 
     impl SystemName for Burgers {
         const NAME: &'static str = "Burgers";
+    }
+
+    impl SystemName for Euler {
+        const NAME: &'static str = "Euler";
     }
 
     /// An entry of COMBINATIONS: its type's name, its system's name in the table, its scheme,
@@ -1077,10 +1527,40 @@ mod tests {
         (name, system, C::SCHEME, C::COURANT_MAX, C::BOUNDARIES)
     }
 
+    /// The entries of the combinations of the Euler equations, as [`entries`] lists them.
+    fn entries_euler() -> [Entry; 21] {
+        let entries = [
+            entry::<EulerDonorCellLlf>(["donor cell", "LLF", "forward Euler"]),
+            entry::<EulerDonorCellHlle>(["donor cell", "HLLE", "forward Euler"]),
+            entry::<EulerDonorCellHllc>(["donor cell", "HLLC", "forward Euler"]),
+            entry::<EulerPlmMinmodLlfSspRk2>(["PLM minmod", "LLF", "SSP-RK2"]),
+            entry::<EulerPlmMinmodLlfSspRk3>(["PLM minmod", "LLF", "SSP-RK3"]),
+            entry::<EulerPlmMinmodHlleSspRk2>(["PLM minmod", "HLLE", "SSP-RK2"]),
+            entry::<EulerPlmMinmodHlleSspRk3>(["PLM minmod", "HLLE", "SSP-RK3"]),
+            entry::<EulerPlmMinmodHllcSspRk2>(["PLM minmod", "HLLC", "SSP-RK2"]),
+            entry::<EulerPlmMinmodHllcSspRk3>(["PLM minmod", "HLLC", "SSP-RK3"]),
+            entry::<EulerPlmVanLeerLlfSspRk2>(["PLM van Leer", "LLF", "SSP-RK2"]),
+            entry::<EulerPlmVanLeerLlfSspRk3>(["PLM van Leer", "LLF", "SSP-RK3"]),
+            entry::<EulerPlmVanLeerHlleSspRk2>(["PLM van Leer", "HLLE", "SSP-RK2"]),
+            entry::<EulerPlmVanLeerHlleSspRk3>(["PLM van Leer", "HLLE", "SSP-RK3"]),
+            entry::<EulerPlmVanLeerHllcSspRk2>(["PLM van Leer", "HLLC", "SSP-RK2"]),
+            entry::<EulerPlmVanLeerHllcSspRk3>(["PLM van Leer", "HLLC", "SSP-RK3"]),
+            entry::<EulerPlmMcLlfSspRk2>(["PLM MC", "LLF", "SSP-RK2"]),
+            entry::<EulerPlmMcLlfSspRk3>(["PLM MC", "LLF", "SSP-RK3"]),
+            entry::<EulerPlmMcHlleSspRk2>(["PLM MC", "HLLE", "SSP-RK2"]),
+            entry::<EulerPlmMcHlleSspRk3>(["PLM MC", "HLLE", "SSP-RK3"]),
+            entry::<EulerPlmMcHllcSspRk2>(["PLM MC", "HLLC", "SSP-RK2"]),
+            entry::<EulerPlmMcHllcSspRk3>(["PLM MC", "HLLC", "SSP-RK3"]),
+        ];
+        let euler = entries.iter().filter(|(_, system, ..)| *system == "Euler").count();
+        assert_eq!(euler, entries.len(), "every entry is of the Euler equations");
+        entries
+    }
+
     /// The entries of every combination of this module, in the order of COMBINATIONS, each
     /// beside the scheme its type names, so that swapped component names fail.
-    fn entries() -> [Entry; 35] {
-        let entries = [
+    fn entries() -> Vec<Entry> {
+        let scalar = [
             entry::<AdvectionDonorCellLlf>(["donor cell", "LLF", "forward Euler"]),
             entry::<AdvectionDonorCellHlle>(["donor cell", "HLLE", "forward Euler"]),
             entry::<AdvectionPlmMinmodLlfSspRk2>(["PLM minmod", "LLF", "SSP-RK2"]),
@@ -1117,6 +1597,7 @@ mod tests {
             entry::<BurgersPlmMcExactSspRk2>(["PLM MC", "exact", "SSP-RK2"]),
             entry::<BurgersPlmMcExactSspRk3>(["PLM MC", "exact", "SSP-RK3"]),
         ];
+        let entries: Vec<Entry> = scalar.into_iter().chain(entries_euler()).collect();
         for (position, (name, ..)) in entries.iter().enumerate() {
             let repeated = entries.iter().take(position).any(|(earlier, ..)| earlier == name);
             assert!(!repeated, "{name} has one entry");
@@ -1127,7 +1608,7 @@ mod tests {
     // Goal: the scheme of each entry of COMBINATIONS names the components its type names, and
     // spells them as one row of its system in `reference::combinations::TABLE` does, so that a
     // configuration that spells them as the table does chooses it, and no two entries of one
-    // system share a scheme. Advection and Burgers' equation share their schemes' spellings,
+    // system share a scheme. The systems share spellings of their schemes,
     // and a problem fixes its system, so the scheme chooses among one system's entries. Method:
     // list the entries' types in the order of COMBINATIONS, each beside the scheme its type
     // names, so that swapped component names fail, check each name against its entry, and find
@@ -1280,6 +1761,41 @@ mod tests {
         });
         let zero = VariableIndex::new(0);
         assert_eq!(stored, [(zero, 0.1_f64.to_bits()), (zero, 7.0_f64.to_bits())]);
+    }
+
+    // Goal: Euler's five variables are, in order, the density, the three components of the momentum
+    // or the velocity along x, y and z, and the energy or the pressure. Loading reads each from its
+    // own variable and storing writes it there, bit for bit. Method: load states whose variable v
+    // is v + ½, and store states of five distinct values.
+    #[test]
+    fn euler_maps_its_state_onto_five_variables_in_order() {
+        assert_eq!(<Euler as super::Variables>::COUNT.value(), 5, "five variables");
+        let read = |variable: VariableIndex| f64::from(variable.value()) + 0.5;
+        let conserved = Euler::conserved_load(read);
+        assert_eq!(conserved.density.to_bits(), 0.5_f64.to_bits(), "the density");
+        let vector = [1.5_f64, 2.5, 3.5].map(f64::to_bits);
+        assert_eq!(conserved.momentum.map(f64::to_bits), vector, "the momentum along x, y and z");
+        assert_eq!(conserved.energy.to_bits(), 4.5_f64.to_bits(), "the energy");
+        let primitive = Euler::primitive_load(read);
+        assert_eq!(primitive.density.to_bits(), 0.5_f64.to_bits(), "the density");
+        assert_eq!(primitive.velocity.map(f64::to_bits), vector, "the velocity along x, y and z");
+        assert_eq!(primitive.pressure.to_bits(), 4.5_f64.to_bits(), "the pressure");
+
+        let expected = [(0, 2.0_f64), (1, -1.0), (2, 0.25), (3, 3.0), (4, 9.0)]
+            .map(|(variable, value)| (VariableIndex::new(variable), value.to_bits()));
+        let vector_stored = [-1.0, 0.25, 3.0];
+        let mut stored = Vec::new();
+        Euler::conserved_store(
+            EulerConserved { density: 2.0, momentum: vector_stored, energy: 9.0 },
+            |variable, value| stored.push((variable, value.to_bits())),
+        );
+        assert_eq!(stored, expected, "the conserved variables");
+        stored.clear();
+        Euler::primitive_store(
+            EulerPrimitive { density: 2.0, velocity: vector_stored, pressure: 9.0 },
+            |variable, value| stored.push((variable, value.to_bits())),
+        );
+        assert_eq!(stored, expected, "the primitive variables");
     }
 
     // Goal: a block's Cartesian coordinates take the block's spacing along each axis, so the
