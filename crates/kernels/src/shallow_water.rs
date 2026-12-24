@@ -67,8 +67,9 @@
 //! For nearly equal states p and q are as small as their rounding errors, and rounded to nearest
 //! the quotient can be 0/0. So the chord is used only where p > 0 and q > 0 as computed, and
 //! `ĥ = h_RR` elsewhere, which is a bound too. With the steps away from the fan (Rounding), the
-//! computed q can be 0 or less where p is as small as the rounding error of the deeper side's c,
-//! or where gh is so small that the lower bound on c is 0.
+//! computed q can be 0 or less where the exact q, which falls with the cube of p as p → 0, is as
+//! small as the rounding error of the deeper side's c, or where gh is so small that the lower
+//! bound on c is 0.
 //!
 //! **Why not `h_RR` everywhere.** At rest, the speed that `h_RR` gives for a shock into a state of
 //! depth a grows without limit as a → 0. The chord's ĥ tends to `2√2 √(a h_K)`, with `h_K` the
