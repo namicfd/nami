@@ -11,7 +11,8 @@
 //! mirror check holds bitwise.
 //!
 //! [`Registers`] holds a row's averages and stages for any flux of the two face states: [`Plm`]
-//! gives it the LLF flux of a u, and the Burgers controls of `crate::burgers` their own fluxes.
+//! gives it the LLF flux of a u, and the Burgers controls of `crate::burgers` their own fluxes. The
+//! Euler controls of `crate::euler` couple five rows, and share [`slope`] and [`shu_osher`].
 //!
 //! [`Doubled`] wraps a scheme and doubles its error against the exact solution: the control
 //! whose error ceiling must fail.
@@ -124,7 +125,7 @@ fn minmod(values: &[f64]) -> f64 {
 ///
 /// Every slope is symmetric in Δ⁻ and Δ⁺, bit for bit, as the mirror check needs, so swapping
 /// `behind` and `ahead` gives the same result (`the_slopes_are_symmetric_odd_and_limited`).
-fn slope<L: Slope>(behind: f64, ahead: f64) -> f64 {
+pub(crate) fn slope<L: Slope>(behind: f64, ahead: f64) -> f64 {
     assert!(behind.is_finite(), "the difference behind, {behind}, is finite");
     assert!(ahead.is_finite(), "the difference ahead, {ahead}, is finite");
     let sigma = match L::LIMITER {
@@ -144,11 +145,47 @@ fn slope<L: Slope>(behind: f64, ahead: f64) -> f64 {
 
 /// The weights of a Shu–Osher stage: of u⁰, and of the Euler step of the last stage.
 #[derive(Clone, Copy, Debug)]
-struct Weights {
+pub(crate) struct Weights {
     /// The weight of u⁰.
     initial: f64,
     /// The weight of the Euler step.
     stage: f64,
+}
+
+impl Weights {
+    /// Replaces the `averages` u by the weight of u⁰ times `initial` plus that of the Euler step
+    /// times u.
+    pub(crate) fn combine(self, averages: &mut [f64], initial: &[f64]) {
+        let Self { initial: weight_initial, stage: weight_stage } = self;
+        assert!(weight_initial > 0.0, "an SSP stage weighs u⁰ positively");
+        assert!(weight_stage > 0.0, "an SSP stage weighs its Euler step positively");
+        assert_eq!(averages.len(), initial.len(), "u⁰ has a value per cell");
+        for (average, start) in averages.iter_mut().zip(initial) {
+            *average = weight_initial * start + weight_stage * *average;
+        }
+    }
+}
+
+/// The stages of SSP-RK2: u⁽¹⁾ = u⁰ + Δt L(u⁰), and u¹ = ½ u⁰ + ½ (u⁽¹⁾ + Δt L(u⁽¹⁾)).
+const STAGES_TWO: [Option<Weights>; 2] = [None, Some(Weights { initial: 0.5, stage: 0.5 })];
+
+/// The stages of SSP-RK3: u⁽¹⁾ as in SSP-RK2, u⁽²⁾ = ¾ u⁰ + ¼ (u⁽¹⁾ + Δt L(u⁽¹⁾)) and
+/// u¹ = ⅓ u⁰ + ⅔ (u⁽²⁾ + Δt L(u⁽²⁾)).
+const STAGES_THREE: [Option<Weights>; 3] = [
+    None,
+    Some(Weights { initial: 0.75, stage: 0.25 }),
+    Some(Weights { initial: 1.0 / 3.0, stage: 2.0 / 3.0 }),
+];
+
+/// The stages of `integrator` in Shu–Osher form, in order: each is a forward-Euler step, whose
+/// result is then combined with u⁰ by the weights, if it has any.
+pub(crate) fn shu_osher(integrator: SspRungeKutta) -> &'static [Option<Weights>] {
+    let stages: &[Option<Weights>] = match integrator {
+        SspRungeKutta::Two => &STAGES_TWO,
+        SspRungeKutta::Three => &STAGES_THREE,
+    };
+    assert_eq!(stages.len(), usize::from(integrator.stages()), "one entry per stage");
+    stages
 }
 
 /// The registers of a PLM row on a periodic line, and its stages: the slope `L`, the integrator
@@ -192,32 +229,11 @@ impl Registers {
         assert!(ratio > 0.0, "a step moves time forward");
         assert_eq!(self.initial.len(), self.averages.len(), "u⁰ has a value per cell");
         self.initial.copy_from_slice(&self.averages);
-        // The first stage of both: u⁽¹⁾ = u⁰ + Δt L(u⁰).
-        self.euler::<L, F>(ratio, flux);
-        match I::INTEGRATOR {
-            SspRungeKutta::Two => {
-                // The second stage: u¹ = ½ u⁰ + ½ (u⁽¹⁾ + Δt L(u⁽¹⁾)).
-                self.euler::<L, F>(ratio, flux);
-                self.combine(Weights { initial: 0.5, stage: 0.5 });
+        for stage in shu_osher(I::INTEGRATOR) {
+            self.euler::<L, F>(ratio, flux);
+            if let Some(weights) = stage {
+                weights.combine(&mut self.averages, &self.initial);
             }
-            SspRungeKutta::Three => {
-                // The second and third: u⁽²⁾ = ¾ u⁰ + ¼ (u⁽¹⁾ + Δt L(u⁽¹⁾)) and
-                // u¹ = ⅓ u⁰ + ⅔ (u⁽²⁾ + Δt L(u⁽²⁾)).
-                self.euler::<L, F>(ratio, flux);
-                self.combine(Weights { initial: 0.75, stage: 0.25 });
-                self.euler::<L, F>(ratio, flux);
-                self.combine(Weights { initial: 1.0 / 3.0, stage: 2.0 / 3.0 });
-            }
-        }
-    }
-
-    /// Replaces the averages u by `weights.initial` u⁰ + `weights.stage` u.
-    fn combine(&mut self, weights: Weights) {
-        let Weights { initial: weight_initial, stage: weight_stage } = weights;
-        assert!(weight_initial > 0.0, "an SSP stage weighs u⁰ positively");
-        assert!(weight_stage > 0.0, "an SSP stage weighs its Euler step positively");
-        for (average, initial) in self.averages.iter_mut().zip(&self.initial) {
-            *average = weight_initial * initial + weight_stage * *average;
         }
     }
 

@@ -157,13 +157,14 @@ impl State {
 /// What the controls and the self-tests need of a state.
 #[cfg(test)]
 impl State {
-    /// The state of the conserved variables ρ, ρu, ρv, ρw and E, asserting it admissible.
-    pub(crate) fn from_conserved(conserved: [f64; 5]) -> Self {
+    /// The state of the conserved variables ρ, ρu, ρv, ρw and E of a gas of the ratio of specific
+    /// heats `gamma`, asserting it admissible.
+    pub(crate) fn of_gas(conserved: [f64; 5], gamma: f64) -> Self {
         let [density, normal, second, third, _] = conserved;
         let state = Self {
             density,
             velocity: [normal / density, second / density, third / density],
-            pressure: pressure(GAMMA, conserved),
+            pressure: pressure(gamma, conserved),
         };
         assert!(state.density > 0.0, "the density {density} is positive");
         assert!(state.pressure > 0.0, "the pressure {} is positive", state.pressure);
@@ -172,10 +173,20 @@ impl State {
 
     /// The physical flux along the normal, u U + p (0, 1, 0, 0, u).
     pub(crate) fn flux(self) -> [f64; 5] {
+        self.flux_of(self.conserved())
+    }
+
+    /// [`Self::flux`] with the state's `conserved` variables, for a caller that has them.
+    pub(crate) fn flux_of(self, conserved: [f64; 5]) -> [f64; 5] {
         let Self { velocity: [normal, ..], pressure, .. } = self;
-        let [mass, momentum, second, third, energy] =
-            self.conserved().map(|density| normal * density);
-        let flux = [mass, momentum + pressure, second, third, energy + normal * pressure];
+        let [density, momentum, second, third, energy] = conserved;
+        let flux = [
+            normal * density,
+            normal * momentum + pressure,
+            normal * second,
+            normal * third,
+            normal * energy + normal * pressure,
+        ];
         assert!(flux.iter().all(|part| part.is_finite()), "the flux of a state is finite");
         flux
     }
@@ -197,7 +208,12 @@ pub(crate) struct Riemann {
 /// a vacuum. It is at least p* whatever the waves are (Guermond and Popov 2016, Lemma 4.3), and the
 /// same bits for the mirrored states.
 pub(crate) fn rarefaction_pressure(left: State, right: State) -> f64 {
-    let (sound_left, sound_right) = (left.sound(), right.sound());
+    rarefaction_pressure_of(left, right, [left.sound(), right.sound()])
+}
+
+/// [`rarefaction_pressure`] with the `sounds` of the two states, for a caller that has them.
+pub(crate) fn rarefaction_pressure_of(left: State, right: State, sounds: [f64; 2]) -> f64 {
+    let [sound_left, sound_right] = sounds;
     let ([normal_left, ..], [normal_right, ..]) = (left.velocity, right.velocity);
     let remaining = sound_left + sound_right - 0.2 * (normal_right - normal_left);
     if remaining <= 0.0 {

@@ -82,7 +82,7 @@
         "reference::thresholds::tests::m2_constants_match_their_derivations",
         "reference::thresholds::tests::the_euler_measured_ceilings_match_their_controls"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m2-reference-rows",
