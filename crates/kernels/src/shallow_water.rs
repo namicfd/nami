@@ -54,8 +54,8 @@
 //! **The two-rarefaction depth** `h_RR = (2c_L + 2c_R + u_L − u_R)₊² / (16g)`, with (x)₊ the
 //! larger of x and 0, is the root of φ with the rarefaction's branch for both waves. It is at least
 //! h* (their Lemma 3), since the shock's branch lies above the rarefaction's: with `y = √(h/h_K) ≥
-//! 1`, that is (y + 1) √(y² + 1) ≥ 2√2 y, the product of y + 1 ≥ 2√y and y² + 1 ≥ 2y. Where the sum
-//! in the bracket is not positive, the fan opens a dry bed between two rarefactions.
+//! 1`, that is (y + 1) √(y² + 1) ≥ 2√2 y, the product of y + 1 ≥ 2√y and √(y² + 1) ≥ √(2y). Where
+//! the sum in the bracket is not positive, the fan opens a dry bed between two rarefactions.
 //!
 //! **The chord.** Let a be the smaller of `h_L` and `h_R`.
 //!
@@ -64,8 +64,11 @@
 //!   the chord, `ĥ = a + (h_RR − a) p/(p + q)` with `p = −φ(a)` and `q = φ(h_RR)`, is at least h*
 //!   and at most `h_RR`.
 //!
-//! For nearly equal states p and q are rounding errors, and the quotient can be 0/0. So the chord
-//! is used only where p > 0 and q > 0 as computed, and `ĥ = h_RR` elsewhere, which is a bound too.
+//! For nearly equal states p and q are as small as their rounding errors, and rounded to nearest
+//! the quotient can be 0/0. So the chord is used only where p > 0 and q > 0 as computed, and
+//! `ĥ = h_RR` elsewhere, which is a bound too. The steps away from the fan (Rounding) make both
+//! positive for such states. The computed q can be negative where gh is so small that the lower
+//! bound on c is 0.
 //!
 //! **Why not `h_RR` everywhere.** At rest, the speed that `h_RR` gives for a shock into a state of
 //! depth a grows without limit as a → 0. The chord's ĥ tends to `2√2 √(a h_K)`, with `h_K` the
@@ -102,14 +105,15 @@
 //!    bound holds its own state's range as computed. The smaller and the larger of two `f64`s are
 //!    exact.
 //!
-//! The margin is a few 10⁻¹⁵ of |u| + d where gh is a normal number: at most 1.1 · 10⁻¹⁴ in some
-//! 88 000 random pairs against a 100-digit solve, which is a sample and not a limit. Where gh is
+//! The margin is a few 10⁻¹⁵ of |u| + d where h and gh are normal numbers: at most 1.0 · 10⁻¹⁴ in
+//! some 58 000 random pairs against a 100-digit solve, with g and h from 10⁻³⁰⁰ to 10³⁰⁰, depths up
+//! to 10¹² apart and |u| up to 1000 c. That is a sample and not a limit. Where h or gh is
 //! subnormal, its rounding error can be a large part of it, and the bounds can be far too wide.
 //!
 //! **Where the run stops** ([`SignalSpeeds::UNBOUNDED`]), with the solver's message that names the
-//! cell: where gh is within two steps of the largest `f64`, where `g h_RR` is too large for an
-//! `f64`, or `h_RR` or a distance `d_K` is, and where ĥ is more than about 10¹⁵⁴ times the depth of
-//! a side.
+//! cell: where gh rounds to the largest `f64`, where the bound on `g h_RR`, on `h_RR` or on a
+//! distance `d_K` is too large for an `f64`, and where ĥ is more than about 10¹⁵⁴ times the depth
+//! of a side.
 //!
 //! **Mirror symmetry.** Under (left, right, u) → (right, left, −u) the bounds change places and
 //! signs bit for bit, except that a bound of zero may keep the sign of its zero: the two sides are
@@ -538,10 +542,11 @@ impl Side {
         debug_assert!(depth.is_finite(), "the chord ends at a finite depth");
         debug_assert!(self.celerity_upper.is_finite(), "h_RR is finite only for finite celerities");
         if depth > self.depth {
-            // (h + h_K) / (h h_K) is 1/h_K + 1/h, whose terms do not underflow to 0.
-            let reciprocals = below(below(1.0 / self.depth) + below(1.0 / depth));
-            let slope = root_below(below(below(0.5 * parameters.gravity) * reciprocals));
-            below(below(depth - self.depth) * slope)
+            // f_K is c_K (x − 1) √(½ (1 + 1/x)) with x = h/h_K. No factor leaves the range of an
+            // `f64` where c_K and x are in it, as g/h_K could.
+            let growth = below(below(depth - self.depth) / self.depth);
+            let factor = root_below(below(0.5 * below(1.0 + below(self.depth / depth))));
+            below(below(self.celerity_lower * growth) * factor)
         } else {
             let celerity_lower = root_below(below(parameters.gravity * depth));
             2.0 * below(celerity_lower - self.celerity_upper)
@@ -888,7 +893,7 @@ mod tests {
     ///
     /// The star depth is the root of φ, held between the root of a chord and that of a tangent
     /// until they agree to 40 digits. This module's arithmetic is not used.
-    const ROWS: [Row; 10] = [
+    const ROWS: [Row; 12] = [
         // The dam break of the published tests, and its near-dry bore.
         Row {
             gravity: GRAVITY,
@@ -958,6 +963,21 @@ mod tests {
             chord: [-0.000_129_783_677_465_857_1, 0.001_136_026_384_073_136_4],
             margin: 8.0e-15,
         },
+        // g/h_K above the largest `f64` and below the smallest, where gh is an ordinary number.
+        Row {
+            gravity: 1.0e200,
+            sides: [[1.0e-150, 0.0], [1.0e-146, 0.0]],
+            waves: [-1.697_526_734_522_512_5e27, 1.0e27],
+            chord: [-1.887_172_508_633_165_8e27, 1.0e27],
+            margin: 8.0e-15,
+        },
+        Row {
+            gravity: 1.0e-244,
+            sides: [[6.0e244, 3.0], [2.0e244, 1.0]],
+            waves: [0.550_510_257_216_822, 4.298_576_005_996_025],
+            chord: [0.550_510_257_216_822_1, 4.315_435_611_816_8],
+            margin: 8.0e-15,
+        },
         // Subnormal squared celerities, of 13 and 12 bits.
         Row {
             gravity: 1.0,
@@ -1002,7 +1022,8 @@ mod tests {
     // rounding. The bounds on the speeds alone would hide a NaN, since `ĥ > h` is then false.
     // Method: the quotient's denominator φ(h_RR) − φ(a), computed to nearest without a guard, is 0
     // for each pair, which the test asserts first. ĥ is computed with steps away from the fan, so
-    // it may be a few units in the last place above h_RR to nearest: 3 for these pairs.
+    // it may be a few units in the last place above h_RR to nearest: 3 for these pairs. The steps
+    // make φ(h_RR) as computed positive here, so the chord is used; the next test is for the guard.
     #[test]
     fn nearly_equal_states_give_a_finite_star_depth() {
         let pairs = [
@@ -1031,6 +1052,25 @@ mod tests {
                 assert!(star <= two_rarefaction + 4.0 * f64::EPSILON, "{sides:?}: ĥ = {star}");
             }
         }
+    }
+
+    // Goal: where φ(h_RR) as computed is not positive, ĥ is h_RR, and the bounds hold the fan.
+    // Without that guard the quotient has a denominator of 0 or less, and ĥ would be negative.
+    // Method: gh is the smallest `f64`, whose root has the lower bound 0, so that the lower
+    // bound on φ(h_RR) is −2e−140, and the streams collide far faster than c. h_RR is (½ ·
+    // 1e−140)²/g = 5.06e42, and the exact waves, in 100-digit arithmetic, move at ∓1.572e−162.
+    #[test]
+    fn a_chord_whose_end_is_not_positive_is_not_used() {
+        let gravity = f64::from_bits(1);
+        let sides = [[1.0, 1.0e-140], [1.0, -1.0e-140]];
+        let star = star_depth(sides, gravity);
+        let two_rarefaction = 0.5e-140 * 0.5e-140 / gravity;
+        assert!(star >= two_rarefaction, "ĥ = {star:e} is not below h_RR = {two_rarefaction:e}");
+        assert!(star <= two_rarefaction * (1.0 + 1.0e-14), "ĥ = {star:e} is h_RR up to rounding");
+        let [left, right] = sides.map(state);
+        let waves = wave_bounds(left, right, ShallowWaterParameters::new(gravity));
+        assert!(waves.lower <= -1.572e-162, "{} bounds the left wave", waves.lower);
+        assert!(waves.upper >= 1.572e-162, "{} bounds the right wave", waves.upper);
     }
 
     // Goal: the bounds hold the signal range of both states, bit for bit, as LLF and HLLE check, on
