@@ -181,7 +181,7 @@ instead of hanging.
 
 - **Use explicitly sized types.** Indices and counts are `u32` newtypes (`CellIndex`, `FaceIndex`,
   `CellCount`). `usize` appears only inside `base::index` (ADR-0002). `[tidy:usize]`
-  `[planned:usize-alias]`
+  `[dylint:nami_usize_alias]`
 - **No `as` casts.** Conversions go through named functions (`CellIndex::to_usize()`) or
   `try_from(..)` with an assertion. `[clippy:as_conversions]`
 
