@@ -6,8 +6,8 @@
 //! Riemann problem*, 2020, arXiv:2005.04898, § 5, for the equations over a flat bed). The primitive
 //! state is (h, u, v, b), and the gravity g is the one parameter.
 //!
-//! **The bed is a variable of the state** whose flux is zero, so that it is constant in time.
-//! The force of the bed on the water, S = (0, −g h ∂b/∂x, 0, 0), is no part of the flux. This
+//! **The bed is a variable of the state** whose physical flux is zero, so that it is constant in
+//! time. The force of the bed on the water, S = (0, −g h ∂b/∂x, 0, 0), is no part of the flux. This
 //! module has no source term, so by itself it solves the equations over a flat bed only.
 //!
 //! **Axes.** The velocity has the components x and y, and z is the vertical. The face frame of an x
@@ -131,7 +131,7 @@ use crate::system::{
     SignalSpeeds, WaveSpeedBounds, Zero,
 };
 
-/// The shallow water equations, with the height of the bed as a variable that no flux changes.
+/// The shallow water equations, with the height of the bed as a variable whose physical flux is 0.
 #[derive(Clone, Copy, Debug)]
 pub struct ShallowWater;
 
@@ -1105,7 +1105,7 @@ mod tests {
     }
 
     // Goal: for a dam break into ever shallower water, the bound on the shock tends to twice the
-    // celerity c of the deep side from below, as the module doc derives, and does not grow without
+    // celerity c of the deep side from below, as the module doc states, and does not grow without
     // limit as the speed of the two-rarefaction depth does. Method: water at rest at depth 1
     // against depths from 1e-1 to 1e-12. The speed of h_RR is about c/√(32 a) at a depth a, by
     // √(½ y²) c √a with y = h_RR/a and h_RR → ¼, which is above 5 c at 1e-3.
@@ -1218,8 +1218,9 @@ mod tests {
     // Goal: where no finite `f64`s are known to hold the fan, the bounds are the unbounded ones, in
     // every build, with no panic, and the solvers refuse the face by their flags. Method: a gh that
     // is the largest `f64`; streams that collide so fast that g h_RR, the ratio of ĥ to the depth,
-    // or h_RR is too large; and depths 1e320 apart, whose ĥ is 1e160 times the smaller one. Just
-    // inside, at depths 1e300 apart and for the fast streams at depth 1, the bounds are finite.
+    // or h_RR is too large; and depths 1e320 apart, whose ĥ is over 1e160 times the smaller one.
+    // Just inside, at depths 1e300 apart and for the fast streams at depth 1, the bounds are
+    // finite.
     #[test]
     fn a_fan_with_no_finite_bounds_is_unbounded() {
         let cases = [
