@@ -30,9 +30,9 @@
 //! Each check that several systems share is written once for them, over the crate-private contract
 //! traits (`contracts`, `steps`), but for the wave-speed bound, of which advection has its own.
 //! Each system has its own runner: [`run_check`] for advection, [`run_burgers_check`] for Burgers
-//! and [`run_euler_check`] for Euler. A report of several checks ([`run_checks`] and its like)
-//! makes each run of the cases along x once, for all its checks that read a finished run or its
-//! steps (`Shared`).
+//! and [`run_euler_check`] for Euler. In a report of several checks ([`run_checks`] and its like),
+//! the checks that need only what a finished run along x left behind, or what was read of its
+//! steps, share that run (`Shared`).
 //!
 //! The checks that compare with an exact solution come with the system's references, and set up
 //! their own runs: moved correctly, the observed order and the error ceiling for linear
@@ -730,10 +730,11 @@ pub(crate) struct Run {
 /// in the order in which [`each_run`] makes them, each once a check has finished it.
 ///
 /// A run depends on its problem alone, which determinism holds the scheme to with a second run
-/// that it never takes from here. So a check that reads what a finished run left behind, or its
-/// steps, reads the same from the first one. The runs from mirrored, turned or moved data, and
-/// those that stop on the way, are each check's own. A run that fails is not kept: every check
-/// that needs it makes it again, so that its failure names that check.
+/// that it never takes from here. So a check that reads what a finished run left behind, or the
+/// [`Stride`]s of its steps, reads the same from the first one. The runs from mirrored, turned or
+/// moved data, those that stop on the way, and that of the entropy decay, which reads the averages
+/// after every step, are each check's own. A run that fails is not kept: every check that needs it
+/// makes it again, so that its failure names that check.
 #[derive(Debug)]
 pub(crate) struct Shared {
     /// The place of each run, empty until a check has finished it.
