@@ -11,23 +11,26 @@ use super::contracts::{Contract, named, rows};
 use super::{Case, Check, Failure, Run, Shared, each_run, finished, run};
 use crate::contract::{Axis, Boundary, InitialAverages};
 
-/// Two runs of the same problem, on two schemes, give the same averages, steps and wave-speed
-/// bound, bitwise. The second is always a new run of this check, never a shared one.
+/// Two runs of the same problem, on two new schemes, give the same averages, steps and wave-speed
+/// bound, bitwise.
+///
+/// Both are this check's own, made one after the other: against a shared run, made before other
+/// runs, a scheme whose result alternates from one instance to the next could agree with itself.
 pub(super) fn determinism<C: Contract>(
     cases: &[Case<C::Initial>],
     shared: &mut Shared,
 ) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the determinism check runs at least one case");
-    each_run::<C, _>(cases, shared, |case, problem, place| {
-        let first = finished::<C>(place, &problem, case, Check::Determinism)?;
+    each_run::<C, _>(cases, shared, |case, problem, _| {
+        let first = run::<C>(&problem, case.end_time(), Check::Determinism, case.label())?;
         let second = run::<C>(&problem, case.end_time(), Check::Determinism, case.label())?;
         assert_eq!(first.averages.len(), second.averages.len(), "both runs keep the cells");
         let context = C::describe(&problem, case.label());
-        compare::<C>(first, &second.averages, Relation::Same).map_err(|difference| Failure {
+        compare::<C>(&first, &second.averages, Relation::Same).map_err(|difference| Failure {
             check: Check::Determinism,
             message: format!("{context}: a second run differs, {difference}"),
         })?;
-        same_steps(first, &second, Check::Determinism, &context)?;
+        same_steps(&first, &second, Check::Determinism, &context)?;
         if first.wave_speed.to_bits() == second.wave_speed.to_bits() {
             Ok(())
         } else {

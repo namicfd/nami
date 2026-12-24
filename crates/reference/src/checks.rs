@@ -727,14 +727,15 @@ pub(crate) struct Run {
 }
 
 /// The runs that the checks of one report share: the cases' own runs along x to their end times,
-/// in the order in which [`each_run`] makes them, each once a check has finished it.
+/// in the order in which [`each_run`] makes them, each once [`finished`] has made it.
 ///
-/// A run depends on its problem alone, which determinism holds the scheme to with a second run
-/// that it never takes from here. So a check that reads what a finished run left behind, or the
-/// [`Stride`]s of its steps, reads the same from the first one. The runs from mirrored, turned or
-/// moved data, those that stop on the way, and that of the entropy decay, which reads the averages
-/// after every step, are each check's own. A run that fails is not kept: every check that needs it
-/// makes it again, so that its failure names that check.
+/// A run depends on its problem alone, which determinism holds the scheme to with two runs of its
+/// own. So a check that reads what a finished run left behind, or the [`Stride`]s of its steps,
+/// reads the same from the first one. The runs from mirrored, turned or moved data, those that stop
+/// on the way, and that of the entropy decay, which reads the averages after every step, are each
+/// check's own too, and so are those that the step rule and the wave-speed bound of a stepped
+/// system drive when no check has finished the run before them. A run that fails is not kept: every
+/// check that needs it makes it again, so that its failure names that check.
 #[derive(Debug)]
 pub(crate) struct Shared {
     /// The place of each run, empty until a check has finished it.
