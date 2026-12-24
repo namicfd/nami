@@ -110,7 +110,7 @@
       "acceptance": [
         "xtask::tidy::docs::tests::glossary_defines_each_term_once"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "tier-tag",
