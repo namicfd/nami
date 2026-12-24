@@ -70,12 +70,14 @@ mod tests {
 
     // Goal: the view draws a raster with a pixel for each cell at each output time, and right of
     // it a colourbar of the 256 colours, with the times, the values and the names of the axes and
-    // the variable. Method: a run of 4 cells with outputs at 0, 0.5 and 2, opened by the action.
+    // the variable. Method: a run of 4 cells, opened by the action, with outputs at times that
+    // are no label of the horizontal axis or the colourbar.
     #[test]
     fn the_space_time_view_draws_a_raster_and_a_colourbar() {
         let scratch = Scratch::new("spacetime");
-        for (number, time) in [(0, 0.0), (1, 0.5), (2, 2.0)] {
-            scratch.write("one", (number, time), &[time, 1.0, 2.0, 0.0]);
+        for (number, time) in [(0, 0.125), (1, 0.375), (2, 0.875)] {
+            let rising = f64::from(number);
+            scratch.write("one", (number, time), &[rising, 1.0, 2.0 - rising, 0.0]);
         }
         let open = Action::SpaceTime(diagram(&scratch));
         let state = State::initial().after(&open).expect("a diagram");
@@ -98,8 +100,8 @@ mod tests {
             let expected = bar.pixels.get_pixel(0, colour);
             assert_eq!(raster.pixels.get_pixel(column, 2), expected, "column {column}");
         }
-        for content in ["0.0", "0.5", "2.0"] {
-            assert!(texts(&scene, content) >= 1, "the time {content} has a tick");
+        for content in ["0.125", "0.375", "0.875"] {
+            assert!(texts(&scene, content) == 1, "the time {content} has a tick");
         }
         for name in ["x", "u", "t, a row per output"] {
             assert_eq!(texts(&scene, name), 1, "{name} is named");

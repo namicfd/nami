@@ -93,9 +93,9 @@ pub struct Style {
     pub intervals: u32,
 }
 
-/// A tick on the left or the right of the diagram: its height in the scene and its label.
+/// A tick of a row, on the left of the diagram: its height in the scene and its label.
 #[derive(Clone, Debug)]
-struct SideTick {
+struct RowTick {
     /// The distance from the scene's top edge.
     top: f64,
     /// The label.
@@ -213,17 +213,17 @@ impl SpaceTime {
 
     /// The ticks of the rows in a frame `area`: at the middle of the first row and of every
     /// `stride`th after it, with the smallest stride that leaves at most `intervals` intervals.
-    fn time_ticks(&self, area: Rect, intervals: u32) -> Box<[SideTick]> {
+    fn time_ticks(&self, area: Rect, intervals: u32) -> Box<[RowTick]> {
         assert!(intervals > 0, "an axis has an interval");
         let count = self.count();
         let stride = (count - 1).div_ceil(intervals).max(1);
-        let ticks: Box<[SideTick]> = (0..count)
+        let ticks: Box<[RowTick]> = (0..count)
             .zip(&self.rows)
             .filter(|(row, _)| row.is_multiple_of(stride))
             .map(|(row, profile)| {
                 let below = (f64::from(row) + 0.5) / f64::from(count);
                 let top = area.bottom() - below * area.height;
-                SideTick { top, label: format!("{:?}", profile.moment.time) }
+                RowTick { top, label: format!("{:?}", profile.moment.time) }
             })
             .collect();
         assert!(!ticks.is_empty(), "the first row has a tick");
@@ -269,7 +269,7 @@ pub fn lay_out<M: MeasureText>(diagram: &SpaceTime, style: &Style, measure: &M) 
         Item::Rectangle(Rectangle { area: bar, fill: None, stroke: Some(RULE) }),
     ];
     push_horizontal_ticks(&mut items, frame, &horizontal, &style.font);
-    for SideTick { top, label } in diagram.time_ticks(frame, style.intervals) {
+    for RowTick { top, label } in diagram.time_ticks(frame, style.intervals) {
         items.push(rule([
             Point { left: frame.left - TICK_LENGTH, top },
             Point { left: frame.left, top },
@@ -552,7 +552,7 @@ mod tests {
     // Goal: the raster fills the frame over the domain, the ticks on the left stand at the middle
     // of their rows with the rows' own times, and the colourbar runs from its lowest tick at the
     // bottom to its highest at the top, over the colours of the raster. Method: ten rows, of which
-    // at most five have a tick, so every third; all places by hand from the frame.
+    // at most five have a tick, so every third; the domain, 0 to 1, is the whole horizontal axis.
     #[test]
     fn the_ticks_name_the_rows_and_the_colours() {
         let run = scratch("the_ticks_name");
@@ -566,9 +566,27 @@ mod tests {
         assert_eq!(raster.pixels.dimensions(), (2, 10), "a pixel for each value");
         assert_eq!(bar.pixels.dimensions(), (1, 256), "a pixel for each colour");
         assert!(raster.area.right() < bar.area.left, "the bar lies right of the raster");
-        let highest = COLORMAP.colour(u8::MAX);
-        let top = Rgba([highest.red, highest.green, highest.blue, u8::MAX]);
-        assert_eq!(*bar.pixels.get_pixel(0, 0), top, "the highest colour is at the top");
+        let frame = scene.items.iter().find_map(|item| match item {
+            Item::Rectangle(rectangle) => Some(rectangle.area),
+            Item::Polyline(_) | Item::Markers(_) | Item::Raster(_) | Item::Text(_) => None,
+        });
+        let outline = frame.expect("the frame is the first rectangle");
+        for (edge, expected) in [
+            (raster.area.left, outline.left),
+            (raster.area.right(), outline.right()),
+            (raster.area.top, outline.top),
+            (raster.area.bottom(), outline.bottom()),
+        ] {
+            assert!((edge - expected).abs() <= 1.0e-9, "{:?} fills {outline:?}", raster.area);
+        }
+        let pixel = |index: u8| {
+            let Colour { red, green, blue } = COLORMAP.colour(index);
+            Rgba([red, green, blue, u8::MAX])
+        };
+        assert_eq!(*bar.pixels.get_pixel(0, 0), pixel(255), "the highest colour is at the top");
+        assert_eq!(*bar.pixels.get_pixel(0, 255), pixel(0), "the lowest is at the bottom");
+        // The bar runs from 0 to 10, so the value 9 has the entry 230, 9/10 of 256 rounded down.
+        assert_eq!(*raster.pixels.get_pixel(0, 0), pixel(230), "9 has the bar's colour for 9");
 
         let ends = texts(&scene, Anchor::End);
         let labels: Vec<&str> = ends.iter().map(|text| &*text.content).collect();
