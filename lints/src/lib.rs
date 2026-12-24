@@ -12,11 +12,11 @@
 //! What every lint misses: the repository's own tools, which the gate does not lint
 //! (ADR-20261223-0701), and code that the gate does not compile. A gate's dylint step builds every
 //! member under `crates/` and `apps/` but `taskui` and `viewer`, which the lints' nightly cannot
-//! build, for the host it runs on and with no feature but, on the cargo path, a crate's default
-//! ones. So its lints never see `taskui`, nor an item under a `cfg` that this build does not set.
+//! build, for the host it runs on and with no feature: `cargo_package` passes rustc none. So its
+//! lints never see `taskui`, nor an item under a `cfg` that this build does not set.
 //! An item under `#[cfg(target_os = "macos")]` is not seen by the Linux gate of a pull request,
 //! only by the macOS gate after merge, and an item for a target that no gate builds is never seen.
-//! Tidy's `cargo-feature` refuses features, since no gate builds every feature.
+//! Tidy's `cargo-feature` refuses features, since no gate builds any.
 //!
 //! This crate is tooling. It walks compiler data structures with the compiler's own (recursive)
 //! visitors; the no-recursion rule it enforces applies to nami's crates.

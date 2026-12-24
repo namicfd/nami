@@ -1142,14 +1142,12 @@ fn target_table(table: &str) -> String {
 
 /// Reports what declares a feature in a package manifest: a header or a root-table key whose
 /// first segment is `features`, and a key named `optional` at any depth, in a header, a dotted
-/// key or an inline table, since cargo makes an optional dependency a feature. No gate builds
-/// every feature: `cargo_package` passes rustc none, and the cargo path (`cargo xtask dylint`,
-/// clippy, the tests) builds only a crate's default ones, so the code behind a feature would be
-/// checked by one gate only, or by none. A line inside an array or
-/// inline table that an earlier line opened is read for its keys too, so an `optional` in a
-/// multi-line inline table is reported, also after a bracket that the line closes first. A line
-/// that starts inside a multi-line string is text and not read, so a known limit is the keys
-/// after the string's end on that line, as in `""", optional = true }`.
+/// key or an inline table, since cargo makes an optional dependency a feature. No gate builds any
+/// feature, since `cargo_package` passes rustc none, so no gate would check the code behind one.
+/// A line inside an array or inline table that an earlier line opened is read for its keys too, so
+/// an `optional` in a multi-line inline table is reported, also after a bracket that the line
+/// closes first. A line that starts inside a multi-line string is text and not read, so a known
+/// limit is the keys after the string's end on that line, as in `""", optional = true }`.
 pub(crate) fn check_features(relative: &Path, text: &str) -> Vec<Violation> {
     assert!(is_package_manifest(relative), "only a package's manifest is checked");
     let mut violations = Vec::new();
@@ -1190,10 +1188,9 @@ pub(crate) fn check_features(relative: &Path, text: &str) -> Vec<Violation> {
         if declares {
             let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
             let message = "a feature (`[features]` or an `optional` dependency): no gate \
-                           builds every feature, since `cargo_package` passes rustc none and \
-                           the cargo path builds only a crate's default ones, so the dylint \
-                           lints, clippy and the tests would see the code behind it on one \
-                           gate only, or on none. Do without it. A crate that needs one, such \
+                           builds any feature, since `cargo_package` passes rustc none, so \
+                           the dylint lints, clippy and the tests would never see the code \
+                           behind it. Do without it. A crate that needs one, such \
                            as `fabric` with `infiniband` (ADR-0040), needs this rule changed \
                            first, and the code owner decides: an exception narrows it, a \
                            loosening that needs a policy ADR (ADR-0022, point 8)";

@@ -517,8 +517,23 @@ fn ci_gate_reruns_the_determinism_hash() {
     assert!(!builds, "the job runs no cargo and no Bazel: {:?}", label.lines);
 }
 
+/// The call in `bazel/checks.bzl` that makes the test `//:determinism`, to the letter: the program
+/// checks, since no `--write` is among its arguments, a release build names its profile to it, and
+/// its data holds the committed hashes.
+const DETERMINISM_TEST: &str = r#"
+    checkout_test(
+        name = name,
+        args = ["determinism", "--examples", examples_package] + select({
+            "//bazel:optimised": ["--profile", "release"],
+            "//conditions:default": [],
+        }),
+        data = ROOT_MARKERS + binaries + ["//{}:{}".format(examples_package, hashes)],
+    )
+"#;
+
 /// Checks that `//:determinism` is a test of the root package on [`HASHES_FILE`], with no tag
-/// that would take it out of `//...`, and that a release build names its profile to the program.
+/// that would take it out of `//...`, and that it runs [`DETERMINISM_TEST`], which compares the
+/// hashes with that file.
 fn assert_bazel_runs_the_determinism_hash() {
     let (package, file) = HASHES_FILE.rsplit_once('/').expect("the hashes lie in a package");
     let root = read("BUILD.bazel");
@@ -535,10 +550,9 @@ fn assert_bazel_runs_the_determinism_hash() {
     let checks = read("bazel/checks.bzl");
     let (_, after) = checks.split_once("\ndef determinism_hash(").expect("the macro");
     let (body, _) = after.split_once("\ndef ").expect("a macro after it");
-    assert!(body.contains("    checkout_test(\n        name = name,\n"), "a test: {body}");
+    assert!(body.contains(DETERMINISM_TEST), "the test, to the letter: {body}");
+    assert_eq!(body.matches("checkout_test(").count(), 1, "and no other test: {body}");
     assert!(!body.contains("tags"), "no tag leaves it out of `//...`: {body}");
-    let release = "\"//bazel:optimised\": [\"--profile\", \"release\"],";
-    assert!(body.contains(release), "a release build says so: {body}");
 }
 
 /// The step of `ci`'s gate that runs the whole gate, to the letter, comments left out: its name,

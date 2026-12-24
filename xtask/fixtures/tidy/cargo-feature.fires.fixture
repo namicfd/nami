@@ -2,7 +2,7 @@
 [package]
 name = "demo"
 
-# No gate builds every feature: a lint or test would see this code on one gate only, or on none.
+# No gate builds any feature: no lint or test would see the code behind this one.
 [features]
 fast = []
 

@@ -1,5 +1,5 @@
 //! Bazel's test wrappers in `bazel/` give each test program the hermetic environment of
-//! `bazel/hermetic.sh` (ADR-20261206-1406). This runs them under cargo on a fake runfiles tree,
+//! `bazel/hermetic.sh` (ADR-20261206-1406). This runs them on a fake runfiles tree,
 //! with fake pinned trees and a script as the test, which records what it sees:
 //!
 //! - `xtask_test.sh` and `checkout_test.sh` copy the declared data into a fresh scratch directory
@@ -571,7 +571,7 @@ fn a_needed_file_that_is_missing_fails_the_test() {
 // driver and fonts (their doc tests cannot: rules_rust's runner clears the environment), every
 // path in it in the pinned tree or one that does not exist. taskui's, and not viewer's, also
 // get the pinned git, on Linux and macOS: its tree, and one variable that names it. It reads
-// `bazel/cargo_package.bzl` as text: under cargo, the trees themselves do not exist.
+// `bazel/cargo_package.bzl` as text, so that it needs none of the trees.
 #[test]
 fn the_gui_apps_tests_get_only_the_pinned_driver_and_fonts() {
     let source = read(&xtask::workspace_root().join(CARGO_PACKAGE));
