@@ -60,6 +60,8 @@
 //! **Mirror symmetry.** Under (left, right, u) → (right, left, −u) the bounds change places and
 //! signs bit for bit, except that a bound of zero may keep the sign of its zero.
 
+pub mod hllc;
+
 use core::ops::{Add, Mul, Sub};
 
 use crate::math;
