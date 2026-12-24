@@ -119,7 +119,7 @@ impl Row for OnTheRatioRow {
     }
 }
 
-// Goal: an `ERROR` line names its check and its run as the docs do. Method: each check's name,
+// Goal: an `ERROR` line names its check and its run. Method: each check's name,
 // each profile's label among the cases', in their order, and one run's whole description,
 // written out.
 #[test]
