@@ -723,8 +723,9 @@ pub const RULES: &[Rule] = &[
                  code blocks are not read. A line `# ...` in an HTML comment counts as an H1, and \
                  so does a line of `=` right after a list item or a block quote. A first line \
                  `<!-- path: .. -->`, as a fixture has, may precede the title. Not seen: an HTML \
-                 `<h1>`, a heading in a list item or a block quote, and a code fence that opens \
-                 on a list item's own line, whose closing fence then counts as an opening one.",
+                 `<h1>`, a heading on a list item's first line or in a block quote, and a code \
+                 fence that opens on a list item's first line, whose closing fence then counts \
+                 as an opening one.",
         reference: "ADR-0033",
     },
     Rule {
