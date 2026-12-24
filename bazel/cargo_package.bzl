@@ -385,8 +385,8 @@ def cargo_package(
         srcs = native.glob(["src/**"]),
         visibility = ["//visibility:public"],
     )
-    # A renamed test would book one core again without a word. An entry whose package is wrong, or
-    # that names a target that is no test, is not caught.
+    # A renamed test would book one core again without a word. An entry is not caught if no package
+    # that calls this macro has its package path, or if it names a target that is no test.
     for label in THREADED_TESTS:
         package, _, test = label.removeprefix("//").partition(":")
         if package == native.package_name() and not native.existing_rule(test):
