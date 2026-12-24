@@ -53,6 +53,8 @@
 //! **Overflow.** Where two streams collide fast at a γ near 1, p̂ can be too large for an `f64`,
 //! such as at γ = 1.001 for u = ±1000 at ρ = p = 1. Then the bounds are
 //! [`SignalSpeeds::UNBOUNDED`], and the run stops with a message that names the cell and the cause.
+//! So they are for a sound speed near the largest `f64`, and can be for pressures more than about
+//! 10⁷⁸ apart (`fan`, Where the run stops).
 //!
 //! **Mirror symmetry.** Under (left, right, u) → (right, left, −u) the bounds change places and
 //! signs bit for bit, except that a bound of zero may keep the sign of its zero.
@@ -64,7 +66,7 @@ use core::ops::{Add, Mul, Sub};
 use crate::math;
 use crate::system::{
     AdmissibleStates, Direction, EquationSystem, FaceFrame, Finite, InadmissibleVariable,
-    SignalSpeeds, WaveSpeedBounds,
+    SignalSpeeds, WaveSpeedBounds, Zero,
 };
 
 /// The Euler equations of gas dynamics with the γ-law equation of state.
@@ -180,6 +182,10 @@ impl Finite for EulerConserved {
     }
 }
 
+impl Zero for EulerConserved {
+    const ZERO: Self = Self { density: 0.0, momentum: [0.0; 3], energy: 0.0 };
+}
+
 impl Add for EulerConserved {
     type Output = Self;
 
@@ -283,8 +289,8 @@ impl EquationSystem for Euler {
 
 impl WaveSpeedBounds for Euler {
     /// Guermond and Popov's bounds on the fan, rounded away from it and widened to hold both
-    /// states' ranges, or [`SignalSpeeds::UNBOUNDED`] where p̂ is too large for an `f64` (module
-    /// doc).
+    /// states' ranges, or [`SignalSpeeds::UNBOUNDED`] where no finite ones are known, such as where
+    /// p̂ is too large for an `f64` (module doc, Overflow).
     fn signal_speeds(
         left: EulerPrimitive,
         right: EulerPrimitive,

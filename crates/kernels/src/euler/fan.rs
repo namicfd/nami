@@ -62,22 +62,32 @@
 //!    less than p* by under 10⁻⁶⁰ of it. The half gap of step 1, in the last product `c_K q_K`
 //!    alone, is more than 10⁻¹⁷ of the distance and covers it.
 //!
-//! **Outside the claim** the run stops: where p̂ is more than about 10³⁰⁷ times the lower pressure,
-//! which no `f64` holds, and where the squared sound speed of a state is within two steps of the
-//! largest `f64`. It can also stop where pressures are subnormal or more than about 10¹⁰⁰ apart,
-//! since the bounds on g are crude there. The solver names the cell at the face
-//! (`SignalSpeeds::UNBOUNDED`).
+//! **Where the run stops** (`SignalSpeeds::UNBOUNDED`), with the solver's message that names the
+//! cell at the face:
+//!
+//! - where p̂ is more than about 10³⁰⁷ times the lower pressure, a ratio that no `f64` holds;
+//! - where γp or γp/ρ of a state is within two steps of the largest `f64`, so that no finite `f64`
+//!   is known to bound its sound speed;
+//! - in some fans whose pressures are so far apart that (`p_A/p_B`)^z = 1 + e is no larger than the
+//!   rounding error of 1 + e, a few 2⁻⁵³. The bounds on g are crude there. The limit depends on γ:
+//!   between gases at rest the first such stops are at pressures 10⁷⁸ apart for γ = 5/3 and 10¹⁰⁹
+//!   for 7/5, and further apart for a smaller γ;
+//! - in some fans where a pressure is subnormal, whose rounding error is a large part of it.
 //!
 //! **The assumption about `libm`.** `log`, `log1p` and `expm1` are assumed to be off by at most one
 //! unit in the last place, not to be correctly rounded. They are the pure-Rust `libm` 0.2.16's,
 //! which ports FreeBSD's `e_log.c`, `s_log1p.c` and `s_expm1.c`; the headers of those files state
-//! that "according to an error analysis, the error is always less than 1 ulp". The largest errors
-//! known for FreeBSD's are 0.946, 0.896 and 0.909 units (Gladman, Innocente, Mather and
-//! Zimmermann, *Accuracy of Mathematical Functions in Single, Double, Double Extended, and
-//! Quadruple Precision*, August 2025, table 3). Two steps cover one unit also where the exact and
-//! the computed value lie on two sides of a power of two. The assumption is not proven here;
-//! `tests::libm_is_within_one_unit` checks it at bad arguments. A new version of `libm` needs a
-//! new look at it.
+//! that "according to an error analysis, the error is always less than 1 ulp". The port of `log`
+//! adds its last terms in another order than FreeBSD's file, so what is known of the one's largest
+//! error does not carry over to the other. The largest errors found in `libm` itself are 0.848
+//! units for `log`, 0.900 for `log1p` and 0.908 for `expm1`, at the arguments in
+//! `tests::libm_is_within_one_unit`. The first is from random searches. The other two are at the
+//! worst arguments known for Musl's `log1p` and for Musl's and FreeBSD's `expm1` (Gladman,
+//! Innocente, Mather and Zimmermann, *Accuracy of Mathematical Functions in Single, Double, Double
+//! Extended, and Quadruple Precision*, August 2025, table 3, which gives them as 0.900 and 0.909).
+//! Two steps cover one unit also where the exact and the computed value lie on two sides of a
+//! power of two. The assumption is not proven here, and a new version of `libm` needs a new look
+//! at it.
 //!
 //! # The size of the margin
 //!
@@ -87,11 +97,12 @@
 //! at most δ/2 of `q_K`, so the margin grows with l. It also grows where N cancels, in two gases of
 //! very different pressure that separate fast, whose sound speeds and velocities round.
 //!
-//! Measured on 28,000 random problems against a 100-digit exact solve, as a part of |u| plus the
-//! distance: at most 8 · 10⁻¹³ for pressures up to 10¹² apart, and 2 · 10⁻¹³ of them for γ above
-//! 1.05; 3 · 10⁻¹⁵ for Sod's problem. For pressures 10⁵⁰ apart it reaches 4 · 10⁻⁶, and it has no
-//! useful limit for subnormal pressures or pressures more than about 10¹⁰⁰ apart: the bounds still
-//! hold there, but can be far too wide, or unbounded.
+//! Measured against a 100-digit exact solve, as a part of |u| plus the distance, it is 3 · 10⁻¹⁵
+//! for Sod's problem. The largest that random and directed searches found, which are samples and
+//! not limits: 8.4 · 10⁻¹³ for pressures up to 10¹² apart, 6.6 · 10⁻¹³ of them for γ above 1.05,
+//! and some 10⁻⁵ for pressures 10⁵⁰ apart. For subnormal pressures, and near the ratios of the
+//! pressures at which the run can stop, there is no useful limit: the bounds still hold, but can
+//! be far too wide.
 
 use crate::euler::{EulerParameters, EulerPrimitive};
 use crate::math;
@@ -285,8 +296,8 @@ mod tests {
         gamma: f64,
         /// The states (ρ, u, p) on the left and on the right.
         sides: [[f64; 3]; 2],
-        /// The speeds of the outer waves of the exact solution, rounded toward the inside of the
-        /// fan to the last `f64` that a bound may equal: the left one down, the right one up.
+        /// The speeds of the outer waves of the exact solution, rounded away from the fan: the left
+        /// one down and the right one up, to the innermost `f64` that a bound may equal.
         waves: [f64; 2],
         /// The exact bounds, with p̂ for p* and widened to the other state's range, rounded to
         /// nearest.
@@ -451,14 +462,14 @@ mod tests {
     }
 
     // Goal: `libm`'s functions are within one unit in the last place, as the proof assumes, where
-    // their error is large: 0.758 of a unit for `log`, 0.900 for `log1p` and 0.908 for `expm1`. The
+    // their error is large: 0.848 of a unit for `log`, 0.900 for `log1p` and 0.908 for `expm1`. The
     // last two arguments are Musl's and FreeBSD's worst in the paper that the module doc cites, and
-    // the first is the worst of 100,000 random ones. Method: the exact values, in 60-digit decimal
-    // arithmetic, lie between the two neighbouring `f64`s given here.
+    // the first is the worst that random searches found. Method: the exact values, in 60-digit
+    // decimal arithmetic, lie between the two neighbouring `f64`s given here.
     #[test]
     fn libm_is_within_one_unit() {
         let cases = [
-            ("log", math::log(0.633_032_827_724_584_6), -0.457_232_997_638_305),
+            ("log", math::log(1.406_507_635_266_471_2), 0.341_109_777_490_786_9),
             ("log1p", math::log1p(-0.292_919_794_974_791_37), -0.346_611_175_354_084_03),
             ("expm1", math::expm1(0.346_676_940_103_486_1), 0.414_359_728_648_175_9),
         ];
@@ -471,18 +482,22 @@ mod tests {
         }
     }
 
-    // Goal: where p̂ or the bound on a sound speed is too large for an `f64`, the bounds are the
-    // unbounded ones, in every build, with no panic, and LLF and HLLE refuse the face by their
-    // flags. Method: the issue's streams at ±1000 and γ = 1.001, whose ln(p̂/p) is 811; a sound
-    // speed whose square is one step below the largest `f64`; and pressures further apart than an
-    // `f64`'s range, at a γ so near 1 that the cruder bound on their ratio leaves no finite p̂.
-    // Just inside, at ±846, where ln(p̂/p) is 706, the bounds are finite.
+    // Goal: where p̂/`p_A` or the bound on a sound speed is too large for an `f64`, the bounds are
+    // the unbounded ones, in every build, with no panic, and LLF and HLLE refuse the face by their
+    // flags. Method: the issue's streams at ±1000 and γ = 1.001, whose ln(p̂/p) is 811; faster
+    // ones, whose physical flux is too large for an `f64` too; a sound speed whose square is one
+    // step below the largest `f64`; a γp that rounds to the largest `f64`, though its sound speed
+    // is 1.3e4; and pressures 1e620 apart, between which p̂ lies. Just inside, at ±846, where
+    // ln(p̂/p) is 706, the bounds are finite.
     #[test]
     fn a_pressure_too_large_for_an_f64_is_unbounded() {
         let tiny = 1.0 / 1024.0;
         let cases = [
             (1.001, [[1.0, 1000.0, 1.0], [1.0, -1000.0, 1.0]]),
+            (1.001, [[1.0, 1.0e103, 1.0], [1.0, -1.0e103, 1.0]]),
+            (1.4, [[1.0, 1.0e120, 1.0], [1.0, -1.0e120, 1.0]]),
             (1.5, [[tiny, 0.0, tiny * (f64::MAX / 1.5).next_down()], [1.0, 0.0, 1.0]]),
+            (1.2, [[1.0e300, 0.0, 1.498_077_612_385_263_1e308]; 2]),
             (1.001, [[1.0, 0.0, 1.0e-320], [1.0, 0.0, 1.0e300]]),
         ];
         for (gamma, sides) in cases {

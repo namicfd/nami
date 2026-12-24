@@ -92,6 +92,15 @@ pub trait Finite {
     fn is_finite(&self) -> bool;
 }
 
+/// A state whose components can all be zero.
+///
+/// Every conserved state implements it, and so every flux, so that a generic Riemann solver has a
+/// value to return at a face where it can compute no flux ([`crate::riemann::CheckedFlux`]).
+pub trait Zero {
+    /// The value whose components are all zero.
+    const ZERO: Self;
+}
+
 /// A system of hyperbolic conservation laws, ∂U/∂t + ∇·F(U) = 0 (ADR-0037, point 2).
 ///
 /// The system is a type with no value: its functions take the state and the `Parameters`, such
@@ -105,6 +114,7 @@ pub trait EquationSystem {
     /// The conserved variables U, whose cell averages the update advances.
     type Conserved: FaceFrame
         + Finite
+        + Zero
         + Add<Output = Self::Conserved>
         + Sub<Output = Self::Conserved>
         + Mul<f64, Output = Self::Conserved>;

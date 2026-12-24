@@ -26,12 +26,12 @@
 //! dissipation. The second check trips on it.
 //!
 //! Where a system has no finite bounds ([`SignalSpeeds::UNBOUNDED`]), such as Euler where two
-//! streams collide too fast for an `f64`, there is no flux. The solver then returns a false flag
+//! streams collide too fast for an `f64`, the solver computes no flux. It returns a false flag
 //! without a panic of its own, in every build, so that the assertion of the row, which knows the
 //! cell, names it and the cause.
 
 use crate::math;
-use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds};
+use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds, Zero};
 
 /// The numerical flux at a face for the equation system `E`.
 pub trait RiemannSolver<E: EquationSystem> {
@@ -62,13 +62,12 @@ pub struct CheckedFlux<Conserved> {
     pub checks_pass: bool,
 }
 
-impl<Conserved> CheckedFlux<Conserved> {
+impl<Conserved: Zero> CheckedFlux<Conserved> {
     /// The answer at a face whose fan has no finite bounds ([`SignalSpeeds::UNBOUNDED`]): a false
-    /// flag. `stand_in` fills the place of the flux that does not exist. The run stops at the
-    /// flag before anything reads it.
-    pub(crate) fn refused(stand_in: Conserved) -> Self {
-        Self { flux: stand_in, checks_pass: false }
-    }
+    /// flag. Zero fills the place of the flux that does not exist: the physical flux of a state
+    /// can overflow there too, and its own assertion would name no cell. The run stops at the flag
+    /// before the update reads the flux.
+    pub(crate) const REFUSED: Self = Self { flux: Conserved::ZERO, checks_pass: false };
 }
 
 /// The local Lax-Friedrichs flux.
@@ -91,7 +90,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
     ) -> CheckedFlux<E::Conserved> {
         let speeds = E::signal_speeds(left, right, parameters);
         if speeds.is_unbounded() {
-            return CheckedFlux::refused(E::flux_physical(left, parameters));
+            return CheckedFlux::REFUSED;
         }
         debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
         debug_assert!(speeds.upper.is_finite(), "the fan's upper bound must be finite");
@@ -254,7 +253,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for Hlle {
     ) -> CheckedFlux<E::Conserved> {
         let speeds = E::signal_speeds(left, right, parameters);
         if speeds.is_unbounded() {
-            return CheckedFlux::refused(E::flux_physical(left, parameters));
+            return CheckedFlux::REFUSED;
         }
         debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
         debug_assert!(speeds.upper.is_finite(), "the fan's upper bound must be finite");

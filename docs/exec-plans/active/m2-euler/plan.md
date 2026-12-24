@@ -126,9 +126,9 @@ each session checks the ones it uses against the source, as ADR-0007 asks for To
     upper = max(λ⁺, u_L + c_L). They stay guaranteed bounds, and are wider than the fan only
     there.
   - **Cost:** four functions of `libm` per face (`log`, `expm1`, `log1p` and `expm1` again), or
-    two where p̂ is at most both pressures, two square roots for the factors, and those for the
-    sound speeds and their bounds. The speed comparison of M4 measures it; this plan changes no
-    ADR to save it.
+    two where p̂ is at most both pressures, and up to eight square roots: two for the factors, four
+    for the bounds on the sound speeds and two for both states' ranges. The speed comparison of
+    M4 measures it; this plan changes no ADR to save it.
   - **Rounding.** The bounds are guaranteed in `f64` (ADR-0036, point 2; #1223), for every γ in
     (1, 5/3] and every two admissible states. The published form of p̂ multiplies a rounding error
     by 2γ/(γ − 1), so `kernels::euler` computes p̂ relative to the lower pressure with `log1p`
@@ -141,9 +141,10 @@ each session checks the ones it uses against the source, as ADR-0007 asks for To
     range because `min` and `max` return one of their computed arguments, and for the bound's own
     state because rounding is monotone and the bound is computed as the range is, but rounded
     outward and with a factor of at least 1.
-  - **Overflow.** Where two streams collide so fast that p̂ is too large for an `f64`, the bounds
-    are `SignalSpeeds::UNBOUNDED`, LLF, HLLE and HLLC return a false flag, and the row's assertion
-    stops the run with a message that names the cell and the cause.
+  - **Overflow.** Where two streams collide so fast that p̂ is too large for an `f64`, or a sound
+    speed is, or where the pressures are so far apart that rounding leaves no finite bound, the
+    bounds are `SignalSpeeds::UNBOUNDED`, LLF, HLLE and HLLC return a false flag, and the row's
+    assertion stops the run with a message that names the cell and the possible causes.
 - **LLF and HLLE on Euler** are M0's and M0b's generic solvers over these bounds. Euler is the
   first system whose fan has waves in both directions at once in M2's problems, so HLLE's
   b⁺b⁻ term acts in every Riemann problem, not only at a transonic face as in M1.
@@ -720,12 +721,12 @@ options and their reasons, and ends with the option that holds.
    behind `debug_assert!`s, and at 0.1× to 0.9× with a copy of today's `math::sqrt` (libm's
    inline-asm `sqrtsd` and an `assert!` per call), depending on inlining. A loop vectorises
    only if no call in it can panic and LLVM can vectorise every function it calls (the
-   prototype's findings 1 and 2). M2's Euler face loops call `math::sqrt` four times, the new
-   `math::pow` three times (since #1223: `log`, `log1p` and `expm1`, four calls), and
-   `math::min` and `math::max`, and each of them asserts on every call
-   (`crates/kernels/src/math.rs`). libm's `sqrt` is opaque inline asm, and its `pow` a
-   software routine with branches, whose cost the prototype did not measure. So no change to
-   `sqrt` alone makes M2's loops vectorise.
+   prototype's findings 1 and 2). M2's Euler face loops call `math::sqrt` four times (since
+   #1223, up to eight in the bounds on the fan), the new `math::pow` three times (since #1223:
+   `log`, `log1p` and `expm1`, four calls), and `math::min` and `math::max`, and each of them
+   asserts on every call (`crates/kernels/src/math.rs`). libm's `sqrt` is opaque inline asm, and
+   its `pow` a software routine with branches, whose cost the prototype did not measure. So no
+   change to `sqrt` alone makes M2's loops vectorise.
    - (a) **Decide at M4, and change nothing in M2.** `m2-math` adds `pow` and `cos`, asserting
      on every call as `sqrt` does, and M2's kernels call `math::sqrt`, `pow`, `min` and `max`
      as they are: their face loops stay scalar. M4's plan, which brings the first comparison
