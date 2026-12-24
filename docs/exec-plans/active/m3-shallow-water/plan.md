@@ -105,10 +105,11 @@ feasible. They are no thresholds: each task derives or measures its own.
   - Audusse et al. take h* = max(0, h − (b* − b)), which handles a bed step that rises above the
     water. That maximum is a silent clamp in the sense of non-negotiable 8, and the case is a dry
     front. So a face with h*_K ≤ 0 fails the row's flag, and the run stops (open question 4).
-  - **Such a face never reaches the inner solver.** `math::sqrt` asserts in every build that its
-    argument is not negative, so √(gh*) would panic with its own message before the flag is
-    returned. `Hydrostatic` returns a zero flux with the flag false instead. It has no
-    `debug_assert!` on h*, so that every build stops with the same message.
+  - **Such a face never reaches the inner solver.** Where h*_K < 0, √(gh*_K) would panic with its
+    own message before the flag is returned: `math::sqrt` asserts in every build that its argument
+    is not negative. Where h*_K = 0 the square root passes, but a zero depth is not admissible. For
+    both, `Hydrostatic` returns a zero flux with the flag false. It has no `debug_assert!` on h*, so
+    that every build stops with the same message.
   - **The message** is the row's, `RowChecksFailed` in `time_loop.rs`, which names the sweep and the
     row. Today it gives a wave-speed bound as its only example, so `m3-combinations` adds a bed step
     that reaches the water's surface.
@@ -353,7 +354,8 @@ reports the edit.
 
 Shallow water's contract in `reference`, and the generic checks on it.
 
-- `System::ShallowWater`, and a problem: an axis (x or y), a Courant number, g, the boundaries and
+- `System::ShallowWater`, displayed as `Shallow`, the system's name in the rows
+  (`m3-reference-rows`), and a problem: an axis (x or y), a Courant number, g, the boundaries and
   the initial averages of h, hu, hv and b. The scheme advances step by step as `EulerScheme` does.
   Reuse the shared checks; write none twice.
 - The checks of "Checks", first list, and `well_balanced` in `Properties`, `false` in every
@@ -436,6 +438,18 @@ its claims:
 - every row: `well_balanced`, neither `tvd` nor `monotone`, the boundaries `periodic` and
   `outflow`, and the Courant limit that its derivation on the linearised system gives, as M2's.
 
+**The rows' names are fixed here,** because existing tests compare them with other files:
+
+- `system` is `Shallow`, not `shallow water`.
+  `the_canonical_set_covers_the_components_of_the_other_systems` in `xtask/src/determinism.rs`
+  finds a canonical problem's row by the system's name in lower case, which must be the example's
+  name, `shallow` (`m3-example`). `every_m3_component_has_a_row` asserts it;
+- `riemann_solver` is `hydrostatic LLF` or `hydrostatic HLLE`, and the other components keep the
+  names of the other systems' rows.
+
+`every_m2_component_has_a_row` asserts the length of the whole table, 56 today, so this task
+raises it by the 14 rows.
+
 There are no rows without the hydrostatic step: on a flat bed it changes nothing, and over a
 variable bed plain LLF or HLLE is wrong.
 
@@ -501,6 +515,11 @@ is zero at rest, and mirror symmetry holds either way.
 - `solver::problem`: `Variables for ShallowWater`, one named type per row of `m3-reference-rows`
   in `COMBINATIONS`, and the directions that a system can run along, in `Variables`: x, y and z for
   the others, x and y here. Init refuses another active axis, naming the key and the system.
+- **Names that existing tests compare:** each combination's type name starts with its system's,
+  `ShallowWater`, and each reference test file's copy of `RUNNERS` gets a line that gives that name
+  to `tests/shallow_water_reference.rs`. In `problem.rs`, `Named` spells the solvers
+  `hydrostatic LLF` and `hydrostatic HLLE`, as the rows do, and the system `shallow`, which the
+  outputs record; the tests' `SystemName` spells it `Shallow`, as the rows do.
 - `crates/solver/tests/shallow_water_reference.rs` (new): the contract over the solver, and every
   combination against its row. The listing test sees one more file.
 - `RowChecksFailed`'s text also gives a bed step that reaches the water's surface as a cause.
@@ -512,20 +531,32 @@ is zero at rest, and mirror symmetry holds either way.
 
 ### m3-example
 
-- **The example is named `shallow`:** `crates/solver/examples/shallow.rs`, `solver::shallow` (new),
-  the table `[shallow]` and canonical problems such as `shallow-dam-break`. Two existing tests of
-  `xtask/src/determinism.rs` need one lower-case word: each problem's name is words of letters
-  joined by dashes, and starts with its example's name and a dash.
+- **The example is named `shallow`:** `crates/solver/examples/shallow.rs`, `solver::shallow` (new)
+  and the table `[shallow]`. Three existing tests of `xtask/src/determinism.rs` fix that name and
+  its problems' names, and none of them needs an edit:
+  - `the_problems_are_named_once_and_set_no_directory`: a problem's name is lower-case words of
+    letters, joined by dashes;
+  - `each_canonical_problem_runs_with_the_example_it_names`: it starts with the example's name and a
+    dash, and its configuration has the example's table;
+  - `the_canonical_set_covers_the_components_of_the_other_systems`: the example's name is the rows'
+    system, `Shallow`, in lower case; each problem's scheme has a row; and exactly one problem whose
+    name starts with `shallow-hydrostatic-llf-`, and one with `shallow-hydrostatic-hlle-`, runs that
+    solver.
+- **The root `BUILD.bazel`** lists the examples that `//:determinism` runs, so it gains `shallow`.
+  Without that line the test fails on the first problem of the example.
+- `VariableNames` in `cli.rs` names the variables h, hu, hv and b.
 - It is built as `m2-example`'s are. The keys choose a dam break (h, u, v on each side and x₀),
   the lake at rest over the bump or the step, the shear wave, or the steady flow. Every key is
   spelt out.
 - Tests through `solver::cli::execute`: a missing or unknown key and a g that is not positive are
   refused by name; an active z axis is refused; the dam break passes the public moved-correctly
   check; the lake stays at rest; the shear wave meets its row's public ceiling.
-- **The determinism hash** gets the dam break with PLM MC, hydrostatic HLLE and SSP-RK2; the lake
-  over the bump with PLM van Leer, hydrostatic LLF and SSP-RK3; and the steady flow with donor
-  cell and hydrostatic HLLE. Existing lines must not change, so `RESULTS_VERSION` stays
-  (ADR-20261217-0324).
+- **The determinism hash** gets three problems. Existing lines must not change, so
+  `RESULTS_VERSION` stays (ADR-20261217-0324):
+  - `shallow-hydrostatic-hlle-dam-break-x`: PLM MC, hydrostatic HLLE and SSP-RK2;
+  - `shallow-hydrostatic-llf-lake-x`, over the bump: PLM van Leer, hydrostatic LLF and SSP-RK3;
+  - `shallow-steady-flow-x`: donor cell, hydrostatic HLLE and forward Euler. It is not named after
+    its solver, since only one problem may be.
 
 ### m3-interface-review
 
