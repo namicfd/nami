@@ -240,15 +240,16 @@ const MACOS_JOBS: [MacosJob; 2] = [
 ];
 
 /// The path dependencies of the package in `directory`, relative to the repository root, read
-/// from the lines of its manifest that hold `path = "<path>"`, spaced or not, in any dependency
-/// table.
+/// from the lines of its manifest that hold `path = "<path>"`, in either quotes, spaced or not,
+/// in any dependency table.
 ///
 /// Known limit: a dependency inherited with `workspace = true` is not followed. The root's
 /// `[workspace.dependencies]` holds no path today.
 fn path_dependencies(directory: &str) -> Vec<String> {
     let manifest = read(&format!("{directory}/Cargo.toml"));
     let lines = manifest.lines().filter(|line| !line.trim_start().starts_with('#'));
-    let unspaced: Vec<String> = lines.map(|line| line.replace(' ', "")).collect();
+    let unspaced: Vec<String> =
+        lines.map(|line| line.replace(' ', "").replace('\'', "\"")).collect();
     let values = unspaced.iter().filter_map(|line| line.split_once("path=\"")?.1.split_once('"'));
     let resolved = values.map(|(value, _)| {
         let mut parts: Vec<&str> = directory.split('/').collect();
