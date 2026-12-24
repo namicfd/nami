@@ -1,5 +1,6 @@
 //! `viewer run` from outside: the binary runs a script and leaves each step's files. The binary
-//! renders on its main thread, so these tests run on macOS too.
+//! renders on its main thread, so these tests run on macOS too, but for the one of a state that
+//! does not render, which is Linux only.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
