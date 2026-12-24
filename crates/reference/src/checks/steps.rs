@@ -3,10 +3,12 @@
 //!
 //! The signal speed of Burgers' equation is |u| and that of the Euler equations |u| + c, so the
 //! time step ν Δx / s, with s the largest over the cells, and the true largest wave speed change
-//! from step to step. These checks drive the scheme one step at a time ([`Stepwise::step`]) and
-//! judge each step by the state it starts from, which the check reads before the step, never by
-//! what the scheme reports about it. They are written once, over [`Stepwise`]. As in
-//! `super::invariants`, each bound that holds is the `if` branch, so a NaN fails.
+//! from step to step. These checks judge the steps of a run that is driven one step at a time
+//! ([`Stepwise::step`]): the report's shared run if a check has finished it (`super::Shared`), else
+//! one of their own. They judge each step by the state it starts from, which the driver reads
+//! before the step, never by what the scheme reports about it. They are written once, over
+//! [`Stepwise`]. As in `super::invariants`, each bound that holds is the `if` branch, so a NaN
+//! fails.
 
 use super::contracts::Contract;
 use super::{Case, Check, Failure, Run, Shared, each_run};
@@ -240,7 +242,7 @@ fn stride_verdict(stride: Stride, end_time: f64, speed: &str) -> Result<(), Stri
     assert!(driven >= 1, "a step was driven");
     assert!(end_time > 0.0, "the run ends after time 0");
     assert!(full_slack >= 0.0, "round-off has a size");
-    assert!(!speed.is_empty(), "the speed has a name");
+    assert!(driven <= STEP_LIMIT, "a run takes at most STEP_LIMIT steps");
     if steps != driven {
         return Err(format!("the scheme counts {steps} steps after step {driven}"));
     }
@@ -289,7 +291,7 @@ fn bound_verdict(stride: Stride, name: &str) -> Result<(), String> {
     assert!(speed >= 0.0, "a largest speed is not negative");
     assert!(speed_slack >= 0.0, "round-off has a size");
     assert!(driven >= 1, "a step was driven");
-    assert!(!name.is_empty(), "the speed has a name");
+    assert!(driven <= STEP_LIMIT, "a run takes at most STEP_LIMIT steps");
     if bound >= speed - speed_slack {
         Ok(())
     } else {
