@@ -13,13 +13,25 @@
 //! - a trait method that is still too generic to name an impl, or a call through `dyn`: the search
 //!   continues in the trait's own declaration. A default body there is taken to be the one that
 //!   runs, so a default method that calls itself is found; a method without a body ends the path;
-//! - a function of another crate: the path ends.
+//! - a function of another crate, whose body is not available under `cargo check`: the search
+//!   continues in every function of this crate that it may call back (below).
 //!
 //! So `fn through<P: Probe>(p: &P) { p.value() }` has no cycle on its own, but
 //! `impl Probe for Cycle` whose `value` calls `through(self)` does: from there `P` is `Cycle`,
 //! and `p.value()` resolves to the function the search started from. A generic decorator
 //! (`impl<T: Flux> Flux for Wrapper<T>` calling `self.inner.flux()`) is not reported, however
 //! deeply it is nested, because for a generic `T` no impl is known.
+//!
+//! A cycle can cross crates: a generic function of `kernels` calls a trait method whose impl, in
+//! `solver`, calls the function back. A function of another crate reaches a function of this crate
+//! only through a bound, so it is taken to call every method that an impl of this crate gives to a
+//! trait that its bounds name, with the types of the call in place of its parameters
+//! (`callbacks`). The bounds are its own, those of the impl or trait around it, the supertraits of
+//! a trait that they name and the bounds on that trait's associated types, and in turn those of an
+//! impl of another crate that meets one: comparing two `Vec<Cell>` calls `Cell`'s `eq`. This
+//! over-approximates: the function may call another method of the trait, or none. The report then
+//! names the function of the other crate on the path and says what the lint took it to do. It
+//! needs no exemption: the method that closes such a cycle can move to an impl of its own type.
 //!
 //! Closures count as part of the function that defines them, whether or not they are called.
 //!
@@ -139,10 +151,15 @@
 //!
 //! # Known gaps
 //!
-//! - A cycle that crosses crates through a generic callback is not seen. If a function of this
-//!   crate calls a generic function of another crate, which calls back through a trait impl or a
-//!   closure of this crate, the path ends at the foreign function: its body is not available under
-//!   `cargo check`. Closures still count for the function that defines them.
+//! - A call back from a function of another crate is seen only where a bound of that function leads
+//!   to it with the types of the call. Missed are an impl that the function reaches through `dyn
+//!   Trait`, as `DebugStruct::field` reaches the `Debug` impl of a field, a bound whose arguments
+//!   do not normalize, and a call that type checking records without its generic arguments, as in
+//!   the code that the compiler writes for `?` and for a `for` loop.
+//! - A method with type or const parameters of its own that a function of another crate calls back
+//!   is searched with all of its parameters abstract, those of its impl included, since what the
+//!   caller passes is not known (`called_back`). A cycle that only some instantiation closes is
+//!   missed there.
 //! - Calls through `dyn Trait` are followed only into the trait's default methods, not into the
 //!   impls whose values were coerced to `dyn Trait`. For the same reason, dropping a `dyn Trait`
 //!   drops nothing that the lint sees, and a type that holds itself through a `Box<dyn Any>` or
@@ -209,8 +226,6 @@
 //!   false positive, kept on purpose: the body of a `Drop` impl of another crate is not walked, and
 //!   it may drop a `T` that its bounds let it make, so the `PhantomData<T>` is what stands for it.
 //!   Tag with `PhantomData<fn() -> T>`, which the walk does not read as owning.
-//! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
-//!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
 //! - A generic function is searched with its own parameters, so it is reported only if its cycle
 //!   does not depend on them. If only some instantiation is recursive, the report is at the
 //!   function whose call chooses that instantiation, when that function is in this crate.
@@ -273,6 +288,10 @@ type CallSites<'tcx> = FxIndexMap<LocalDefId, FxIndexSet<CallSite<'tcx>>>;
 /// parameters of the function the search started from.
 type FunctionInstance<'tcx> = (LocalDefId, GenericArgsRef<'tcx>);
 
+/// The instances that a search reached, each with the typing environment in whose generic
+/// parameters its arguments are written, and how it was first reached.
+type Reached<'tcx> = FxIndexMap<(FunctionInstance<'tcx>, TypingEnv<'tcx>), Reach>;
+
 /// Everything the search follows, collected once for the crate.
 struct Graph<'tcx> {
     /// The call sites of every function of the crate that has a body.
@@ -310,15 +329,16 @@ enum Access {
     Shared,
 }
 
-/// What the search from one root works in: the crate, its call graph, and the typing
-/// environment of the root.
+/// What the search works in at one instance: the crate, its call graph, and a typing
+/// environment.
 #[derive(Clone, Copy)]
 struct Scope<'graph, 'tcx> {
     /// The crate.
     tcx: TyCtxt<'tcx>,
     /// The call sites and drops of the crate's functions.
     graph: &'graph Graph<'tcx>,
-    /// The typing environment of the root, in which every instance is resolved.
+    /// The typing environment in which the instance at hand is resolved: the root's, or that of a
+    /// generic method that a function of another crate calls back (`called_back`).
     typing_env: TypingEnv<'tcx>,
 }
 
@@ -329,15 +349,42 @@ struct Reach {
     caller: usize,
     /// Number of calls from the start of the search.
     depth: usize,
+    /// The function of another crate that the caller calls and that may call the instance back.
+    through: Option<DefId>,
 }
+
+/// An instance that another one calls.
+#[derive(Clone, Copy)]
+struct Called<'tcx> {
+    /// The instance called.
+    instance: FunctionInstance<'tcx>,
+    /// The typing environment in whose generic parameters the instance's arguments are written.
+    typing_env: TypingEnv<'tcx>,
+    /// The function of another crate that may call the instance back, or `None` for a call in
+    /// the caller's own body.
+    through: Option<DefId>,
+}
+
+/// One function on the path of a cycle.
+struct Step<'tcx> {
+    /// The function and its arguments.
+    instance: FunctionInstance<'tcx>,
+    /// The function of another crate through which the step before calls it, if any.
+    through: Option<DefId>,
+}
+
+/// A function of another crate may call back into more than `INSTANCES_PER_ROOT_MAX` functions
+/// and traits.
+struct CallbacksUnbounded;
 
 /// What the search from one function found.
 enum Outcome<'tcx> {
     /// The function cannot reach itself.
     Acyclic,
     /// One shortest call path from the function back to itself, both ends included.
-    Cycle(Vec<FunctionInstance<'tcx>>),
-    /// The search hit `INSTANCES_PER_ROOT_MAX` or `CALL_DEPTH_MAX`, in this function.
+    Cycle(Vec<Step<'tcx>>),
+    /// The search hit `INSTANCES_PER_ROOT_MAX` or `CALL_DEPTH_MAX`, in this function, or a call
+    /// in this function hit the first of them in `callbacks`.
     Unbounded(LocalDefId),
     /// A value that the function drops holds more than `DROPPED_TYPES_MAX` types.
     UnboundedDrop(LocalDefId),
@@ -363,14 +410,7 @@ pub fn check_crate(context: &LateContext<'_>, lint: &'static Lint) {
         let name = tcx.def_path_str(root.to_def_id());
         let message = match search(tcx, &graph, root) {
             Outcome::Acyclic => continue,
-            Outcome::Cycle(path) => {
-                let names: Vec<String> =
-                    path.iter().map(|&instance| instance_name(tcx, instance)).collect();
-                format!(
-                    "`{name}` is recursive: {}. Rewrite it as a bounded loop (ADR-0006)",
-                    names.join(" -> ")
-                )
-            }
+            Outcome::Cycle(path) => cycle_message(tcx, &name, &path),
             Outcome::Unbounded(stopped_in) => format!(
                 "`{name}` cannot be shown to be free of recursion: its calls reach more than \
                  {INSTANCES_PER_ROOT_MAX} function instances, or nest more than {CALL_DEPTH_MAX} \
@@ -403,6 +443,29 @@ pub fn check_crate(context: &LateContext<'_>, lint: &'static Lint) {
     }
     let held_by_instance = check_instances(context, lint, &graph);
     check_types(context, lint, &held_by_instance);
+}
+
+/// The report of the function `name`, which reaches itself along `path`. A path through a
+/// function of another crate may be one that never runs, so the report says what it rests on.
+fn cycle_message<'tcx>(tcx: TyCtxt<'tcx>, name: &str, path: &[Step<'tcx>]) -> String {
+    assert!(path.len() >= 2, "a cycle holds its function at both ends");
+    let mut names: Vec<String> = Vec::new();
+    for step in path {
+        names.extend(step.through.map(|foreign| tcx.def_path_str(foreign)));
+        names.push(instance_name(tcx, step.instance));
+    }
+    let crosses = path.iter().any(|step| step.through.is_some());
+    let assumed = if crosses {
+        ". The lint does not see the body of a function of another crate, so it takes the one on \
+         this path to call back every method of the traits that its bounds name. If it never \
+         calls the method shown, move that method's trait impl to a type of its own"
+    } else {
+        ""
+    };
+    format!(
+        "`{name}` is recursive: {}. Rewrite it as a bounded loop (ADR-0006){assumed}",
+        names.join(" -> ")
+    )
 }
 
 /// Reports the structs and enums of the crate that hold themselves only with some generic
@@ -1015,36 +1078,232 @@ impl<'tcx> Visitor<'tcx> for CallCollector<'tcx> {
 /// Breadth-first search over the instances that `root` can reach, starting from `root` with its
 /// own generic parameters, until one of them is `root` again with any arguments.
 fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Outcome<'tcx> {
-    let typing_env = TypingEnv::post_analysis(tcx, root);
     let own = tcx.erase_and_anonymize_regions(GenericArgs::identity_for_item(tcx, root));
     // Every instance reached so far, in the order reached, which is also the order of depth.
-    let mut reached: FxIndexMap<FunctionInstance<'tcx>, Reach> = FxIndexMap::default();
+    let mut reached = Reached::default();
     // The start is its own caller, at index 0.
-    reached.insert((root, own), Reach { caller: 0, depth: 0 });
+    reached.insert(
+        ((root, own), TypingEnv::post_analysis(tcx, root)),
+        Reach { caller: 0, depth: 0, through: None },
+    );
     // The body returns when `index` is `INSTANCES_PER_ROOT_MAX`, the range's last value.
     let indices = 0..=INSTANCES_PER_ROOT_MAX;
     for index in indices {
-        let Some((&(function, args), &Reach { depth, .. })) = reached.get_index(index) else {
+        let Some((&(instance, typing_env), &Reach { depth, .. })) = reached.get_index(index) else {
             return Outcome::Acyclic;
         };
+        let function = instance.0;
         if index == INSTANCES_PER_ROOT_MAX || depth == CALL_DEPTH_MAX {
             return Outcome::Unbounded(function);
         }
         let mut callees = Vec::new();
         let scope = Scope { tcx, graph, typing_env };
-        match instance_callees(scope, (function, args), &mut callees) {
+        match instance_callees(scope, instance, &mut callees) {
             Ok(()) => {}
             Err(DropUnknown::TooLarge) => return Outcome::UnboundedDrop(function),
             Err(DropUnknown::Unnormalized) => return Outcome::UnnormalizedDrop(function),
         }
-        for &callee in &callees {
-            if callee.0 == root {
-                return Outcome::Cycle(cycle_path(&reached, index, callee));
+        let Ok(called_back) = foreign_callees(scope, instance) else {
+            return Outcome::Unbounded(function);
+        };
+        let direct = callees.into_iter().map(|callee| Called {
+            instance: callee,
+            typing_env,
+            through: None,
+        });
+        for called in direct.chain(called_back) {
+            if called.instance.0 == root {
+                return Outcome::Cycle(cycle_path(&reached, index, called));
             }
-            reached.entry(callee).or_insert(Reach { caller: index, depth: depth + 1 });
+            let reach = Reach { caller: index, depth: depth + 1, through: called.through };
+            reached.entry((called.instance, called.typing_env)).or_insert(reach);
         }
     }
     unreachable!("the search returns at the latest when it reaches the instance bound");
+}
+
+/// The instances of this crate that the functions of other crates called by an instance may call
+/// back (`callbacks`), in the order of the calls.
+fn foreign_callees<'tcx>(
+    scope: Scope<'_, 'tcx>,
+    (function, args): FunctionInstance<'tcx>,
+) -> Result<Vec<Called<'tcx>>, CallbacksUnbounded> {
+    let Scope { tcx, graph, typing_env } = scope;
+    let mut found = Vec::new();
+    for &site in graph.calls.get(&function).into_iter().flatten() {
+        if let Some((callee, callee_args)) = resolved_callee(tcx, typing_env, args, site)
+            && !callee.is_local()
+        {
+            found.extend(callbacks(scope, callee, callee_args)?);
+        }
+    }
+    Ok(found)
+}
+
+/// The functions of this crate that `foreign`, a function of another crate, may call when it is
+/// called with `args`: every method that an impl of this crate gives to a trait that a bound of
+/// `foreign` names, whether or not its body calls it. The lint does not see the body, but a
+/// generic function can call a function of a crate that depends on its own only through a bound.
+/// The bounds are read with the call's arguments, so a method is found by resolving it for the
+/// type that the bound is on. The walk follows:
+///
+/// - the bounds of the function, those of the impl or trait around it included;
+/// - the supertraits of a trait, and the bounds on its associated types;
+/// - an impl of another crate, whose methods are functions of another crate with bounds of their
+///   own: `Vec<Cell>: PartialEq` leads to `Cell: PartialEq`.
+///
+/// A bound that names no type of this crate is not followed: by the orphan rule, no impl of this
+/// crate meets it. Nor is an `Fn` bound: a closure and a function used as a value count for the
+/// function that names them. Fails if the walk reaches more than `INSTANCES_PER_ROOT_MAX`
+/// functions and traits.
+fn callbacks<'tcx>(
+    scope: Scope<'_, 'tcx>,
+    foreign: DefId,
+    args: GenericArgsRef<'tcx>,
+) -> Result<Vec<Called<'tcx>>, CallbacksUnbounded> {
+    assert!(!foreign.is_local(), "the body of a function of this crate is searched instead");
+    let Scope { tcx, typing_env, .. } = scope;
+    // Every function and trait of another crate reached, in the order found, with its arguments.
+    // It is also the work list.
+    let mut items: FxIndexSet<CallSite<'tcx>> = FxIndexSet::default();
+    let mut found = Vec::new();
+    if names_local_type(args) {
+        let _newly_added = items.insert((foreign, args));
+    }
+    // The body returns when `index` is `INSTANCES_PER_ROOT_MAX`, the range's last value.
+    let indices = 0..=INSTANCES_PER_ROOT_MAX;
+    for index in indices {
+        let Some(&(item, item_args)) = items.get_index(index) else {
+            return Ok(found);
+        };
+        if index == INSTANCES_PER_ROOT_MAX {
+            return Err(CallbacksUnbounded);
+        }
+        items.extend(bounds(tcx, typing_env, (item, item_args)));
+        if tcx.def_kind(item) != DefKind::Trait {
+            continue;
+        }
+        for (method, method_args) in trait_methods(tcx, typing_env, (item, item_args)) {
+            match local_instance(tcx, method, method_args) {
+                Some(instance) => found.push(called_back(scope, instance, foreign)),
+                None => {
+                    let _newly_added = items.insert((method, method_args));
+                }
+            }
+        }
+    }
+    unreachable!("the walk returns at the latest when it reaches the instance bound");
+}
+
+/// The traits that the bounds of `item`, a function or a trait, name when it is instantiated
+/// with `args`, each with its own arguments, `Self` first. For a trait these are the trait
+/// itself, its supertraits and the bounds on its associated types. Left out are the `Fn` traits,
+/// a trait whose arguments name no type of this crate, and one whose arguments do not normalize,
+/// since resolving a method needs normalized arguments.
+fn bounds<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    typing_env: TypingEnv<'tcx>,
+    (item, args): CallSite<'tcx>,
+) -> Vec<CallSite<'tcx>> {
+    let mut clauses = tcx.clauses_of(item).instantiate(tcx, args).clauses;
+    if tcx.def_kind(item) == DefKind::Trait {
+        let associated = tcx.associated_items(item).in_definition_order();
+        let types = associated
+            .filter(|of_trait| matches!(of_trait.kind, rustc_middle::ty::AssocKind::Type { .. }));
+        for associated_type in types {
+            let own = with_own_parameters(tcx, associated_type.def_id, args);
+            let bounded = tcx.explicit_item_bounds(associated_type.def_id);
+            clauses.extend(bounded.iter_instantiated_copied(tcx, own).map(|bound| bound.unzip().0));
+        }
+    }
+    let mut named = Vec::new();
+    for clause in clauses {
+        // A bound that is no trait, such as `T::Item = f64`, gives the function nothing to call.
+        let Some(bound) = clause.skip_norm_wip().as_trait_clause() else {
+            continue;
+        };
+        let bound = tcx.instantiate_bound_regions_with_erased(bound).trait_ref;
+        if tcx.is_fn_trait(bound.def_id) {
+            continue;
+        }
+        let normalized = tcx.try_normalize_erasing_regions(
+            typing_env,
+            rustc_middle::ty::Unnormalized::new_wip(bound.args),
+        );
+        named.extend(
+            normalized.ok().filter(|&own| names_local_type(own)).map(|own| (bound.def_id, own)),
+        );
+    }
+    named
+}
+
+/// The functions that the methods of a trait resolve to for the trait's arguments `args`, `Self`
+/// first, each with its own arguments. A generic method keeps its own parameters, since only the
+/// calling function's body says what it passes for them. Left out is a method that resolves to no
+/// impl, as for a `Self` that is a generic parameter, and the trait's own default body, which
+/// can call only what the trait's bounds name.
+fn trait_methods<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    typing_env: TypingEnv<'tcx>,
+    (item, args): CallSite<'tcx>,
+) -> Vec<CallSite<'tcx>> {
+    let mut methods = Vec::new();
+    for associated in tcx.associated_items(item).in_definition_order() {
+        if !matches!(associated.kind, rustc_middle::ty::AssocKind::Fn { .. }) {
+            continue;
+        }
+        let own = with_own_parameters(tcx, associated.def_id, args);
+        if let Ok(Some(Instance { def: InstanceKind::Item(method), args: resolved })) =
+            Instance::try_resolve(tcx, typing_env, associated.def_id, own)
+            && method != associated.def_id
+        {
+            methods.push((method, resolved));
+        }
+    }
+    methods
+}
+
+/// The generic arguments of `associated`, an item of a trait, for the trait's arguments `args`:
+/// those, and the item's own parameters as themselves.
+fn with_own_parameters<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    associated: DefId,
+    args: GenericArgsRef<'tcx>,
+) -> GenericArgsRef<'tcx> {
+    let own = args.extend_to(tcx, associated, |parameter, _| tcx.mk_param_from_def(parameter));
+    assert!(own.len() >= args.len(), "an item of a trait has the trait's parameters");
+    tcx.erase_and_anonymize_regions(own)
+}
+
+/// `instance`, which `foreign` may call back. A method with type or const parameters of its own
+/// is searched with every parameter abstract, its impl's included, in its own typing environment:
+/// what the caller passes for them is not known, and their bounds hold only there.
+fn called_back<'tcx>(
+    scope: Scope<'_, 'tcx>,
+    (function, args): FunctionInstance<'tcx>,
+    foreign: DefId,
+) -> Called<'tcx> {
+    let Scope { tcx, typing_env, .. } = scope;
+    let through = Some(foreign);
+    if tcx.generics_of(function).own_requires_monomorphization() {
+        let own = tcx.erase_and_anonymize_regions(GenericArgs::identity_for_item(tcx, function));
+        let typing_env = TypingEnv::post_analysis(tcx, function);
+        return Called { instance: (function, own), typing_env, through };
+    }
+    Called { instance: (function, args), typing_env, through }
+}
+
+/// Whether `args` name a struct, enum, union or trait object of this crate, at any depth. An impl
+/// of this crate for a trait of another crate names one in the trait's arguments (the orphan
+/// rule).
+fn names_local_type(args: GenericArgsRef<'_>) -> bool {
+    args.iter().flat_map(GenericArg::walk).filter_map(GenericArg::as_type).any(|part| {
+        match part.kind() {
+            TyKind::Adt(adt, _) => adt.did().is_local(),
+            TyKind::Dynamic(..) => true,
+            _ => false,
+        }
+    })
 }
 
 /// Adds to `callees` the instances of this crate that an instance calls, its calls first and its
@@ -1109,27 +1368,38 @@ fn callee_instance<'tcx>(
     tcx: TyCtxt<'tcx>,
     typing_env: TypingEnv<'tcx>,
     caller_args: GenericArgsRef<'tcx>,
-    (declared, call_args): CallSite<'tcx>,
+    site: CallSite<'tcx>,
 ) -> Option<FunctionInstance<'tcx>> {
+    let (callee, args) = resolved_callee(tcx, typing_env, caller_args, site)?;
+    local_instance(tcx, callee, args)
+}
+
+/// The function that a call site reaches when the function around it is instantiated with
+/// `caller_args`, of any crate, or `None` if it is an intrinsic or a compiler-generated shim.
+fn resolved_callee<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    typing_env: TypingEnv<'tcx>,
+    caller_args: GenericArgsRef<'tcx>,
+    (declared, call_args): CallSite<'tcx>,
+) -> Option<CallSite<'tcx>> {
     let call_args = EarlyBinder::bind(tcx, call_args);
     let normalized =
         tcx.try_instantiate_and_normalize_erasing_regions(caller_args, typing_env, call_args);
-    let (callee, args) = match normalized {
+    match normalized {
         Ok(args) => match Instance::try_resolve(tcx, typing_env, declared, args) {
             // A function with a body, or a call through `dyn`, which names the trait's method.
             Ok(Some(Instance {
                 def: InstanceKind::Item(callee) | InstanceKind::Virtual(callee, _),
                 args,
-            })) => (callee, args),
+            })) => Some((callee, args)),
             // An intrinsic or a compiler-generated shim: no body in this crate.
-            Ok(Some(_)) => return None,
+            Ok(Some(_)) => None,
             // Too generic to name an impl: the trait's own declaration stands in.
-            Ok(None) | Err(_) => (declared, args),
+            Ok(None) | Err(_) => Some((declared, args)),
         },
         // Resolving needs normalized arguments, so the declared callee stands in.
-        Err(_) => (declared, call_args.instantiate(tcx, caller_args).skip_normalization()),
-    };
-    local_instance(tcx, callee, args)
+        Err(_) => Some((declared, call_args.instantiate(tcx, caller_args).skip_normalization())),
+    }
 }
 
 /// Adds to `callees` the `Drop::drop` of every type of this crate that dropping a value of
@@ -1324,21 +1594,21 @@ fn local_instance<'tcx>(
 }
 
 /// Walks back from the instance at `last` to the start of the search, then appends `closing`,
-/// the instance that closed the cycle. A self-call gives `[root, root]`.
+/// the call that closed the cycle. A self-call gives `[root, root]`.
 fn cycle_path<'tcx>(
-    reached: &FxIndexMap<FunctionInstance<'tcx>, Reach>,
+    reached: &Reached<'tcx>,
     last: usize,
-    closing: FunctionInstance<'tcx>,
-) -> Vec<FunctionInstance<'tcx>> {
-    let mut reversed = vec![closing];
+    closing: Called<'tcx>,
+) -> Vec<Step<'tcx>> {
+    let mut reversed = vec![Step { instance: closing.instance, through: closing.through }];
     let mut index = last;
     // Each step moves to a caller with a smaller index, as asserted, so the walk breaks at index
     // 0 within `last + 1` steps, at most `reached.len()`.
     let steps = 0..reached.len();
     for _ in steps {
-        let (&instance, reach) =
+        let (&(instance, _), reach) =
             reached.get_index(index).expect("every caller is a reached instance");
-        reversed.push(instance);
+        reversed.push(Step { instance, through: reach.through });
         if index == 0 {
             assert_eq!(reach.caller, 0, "the start of the search is its own caller");
             break;
@@ -1347,6 +1617,7 @@ fn cycle_path<'tcx>(
         index = reach.caller;
     }
     reversed.reverse();
-    assert_eq!(reversed[0].0, closing.0, "the path starts and ends at the same function");
+    let start = reversed[0].instance.0;
+    assert_eq!(start, closing.instance.0, "the path starts and ends at the same function");
     reversed
 }

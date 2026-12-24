@@ -1267,13 +1267,6 @@ pub const PLANNED: &[Planned] = &[
         "TIGER_STYLE.md, Naming",
     ),
     planned(
-        "recursion-cross-crate",
-        "dylint",
-        "Detect call cycles that cross crates through a generic callback; `nami_recursion` \
-         checks each crate on its own.",
-        "ADR-0006",
-    ),
-    planned(
         "reference-suite",
         "test",
         "The reference crate holds the tiered tests: invariants, symmetry, convergence order, \
