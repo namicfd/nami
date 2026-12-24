@@ -83,6 +83,15 @@ RUN_BY_WRAPPER = "run_by_wrapper"
 # The tag of the rustdoc check, which .bazelrc leaves out of the nightly and release builds.
 RUSTDOC = "rustdoc"
 
+# The tests that run a scheme on every reference case, on as many threads as there are cores. Bazel
+# books one core for a test, so on the three of the hosted macOS runner it would start three of them
+# at once, and each would take up to three times as long, against a limit of 300 s.
+THREADED_TESTS = [
+    "//crates/reference:reference_unit_test",
+    "//crates/solver:advection_reference_test",
+    "//crates/solver:burgers_reference_test",
+]
+
 # Layouts that cargo turns into targets and cargo_package does not model.
 UNMODELLED = [
     "src/bin/**",
@@ -458,8 +467,9 @@ def wrapped_test(name, path, env = {}, needs = [], data = [], toolchains = [], t
         needs: crate_test.sh's `--needs` arguments: variables of `env` that name a file.
         data: the test's runtime data besides the compiled test and bazel/hermetic.sh.
         toolchains: targets that define make variables of `env`.
-        tags: the test's tags.
+        tags: the test's tags, besides the cores that one of THREADED_TESTS books.
     """
+    label = "//{}:{}".format(native.package_name(), name)
     sh_test(
         name = name,
         srcs = ["//bazel:crate_test.sh"],
@@ -467,7 +477,7 @@ def wrapped_test(name, path, env = {}, needs = [], data = [], toolchains = [], t
         data = [":" + name + "_bin", HERMETIC] + data,
         env = env,
         toolchains = toolchains,
-        tags = tags,
+        tags = tags + (["cpu:3"] if label in THREADED_TESTS else []),
     )
 
 def all_files(exclude = []):
