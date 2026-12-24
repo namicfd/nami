@@ -280,7 +280,8 @@ mod tests {
     fn an_output_is_a_directory_with_an_allowed_name() {
         let scratch = Scratch::new("no-output");
         drop(scratch.file("restart"));
-        drop(scratch.output("Restart"));
+        // Not `Restart`: a disk that ignores case, as macOS's does, holds one entry for both.
+        drop(scratch.output("Cast"));
         let listed = list(&scratch.0).expect("the run can be listed");
         assert_eq!(listed, Listing { outputs: Box::new([]), scalars: Box::new([]) });
     }
