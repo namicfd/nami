@@ -3,8 +3,8 @@
 //! schemes.
 //!
 //! With K = 9, the overshoot constant of donor cell, one step's margin per squared speed is
-//! 2N K ε = 18 N ε. Every state here has averages near 2, so its entropy is near 4N, where the
-//! spacing of `f64` is 4N ε, N being a power of two. In those units:
+//! 2N K ε = 18 N ε. Every state after a step has averages near 2, so its entropy is near 4N, where
+//! the spacing of `f64` is 4N ε, N being a power of two. In those units:
 //!
 //! - after step 2 from data at 2, the bound over the run is 18 N ε · 2² · (2 + 1) = 216 N ε, 54
 //!   spacings above the initial entropy;
@@ -103,11 +103,11 @@ fn outcome<const FIRST: u32, const SECOND: u32>(level: f64) -> Result<(), Failur
 }
 
 // Goal: entropy decay lets the entropy reach the bound over the run, the initial entropy plus
-// 2N K ε (max |ū⁰|)² (n + 1), and no more (the M1 plan, Checks). Method: from data at 2 the
-// scripted row rises by 36 spacings in step 1, all that either bound allows there, and to 54 above
-// the start in step 2, where the bound per step would allow 72. It passes at 54 and fails at 55,
-// and the line names the bound over the run, with 4N = 128 the initial entropy and
-// 2N K ε · 2² · 3 = 6912 ε its margin.
+// 2N K ε (max |ū⁰|)² (n + 1), and no more (the bounds of `super::entropy_decay`). Method: from
+// data at 2 the scripted row rises by 36 spacings in step 1, all that either bound allows there,
+// and to 54 above the start in step 2, where the bound per step would allow 72. It passes at 54
+// and fails at 55, and the line names the bound over the run, with 4N = 128 the initial entropy
+// and 2N K ε · 2² · 3 = 6912 ε its margin.
 #[test]
 fn the_entropy_may_reach_the_bound_over_the_run_and_not_pass_it() {
     assert_eq!(outcome::<36, 54>(2.0), Ok(()), "at the bound over the run");
@@ -121,10 +121,10 @@ fn the_entropy_may_reach_the_bound_over_the_run_and_not_pass_it() {
 }
 
 // Goal: entropy decay lets a step raise the entropy by 4N K ε M², with M the max |ū| of the state
-// it starts from, and no more (the M1 plan, Checks). Method: from data at 4, whose entropy 16N
-// leaves the bound over the run far above, step 1 falls to 2 in every cell and step 2 rises from
-// there. It passes at 36 spacings and fails at 37, and the line names the entropy before the step,
-// 4N = 128, and 4N K ε · 2² = 4608 ε, its margin.
+// it starts from, and no more (the bounds of `super::entropy_decay`). Method: from data at 4, whose
+// entropy 16N leaves the bound over the run far above, step 1 falls to 2 in every cell and step 2
+// rises from there. It passes at 36 spacings and fails at 37, and the line names the entropy before
+// the step, 4N = 128, and 4N K ε · 2² = 4608 ε, its margin.
 #[test]
 fn the_entropy_may_reach_the_bound_per_step_and_not_pass_it() {
     assert_eq!(outcome::<0, 36>(4.0), Ok(()), "at the bound per step");
