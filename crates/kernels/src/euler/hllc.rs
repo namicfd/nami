@@ -37,12 +37,8 @@
 //! `S* − S_L = (p_L − p_R + ρ_L (u_L − S_L)² + ρ_R (S_R − u_R)(u_R − S_L)) / (m_R − m_L)
 //! ≥ ((1 + γ) p_L + (γ − 1) p_R) / (m_R − m_L) > 0`, and the mirror image gives `S_R − S* > 0`.
 //!
-//! So a false flag means a wrong bound, a state that is not admissible, or a gap between `S*` and
-//! an outer wave that rounding or overflow loses. Among the things that make the gap too small:
-//!
-//! - a sound speed that is about 1e−16 of the velocity;
-//! - γ very near 1, such as 1 + 1e−12, where a strong shock compresses the gas so much that the
-//!   contact follows right behind it.
+//! So a false flag means a wrong bound, a state that is not admissible, or a fan that the
+//! arithmetic does not resolve, such as one whose sound speeds are about 1e−16 of the velocity.
 
 use crate::euler::{Euler, EulerConserved, EulerParameters, EulerPrimitive};
 use crate::riemann::{CheckedFlux, RiemannSolver};
@@ -432,8 +428,8 @@ mod tests {
     // square that is not, leave S* inside the fan and the star densities positive, which the
     // test checks, so that only the check of the states sees them.
     //
-    // The checks are called directly. In a checked build the conversions' `debug_assert!`s stop
-    // such a state before the solver returns a flag.
+    // The checks are called directly. In a checked build the `debug_assert!`s of `Hllc::flux` on
+    // its face states stop such a state before it returns a flag.
     #[test]
     fn a_face_state_that_is_not_admissible_clears_the_flag() {
         let parameters = EulerParameters::new(1.5);
