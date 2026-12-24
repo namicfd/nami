@@ -2,7 +2,7 @@
   "tasks": [
     {
       "id": "m3-reference-contract",
-      "title": "Shallow water's contract in reference and the generic checks on it: mirror, rotation between x and y, conservation, admissible depths, the wave-speed bound, and the lake at rest for rows that declare well_balanced",
+      "title": "Shallow water's contract in reference and the generic checks on it: mirror, rotation between x and y, conservation, admissible depths, the wave-speed bound, and the lake at rest for rows that declare well_balanced; with the edits to ADR-0007 and ADR-0042 of the plan's questions 2 and 8",
       "depends_on": ["m2-reference-rows"],
       "owner_paths": [
         "crates/reference/src/lib.rs",

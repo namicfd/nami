@@ -26,9 +26,8 @@ boundary and the admissibility trait. It stays 1D, along x or y, on one Cartesia
 covers the unit cube.
 
 "Open questions", at the end, holds the questions to the code owner, each with its options.
-Questions 1 to 6 are decided, five as the plan recommended and question 2 with one more reference,
-and the plan is written to those decisions. **Questions 7 and 8 are open:** each is a departure
-from an ADR's text that waits for the code owner's confirmation.
+All eight are decided and none is open: six as the plan recommended, question 2 with one more
+reference, and question 8 with a sentence in ADR-0042. The plan is written to those decisions.
 
 **Out of scope:**
 
@@ -220,7 +219,7 @@ From `m3-reference-contract`:
 
 - **finite, determinism, admissible, wave-speed bound and step rule,** as M2's checks have them,
   with |u| + √(gh);
-- **rotation** between x and y only, since z is the vertical (open question 8), and **mirror** with
+- **rotation** between x and y only, since z is the vertical (question 8), and **mirror** with
   u negated and the bed reflected, from a state with u ≠ 0 over a bed that is not symmetric;
 - **conservation** of h and hv on every run but the wave on a slope, whose state at the boundaries
   is not constant, and of hu on a flat bed only, since the bed exerts a force. The bed keeps its
@@ -234,7 +233,7 @@ From `m3-reference-contract`:
   A centred source without the hydrostatic step gives |hu|/√g = 0.016 at N = 64, some 10¹⁴ units.
 
 From `m3-reference-riemann`, for every row, derived as M2's are. No Riemann problem has an L1 error
-ceiling or a rate bound, although ADR-0007's table names both for the dam break (open question 7):
+ceiling or a rate bound, although ADR-0007's table names both for the dam break (question 7):
 
 - **moved correctly** on every Riemann problem. Prototype: the L1 distance to the exact averages is
   at most 0.27 of the initial data's at N = 32, over every problem and scheme;
@@ -325,7 +324,8 @@ m3-combinations ── m3-interface-review
 - **`m3-source-terms`** follows `m2-combinations`, which owns `problem.rs` and `time_loop.rs`, and
   `m3-shallow-water`, with which it shares `crates/kernels/src/lib.rs`.
 - **`m3-combinations`** needs the rows it runs against: references land before the feature.
-- **`m3-example`** follows `m2-example`, with which it shares `cli.rs` and the determinism files.
+- **`m3-example`** follows `m2-example`, with which it shares `cli.rs`, the determinism files and
+  the root `BUILD.bazel`.
 - Two lines run in parallel: the references, and the kernels with the source-term point.
 
 ## Tasks
@@ -362,14 +362,17 @@ Shallow water's contract in `reference`, and the generic checks on it.
   existing row. The property selects the lake's check; a row of another system that claims it is
   refused.
 - The derived margins: conservation with the source's rounding, and the lake's units per step.
-- **The policy edits that open question 2 allows,** in place (ADR-20261222-1352), and no others:
+- **The policy edits,** in place (ADR-20261222-1352): those of the answer to question 2 and of
+  option (b) of question 8. This task makes no others:
   - ADR-0007's row on invariants: the lake at rest to a few ULP a step. Every other invariant of
     that row keeps "exact or a few ULP";
   - ADR-0042, point 2: the steady flow over a bump and the wave on a uniform slope as anchors of
-    shallow water's source term. SymPy's manufactured solutions stay the anchor of the others.
+    shallow water's source term. SymPy's manufactured solutions stay the anchor of the others;
+  - ADR-0042, point 4: a sentence that records that shallow water is rotated between x and y only,
+    since z is its vertical (question 8).
 
-  `docs/ARCHITECTURE.md` § 7.2 is updated to match both. The code owner's answer is not their
-  approval: this task's PR still waits for it.
+  `docs/ARCHITECTURE.md` § 7.2 is updated to match. The code owner's answers are not their approval:
+  this task's PR still waits for it.
 - **The contract carries what the later references need:** a bed that is not flat with outflow
   boundaries, and an L1 error over a window of whole cells.
 - **Positive control,** independent of `kernels`: donor cell with Rusanov's flux, hydrostatic
@@ -542,8 +545,10 @@ is zero at rest, and mirror symmetry holds either way.
     system, `Shallow`, in lower case; each problem's scheme has a row; and exactly one problem whose
     name starts with `shallow-hydrostatic-llf-`, and one with `shallow-hydrostatic-hlle-`, runs that
     solver.
-- **The root `BUILD.bazel`** lists the examples that `//:determinism` runs, so it gains `shallow`.
-  Without that line the test fails on the first problem of the example.
+- **The task adds `"shallow"` to the `examples` of `//:determinism`,** the target
+  `determinism_hash(name = "determinism", …)` in the root `BUILD.bazel`. The list holds
+  `"advection"` and `"burgers"` today, and `m2-example` adds `"euler"`. It names the binaries that
+  the test gets: without the new entry, the test fails on the example's first problem.
 - `VariableNames` in `cli.rs` names the variables h, hu, hv and b.
 - It is built as `m2-example`'s are. The keys choose a dam break (h, u, v on each side and x₀),
   the lake at rest over the bump or the step, the shear wave, or the steady flow. Every key is
@@ -607,12 +612,11 @@ The session that uses a statement checks it against its source, as in M2.
 
 ## Open questions for the code owner
 
-Questions 1 to 6 are decided (the code owner's answers of 2026-12-24):
-<https://github.com/namicfd/nami/pull/1235#issuecomment-8025869016>. Each keeps its options and
-their reasons, and ends with the option that holds. Questions 7 and 8 came up in review after those
-answers, which do not cover them. **They are open.** The plan is written to option (a) of each, and
-no ADR is edited for either unless the code owner asks for it: the answer to question 2 limits
-`m3-reference-contract`'s edits.
+All eight are decided by the code owner: questions 1 to 6 on 2026-12-24 in
+<https://github.com/namicfd/nami/pull/1235#issuecomment-8025869016>, and questions 7 and 8, which
+came up in review after it, in
+<https://github.com/namicfd/nami/pull/1235#issuecomment-8034522267>. Each question keeps its options
+and their reasons, and ends with the option that holds.
 
 1. **Where the bed lives.**
    - (a) **In the state, as a fourth variable with zero flux.** Pro: outputs, checkpoints, ghost
@@ -689,7 +693,7 @@ no ADR is edited for either unless the code owner asks for it: the answer to que
      ADR-20261215-2128 to discontinuous problems. Pro: ADR-0007's row as written. Con: a policy
      change, and 14 rows times five problems of pinned ceilings.
 
-   Open. Recommended: (a).
+   Decided: (a), as recommended.
 
 8. **Rotation between x and y only.** ADR-0007's table asks for "a 1D problem rotated to y and z",
    and ADR-0042, point 4, for rotation along x, y and z. Shallow water has no velocity along z,
@@ -699,4 +703,4 @@ no ADR is edited for either unless the code owner asks for it: the answer to que
    - (b) **(a), and a sentence in ADR-0042, point 4, that records it.** Pro: the ADR and the check
      agree. Con: one more policy edit in `m3-reference-contract`.
 
-   Open. Recommended: (a), or (b) if the code owner wants it on record.
+   Decided: (b).
