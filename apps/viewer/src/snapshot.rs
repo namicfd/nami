@@ -2,10 +2,11 @@
 //!
 //! The JSON holds the whole [`State`], so [`from_json`] restores it: of open runs it holds their
 //! directories and the slider's position, and of an open scalars file its path and what is plotted
-//! of it; of a comparison it holds what is compared. Reading it opens the runs and the file again,
-//! but a comparison's runs only when it is shown. So it restores the same view only while the files
-//! are the same: a run's new output time can move the later positions, and a scalars file may have
-//! grown. Where a path is relative, it does so only from the same current directory.
+//! of it; of a comparison it holds what is compared, and of a convergence its runs and what is
+//! plotted of them. Reading it opens the runs and the file again, but those of a comparison or a
+//! convergence only when it is shown. So it restores the same view only while the files are the
+//! same: a run's new output time can move the later positions, and a scalars file may have grown.
+//! Where a path is relative, it does so only from the same current directory.
 //!
 //! The text says what the window shows, one line for each item of the scene, in the order they are
 //! drawn.
@@ -20,11 +21,13 @@ use viewer_core::scene::{Anchor, Colour, Item, Point, Scene};
 use crate::app::{State, ViewKind};
 use crate::headless::WindowSize;
 use crate::views::compare::Comparison;
+use crate::views::convergence::Study;
 use crate::views::profile::{Overlay, Profiles};
 use crate::views::scalars::{OpenScalars, ScalarsChoice};
 
 /// `state` as one line of JSON, with a key `profile` only if runs are open, `scalars` only if a
-/// scalars file is, and `compare` only if something is compared.
+/// scalars file is, `compare` only if something is compared, and `convergence` only if its runs
+/// are named.
 #[must_use]
 pub fn to_json(state: &State) -> String {
     let view = json::quote(state.view.name());
@@ -32,7 +35,8 @@ pub fn to_json(state: &State) -> String {
     let profile = state.profile.as_ref().map_or_else(String::new, profile_json);
     let scalars = state.scalars.as_ref().map_or_else(String::new, scalars_json);
     let compare = state.compare.as_ref().map_or_else(String::new, compare_json);
-    let open = [profile, scalars, compare].concat();
+    let convergence = state.convergence.as_ref().map_or_else(String::new, convergence_json);
+    let open = [profile, scalars, compare, convergence].concat();
     let sides = format!(r#"{{"width": {width}, "height": {height}}}"#);
     let text = format!(r#"{{"view": {view}, "window": {sides}{open}}}"#) + "\n";
     assert_eq!(text.lines().count(), 1, "the state is one line: {text}");
@@ -77,6 +81,18 @@ fn compare_json(comparison: &Comparison) -> String {
     format!(r#", "compare": {{{named}, "variable": {}, {sides}}}"#, json::quote(variable))
 }
 
+/// The key `convergence` of the state's JSON, after a comma: the runs of `study` and what is
+/// plotted of them.
+fn convergence_json(study: &Study) -> String {
+    let Study { output, number, variable, runs } = study;
+    let quoted: Vec<String> = runs.iter().map(|run| json::quote(run)).collect();
+    let listed = quoted.join(", ");
+    assert!(!listed.contains('\n'), "quoted paths are one line");
+    let named = format!(r#""output": {}, "number": {number}"#, json::quote(output));
+    let shown = format!(r#"{named}, "variable": {}"#, json::quote(variable));
+    format!(r#", "convergence": {{{shown}, "runs": [{listed}]}}"#)
+}
+
 /// The state that `text`, as [`to_json`] writes it, holds, with its runs and its
 /// scalars file opened.
 ///
@@ -96,7 +112,8 @@ pub fn from_json(text: &str) -> Result<State> {
     let profile = document.get("profile").map(profiles).transpose()?;
     let scalars = document.get("scalars").map(open_scalars).transpose()?;
     let compare = document.get("compare").map(comparison).transpose()?;
-    Ok(State { view, window: window_size, profile, scalars, compare })
+    let convergence = document.get("convergence").map(study).transpose()?;
+    Ok(State { view, window: window_size, profile, scalars, compare, convergence })
 }
 
 /// The open runs that `value`, the state's `profile`, describes.
@@ -156,6 +173,26 @@ fn comparison(value: &Value) -> Result<Comparison> {
         run: text("run")?.into(),
         other,
     })
+}
+
+/// The runs and what is plotted of them that `value`, the state's `convergence`, describes.
+fn study(value: &Value) -> Result<Study> {
+    let text = |key: &str| {
+        let found = value.get(key).and_then(Value::as_str);
+        found.with_context(|| format!("the convergence's `{key}` is not a string"))
+    };
+    let Some(Value::Number(digits)) = value.get("number") else {
+        return Err(anyhow!("the convergence's `number` is not a number"));
+    };
+    let number =
+        digits.parse().with_context(|| format!("the convergence's `number` is {digits}"))?;
+    let listed = value.get("runs").and_then(Value::as_array);
+    let runs = listed
+        .context("the convergence's `runs` is not an array")?
+        .iter()
+        .map(|run| run.as_str().map(Box::from).context("a run of the convergence is not a string"))
+        .collect::<Result<Box<[Box<str>]>>>()?;
+    Ok(Study { output: text("output")?.into(), number, variable: text("variable")?.into(), runs })
 }
 
 /// The side of the window that `window` holds under `key`.
@@ -250,6 +287,7 @@ mod tests {
     use crate::app::{Action, State, ViewKind};
     use crate::headless::WindowSize;
     use crate::views::compare::Comparison;
+    use crate::views::convergence::Study;
     use crate::views::profile::testing::Scratch;
     use crate::views::scalars::testing::ScalarsFile;
 
@@ -358,6 +396,32 @@ mod tests {
                 assert!(json.contains(right), "{json} has {right}");
                 assert!(from_json(&json.replace(right, wrong)).is_err(), "{wrong} is refused");
             }
+        }
+    }
+
+    // Goal: the JSON also holds the runs of a convergence and what is plotted of them, so that
+    // reading it back plots the same; a missing key or another kind of value is an error.
+    #[test]
+    fn a_convergence_round_trips_through_json() {
+        let study = Study {
+            output: "field".into(),
+            number: 3,
+            variable: "u".into(),
+            runs: Box::new(["runs/coarse".into(), "runs/fine".into()]),
+        };
+        let state = State::initial().after(&Action::Convergence(study)).expect("a convergence");
+        let json = to_json(&state);
+        assert_eq!(from_json(&json).expect("its own JSON"), state, "{json}");
+        for (right, wrong) in [
+            (r#""output": "field""#, r#""output": 1"#),
+            (r#""number": 3"#, r#""number": "3""#),
+            (r#""number": 3"#, r#""number": -3"#),
+            (r#""variable""#, r#""name""#),
+            (r#""runs": ["#, r#""runs": [1, "#),
+            (r#""runs""#, r#""run""#),
+        ] {
+            assert!(json.contains(right), "{json} has {right}");
+            assert!(from_json(&json.replace(right, wrong)).is_err(), "{wrong} is refused");
         }
     }
 

@@ -13,6 +13,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, ensure};
+use viewer_core::axes::Scale;
 use viewer_core::compare::{self, Against, DifferenceRequest, Norms, Origin};
 use viewer_core::producer::Accuracy;
 use viewer_core::request::ProfileRequest;
@@ -74,8 +75,9 @@ impl Comparison {
             horizontal: AxisSettings {
                 label: profile.axis.name().to_owned(),
                 intervals: INTERVALS,
+                scale: Scale::Linear,
             },
-            vertical: AxisSettings { label, intervals: INTERVALS },
+            vertical: AxisSettings { label, intervals: INTERVALS, scale: Scale::Linear },
             series: Box::new([Series { name, colour, curve: Curve::Steps(cells) }]),
         })
     }

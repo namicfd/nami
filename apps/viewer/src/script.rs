@@ -16,6 +16,10 @@
 //! - `compare <output> <number> <variable> <run> [<other run>]`: shows the difference of the
 //!   variable, in the output time of that number, from the other run at the same time, or without
 //!   one from the run's exact solution, with its norms. The paths are as a run's;
+//! - `convergence <output> <number> <variable> <run>...`: shows the errors of the runs, which are
+//!   of one problem at two resolutions or more, against their cell counts, with the fitted orders.
+//!   Each run is compared with its exact solution, at the time of the first run's output of that
+//!   number. The paths are as a run's;
 //! - `export <file>`: writes the current scene as SVG. The path holds no spaces, and a relative one
 //!   is taken from the output directory of `viewer run`, or from the directory that `viewer open`
 //!   was started in.
@@ -30,6 +34,7 @@ use viewer_core::scene::MeasureText;
 use crate::app::{Action, State, ViewKind};
 use crate::headless::WindowSize;
 use crate::views::compare::Comparison;
+use crate::views::convergence::Study;
 use crate::views::profile::Overlay;
 use crate::views::scalars::ScalarsChoice;
 use crate::{export, snapshot};
@@ -38,7 +43,8 @@ use crate::{export, snapshot};
 const FORMS: &str = "view <name>, resize <width> <height>, \
                      profile <output> <variable> <run>..., time <position>, \
                      scalars <quantity> <step|time> <file>, \
-                     compare <output> <number> <variable> <run> [<other run>], export <file>";
+                     compare <output> <number> <variable> <run> [<other run>], \
+                     convergence <output> <number> <variable> <run>..., export <file>";
 
 /// One action of a script, done.
 #[derive(Debug, Clone, PartialEq)]
@@ -114,17 +120,29 @@ fn action(words: &[&str]) -> Result<Action> {
         ["compare", output, number, variable, run, other @ ..] if other.len() <= 1 => {
             Ok(Action::Compare(Comparison {
                 output: (*output).into(),
-                number: number
-                    .parse()
-                    .with_context(|| format!("{number:?} is not an output time's number"))?,
+                number: output_number(number)?,
                 variable: (*variable).into(),
                 run: (*run).into(),
                 other: other.first().map(|&directory| directory.into()),
             }))
         }
+        ["convergence", output, number, variable, runs @ ..] if !runs.is_empty() => {
+            Ok(Action::Convergence(Study {
+                output: (*output).into(),
+                number: output_number(number)?,
+                variable: (*variable).into(),
+                runs: runs.iter().map(|&run| run.into()).collect(),
+            }))
+        }
         ["export", file] => Ok(Action::Export(PathBuf::from(file))),
         _ => bail!("unknown action {:?}; the actions are: {FORMS}", words.join(" ")),
     }
+}
+
+/// The number of an output time that `word` writes.
+fn output_number(word: &str) -> Result<u32> {
+    assert!(!word.is_empty(), "a line's words are not empty");
+    word.parse().with_context(|| format!("{word:?} is not an output time's number"))
 }
 
 /// The length that `word` writes, a whole number of pixels, at least one.
@@ -174,6 +192,7 @@ mod tests {
     use crate::app::{Action, State, ViewKind};
     use crate::headless::WindowSize;
     use crate::views::compare::Comparison;
+    use crate::views::convergence::testing::{study, write_pulses};
     use crate::views::profile::testing::Scratch;
     use crate::views::scalars::testing::ScalarsFile;
 
@@ -213,7 +232,8 @@ mod tests {
         let forms = "view <name>, resize <width> <height>, \
                      profile <output> <variable> <run>..., time <position>, \
                      scalars <quantity> <step|time> <file>, \
-                     compare <output> <number> <variable> <run> [<other run>], export <file>";
+                     compare <output> <number> <variable> <run> [<other run>], \
+                     convergence <output> <number> <variable> <run>..., export <file>";
         let refusal = |script: &str| format!("{:#}", parse(script).expect_err(script));
         assert_eq!(
             refusal("view test\n\nzoom 2"),
@@ -224,7 +244,8 @@ mod tests {
             assert!(refusal(script).ends_with(forms), "{script}: {}", refusal(script));
         }
         assert!(
-            refusal("view nothing").ends_with("the views are: profile, test, scalars, compare"),
+            refusal("view nothing")
+                .ends_with("the views are: profile, test, scalars, compare, convergence"),
             "an unknown view"
         );
         for script in ["resize 0 10", "resize 10 0", "resize -1 10", "resize 10 65536"] {
@@ -323,6 +344,31 @@ mod tests {
         assert!(format!("{error:#}").contains("no exact solution"), "{error:#}");
         for script in ["compare", "compare field 3 u", "compare field x u a", "compare f 0 u a b c"]
         {
+            assert!(parse(script).is_err(), "{script} is refused");
+        }
+    }
+
+    // Goal: a script names the runs of a convergence, and the text shows the fitted orders; a form
+    // with a word missing or a number that is none is refused, and one run alone ends the script
+    // with the reason.
+    #[test]
+    fn a_script_shows_a_convergence() {
+        let scratch = Scratch::new("script-convergence");
+        write_pulses(&scratch, &[8, 16]);
+        let text = format!("convergence field 0 u {} {}", scratch.run("8"), scratch.run("16"));
+        let study = study(&scratch, &["8", "16"]);
+        let actions = parse(&text).expect("an action");
+        assert_eq!(actions, [Action::Convergence(study)], "as written");
+        let steps = run(State::initial(), &actions, Path::new("unused"), &Monospace)
+            .expect("the script runs");
+        let shown = &steps[0].text;
+        assert!(shown.starts_with("view convergence in a window 640x480\n"), "{shown}");
+        assert!(shown.contains("L∞, order 1.000"), "{shown}");
+        let alone = parse(&format!("convergence field 0 u {}", scratch.run("8"))).expect("one");
+        let error = run(State::initial(), &alone, Path::new("unused"), &Monospace)
+            .expect_err("one resolution has no order");
+        assert!(format!("{error:#}").contains("at least 2 resolutions"), "{error:#}");
+        for script in ["convergence", "convergence field 0 u", "convergence field x u a b"] {
             assert!(parse(script).is_err(), "{script} is refused");
         }
     }
