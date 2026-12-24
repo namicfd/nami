@@ -7,8 +7,10 @@
 //! three squared velocity components. γ is the one parameter. The face frame permutes the velocity
 //! and the momentum, and leaves ρ, p and E as they are.
 //!
-//! **Admissible states** have ρ > 0 and p > 0, and are finite. Nothing here raises a density or a
-//! pressure. The conversions and the bounds check their states with `debug_assert!`, and
+//! **Admissible states** have ρ > 0 and p > 0, both finite, and speeds whose squares are finite:
+//! those of the velocity's components and of the sound speed. A state with a larger speed would
+//! stop in the assertions of `crate::math`. Nothing here raises a density or a pressure. The
+//! conversions and the bounds check their states with `debug_assert!`, and
 //! [`AdmissibleStates::is_admissible`] is for the flag that a loop over a row asserts in every
 //! build.
 //!
@@ -304,20 +306,24 @@ impl WaveSpeedBounds for Euler {
 }
 
 impl AdmissibleStates for Euler {
-    /// Admissible means ρ > 0 and p > 0, and every component finite.
-    fn is_admissible(primitive: EulerPrimitive, _parameters: &EulerParameters) -> bool {
+    /// Admissible means ρ > 0 and p > 0, both finite, and the squares of the velocity's components
+    /// and of the sound speed finite (module doc). A velocity that is not finite has such a square.
+    fn is_admissible(primitive: EulerPrimitive, parameters: &EulerParameters) -> bool {
         let EulerPrimitive { density, velocity, pressure } = primitive;
         let density_positive = density > 0.0;
         let pressure_positive = pressure > 0.0;
-        let finite = density.is_finite() & pressure.is_finite() & all_finite(velocity);
-        density_positive & pressure_positive & finite
+        let finite = density.is_finite() & pressure.is_finite();
+        let sound_finite = sound_speed_squared(primitive, *parameters).is_finite();
+        let speeds_finite = all_finite(squares(velocity)) & sound_finite;
+        density_positive & pressure_positive & finite & speeds_finite
     }
 
     /// The first conserved variable that is not finite, else the density if it is not positive,
-    /// else the pressure if it is not positive and finite.
+    /// else the first velocity component whose square is not finite, else the pressure if it is
+    /// not positive and finite, else the squared sound speed if it is not finite.
     ///
-    /// The pressure is the one that the conversion computes, so both agree on every state. A
-    /// finite state whose |v|² overflows stops here as it does there, in `math::min`.
+    /// The velocity and the pressure are those that the conversion computes, so a state that is
+    /// not refused converts to an admissible one, and no state makes this function panic.
     fn inadmissible_variable(
         conserved: EulerConserved,
         parameters: &EulerParameters,
@@ -340,9 +346,18 @@ impl AdmissibleStates for Euler {
             return Some(refuse(("density", density)));
         }
         debug_assert!(density > 0.0, "the velocity divides by a positive density");
-        let pressure = primitive_unchecked(conserved, *parameters).pressure;
-        let physical = pressure.is_finite() && pressure > 0.0;
-        (!physical).then_some(refuse(("pressure", pressure)))
+        let velocity = momentum.map(|component| component / density);
+        let mut components = ["x velocity", "y velocity", "z velocity"].into_iter().zip(velocity);
+        let too_fast = components.find(|(_, component)| !(component * component).is_finite());
+        if too_fast.is_some() {
+            return too_fast.map(refuse);
+        }
+        let primitive = primitive_unchecked(conserved, *parameters);
+        if !(primitive.pressure.is_finite() && primitive.pressure > 0.0) {
+            return Some(refuse(("pressure", primitive.pressure)));
+        }
+        let sound_squared = sound_speed_squared(primitive, *parameters);
+        (!sound_squared.is_finite()).then_some(refuse(("squared sound speed", sound_squared)))
     }
 }
 
@@ -384,10 +399,15 @@ fn primitive_unchecked(conserved: EulerConserved, parameters: EulerParameters) -
     EulerPrimitive { density, velocity, pressure: (parameters.gamma - 1.0) * (energy - kinetic) }
 }
 
+/// The squares of the three components of a velocity.
+fn squares(velocity: [f64; 3]) -> [f64; 3] {
+    velocity.map(|component| component * component)
+}
+
 /// The square |v|² of the speed: the sum of the three squared components, smallest first, so that
 /// every permutation of the velocity gives the same bits (ADR-0042, point 4).
 fn speed_squared(velocity: [f64; 3]) -> f64 {
-    let [first, second, third] = velocity.map(|component| component * component);
+    let [first, second, third] = squares(velocity);
     let (lower, upper) = (math::min(first, second), math::max(first, second));
     let smallest = math::min(lower, third);
     let middle = math::max(lower, math::min(upper, third));
@@ -397,10 +417,16 @@ fn speed_squared(velocity: [f64; 3]) -> f64 {
     (smallest + middle) + largest
 }
 
+/// The square γp/ρ of the sound speed of a state. It checks nothing, so that the admissibility of
+/// any state can be computed from it.
+fn sound_speed_squared(primitive: EulerPrimitive, parameters: EulerParameters) -> f64 {
+    parameters.gamma * primitive.pressure / primitive.density
+}
+
 /// The sound speed c = √(γp/ρ) of a state.
 fn sound_speed(primitive: EulerPrimitive, parameters: EulerParameters) -> f64 {
     debug_assert!(primitive.density > 0.0, "the sound speed divides by a positive density");
-    let sound = math::sqrt(parameters.gamma * primitive.pressure / primitive.density);
+    let sound = math::sqrt(sound_speed_squared(primitive, parameters));
     debug_assert!(sound >= 0.0, "a sound speed is not negative");
     sound
 }
@@ -729,7 +755,7 @@ mod tests {
     fn a_non_positive_density_or_pressure_is_not_admissible() {
         let parameters = EulerParameters::new(1.5);
         let (nan, infinity, tiny) = (f64::NAN, f64::INFINITY, f64::from_bits(1));
-        for state in [[1.0, -3.0, 1.0], [tiny, 0.0, tiny], [f64::MAX, 0.0, f64::MAX]] {
+        for state in [[1.0, -3.0, 1.0], [tiny, 0.0, tiny], [f64::MAX, 0.0, 1.0]] {
             assert!(Euler::is_admissible(normal_state(state), &parameters), "{state:?}");
         }
         for wrong in [0.0, -0.0, -tiny, -1.0, nan, infinity, -infinity] {
@@ -760,6 +786,43 @@ mod tests {
             let variable = refused(state).expect("the state is not admissible");
             assert_eq!(variable.name, name, "{state:?}: the variable");
             assert_eq!(variable.value.to_bits(), f64::to_bits(value), "{state:?}: its value");
+        }
+    }
+
+    // Goal: a finite state whose speeds overflow when they are squared is refused with the name of
+    // the variable, and is not admissible, instead of panicking in `crate::math`. A state just
+    // inside is not refused, and it converts and has a finite signal speed. Method: γ = 3/2. The
+    // square of 1e200 overflows, 1/1e−310 is an infinite velocity, three squares of 1.2e154 are
+    // each finite and their sum is not, so p is −∞, and E = 2 at the smallest density gives p = 1
+    // and an infinite γp/ρ.
+    #[test]
+    fn a_state_whose_squared_speeds_overflow_is_refused_without_a_panic() {
+        let parameters = EulerParameters::new(1.5);
+        let (infinity, tiny) = (f64::INFINITY, f64::from_bits(1));
+        let cases = [
+            (1.0, [1.0e200, 0.0, 0.0], 1.0, "x velocity", 1.0e200),
+            (1.0, [0.0, -1.0e200, 0.0], 1.0, "y velocity", -1.0e200),
+            (1.0e-310, [0.0, 0.0, 1.0], 1.0, "z velocity", infinity),
+            (1.0, [1.2e154, 1.2e154, 1.2e154], 1.0, "pressure", -infinity),
+            (tiny, [0.0, 0.0, 0.0], 2.0, "squared sound speed", infinity),
+        ];
+        for (density, momentum, energy, name, value) in cases {
+            let state = EulerConserved { density, momentum, energy };
+            let refused = Euler::inadmissible_variable(state, &parameters)
+                .expect("a state whose speeds overflow is refused");
+            assert_eq!(refused.name, name, "{state:?}: the variable");
+            assert_eq!(refused.value.to_bits(), f64::to_bits(value), "{state:?}: its value");
+        }
+        for wrong in [[1.0, 1.0e200, 1.0], [1.0, -1.0e200, 1.0], [tiny, 0.0, 1.0]] {
+            assert!(!Euler::is_admissible(normal_state(wrong), &parameters), "{wrong:?}");
+        }
+        for (density, normal, energy) in [(1.0, 1.0e154, 1.0e308), (1.0e-300, 0.0, 1.0e7)] {
+            let state = EulerConserved { density, momentum: [normal, 0.0, 0.0], energy };
+            let refused = Euler::inadmissible_variable(state, &parameters);
+            assert!(refused.is_none(), "{state:?} is not refused: {refused:?}");
+            let primitive = Euler::primitive_from_conserved(state, &parameters);
+            assert!(Euler::is_admissible(primitive, &parameters), "{primitive:?}");
+            assert!(Euler::signal_speed_max(primitive, &parameters).is_finite(), "{primitive:?}");
         }
     }
 
