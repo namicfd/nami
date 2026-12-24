@@ -73,7 +73,7 @@
       "acceptance": [
         "nami_lints::ui_cases"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "recursion-cross-crate",

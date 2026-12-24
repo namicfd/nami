@@ -57,9 +57,8 @@ A test may use:
 Nothing else. In particular, the test process gets no `PATH`, `HOME`, `RUSTUP_HOME` or
 `CARGO_HOME` from the host, and no directory of the host such as `/usr/bin` on its `PATH`.
 Bazel's own test runner keeps Bazel's `PATH`, which it cannot run without; the wrapper that runs
-the test program gives the program its own (ADR-20261206-1406). A test that links, today only
-`task_passes`, gets the gcc of the pinned C toolchain as `cc` on Linux (`hermetic-c-toolchain`),
-and the image's `/usr/bin/clang` on macOS, a known gap (#617). A program outside the base and
+the test program gives the program its own (ADR-20261206-1406). No test's cargo
+links a binary, so there is no `cc` on that `PATH` (point 4 there). A program outside the base and
 the pinned tools is not found, so the test fails hard and names the program. It never falls back
 to whatever the host has.
 
@@ -251,6 +250,7 @@ after it is updated to match:
 - **A test that links needs `cc`.** `task_passes` runs `cargo nextest` on a fixture crate, which
   links. It gets the compiler of Bazel's C toolchain as `cc` (`xtask_test(cc = True)`), the
   host's gcc, which the build links with: a known gap that `hermetic-c-toolchain` closes.
+  Since #1251 no test runs nextest or links through cargo, and the `cc` option is gone.
 - **A declared file whose link points nowhere fails the copy,** naming it, instead of being left
   out silently (#573's review); `a_declared_link_that_points_nowhere_fails` tests it, and
   `crate_tests_get_an_empty_path_and_doc_tests_the_base` tests `crate_test.sh`.
@@ -688,19 +688,19 @@ Its description says `Part of #545`.
 - **One wrapper, `bazel/c_tool.sh`.** Each tool is a copy of it, `bin/<tool>`: it gives gcc
   `--sysroot` and `-B` into the tree, the packages' libraries and a `PATH` of the tree's
   programs alone, and it finds the tree from its own path, through the link that
-  `bazel/hermetic.sh` makes as `cc`.
+  `bazel/hermetic.sh` makes as `cc`. #1251 deleted that link and the step that followed it.
 - **`cc` by label.** rules_cc's `$(CC)` is the tool's path in the execution root, which a
   test's runfiles do not hold, so `xtask_test(cc = True)` names the same file,
-  `@c_toolchain//:bin/gcc`, with the files a link reads. It is still the one way to give a
-  test a compiler.
+  `@c_toolchain//:bin/gcc`, with the files a link reads. #1251 deleted that option and the
+  `cc` link with the last test that used them.
 - **The toolchain target lies in `bazel/BUILD.bazel`,** so that toolchain resolution on macOS
   does not fetch the Linux packages to read its constraints. On macOS, rules_cc still detects
   the image's toolchain (#617).
 - **No mold.** `bazel/bazel.sh` no longer adds `-fuse-ld=mold` where the machine has it:
   with `-B` and `PATH` into the tree, which holds no mold, the flag would fail every link.
   Bazel's link actions run the pinned binutils' `ld`.
-- **Known limit:** the wrapper runs the base's `env`, `bash` and `realpath`, which load
-  libraries of the host's, as every wrapper in `bazel/` does.
+- **Known limit:** the wrapper runs the base's `env` and `bash` (and `realpath`, until #1251), which
+  load libraries of the host's, as every wrapper in `bazel/` does.
 - **C compiles pass Bazel's header check:** the wrapper gives gcc its own and the sysroot's
   header directories by paths below the execution root (`-nostdinc`, `-idirafter`), after
   the caller's, and the toolchain declares them (`cxx_builtin_include_directories`), so that a

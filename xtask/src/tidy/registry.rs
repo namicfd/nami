@@ -1292,13 +1292,6 @@ pub const PLANNED: &[Planned] = &[
         "Every test under `tests/` carries its reference tier.",
         "ADR-0007",
     ),
-    planned(
-        "usize-alias",
-        "dylint",
-        "A type-aware `usize` rule, so that an alias such as `type Idx = usize;` or a local \
-         variable cannot get around the tidy rule.",
-        "ADR-0002",
-    ),
 ];
 
 /// True if `relative` is one of the `allowed` files or lies inside one of the directories.

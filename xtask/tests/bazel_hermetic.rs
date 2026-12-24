@@ -15,8 +15,8 @@
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base, and both as
 //!   `TMPDIR` a symbolic link to a fresh, empty directory below `$TEST_TMPDIR` in place of the
 //!   caller's, and a doc test that link as its `TEST_TMPDIR` too;
-//! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
-//!   the host's is detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
+//! - on Linux, the build gets the pinned C toolchain, and no C toolchain of the host's is detected:
+//!   `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
 //! - `cargo_package.bzl` gives the tests of the GUI apps, taskui and viewer, on Linux, the
 //!   environment that loads the pinned lavapipe driver and fonts, and no other package's tests get
 //!   it, and gives taskui's alone the path of the pinned git: read as text; their doc tests, which
@@ -98,7 +98,7 @@ cp -a "$PWD" "$TEST_TMPDIR/seen"
   done
   printf 'tmpdir-is-link=%s\n' "$([[ -L "$TMPDIR" ]] && echo yes || echo no)"
   printf 'tmpdir-resolved=%s\n' "$(cd "$TMPDIR" && pwd -P)"
-  for program in git openssl bash cpio cargo rustfmt rustup cargo-nextest; do
+  for program in git openssl bash cpio cc cargo rustfmt rustup; do
     printf 'program:%s=%s\n' "$program" "$(command -v "$program")"
   done
   directory="$PWD"
@@ -211,7 +211,7 @@ fn the_wrappers_copy_with_only_the_base_programs() {
 fn a_test_sees_only_the_pinned_tools_and_the_base() {
     let fake = Fake::new("pinned");
     let decoys = fake.scratch.join("decoys");
-    for program in ["git", "openssl", "cpio", "bash"] {
+    for program in ["git", "openssl", "cpio", "cc", "bash"] {
         fake.script(&decoys.join(program), "echo decoy");
     }
     let path = env::join_paths([&fake.base, &decoys]).expect("the PATH joins");
@@ -229,7 +229,7 @@ fn a_test_sees_only_the_pinned_tools_and_the_base() {
     assert_eq!(canonical(record.program("git")), canonical(&fake.trees.git), "the pinned git");
     let base_bash = fake.base.join("bash");
     assert_eq!(canonical(record.program("bash")), canonical(&base_bash), "the base's bash");
-    for missing in ["openssl", "cpio"] {
+    for missing in ["openssl", "cpio", "cc"] {
         assert_eq!(record.program(missing), "", "{missing} resolves nowhere");
     }
     let home = Path::new(record.value("HOME").expect("HOME is set"));
@@ -243,9 +243,9 @@ fn a_test_sees_only_the_pinned_tools_and_the_base() {
     fake.remove();
 }
 
-// Goal: cargo, rustfmt and rustup are the pinned rustup, cargo-nextest the pinned nextest; the
-// homes lie below the wrapper's scratch directory, the rustup home holds the pinned toolchain,
-// and the caller's RUSTC_WRAPPER and homes do not reach the test.
+// Goal: cargo, rustfmt and rustup are the pinned rustup; the homes lie below the wrapper's
+// scratch directory, the rustup home holds the pinned toolchain, and the caller's RUSTC_WRAPPER
+// and homes do not reach the test.
 #[test]
 #[cfg(target_os = "linux")]
 fn rust_tools_come_from_the_pinned_toolchains() {
@@ -265,8 +265,6 @@ fn rust_tools_come_from_the_pinned_toolchains() {
         let found = canonical(record.program(proxy));
         assert_eq!(found, canonical(&fake.trees.rustup), "{proxy} is the pinned rustup");
     }
-    let nextest = canonical(record.program("cargo-nextest"));
-    assert_eq!(nextest, canonical(&fake.trees.nextest), "cargo-nextest is the pinned one");
     assert_eq!(record.value("RUSTC_WRAPPER"), None, "the caller's RUSTC_WRAPPER is unset");
     let ran_in = PathBuf::from(read(&test.test_tmpdir.join("ran-in")).trim_end());
     let scratch = ran_in.parent().expect("the copy lies in the scratch directory");
@@ -339,35 +337,12 @@ fn a_declared_link_that_points_nowhere_fails() {
     fake.remove();
 }
 
-// Goal: a C compiler (`--cc`) that is no file, or a file that cannot be run, fails the wrapper,
-// naming it, instead of leaving a `cc` that points nowhere or cannot run.
-#[test]
-#[cfg(target_os = "linux")]
-fn a_compiler_that_is_missing_fails() {
-    let fake = Fake::new("cc");
-    let parent = fake.scratch_parent("parent");
-    let missing = fake.scratch.join("missing-cc");
-    assert!(!missing.exists(), "the compiler is missing");
-    let unrunnable = fake.scratch.join("unrunnable-cc");
-    write(&unrunnable, "#!/bin/sh\n", 0o644);
-    for (name, compiler) in [("missing", &missing), ("unrunnable", &unrunnable)] {
-        let mut arguments: Vec<OsString> = vec!["--cc".into(), compiler.into()];
-        arguments.extend(fake.arguments(&parent, &[TEST_BINARY, XTASK_BINARY]));
-        let output = fake.run(&fake.call("xtask_test.sh", name, arguments));
-        assert!(!output.status.success(), "the wrapper fails on a {name} compiler");
-        let said = text(&output);
-        assert!(said.contains(&*compiler.to_string_lossy()), "it names the compiler: {said}");
-    }
-    fake.remove();
-}
-
-// Goal: every Rust link on Linux, the build's and a linking test's, uses the pinned C toolchain
-// and no other (ADR-20261206-1406, point 4): `.bazelrc` turns rules_cc's detection of the host's
-// toolchain off on Linux and registers no toolchain of its own, `MODULE.bazel` registers
-// rules_rust's toolchains and one C toolchain, whose tools lie in the repository of pinned
-// Ubuntu packages that `bazel/debs.bzl`'s `deb_c_toolchain` makes, and `xtask_test(cc = True)`
-// passes that repository's gcc as `--cc`, not rules_cc's `$(CC)`. Method: read the files as
-// text.
+// Goal: every Rust link of the build on Linux uses the pinned C toolchain and no other
+// (ADR-20261206-1406, point 4): `.bazelrc` turns rules_cc's detection of the host's toolchain off
+// on Linux and registers no toolchain of its own, `MODULE.bazel` registers rules_rust's toolchains
+// and one C toolchain, whose tools lie in the repository of pinned Ubuntu packages that
+// `bazel/debs.bzl`'s `deb_c_toolchain` makes; and `bazel/xtask.bzl` gives no test rules_cc's
+// `$(CC)`. Method: read the files as text.
 #[test]
 fn cc_comes_from_the_pinned_c_toolchain() {
     let root = xtask::workspace_root();
@@ -421,13 +396,9 @@ fn cc_comes_from_the_pinned_c_toolchain() {
         assert!(call.contains(wanted), "the C toolchain is @c_toolchain's: {wanted}: {call}");
     }
     let xtask = read("bazel/xtask.bzl");
-    let compiler = r#"_LINUX_CC = "@c_toolchain//:bin/gcc""#;
-    assert!(xtask.contains(compiler), "the Linux `cc` is the pinned gcc: `{compiler}`");
-    let option = r#"["--cc", "$(rootpath {})".format(_LINUX_CC)]"#;
-    assert!(xtask.contains(option), "a test that links gets it as `--cc`: `{option}`");
     let code = xtask.lines().filter(|line| !line.trim_start().starts_with('#'));
     let reads_cc = code.filter(|line| line.contains("$(CC)")).collect::<Vec<_>>();
-    assert!(reads_cc.is_empty(), "no test gets rules_cc's `$(CC)` as `--cc`: {reads_cc:?}");
+    assert!(reads_cc.is_empty(), "no xtask test gets rules_cc's `$(CC)`: {reads_cc:?}");
 }
 
 /// The labels that `module`, a `MODULE.bazel`, registers with `register_toolchains`, in order.
@@ -1634,8 +1605,6 @@ struct Trees {
     toolchain: PathBuf,
     /// The fake rustup-init.
     rustup: PathBuf,
-    /// The fake cargo-nextest.
-    nextest: PathBuf,
 }
 
 #[cfg(target_os = "linux")]
@@ -1677,7 +1646,6 @@ impl Fake {
             ("--tools", &trees.tools),
             ("--toolchains", &trees.toolchains),
             ("--rustup", &trees.rustup),
-            ("--nextest", &trees.nextest),
         ] {
             assert!(path.is_file(), "{} exists", path.display());
             arguments.extend([option.into(), path.into()]);
@@ -1773,7 +1741,7 @@ impl Fake {
 }
 
 /// Fake pinned trees below `directory`: a `@test_tools` with git, a `@rustup_toolchains` with one
-/// toolchain, rustup-init and cargo-nextest, each a script that names `bash`.
+/// toolchain, and rustup-init, each a script that names `bash`.
 #[cfg(target_os = "linux")]
 fn fake_trees(directory: &Path, bash: &Path) -> Trees {
     let script = |path: &Path| {
@@ -1795,10 +1763,8 @@ fn fake_trees(directory: &Path, bash: &Path) -> Trees {
         toolchains,
         toolchain,
         rustup: script(&directory.join("rustup/rustup-init")),
-        nextest: script(&directory.join("nextest/cargo-nextest")),
     };
     assert!(trees.rustup.is_file(), "the fake rustup is written");
-    assert!(trees.nextest.is_file(), "the fake nextest is written");
     trees
 }
 

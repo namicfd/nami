@@ -329,25 +329,6 @@ http_file(
     url = "https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-apple-darwin/rustup-init",
 )
 
-# cargo-nextest's release binary. The release publishes no sha256: each is the one of the first
-# download, checked against a second.
-http_archive(
-    name = "cargo_nextest",
-    build_file_content = 'exports_files(["cargo-nextest"])',
-    sha256 = "d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a",
-    url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/" +
-          "cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz",
-)
-
-# The same release for the macOS jobs, whose only macOS build is universal.
-http_archive(
-    name = "cargo_nextest_macos",
-    build_file_content = 'exports_files(["cargo-nextest"])',
-    sha256 = "2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76",
-    url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/" +
-          "cargo-nextest-0.9.152-universal-apple-darwin.tar.gz",
-)
-
 # git, the one program outside the base that xtask's tests run, as Ubuntu 24.04 packages with
 # every library it loads beyond glibc (bazel/debs.bzl, bazel/hermetic.sh). Each pin is a pool
 # path below the snapshot and its sha256, from the snapshot's Packages index; bazel/README.md says
