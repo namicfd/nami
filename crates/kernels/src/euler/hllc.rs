@@ -37,8 +37,8 @@
 //! `S* − S_L = (p_L − p_R + ρ_L (u_L − S_L)² + ρ_R (S_R − u_R)(u_R − S_L)) / (m_R − m_L)
 //! ≥ ((1 + γ) p_L + (γ − 1) p_R) / (m_R − m_L) > 0`, and the mirror image gives `S_R − S* > 0`.
 //!
-//! So a false flag means a wrong bound, a state that is not admissible, or a fan that the
-//! arithmetic does not resolve, such as one whose sound speeds are about 1e−16 of the velocity.
+//! So a false flag means a wrong bound, a state that is not admissible, or a fan that rounding or
+//! overflow loses, such as one whose sound speeds are about 1e−16 of the velocity.
 
 use crate::euler::{Euler, EulerConserved, EulerParameters, EulerPrimitive};
 use crate::riemann::{CheckedFlux, RiemannSolver};
