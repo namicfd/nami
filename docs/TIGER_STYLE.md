@@ -17,9 +17,10 @@ formatting, compiler warnings, a short lint table in their own manifests, and th
 `cargo xtask tidy` that apply everywhere (ADR-20261223-0701).
 
 **How rules are enforced.** Each rule ends with tags naming the mechanisms that enforce it. A test
-holds the `clippy` and `rustc` tags to the workspace lint table. No check compares the others with
-the tooling, so a PR that adds or removes a check updates them here. `cargo xtask rules` prints what
-is behind the tags.
+holds the `clippy` and `rustc` tags to the workspace lint table, and another,
+`strict_rust_rules_are_tagged` in `xtask/src/tidy/registry.rs`, requires a tag for each check that
+it lists. No check compares the others with the tooling, so a PR that adds or removes a check
+updates them here. `cargo xtask rules` prints what is behind the tags.
 
 A rule here states the rule, its reason and its tags, with an example where one helps. What a
 mechanism sees and misses, its exemptions and its known gaps, is in what `cargo xtask rules`
@@ -197,9 +198,10 @@ multiply the bug-finding power of fuzzing and seeded simulation.
 - **Every assertion has a message** that states the expectation: `"density must be positive"`, not
   `"bad"`. `[clippy:missing_assert_message]`
 - **Use `assert_eq!` for equality.** It prints both values on failure. `[tidy:assertion-shape]`
+  `[review]`
 - **Split compound assertions.** Prefer `assert!(a, ..); assert!(b, ..);` over
   `assert!(a && b, ..)`. Separate assertions are easier to read and say exactly which condition
-  failed. `[tidy:assertion-shape]`
+  failed. `[tidy:assertion-shape]` `[review]`
 - **Assert implications with a single-line `if`:** `if a { assert!(b, ".."); }`. `[review]`
 - **Pair assertions.** Enforce each property on at least two code paths. For example, assert
   positivity of reconstructed states when the reconstruction produces them and again when the
