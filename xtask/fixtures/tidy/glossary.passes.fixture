@@ -1,0 +1,16 @@
+<!-- path: docs/glossary.md -->
+# Glossary
+
+What the entries are, before the first one.
+
+## block
+
+A part of the mesh.
+
+## block face
+
+One of the six sides of a block.
+
+## Flux
+
+The numerical flux at a face.
