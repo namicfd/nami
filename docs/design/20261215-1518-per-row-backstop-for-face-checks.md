@@ -9,6 +9,8 @@
   checks on the wave-speed bounds.
 - Changed: 2026-12-23, #1122, ruled by the maintainer: the Context drops the freeze of ADRs, which
   ADR-20261222-1352 ended
+- Changed: 2026-12-24, #1278, ruled by the maintainer: Enforcement, Tests, names a test that sees
+  `LocalLaxFriedrichs::flux` itself return a false flag, where it said that none does
 
 ## Context
 
@@ -48,11 +50,13 @@ deferred per row, as configuration E of `docs/research/layout-prototype.md` meas
   on the fan, so the tests call it directly with the wrong bounds (with a finite speed for a
   bound that is not finite, on which LLF returns nothing: in a checked build its
   `debug_assert!` on the bound stops it first, and in every build `math::max` does), and check
-  on one right case that LLF returns its flux and flag bit for bit. A wrong bound never reaches
-  LLF's flag in the builds that tests run in, since a `debug_assert!` fires first, so no test
-  sees `LocalLaxFriedrichs::flux` itself return false. `crates/solver/src/time_loop.rs` shows
-  that a false flag stops the run at the row's assertion, along a row and across rows, and that
-  true flags step as LLF does.
+  on one right case that LLF returns its flux and flag bit for bit. In a checked build a
+  `debug_assert!` stops LLF at each of these wrong bounds before it returns its flag. A fan
+  without finite bounds, `SignalSpeeds::UNBOUNDED`, is not one of them: there
+  `LocalLaxFriedrichs::flux` itself returns a false flag, in every build, as the test
+  `an_unbounded_fan_is_refused_by_the_flag` shows. `crates/solver/src/time_loop.rs` shows that
+  a false flag stops the run at the row's assertion, along a row and across rows, and that true
+  flags step as LLF does.
 - Review: that a new per-face check is folded into the flag, and the fold has no branch. No
   mechanical check reads that.
 
