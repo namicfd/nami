@@ -3,6 +3,8 @@
 - Date: 2026-11-24
 - Deciders: maintainer
 - Summary: `assert!` at function boundaries, before loops and once per step. `debug_assert!` only for per-cell checks in kernels. Overflow checks stay on in release.
+- Changed: 2026-12-24, #1266, ruled by the maintainer: Build profiles, the crates of `crates/` are
+  at opt-level 1 in dev and test builds.
 
 ## Context
 
@@ -44,9 +46,15 @@ debug-assertions = false
 [profile.release-checked]
 inherits = "release"
 debug-assertions = true
+
+# The same table for each crate of crates/.
+[profile.dev.package.solver]
+opt-level = 1
 ```
 
 `release-checked` runs in CI for convergence tests, the seeded simulation and fuzzing, so that expensive checks run at optimised speed.
+
+**The crates of `crates/` are built at opt-level 1 in dev and test builds,** in Cargo (`Cargo.toml`) and in Bazel (`.bazelrc`) alike. Debug assertions and overflow checks stay on, so every check of the dev profile still runs, and no result changes: rustc keeps IEEE semantics at every opt-level (ADR-0005). The reason is the reference suites, which step real solvers: at opt-level 0 the 21 Euler combinations against their rows took 1461 s of CPU time and hit Bazel's limit of 300 s for a test, and at opt-level 1 they take 171 s. The price is the build: a cold one of nami's own crates takes 2.9 times the CPU time, which the maintainer accepted in #1266, because the build and the five suites timed there together fall from 2199 to 768 CPU seconds. All of it was measured with that PR's change on top of `main` at f60980a5. The tools and the apps stay at opt-level 0.
 
 ## Enforcement
 

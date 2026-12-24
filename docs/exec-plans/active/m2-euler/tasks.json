@@ -206,7 +206,7 @@
         "solver::time_loop::tests::a_cell_that_leaves_the_admissible_set_mid_step_stops_its_row",
         "solver::no_alloc_after_init::every_euler_combination_steps_without_allocating"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m2-example",
