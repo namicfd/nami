@@ -87,9 +87,7 @@ impl Extent {
     #[must_use]
     pub fn single(value: f64) -> Self {
         assert!(value.is_finite(), "an extent's value must be finite, got {value}");
-        let extent = Self { low: value, high: value };
-        extent.assert_valid();
-        extent
+        Self { low: value, high: value }
     }
 
     /// This extent, grown to include `value`, which must be finite.
@@ -97,9 +95,7 @@ impl Extent {
     pub fn including(self, value: f64) -> Self {
         self.assert_valid();
         assert!(value.is_finite(), "an extent's value must be finite, got {value}");
-        let grown = Self { low: math::min(self.low, value), high: math::max(self.high, value) };
-        grown.assert_valid();
-        grown
+        Self { low: math::min(self.low, value), high: math::max(self.high, value) }
     }
 
     /// Asserts that both ends are finite and in order.
@@ -153,6 +149,7 @@ impl Axis {
     /// not zero, or a range of one value whose midpoint's magnitude is ([`widened`]).
     pub fn linear(extent: Extent, intervals: u32) -> Result<Self> {
         extent.assert_valid();
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         assert_intervals(intervals);
         let magnitude = math::max(extent.low.abs(), extent.high.abs());
         ensure!(
@@ -184,6 +181,7 @@ impl Axis {
     /// A value that is not above zero, which has no logarithm, or one below 10⁻²⁹⁹ or above 10²⁹⁹.
     pub fn logarithmic(extent: Extent, intervals: u32) -> Result<Self> {
         extent.assert_valid();
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         assert_intervals(intervals);
         ensure!(
             extent.low > 0.0,
@@ -264,6 +262,7 @@ impl Decades {
     /// 10²⁹⁹, in at most `intervals` intervals, and that lie from 10⁻³⁰⁰ to 10³⁰⁰ themselves.
     fn fitting(extent: Extent, intervals: u32) -> Self {
         assert!(extent.low > 0.0, "a logarithm needs positive values, got {extent:?}");
+        // #[gamma::skip(range, expr, reason = "the extent lies a decade inside the range")]
         let mut decades = DECADE_LOWEST..=DECADE_HIGHEST;
         let above = decades.clone().find(|&decade| scaled(1.0, decade) >= extent.high);
         let below = decades.rfind(|&decade| scaled(1.0, decade) <= extent.low);
@@ -274,8 +273,10 @@ impl Decades {
             low -= 1;
             high += 1;
         }
+        // #[gamma::skip(literal.int_increment, literal.int_decrement, reason = "it is not read")]
         let each = Self { low, high, stride: 1 };
         let limit = i32::try_from(intervals).expect("an axis has at most 100 intervals");
+        // #[gamma::skip(range, expr, reason = "a stride of 299 decades covers every range")]
         let mut strides = (1..=DECADE_HIGHEST).map(|stride| each.rounded_out(stride));
         let fit = strides.find(|ticks| {
             let is_inside = ticks.low >= DECADE_LOWEST && ticks.high <= DECADE_HIGHEST;
@@ -348,7 +349,6 @@ pub fn widened(value: f64) -> Result<Extent> {
     );
     let half = magnitude / WIDENING_DIVISOR;
     let extent = Extent { low: value - half, high: value + half };
-    extent.assert_valid();
     assert!(extent.low < extent.high, "widening {value:e} must give a range, got {extent:?}");
     Ok(extent)
 }
@@ -387,6 +387,7 @@ impl Step {
         for decade in DECADE_LOWEST..=DECADE_HIGHEST {
             let fit =
                 MANTISSAS.into_iter().map(|mantissa| Self { mantissa, decade }).find(|step| {
+                    // #[gamma::skip(arith.mul_to_add, relational.ge_to_gt, reason = "no fit lost")]
                     2.0 * step.mantissa * power >= target && step.ends(extent).intervals() <= limit
                 });
             if let Some(step) = fit {
@@ -441,6 +442,8 @@ impl Step {
     fn at_or_below(self, value: f64) -> f64 {
         // The quotient is rounded twice, so its floor may be one off either way.
         let mut index = (scaled(value, -self.decade) / self.mantissa).floor();
+        // #[gamma::skip(arith.add_to_mul, expr.decrement, reason = "a step too many is undone")]
+        // #[gamma::skip(literal.float_to_zero, reason = "a step too many is undone")]
         if self.tick(index + 1.0) <= value {
             index += 1.0;
         }
@@ -456,6 +459,8 @@ impl Step {
     fn at_or_above(self, value: f64) -> f64 {
         // The quotient is rounded twice, so its ceiling may be one off either way.
         let mut index = (scaled(value, -self.decade) / self.mantissa).ceil();
+        // #[gamma::skip(arith.sub_to_div, expr.increment, reason = "a step too many is undone")]
+        // #[gamma::skip(literal.float_to_zero, reason = "a step too many is undone")]
         if self.tick(index - 1.0) >= value {
             index -= 1.0;
         }
@@ -477,9 +482,12 @@ impl Step {
             "an axis has at most {INTERVALS_LIMIT} intervals, got {ends:?}"
         );
         let mut ticks = Vec::new();
-        for offset in 0..=INTERVALS_LIMIT {
+        // #[gamma::skip(expr.increment, reason = "the loop breaks past the high end")]
+        let offsets = 0..=INTERVALS_LIMIT;
+        for offset in offsets {
             let index = ends.low + f64::from(offset);
             if index > ends.high {
+                // #[gamma::skip(loop.break_to_continue, reason = "later indices are higher")]
                 break;
             }
             ticks.push(Tick { value: self.tick(index), label: self.label(index) });
@@ -584,6 +592,7 @@ fn scientific(digits: &str, decade: i32) -> String {
 /// beyond, the power is itself rounded, the same way on every platform.
 fn scaled(value: f64, decade: i32) -> f64 {
     let power = power_of_ten(decade.unsigned_abs());
+    // #[gamma::skip(relational.ge_to_gt, literal.int_increment, reason = "10^0 is 1 either way")]
     let product = if decade >= 0 { value * power } else { value / power };
     assert!(value.is_finite(), "a scaled value must be finite, got {value}");
     assert!(product.is_finite(), "{value} × 10^{decade} must be finite");
@@ -604,7 +613,7 @@ fn power_of_ten(exponent: u32) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, Extent, Scale, widened};
+    use super::{Axis, Extent, MAGNITUDE_LIMIT, Scale, Step, WIDENED_SMALLEST, widened};
 
     /// Asserts what every axis holds, on the axis over `extent` with at most `intervals`
     /// intervals, and returns it: its ends are its first and last ticks and cover the extent, it
@@ -783,5 +792,165 @@ mod tests {
         assert_eq!(even.fraction(1.0).to_bits(), 0.25_f64.to_bits(), "a quarter of the way");
         let rest = even.fraction_from_high(1.0);
         assert_eq!(rest.to_bits(), 0.75_f64.to_bits(), "three quarters from the end");
+    }
+
+    /// The labels of `axis`'s ticks.
+    fn labels_of(axis: &Axis) -> Vec<&str> {
+        assert!(axis.ticks.len() >= 2, "{axis:?} has two ticks at least");
+        axis.ticks.iter().map(|tick| tick.label.as_str()).collect()
+    }
+
+    // Goal: growing an extent whose ends are out of order is a bug.
+    #[test]
+    #[should_panic(expected = "an extent's ends must be in order")]
+    fn an_extent_out_of_order_cannot_grow() {
+        let grown = Extent { low: 2.0, high: 1.0 }.including(5.0);
+        assert!(grown.low <= grown.high, "the ends are in order");
+    }
+
+    // Goal: a linear axis over an extent whose ends are out of order is a bug.
+    #[test]
+    #[should_panic(expected = "an extent's ends must be in order")]
+    fn a_linear_axis_takes_no_extent_out_of_order() {
+        let _axis = Axis::linear(Extent { low: 2.0, high: 1.0 }, 4).expect("an axis");
+    }
+
+    // Goal: a logarithmic axis over an extent whose ends are out of order is a bug.
+    #[test]
+    #[should_panic(expected = "an extent's ends must be in order")]
+    fn a_logarithmic_axis_takes_no_extent_out_of_order() {
+        let _axis = Axis::logarithmic(Extent { low: 3.0, high: 2.0 }, 4).expect("an axis");
+    }
+
+    // Goal: looking for a step that divides an extent whose ends are out of order is a bug.
+    #[test]
+    #[should_panic(expected = "an extent's ends must be in order")]
+    fn no_step_divides_an_extent_out_of_order() {
+        let _step = Step::fitting(Extent { low: 2.0, high: 1.0 }, 4);
+    }
+
+    // Goal: a linear axis divided into fewer than 2 intervals is a bug.
+    #[test]
+    #[should_panic(expected = "an axis has at least 2 intervals, got 1")]
+    fn a_linear_axis_has_two_intervals_at_least() {
+        let _axis = Axis::linear(Extent { low: 0.0, high: 1.0 }, 1).expect("an axis");
+    }
+
+    // Goal: a logarithmic axis divided into more than 100 intervals is a bug.
+    #[test]
+    #[should_panic(expected = "an axis has at most 100 intervals, got 101")]
+    fn a_logarithmic_axis_has_a_hundred_intervals_at_most() {
+        let _axis = Axis::logarithmic(Extent { low: 1.0, high: 10.0 }, 101).expect("an axis");
+    }
+
+    // Goal: a range of one value whose largest magnitude is just large enough for an axis, but
+    // whose midpoint's is not, is refused with an error, not a panic. Method: end the range at
+    // the smallest magnitude, 10⁻²⁹⁹, and start it four doubles below.
+    #[test]
+    fn a_range_whose_midpoint_is_too_small_is_refused() {
+        let high = WIDENED_SMALLEST;
+        let low = f64::from_bits(high.to_bits() - 4);
+        let refused = Axis::linear(Extent { low, high }, 4).expect_err("too small to widen");
+        assert!(refused.to_string().contains("too narrow"), "the refusal says why: {refused}");
+    }
+
+    // Goal: a value's fraction is measured from the axis's own ends, also when the low end is
+    // neither 0 nor 1, whose logarithm is 0. Method: a linear axis from 2 to 6 and a logarithmic
+    // one from 10 to 1000, each at a value a quarter or half of the way.
+    #[test]
+    fn a_fraction_is_measured_from_the_axis_ends() {
+        let even = Axis::linear(Extent { low: 2.0, high: 6.0 }, 4).expect("an axis");
+        assert_eq!(even.low.to_bits(), 2.0_f64.to_bits(), "it starts at 2");
+        assert_eq!(even.fraction(3.0).to_bits(), 0.25_f64.to_bits(), "a quarter of the way");
+        let rest = even.fraction_from_high(3.0);
+        assert_eq!(rest.to_bits(), 0.75_f64.to_bits(), "three quarters from the end");
+        let decades = logarithmic(Extent { low: 10.0, high: 1000.0 }, 4);
+        let middle = decades.fraction(100.0);
+        assert!((middle - 0.5).abs() <= 1.0e-15, "100 lies at {middle}");
+        let from_high = decades.fraction_from_high(100.0);
+        assert!((from_high - 0.5).abs() <= 1.0e-15, "100 lies {from_high} from the end");
+    }
+
+    // Goal: the ticks of a logarithmic axis never leave the decades from 10⁻³⁰⁰ to 10³⁰⁰, and
+    // may stand at both. Method: 10⁻²⁹⁹ to 1 in seven intervals, which 43 decades would divide
+    // with a tick at 10⁻³⁰¹, so that the next stride inside, 50, is taken; and its mirror image.
+    #[test]
+    fn a_logarithmic_axis_stays_inside_the_decades() {
+        let below = logarithmic(Extent { low: 1.0e-299, high: 1.0 }, 7);
+        let expected = ["1e-300", "1e-250", "1e-200", "1e-150", "1e-100", "1e-50", "1e0"];
+        assert_eq!(labels_of(&below), expected, "down to the lowest decade");
+        let above = logarithmic(Extent { low: 1.0, high: 1.0e299 }, 7);
+        let mirrored = ["1e0", "1e50", "1e100", "1e150", "1e200", "1e250", "1e300"];
+        assert_eq!(labels_of(&above), mirrored, "up to the highest decade");
+    }
+
+    // Goal: a logarithmic axis's labels are plain up to the decades 10⁻⁵ and 10⁵, both
+    // included, and scientific once either end lies beyond.
+    #[test]
+    fn a_logarithmic_axis_is_labelled_plainly_up_to_five_decades() {
+        let plain = logarithmic(Extent { low: 1.0e-5, high: 1.0e5 }, 2);
+        assert_eq!(labels_of(&plain), ["0.00001", "1", "100000"], "five decades each way");
+        let low = logarithmic(Extent { low: 1.0e-6, high: 1.0 }, 2);
+        assert_eq!(labels_of(&low), ["1e-6", "1e-3", "1e0"], "six decades below 1");
+        let high = logarithmic(Extent { low: 1.0, high: 1.0e6 }, 2);
+        assert_eq!(labels_of(&high), ["1e0", "1e3", "1e6"], "six decades above 1");
+    }
+
+    // Goal: a linear axis's labels are plain for steps of the decades from 10⁻⁵ to 10⁵, both
+    // included, and scientific beyond, where zero is still written `0`.
+    #[test]
+    fn a_linear_axis_is_labelled_plainly_for_steps_up_to_five_decades() {
+        let labelled = |high: f64, expected: [&str; 3]| {
+            assert_labels(Extent { low: 0.0, high }, 2, &expected);
+        };
+        labelled(2.0e-5, ["0.00000", "0.00001", "0.00002"]);
+        labelled(2.0e-6, ["0", "1e-6", "2e-6"]);
+        labelled(2.0e5, ["0", "100000", "200000"]);
+        labelled(2.0e6, ["0", "1e6", "2e6"]);
+    }
+
+    // Goal: the smallest step, 10⁻³⁰⁰, and the decade of the largest, 10³⁰⁰, are both used.
+    // Method: a tenth of the smallest range in at most a hundred intervals, and the largest range
+    // in two.
+    #[test]
+    fn an_axis_uses_the_smallest_and_the_largest_decade() {
+        let small = Axis::linear(Extent { low: 0.0, high: WIDENED_SMALLEST }, 100);
+        let ticks = small.expect("an axis").ticks;
+        assert_eq!(ticks[1].label, "1e-300", "one smallest step from zero");
+        let large = Axis::linear(Extent { low: -MAGNITUDE_LIMIT, high: MAGNITUDE_LIMIT }, 2);
+        let axis = large.expect("an axis");
+        assert_eq!(labels_of(&axis), ["-1e300", "0", "1e300"], "steps of the largest decade");
+    }
+
+    // Goal: a range that no step up to 5 × 10³⁰⁰ divides, which an axis never asks for, is a bug.
+    #[test]
+    #[should_panic(expected = "5e300 divides")]
+    fn no_step_lies_beyond_the_decades() {
+        let _step = Step::fitting(Extent { low: -3.0e301, high: 3.0e301 }, 2);
+    }
+
+    // Goal: a step's value is its mantissa times its power of ten.
+    #[test]
+    fn a_step_has_its_value() {
+        let fifth = Step { mantissa: 2.0, decade: -1 };
+        assert_eq!(fifth.value().to_bits(), 0.2_f64.to_bits(), "2 × 10⁻¹");
+        let fifty = Step { mantissa: 5.0, decade: 1 };
+        assert_eq!(fifty.value().to_bits(), 50.0_f64.to_bits(), "5 × 10¹");
+    }
+
+    // Goal: the ticks around a value are right also where the quotient of the value and the step
+    // rounds across a whole number. Method: values whose quotient does so, each way, for the tick
+    // below and for the tick above: 0.29 × 100 rounds down to 28.999999999999996 and 0.28 × 100 up
+    // to 28.000000000000004, and ten times the double below 0.9 or above 1.7 rounds to 9 or 17.
+    #[test]
+    fn the_ticks_around_a_value_survive_a_rounded_quotient() {
+        let hundredth = Step { mantissa: 1.0, decade: -2 };
+        assert_eq!(hundredth.at_or_below(0.29).to_bits(), 29.0_f64.to_bits(), "0.29 is a tick");
+        assert_eq!(hundredth.at_or_above(0.28).to_bits(), 28.0_f64.to_bits(), "0.28 is a tick");
+        let tenth = Step { mantissa: 1.0, decade: -1 };
+        let below = tenth.at_or_below(0.9_f64.next_down());
+        assert_eq!(below.to_bits(), 8.0_f64.to_bits(), "0.8 lies below the double below 0.9");
+        let above = tenth.at_or_above(1.7_f64.next_up());
+        assert_eq!(above.to_bits(), 18.0_f64.to_bits(), "1.8 lies above the double above 1.7");
     }
 }

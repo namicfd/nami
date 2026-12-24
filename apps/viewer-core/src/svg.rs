@@ -60,13 +60,19 @@ pub fn write(scene: &Scene) -> Result<String> {
     let width = number(size.width);
     let height = number(size.height);
     let mut svg = String::new();
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "a String takes any text")]
     write!(svg, r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" "#)?;
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "a String takes any text")]
     writeln!(svg, r#"viewBox="0 0 {width} {height}">"#)?;
     for item in &scene.items {
         match item {
+            // #[gamma::skip(try.propagate_to_unwrap, reason = "a String takes any text")]
             Item::Polyline(polyline) => write_polyline(&mut svg, polyline)?,
+            // #[gamma::skip(try.propagate_to_unwrap, reason = "a String takes any text")]
             Item::Markers(markers) => write_markers(&mut svg, markers)?,
+            // #[gamma::skip(try.propagate_to_unwrap, reason = "a String takes any text")]
             Item::Rectangle(rectangle) => write_rectangle(&mut svg, rectangle)?,
+            // #[gamma::skip(try.propagate_to_unwrap, reason = "memory takes any PNG and text")]
             Item::Raster(raster) => write_raster(&mut svg, raster)?,
             Item::Text(text) => write_text(&mut svg, text)?,
         }
@@ -85,6 +91,7 @@ pub fn write(scene: &Scene) -> Result<String> {
 }
 
 /// Writes `polyline` as a `polyline` element, unfilled.
+// #[gamma::skip(try.propagate_to_unwrap, reason = "a String takes any text")]
 fn write_polyline(svg: &mut String, polyline: &Polyline) -> Result<()> {
     assert!(!polyline.points.is_empty(), "a polyline has at least one point");
     let mut points = String::new();
@@ -101,6 +108,7 @@ fn write_polyline(svg: &mut String, polyline: &Polyline) -> Result<()> {
 }
 
 /// Writes `markers` as a `circle` element for each centre.
+// #[gamma::skip(try.propagate_to_unwrap, reason = "a String takes any text")]
 fn write_markers(svg: &mut String, markers: &Markers) -> Result<()> {
     assert!(markers.radius > 0.0, "a marker has a positive radius, got {}", markers.radius);
     let radius = number(markers.radius);
@@ -116,6 +124,7 @@ fn write_markers(svg: &mut String, markers: &Markers) -> Result<()> {
 
 /// Writes `rectangle` as a `rect` element: `fill="none"` when it is not filled, and no stroke
 /// when it has no outline.
+// #[gamma::skip(try.propagate_to_unwrap, reason = "a String takes any text")]
 fn write_rectangle(svg: &mut String, rectangle: &Rectangle) -> Result<()> {
     let area = rectangle.area;
     assert!(area.width >= 0.0, "a rectangle's width must not be negative, got {area:?}");
@@ -133,6 +142,7 @@ fn write_rectangle(svg: &mut String, rectangle: &Rectangle) -> Result<()> {
 
 /// Writes `raster` as an `image` element that holds it as a PNG of the raster's own size,
 /// stretched over its area without smoothing.
+// #[gamma::skip(try.propagate_to_unwrap, reason = "memory takes any PNG and text")]
 fn write_raster(svg: &mut String, raster: &Raster) -> Result<()> {
     let Raster { area, pixels } = raster;
     assert!(area.width >= 0.0, "a raster's width must not be negative, got {area:?}");
@@ -144,6 +154,7 @@ fn write_raster(svg: &mut String, raster: &Raster) -> Result<()> {
         "a raster's pixels are opaque"
     );
     let mut png = Cursor::new(Vec::new());
+    // #[gamma::skip(literal, reason = "memory takes any PNG, so nothing reads the context")]
     pixels.write_to(&mut png, ImageFormat::Png).context("encode a raster as a PNG")?;
     let encoded = base64(png.get_ref());
     let (left, top) = (number(area.left), number(area.top));
@@ -158,6 +169,7 @@ fn write_raster(svg: &mut String, raster: &Raster) -> Result<()> {
 fn base64(bytes: &[u8]) -> String {
     let mut text = String::new();
     for group in bytes.chunks(3) {
+        // #[gamma::skip(literal.int_increment, reason = "a 1 sets none of the digits' bits")]
         let mut padded = [0; 4];
         for (place, byte) in padded.iter_mut().skip(1).zip(group) {
             *place = *byte;
@@ -192,7 +204,9 @@ fn write_text(svg: &mut String, text: &Text) -> Result<()> {
     };
     let fill = colour(text.colour);
     let content = escaped(&text.content)?;
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "a String takes any text")]
     write!(svg, r#"<text x="{left}" y="{top}" font-family="{family}" font-size="{size}" "#)?;
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "a String takes any text")]
     writeln!(svg, r#"text-anchor="{anchor}" fill="{fill}">{content}</text>"#)?;
     Ok(())
 }
@@ -481,5 +495,19 @@ mod tests {
             assert_eq!(base64(text.as_bytes()), expected, "{text:?} in base64");
         }
         assert_eq!(base64(&[0xFB, 0xEF, 0xFF]), "++//", "the last two digits");
+    }
+
+    // Goal: each anchor is written as SVG's name for it. Method: write a text at each anchor and
+    // pin its `text-anchor` attribute.
+    #[test]
+    fn an_anchor_is_written_by_its_svg_name() {
+        let names = [(Anchor::Start, "start"), (Anchor::Middle, "middle"), (Anchor::End, "end")];
+        for (anchor, name) in names {
+            let Item::Text(text) = text_item("label", "Sans") else { unreachable!("a text") };
+            let scene = scene_of(vec![Item::Text(Text { anchor, ..text })]);
+            let written = write(&scene).expect("an SVG text");
+            let expected = format!(r#" text-anchor="{name}" "#);
+            assert!(written.contains(&expected), "{anchor:?} is written {expected}: {written}");
+        }
     }
 }
