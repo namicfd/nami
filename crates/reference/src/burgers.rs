@@ -766,8 +766,9 @@ fn transonic(problem: RiemannProblem, averages: &[f64], exact: &[f64]) -> Result
             // #[gamma::skip(literal.float_to_zero, reason = "it is compared only with cell edges")]
             let middle = (f64::from(cell) + 0.5) / f64::from(cells);
             // #[gamma::skip(relational.lt_to_le, relational.ge_to_gt, reason = "no tie occurs")]
-            // #[gamma::skip(cond.always_false, reason = "no cell read lies left of the start")]
-            let position = if middle < interval.start {
+            let position = if
+            // #[gamma::skip(cond.always_false, reason = "no cell read lies there")]
+            middle < interval.start {
                 // #[gamma::skip(arith.add_to_mul, arith.add_to_sub, reason = "not read")]
                 // #[gamma::skip(literal.float_negate, literal.float_to_zero, reason = "not read")]
                 middle + 1.0
