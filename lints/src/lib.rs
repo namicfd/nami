@@ -250,7 +250,7 @@ dylint_linting::declare_lint! {
     /// Locals are out of scope, whether their type is written or inferred: `values.len()`, the
     /// position from `enumerate` and the bounds of a slice are `usize`, and must stay usable. Not
     /// seen either: a private function (tidy's `usize` reports one that names `usize`), a
-    /// constant or static whose type is an alias, a function in an `extern` block, a closure, a
+    /// constant or static, associated ones included, a function in an `extern` block, a closure, a
     /// bound such as `F: Fn(Idx)` or `impl Iterator<Item = Idx>`, and a `usize` inside a type
     /// that shows none in its arguments, such as a struct of another crate.
     ///

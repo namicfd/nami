@@ -90,7 +90,7 @@ pub mod inner {
         private(position)
     }
 
-    // Silent: only this module can call it.
+    // Silent: private, so not visible outside its module.
     fn private(position: super::Idx) -> bool {
         position == 0
     }
@@ -101,7 +101,7 @@ impl Mesh {
         self.cells
     }
 
-    // Silent: only this module can call it.
+    // Silent: private, so not visible outside its module.
     fn ghost_count(&self) -> Idx {
         self.ghosts
     }
@@ -115,7 +115,7 @@ pub trait Locate {
     }
 }
 
-// Silent: only this module can name the trait.
+// Silent: the trait is private, so not visible outside its module.
 trait Hidden {
     fn hidden(&self, position: Idx) -> u32;
 }

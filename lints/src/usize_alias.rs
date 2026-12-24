@@ -18,10 +18,10 @@
 //!
 //! # Not checked, and why
 //!
-//! - Locals, written or inferred. A slice's length, a position from `enumerate` and a range over
-//!   them are `usize` because Rust's slices are, and code outside `base::index` must be able to use
-//!   them. What ADR-0002 guards is the interface: a `usize` that stays in one body cannot be
-//!   mistaken by a caller.
+//! - Locals, written or inferred. ADR-0002 covers an index variable in a body too, and wants a
+//!   typed iterator there, but a slice's length and a position from `enumerate` are `usize` because
+//!   Rust's slices are, and must stay usable. The lint cannot tell the two uses apart, so a local
+//!   index is for review.
 //! - The module `index` of the crate `base`, with everything below it: it owns the conversions.
 //! - The methods of a trait's `impl`: the trait dictates their signature (`Index<usize>::index`). A
 //!   local trait is reported at its definition.
@@ -29,9 +29,11 @@
 //!
 //! # Known gaps
 //!
-//! - A private function whose signature hides `usize` behind an alias. Tidy reports the alias where
-//!   nami declares it, and the name `usize` in any signature.
-//! - The type of a constant or static, public or not. Tidy reports a public one that names `usize`.
+//! - A private function whose signature hides `usize` behind another name. Tidy reports a `type`
+//!   alias of `usize` where nami declares it, and the name `usize` in any signature, but not an
+//!   associated type of an `impl`, such as `type Position = usize;`.
+//! - The type of a constant or static. Tidy reports a public free one that names `usize`. Neither
+//!   check reports an associated constant, as in `impl Mesh { pub const GHOSTS: usize = 2; }`.
 //! - Bounds: `F: Fn(Idx)`, `where I: Iterator<Item = Idx>`, and the `Item` of an argument or return
 //!   type `impl Iterator<Item = Idx>`.
 //! - Functions in `extern` blocks, and closures.
