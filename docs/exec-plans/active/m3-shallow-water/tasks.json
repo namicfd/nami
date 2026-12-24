@@ -1,0 +1,224 @@
+{
+  "tasks": [
+    {
+      "id": "m3-reference-contract",
+      "title": "Shallow water's contract in reference and the generic checks on it: mirror, rotation between x and y, conservation, admissible depths, the wave-speed bound, and the lake at rest for rows that declare well_balanced",
+      "depends_on": ["m2-reference-rows"],
+      "owner_paths": [
+        "crates/reference/src/lib.rs",
+        "crates/reference/src/contract.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/advection.rs",
+        "crates/reference/src/burgers.rs",
+        "crates/reference/src/burgers",
+        "crates/reference/src/euler.rs",
+        "crates/reference/src/euler",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/combinations.rs"
+      ],
+      "acceptance": [
+        "reference::thresholds::tests::m3_margins_match_their_derivations",
+        "reference::checks::tests::hydrostatic_rusanov_passes_every_generic_check_of_its_properties",
+        "reference::checks::tests::a_scheme_without_the_bed_source_fails_the_lake_at_rest",
+        "reference::checks::tests::a_centred_bed_source_fails_the_lake_at_rest",
+        "reference::checks::tests::a_shallow_water_scheme_that_ignores_the_face_frame_fails_the_rotation_check",
+        "reference::checks::tests::a_shallow_water_bound_without_the_wave_celerity_fails_the_bound",
+        "reference::checks::tests::an_update_of_the_velocity_fails_conservation_of_momentum",
+        "reference::checks::tests::a_negative_depth_fails_admissibility",
+        "reference::checks::tests::a_system_without_a_bed_claiming_well_balanced_is_refused"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m3-reference-riemann",
+      "title": "The exact Riemann solver for shallow water in arithmetic only, anchored to the published star states of Toro, Mueller and Siviglia's Table 10, exact averages of five Riemann problems, and the checks against them",
+      "depends_on": ["m3-reference-contract"],
+      "owner_paths": [
+        "crates/reference/src/lib.rs",
+        "crates/reference/src/shallow_water.rs",
+        "crates/reference/src/shallow_water",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/thresholds.rs"
+      ],
+      "acceptance": [
+        "reference::shallow_water::tests::the_star_states_match_the_published_table_to_its_last_digit",
+        "reference::shallow_water::tests::the_dam_break_satisfies_stokers_polynomial",
+        "reference::shallow_water::tests::the_star_depth_fails_its_assertion_with_too_few_iterations",
+        "reference::shallow_water::tests::fan_averages_match_a_quadrature_of_the_sampled_solution",
+        "reference::shallow_water::tests::exact_averages_conserve_every_total",
+        "reference::shallow_water::tests::every_riemann_control_passes_every_check_of_its_properties",
+        "reference::shallow_water::tests::a_no_op_fails_every_moved_correctly_check",
+        "reference::shallow_water::tests::a_control_with_half_the_gravity_fails_the_shock_position",
+        "reference::shallow_water::tests::reflecting_ghosts_at_either_face_fail_the_outflow_check",
+        "reference::shallow_water::tests::the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_state"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m3-reference-smooth",
+      "title": "The shear wave, the simple wave and the steady flow over a bump: exact cell averages, observed order, derived order-1 ceilings on the shear wave and measured order-2 error ceilings",
+      "depends_on": ["m3-reference-riemann"],
+      "owner_paths": [
+        "crates/reference/src/shallow_water.rs",
+        "crates/reference/src/shallow_water",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/thresholds.rs"
+      ],
+      "acceptance": [
+        "reference::shallow_water::tests::simple_wave_averages_match_a_quadrature_of_the_characteristic_solution",
+        "reference::shallow_water::tests::the_steady_flow_satisfies_bernoullis_relation_and_stays_subcritical",
+        "reference::shallow_water::tests::every_smooth_control_passes_every_check_of_its_properties",
+        "reference::shallow_water::tests::twice_the_dissipation_fails_each_order_one_ceiling",
+        "reference::shallow_water::tests::a_control_without_the_bed_source_fails_the_order_of_the_steady_flow",
+        "reference::shallow_water::tests::a_control_with_half_the_gravity_fails_the_simple_wave_ceilings",
+        "reference::shallow_water::tests::the_public_error_ceiling_passes_a_control_and_fails_a_wrong_amplitude",
+        "reference::thresholds::tests::the_shallow_water_order_one_ceilings_match_their_derivation",
+        "reference::thresholds::tests::the_shallow_water_measured_ceilings_match_their_controls"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m3-reference-rows",
+      "title": "The 14 shallow water rows of reference::combinations::TABLE, each well balanced, with its derived order, boundaries and Courant limit",
+      "depends_on": ["m3-reference-smooth"],
+      "owner_paths": [
+        "crates/reference/src/combinations.rs",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/shallow_water.rs",
+        "crates/reference/src/shallow_water"
+      ],
+      "acceptance": [
+        "reference::combinations::tests::every_m3_component_has_a_row",
+        "reference::combinations::tests::every_shallow_water_row_is_well_balanced_and_neither_tvd_nor_monotone",
+        "reference::combinations::tests::the_shallow_water_courant_limits_match_their_derivations",
+        "reference::shallow_water::tests::every_shallow_water_row_holds_on_its_control"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m3-shallow-water",
+      "title": "kernels::shallow_water: the shallow water equations with the bed as a static variable, admissible depths, and guaranteed fan bounds from a chord of the depth function",
+      "depends_on": ["m2-euler"],
+      "owner_paths": [
+        "crates/kernels/src/shallow_water.rs",
+        "crates/kernels/src/lib.rs"
+      ],
+      "acceptance": [
+        "kernels::shallow_water::tests::the_conversions_round_trip_on_dyadic_states",
+        "kernels::shallow_water::tests::the_flux_matches_hand_computed_values_along_x_and_y",
+        "kernels::shallow_water::tests::a_face_along_z_is_refused",
+        "kernels::shallow_water::tests::the_fan_bounds_hold_the_published_wave_speeds",
+        "kernels::shallow_water::tests::the_fan_bounds_hold_both_states_ranges",
+        "kernels::shallow_water::tests::the_fan_bound_into_a_nearly_dry_state_stays_near_twice_the_celerity",
+        "kernels::shallow_water::tests::the_fan_bounds_are_mirror_symmetric_bitwise",
+        "kernels::shallow_water::tests::a_non_positive_depth_is_not_admissible",
+        "kernels::shallow_water::tests::the_parameters_refuse_a_gravity_that_is_not_positive_and_finite"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m3-source-terms",
+      "title": "The source-term extension point: a trait in kernels::source with an empty implementation, Combination::Source, and phase 5 of the step, with every existing result unchanged",
+      "depends_on": ["m3-shallow-water", "m2-combinations"],
+      "owner_paths": [
+        "crates/kernels/src/source.rs",
+        "crates/kernels/src/lib.rs",
+        "crates/kernels/src/coordinates.rs",
+        "crates/kernels/src/update.rs",
+        "crates/solver/src/problem.rs",
+        "crates/solver/src/time_loop.rs",
+        "crates/solver/tests/boundaries.rs",
+        "crates/solver/tests/restart.rs"
+      ],
+      "acceptance": [
+        "solver::time_loop::tests::a_step_adds_the_source_with_the_factor_of_the_flux_difference",
+        "solver::time_loop::tests::each_stage_takes_its_source_from_its_own_state",
+        "solver::time_loop::tests::a_failed_source_check_stops_its_row",
+        "solver::time_loop::tests::a_combination_without_a_source_allocates_no_source_pool"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m3-hydrostatic",
+      "title": "kernels::shallow_water::hydrostatic: hydrostatic reconstruction around LLF and HLLE, and the bed's source term that balances it at rest",
+      "depends_on": ["m3-source-terms"],
+      "owner_paths": [
+        "crates/kernels/src/shallow_water.rs",
+        "crates/kernels/src/shallow_water"
+      ],
+      "acceptance": [
+        "kernels::shallow_water::hydrostatic::tests::on_a_flat_bed_the_flux_is_the_inner_solvers_bitwise",
+        "kernels::shallow_water::hydrostatic::tests::at_rest_the_source_equals_the_flux_difference_bitwise",
+        "kernels::shallow_water::hydrostatic::tests::the_bed_has_no_flux",
+        "kernels::shallow_water::hydrostatic::tests::the_flux_and_the_source_are_mirror_symmetric_bitwise",
+        "kernels::shallow_water::hydrostatic::tests::a_bed_step_that_reaches_the_surface_clears_the_flag"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m3-combinations",
+      "title": "The solver's 14 shallow water combinations, each run against its row and stepped without allocating after init, and init's refusal of an axis that the system lacks",
+      "depends_on": ["m3-reference-rows", "m3-hydrostatic"],
+      "owner_paths": [
+        "crates/solver/src/problem.rs",
+        "crates/solver/src/time_loop.rs",
+        "crates/solver/tests/advection_reference.rs",
+        "crates/solver/tests/burgers_reference.rs",
+        "crates/solver/tests/euler_reference.rs",
+        "crates/solver/tests/shallow_water_reference.rs",
+        "crates/solver/tests/no_alloc_after_init.rs",
+        "crates/solver/tests/restart.rs"
+      ],
+      "acceptance": [
+        "solver::shallow_water_reference::every_shallow_water_combination_passes_the_checks_of_its_row",
+        "solver::shallow_water_reference::a_depth_that_is_not_positive_is_refused_naming_its_cell",
+        "solver::shallow_water_reference::a_bed_step_that_reaches_the_surface_stops_the_run",
+        "solver::shallow_water_reference::an_active_z_axis_is_refused_naming_its_key",
+        "solver::no_alloc_after_init::every_shallow_water_combination_steps_without_allocating"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m3-example",
+      "title": "The example problem shallow_water (dam breaks, the lake at rest, the shear wave, the steady flow over a bump), and the determinism hash's canonical problems for shallow water",
+      "depends_on": ["m3-combinations", "m2-example"],
+      "owner_paths": [
+        "crates/solver/examples/shallow_water.rs",
+        "crates/solver/src/lib.rs",
+        "crates/solver/src/shallow_water.rs",
+        "crates/solver/src/cli.rs",
+        "crates/solver/tests/shallow_water_example.rs",
+        "crates/solver/determinism.txt",
+        "xtask/src/determinism.rs"
+      ],
+      "acceptance": [
+        "solver::shallow_water_example::a_missing_or_unknown_key_is_refused_with_its_name",
+        "solver::shallow_water_example::a_gravity_that_is_not_positive_is_refused_with_its_key",
+        "solver::shallow_water_example::the_dam_break_moves_correctly",
+        "solver::shallow_water_example::the_lake_stays_at_rest_over_both_beds",
+        "solver::shallow_water_example::the_shear_wave_meets_its_rows_error_ceiling",
+        "xtask::determinism::tests::the_canonical_set_covers_every_m3_component"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m3-interface-review",
+      "title": "The review of the equation-system interface across advection, Burgers, Euler and shallow water: a policy ADR that the maintainer accepts or rejects, and one generic test of what every system must do",
+      "depends_on": ["m3-combinations"],
+      "owner_paths": [
+        "docs/design/YYYYMMDD-HHMM-equation-system-interface.md",
+        "docs/ARCHITECTURE.md",
+        "crates/kernels/tests/equation_systems.rs"
+      ],
+      "acceptance": [
+        "kernels::equation_systems::every_system_passes_the_checks_of_the_interface"
+      ],
+      "passes": false
+    }
+  ]
+}
