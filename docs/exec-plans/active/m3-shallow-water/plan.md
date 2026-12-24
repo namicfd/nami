@@ -79,6 +79,10 @@ feasible. They are no thresholds: each task derives or measures its own.
     exact. Otherwise the chord of φ from a to h_RR lies below φ, so its root
     ĥ = a − φ(a) (h_RR − a)/(φ(h_RR) − φ(a)) satisfies h* ≤ ĥ ≤ h_RR. The paper leaves out the
     proof of concavity (its Lemma 5), so the module doc gives it.
+  - **Nearly equal states** make that quotient 0/0 in `f64`: φ(a) is a negative round-off and h_RR
+    rounds to a. So the chord is used only where φ(a) < 0 and φ(h_RR) > 0 as computed, which makes
+    the denominator positive, and ĥ = h_RR everywhere else. That is a bound too, not a clamp.
+    Prototype: without the second condition, 12 % of 200 000 nearly equal pairs divide by zero.
   - Then λ⁻ = u_L − c_L √(½ĥ(ĥ + h_L))/h_L where ĥ > h_L, else u_L − c_L; λ⁺ mirrors it. As for
     Euler, the bounds are widened to hold both states' ranges: min(λ⁻, u_R − c_R) and
     max(λ⁺, u_L + c_L). Even a plain dam break needs that: its shock is slower than the deep
@@ -362,8 +366,12 @@ bound, and `AdmissibleStates` (Numerics). It has no source yet. The module doc d
 with the concavity of φ.
 
 The face frame asserts that the direction is x or y. The tests compare bits where the values are
-dyadic. The bounds hold the exact outer wave speeds of the anchor's five tests, and before the
-widening they are the paper's TMSb values (its Tables 11 and 12).
+dyadic. The bounds hold the exact outer wave speeds of the anchor's five tests, with the printed
+speeds (Tables 11 and 12) widened by half a unit of their last digit, since some are rounded
+outward. Before the widening of Numerics, they are the paper's TMSb values for tests 1, 2 and 5.
+**The printed TMSb values of tests 3 and 4 do not follow from the paper's own Theorem 5,** which
+gives −0.5284 and 4.3776, and 55.8813 and 61.6253, so no test compares with them. Equal depths with
+a velocity difference of round-off size give finite bounds.
 
 ### m3-source-terms
 
@@ -394,9 +402,9 @@ In `kernels::shallow_water::hydrostatic` (new): `Hydrostatic<R>`, a
 Numerics. Both compute b* and h* with one shared function, so that they agree bit for bit.
 
 Tests: on a flat bed the flux is the inner solver's, bitwise; at rest over a submerged step the
-flux difference equals the source, bitwise, with dyadic h and b and g = 9.8, so that a source that
-rounds its pressures in another way fails; the flux of the bed is zero; the flux and the source
-are mirror symmetric; h*_K ≤ 0 on either side clears the flag.
+flux difference equals the source, bitwise, with g = 9.8 and dyadic h and b for which
+½g(h*²_hi − h*²_lo) rounds differently, which the test asserts, such as h* = 0.75 and 0.6875; the
+flux of the bed is zero; the flux and the source are mirror symmetric; h*_K ≤ 0 on either side clears the flag.
 
 ### m3-combinations
 
