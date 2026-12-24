@@ -260,10 +260,25 @@ impl Run {
         self.end_time
     }
 
-    /// The initial cell averages, cell i over [i/N, (i + 1)/N).
+    /// The initial cell averages, cell i over [i/N, (i + 1)/N), each in the profile's range.
     #[must_use]
     pub fn initial(&self) -> Initial {
-        Initial::new(exact_cell_averages(self.profile.shape(), self.cells(), 0.0))
+        let shape = self.profile.shape();
+        let averages = exact_cell_averages(shape, self.cells(), 0.0);
+        let (first, second) = match shape {
+            Shape::Smooth(smooth) => smooth.range(),
+            Shape::Riemann(States { left, right }) => (left, right),
+        };
+        // The states of a Riemann problem come in either order; a reversed range is empty.
+        let in_range = |average: &f64| {
+            (first..=second).contains(average) || (second..=first).contains(average)
+        };
+        assert!(
+            averages.iter().all(in_range),
+            "the initial averages of {:?} lie between {first} and {second}",
+            self.profile
+        );
+        Initial::new(averages)
     }
 
     /// The exact cell averages at the end time.
