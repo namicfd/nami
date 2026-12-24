@@ -88,6 +88,32 @@ pub fn pow(Power { base, exponent }: Power) -> f64 {
     power
 }
 
+/// ln(1 + `value`) for a finite value above −1, without the rounding of the sum, so that a small
+/// value keeps all its digits. The bits are those of `libm::log1p` on every platform, whose result
+/// need not be the correctly rounded one.
+#[must_use]
+pub fn log1p(value: f64) -> f64 {
+    assert!(value.is_finite(), "log1p argument must be finite, got {value}");
+    assert!(value > -1.0, "log1p argument must be above -1, got {value}");
+    let logarithm = libm::log1p(value);
+    assert!(logarithm.is_finite(), "log1p result must be finite, got {logarithm}");
+    logarithm
+}
+
+/// e to the power of a finite `exponent`, less 1, without the rounding of the difference, so that
+/// a small exponent keeps all its digits. The bits are those of `libm::expm1` on every platform,
+/// whose result need not be the correctly rounded one.
+///
+/// A power too large for an `f64` fails here instead of returning an infinity.
+#[must_use]
+pub fn expm1(exponent: f64) -> f64 {
+    assert!(exponent.is_finite(), "expm1 argument must be finite, got {exponent}");
+    let growth = libm::expm1(exponent);
+    assert!(growth.is_finite(), "expm1 result must be finite, got the exponent {exponent}");
+    assert!(growth >= -1.0, "expm1 result must be at least -1, got {growth}");
+    growth
+}
+
 /// Cosine of a finite angle in radians. The bits are those of `libm::cos` on every platform, whose
 /// result need not be the correctly rounded one.
 #[must_use]
@@ -102,7 +128,7 @@ pub fn cos(angle: f64) -> f64 {
 mod tests {
     use core::f64::consts::{FRAC_PI_2, PI};
 
-    use super::{Power, cos, log, max, min, pow, sqrt};
+    use super::{Power, cos, expm1, log, log1p, max, min, pow, sqrt};
 
     // Goal: for two equal zeros, the result is the first argument, bit for bit, so that the sign
     // of a zero result does not depend on the platform (ADR-0033, point 5).
@@ -214,6 +240,75 @@ mod tests {
     fn pow_rejects_overflow() {
         let power = pow(Power { base: 2.0, exponent: 1024.0 });
         unreachable!("pow must panic, not return {power}");
+    }
+
+    // Goal: the wrapper returns `libm::log1p`'s bits unchanged, over the whole domain. Method:
+    // compare the bits at both ends of the domain, around 0, on both sides of the value √2 − 1
+    // where the algorithm changes, and between; and pin the exact cases: the logarithm of 1, and
+    // a value so small that ln(1 + x) rounds to x, where `log(1.0 + x)` would be 0.
+    #[test]
+    fn log1p_is_libms_log1p_bitwise() {
+        let ends = [(-1.0_f64).next_up(), f64::MAX, f64::MIN_POSITIVE, f64::from_bits(1)];
+        let between = [-0.5, -0.3, -1.0e-9, 1.0e-9, 0.4, 0.42, 1.0, 10.0, 1.0e22];
+        for value in ends.into_iter().chain(between) {
+            let expected = libm::log1p(value);
+            assert_eq!(log1p(value).to_bits(), expected.to_bits(), "ln(1 + {value:e})");
+        }
+        for tiny in [0.0, 1.0e-20, -1.0e-20] {
+            assert_eq!(log1p(tiny).to_bits(), f64::to_bits(tiny), "ln(1 + {tiny:e}) is {tiny:e}");
+        }
+        assert!(log1p(-0.5) < 0.0, "a value below 0 has a negative logarithm");
+        assert!(log1p(0.5) > 0.0, "a value above 0 has a positive logarithm");
+    }
+
+    // Goal: −1, whose logarithm is not finite, is outside the domain.
+    #[test]
+    #[should_panic(expected = "log1p argument must be above -1")]
+    fn log1p_rejects_minus_one() {
+        let logarithm = log1p(-1.0);
+        unreachable!("log1p must panic, not return {logarithm}");
+    }
+
+    // Goal: an infinite argument fails at the call.
+    #[test]
+    #[should_panic(expected = "log1p argument must be finite")]
+    fn log1p_rejects_infinity() {
+        let logarithm = log1p(f64::INFINITY);
+        unreachable!("log1p must panic, not return {logarithm}");
+    }
+
+    // Goal: the wrapper returns `libm::expm1`'s bits unchanged, over the whole domain. Method:
+    // compare the bits at the largest exponents whose power is finite, at exponents so negative
+    // that the result is −1, around 0 and between; and pin the exact cases: a value so small that
+    // eˣ − 1 rounds to x, where `exp(x) - 1.0` would be 0.
+    #[test]
+    fn expm1_is_libms_expm1_bitwise() {
+        let ends = [709.0, 709.78, -800.0, -f64::MAX, f64::MIN_POSITIVE, f64::from_bits(1)];
+        let between = [-40.0, -1.0, -0.3, -1.0e-9, 1.0e-9, 0.3, 0.5, 1.0, 1.1, 20.0, 60.0];
+        for exponent in ends.into_iter().chain(between) {
+            let expected = libm::expm1(exponent);
+            assert_eq!(expm1(exponent).to_bits(), expected.to_bits(), "expm1 of {exponent:e}");
+        }
+        for tiny in [0.0, 1.0e-20, -1.0e-20] {
+            assert_eq!(expm1(tiny).to_bits(), f64::to_bits(tiny), "expm1 of {tiny:e} is itself");
+        }
+        assert_eq!(expm1(-800.0).to_bits(), (-1.0_f64).to_bits(), "a vanishing power gives -1");
+    }
+
+    // Goal: a power that overflows fails at the call, instead of returning an infinity.
+    #[test]
+    #[should_panic(expected = "expm1 result must be finite")]
+    fn expm1_rejects_overflow() {
+        let growth = expm1(710.0);
+        unreachable!("expm1 must panic, not return {growth}");
+    }
+
+    // Goal: a NaN argument fails at the call.
+    #[test]
+    #[should_panic(expected = "expm1 argument must be finite")]
+    fn expm1_rejects_nan() {
+        let growth = expm1(f64::NAN);
+        unreachable!("expm1 must panic, not return {growth}");
     }
 
     // Goal: the cosine is exact at zero, and is the `f64` nearest the true cosine at the `f64`s

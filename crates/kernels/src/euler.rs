@@ -40,30 +40,28 @@
 //! (`crate::riemann`). The physical fan need not: where two streams collide fast, `u_R − c_R` lies
 //! left of the left shock. So the bounds are `min(λ⁻, u_R − c_R)` and `max(λ⁺, u_L + c_L)`.
 //!
-//! **Rounding.** The bounds on the waves are proven in exact arithmetic. Here they hold only up to
-//! rounding: a computed bound can lie inside the speed of a shock. No limit on the shortfall is
-//! proven, and no check sees it: LLF and HLLE compare the fan with the states' own ranges only.
-//! Among the things that amplify it:
+//! **Rounding.** The bounds are guaranteed in `f64`, for every γ in (1, 5/3] and every two
+//! admissible states (ADR-0036, point 2): λ⁻ and λ⁺ are computed in a form whose rounding error
+//! does not grow as γ → 1, and each operation is rounded away from the fan. The private module
+//! `fan` has the formula, the proof and its assumption about `libm`. The margin is a few units in
+//! the last place on ordinary data.
 //!
-//! - γ near 1, where the power 1/z = 2γ/(γ − 1) multiplies the relative error of N / D. The
-//!   shortfall can be more than 1e−4 of the speed at γ = 1 + 1e−12, and more than a tenth at the
-//!   smallest γ above 1;
-//! - cancellation in N, where two gases separate fast and one pressure is far below the other.
-//!
-//! That the bounds hold both states' ranges is exact: `min` and `max` return one of their
-//! arguments, and for a bound's own state the root of a number that is at least 1 rounds to at
-//! least 1, so that `c_L q_L` rounds to at least `c_L`.
+//! That the bounds hold both states' ranges, whose ends are rounded to nearest, is exact too: `min`
+//! and `max` return one of their arguments, and the bound of a state's own side is computed by the
+//! operations of its range, rounded away from the fan, from a distance that is at least c.
 //!
 //! **Overflow.** Where two streams collide fast at a γ near 1, p̂ can be too large for an `f64`,
-//! such as at γ = 1.001 for u = ±1000 at ρ = p = 1. Then `math::pow` stops the run, in every build.
+//! such as at γ = 1.001 for u = ±1000 at ρ = p = 1. Then the bounds are
+//! [`SignalSpeeds::UNBOUNDED`], and the run stops with a message that names the cell and the cause.
 //!
 //! **Mirror symmetry.** Under (left, right, u) → (right, left, −u) the bounds change places and
 //! signs bit for bit, except that a bound of zero may keep the sign of its zero.
 
+mod fan;
+
 use core::ops::{Add, Mul, Sub};
 
 use crate::math;
-use crate::math::Power;
 use crate::system::{
     AdmissibleStates, Direction, EquationSystem, FaceFrame, Finite, InadmissibleVariable,
     SignalSpeeds, WaveSpeedBounds,
@@ -75,8 +73,7 @@ pub struct Euler;
 
 /// The parameters of the Euler equations: the ratio of specific heats γ of the γ-law.
 ///
-/// It is in (1, 5/3], the range for which the bounds on the fan are proven in exact arithmetic.
-/// Rounding can break them, and very near 1 by much (module doc, Rounding).
+/// It is in (1, 5/3], the range for which the bounds on the fan are proven (module doc).
 #[derive(Clone, Copy, Debug)]
 pub struct EulerParameters {
     /// The ratio γ. Only [`EulerParameters::new`] sets it, so it is in the range.
@@ -285,7 +282,9 @@ impl EquationSystem for Euler {
 }
 
 impl WaveSpeedBounds for Euler {
-    /// Guermond and Popov's bounds on the fan, widened to hold both states' ranges (module doc).
+    /// Guermond and Popov's bounds on the fan, rounded away from it and widened to hold both
+    /// states' ranges, or [`SignalSpeeds::UNBOUNDED`] where p̂ is too large for an `f64` (module
+    /// doc).
     fn signal_speeds(
         left: EulerPrimitive,
         right: EulerPrimitive,
@@ -293,17 +292,16 @@ impl WaveSpeedBounds for Euler {
     ) -> SignalSpeeds {
         debug_assert_admissible(left, *parameters);
         debug_assert_admissible(right, *parameters);
-        let sound_left = sound_speed(left, *parameters);
-        let sound_right = sound_speed(right, *parameters);
-        let sides = Sides { left, right, sound_left, sound_right };
-        let pressure = pressure_two_rarefactions(sides, *parameters);
-        let (normal_left, normal_right) = (left.velocity_normal(), right.velocity_normal());
-        let factor_left = shock_factor(left, pressure, *parameters);
-        let factor_right = shock_factor(right, pressure, *parameters);
-        let fan_lower = normal_left - sound_left * factor_left;
-        let fan_upper = normal_right + sound_right * factor_right;
-        let lower = math::min(fan_lower, normal_right - sound_right);
-        let upper = math::max(fan_upper, normal_left + sound_left);
+        let waves = fan::wave_bounds(left, right, *parameters);
+        if waves.is_unbounded() {
+            return waves;
+        }
+        let range_left = Self::signal_range(left, parameters);
+        let range_right = Self::signal_range(right, parameters);
+        let lower = math::min(waves.lower, range_right.lower);
+        let upper = math::max(waves.upper, range_left.upper);
+        debug_assert!(lower <= range_left.lower, "the left wave's bound holds its state's range");
+        debug_assert!(upper >= range_right.upper, "the right wave's bound holds its state's range");
         debug_assert!(lower <= upper, "the bounds hold both states' ranges, so they are ordered");
         SignalSpeeds { lower, upper }
     }
@@ -375,19 +373,6 @@ impl AdmissibleStates for Euler {
     }
 }
 
-/// The states on the two sides of a face and their sound speeds.
-#[derive(Clone, Copy)]
-struct Sides {
-    /// The state on the side the normal points away from.
-    left: EulerPrimitive,
-    /// The state on the side the normal points to.
-    right: EulerPrimitive,
-    /// The sound speed of the left state.
-    sound_left: f64,
-    /// The sound speed of the right state.
-    sound_right: f64,
-}
-
 /// Asserts in checked builds that a primitive state is admissible. The message names the density
 /// or the pressure if that is not positive.
 fn debug_assert_admissible(primitive: EulerPrimitive, parameters: EulerParameters) {
@@ -446,49 +431,11 @@ fn sound_speed(primitive: EulerPrimitive, parameters: EulerParameters) -> f64 {
     sound
 }
 
-/// The two-rarefaction pressure p̂ of the Riemann problem between the `sides`, at least the star
-/// pressure for γ in (1, 5/3], and 0 where the fan opens a vacuum (module doc).
-fn pressure_two_rarefactions(sides: Sides, parameters: EulerParameters) -> f64 {
-    let Sides { left, right, sound_left, sound_right } = sides;
-    let gamma = parameters.gamma;
-    let exponent = (gamma - 1.0) / (2.0 * gamma);
-    let velocity_jump = right.velocity_normal() - left.velocity_normal();
-    let numerator = (sound_left + sound_right) - 0.5 * (gamma - 1.0) * velocity_jump;
-    let weight_left = sound_left * math::pow(Power { base: left.pressure, exponent: -exponent });
-    let weight_right = sound_right * math::pow(Power { base: right.pressure, exponent: -exponent });
-    let denominator = weight_left + weight_right;
-    debug_assert!(denominator > 0.0, "the weights of the two-rarefaction pressure are positive");
-    let ratio = numerator / denominator;
-    let pressure = if ratio > 0.0 {
-        math::pow(Power { base: ratio, exponent: 2.0 * gamma / (gamma - 1.0) })
-    } else {
-        0.0
-    };
-    debug_assert!(pressure >= 0.0, "the two-rarefaction pressure is not negative");
-    pressure
-}
-
-/// The factor √(1 + (γ + 1)/(2γ) (p̂ − p)₊ / p): how much faster than sound the outer wave into
-/// the state `ahead`, of pressure p, can move when the pressure behind it is at most
-/// `pressure_behind`, p̂. It is 1 where p̂ ≤ p. The estimate p̂ can exceed p even where the exact
-/// wave is a rarefaction, whose head moves at the sound speed, and that only widens the bound.
-fn shock_factor(ahead: EulerPrimitive, pressure_behind: f64, parameters: EulerParameters) -> f64 {
-    let gamma = parameters.gamma;
-    debug_assert!(ahead.pressure > 0.0, "the factor divides by a positive pressure");
-    let excess = math::max(pressure_behind - ahead.pressure, 0.0);
-    let factor = math::sqrt(1.0 + (gamma + 1.0) * excess / (2.0 * gamma * ahead.pressure));
-    debug_assert!(factor >= 1.0, "no outer wave is slower than sound relative to its state");
-    factor
-}
-
 #[cfg(test)]
 mod tests {
     use std::panic::catch_unwind;
 
-    use super::{
-        Euler, EulerConserved, EulerParameters, EulerPrimitive, Sides, pressure_two_rarefactions,
-        sound_speed,
-    };
+    use super::{Euler, EulerConserved, EulerParameters, EulerPrimitive, sound_speed};
     use crate::math;
     use crate::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
     use crate::system::{
@@ -694,29 +641,31 @@ mod tests {
 
     // Goal: p̂ and the bounds are the published ones. Method: compare the digits that the papers
     // print. For Toro's test 4, Guermond and Popov print p̂ = 82.98306927558072 (§ 5.1, case 1,
-    // the first upper bound on p*), which is compared to ten decimals. For Sod, Toro, Müller and
-    // Siviglia print the bounds −1.1832 and 1.7621 (tables 5 and 6, test 2, column GP), beside the
-    // shock's speed 1.7522, which Davis's and Einfeldt's estimates miss.
+    // the first upper bound on p*), which is compared to ten decimals. The lower bound gives it:
+    // the left gas is at rest, so the bound is −c√(1 + 6/7 (p̂ − p)/p). For Sod, Toro, Müller
+    // and Siviglia print the bounds −1.1832 and 1.7621 (tables 5 and 6, test 2, column GP),
+    // beside the shock's speed 1.7522, which Davis's and Einfeldt's estimates miss.
     //
     // Their larger bounds are not compared: they print 33.5742 and 716.2437 for tests 3 and 6, and
     // the formula gives 33.574257 and 716.243478 in 60-digit arithmetic.
     #[test]
     fn the_fan_bounds_match_the_published_digits() {
-        let parameters = EulerParameters::new(DIATOMIC);
-        let [left, right] = TORO[3].map(normal_state);
-        let sound_left = sound_speed(left, parameters);
-        let sound_right = sound_speed(right, parameters);
-        let sides = Sides { left, right, sound_left, sound_right };
-        let pressure = pressure_two_rarefactions(sides, parameters);
+        let [state_left, _] = TORO[3];
+        let left = normal_state(state_left);
+        let factor =
+            bounds(TORO[3], DIATOMIC).lower / sound_speed(left, EulerParameters::new(DIATOMIC));
+        let pressure = left.pressure * (1.0 + 7.0 / 6.0 * (factor * factor - 1.0));
         assert_eq!(format!("{pressure:.10}"), "82.9830692756", "p̂ of Toro's test 4");
         let sod = bounds(TORO[0], DIATOMIC);
         assert_eq!(format!("{:.4}", sod.lower), "-1.1832", "Sod's lower bound");
         assert_eq!(format!("{:.4}", sod.upper), "1.7621", "Sod's upper bound");
     }
 
-    // Goal: the formula of the bounds, by hand, bit for bit, where neither bound is widened, and
-    // where the fan opens a vacuum. Method: γ = 3/2, so that 1/z = 6, and p = 1 on both sides, so
-    // that p^(−z) = 1; ρ_L = 3/2 and ρ_R = 3/8 give c_L = 1 and c_R = 2.
+    // Goal: the formula of the bounds, by hand, where neither bound is widened, and where the fan
+    // opens a vacuum: each bound lies outside the value by hand, by the margin for rounding and no
+    // more, less than 20 units of 2⁻⁵³ of |u| and the wave's distance from u. Method: γ = 3/2, so
+    // that 1/z = 6, and p = 1 on both sides, so that p^(−z) = 1; ρ_L = 3/2 and ρ_R = 3/8 give
+    // c_L = 1 and c_R = 2.
     // - u = ±18: p̂ = ((3 + ¼ · 36)/3)⁶ = 4⁶ = 4096, and the factor is √(1 + 5/6 · 4095) = √3413.5,
     //   so the bounds are 18 − √3413.5 and −18 + 2√3413.5.
     // - u = ∓6: the numerator 3 − ¼ · 12 is 0, where the vacuum starts, and at u = ∓7 it is
@@ -727,8 +676,13 @@ mod tests {
         let cases = [(18.0, 18.0 - root, -18.0 + 2.0 * root), (-6.0, -7.0, 8.0), (-7.0, -8.0, 9.0)];
         for (normal, lower, upper) in cases {
             let speeds = bounds([[1.5, normal, 1.0], [0.375, -normal, 1.0]], 1.5);
-            assert_eq!(speeds.lower.to_bits(), f64::to_bits(lower), "lower, u_L = {normal}");
-            assert_eq!(speeds.upper.to_bits(), f64::to_bits(upper), "upper, u_L = {normal}");
+            let magnitude = f64::abs(normal);
+            let margin_lower = 10.0 * f64::EPSILON * (magnitude + (lower - normal).abs());
+            let margin_upper = 10.0 * f64::EPSILON * (magnitude + (upper + normal).abs());
+            assert!(speeds.lower < lower, "lower, u_L = {normal}: {}", speeds.lower);
+            assert!(speeds.upper > upper, "upper, u_L = {normal}: {}", speeds.upper);
+            assert!(lower - speeds.lower < margin_lower, "u_L = {normal}: {}", speeds.lower);
+            assert!(speeds.upper - upper < margin_upper, "u_L = {normal}: {}", speeds.upper);
         }
     }
 
@@ -906,20 +860,25 @@ mod tests {
 
     // Goal: M0's LLF and M0b's HLLE on Sod's states give the fluxes computed by hand, bit for bit.
     // Method: both gases are at rest, so f = (0, p, 0, 0, 0) and U = (ρ, 0, 0, 0, p/(γ − 1)). With
-    // the bounds b⁻ = −c_L and b⁺ = c_R √(1 + (γ + 1)/(2γ) (p̂ − p_R)/p_R), which is 1.7620896…:
+    // the bounds b⁻ = −c_L and b⁺ = c_R √(1 + (γ + 1)/(2γ) (p̂ − p_R)/p_R), which are the `f64`s
+    // that the test pins first, −1.183… and 1.762…, each with its margin for rounding
+    // (`fan::tests` hold them to the exact ones):
     // - LLF: ½ b⁺ (ρ_L − ρ_R), ½ (p_L + p_R) and ½ b⁺ (E_L − E_R) for mass, momentum and energy;
     // - HLLE: b⁺ b⁻ (ρ_R − ρ_L)/(b⁺ − b⁻), (b⁺ p_L − b⁻ p_R)/(b⁺ − b⁻) and b⁺ b⁻ (E_R − E_L)/(b⁺ −
     //   b⁻).
     //
-    // The values below are these formulas in 60-digit decimal arithmetic, for γ and p_R as `f64`
-    // stores 7/5 and 1/10, rounded once to the nearest `f64`.
+    // The values below are these formulas in 60-digit decimal arithmetic, for γ, p_R, b⁻ and
+    // b⁺ as `f64` stores them, rounded once to the nearest `f64`.
     #[test]
     fn llf_and_hlle_match_hand_computed_values_on_sod() {
+        let speeds = bounds(TORO[0], DIATOMIC);
+        assert_eq!(speeds.lower.to_bits(), (-1.183_215_956_619_923_8_f64).to_bits(), "b⁻");
+        assert_eq!(speeds.upper.to_bits(), 1.762_089_614_076_918_9_f64.to_bits(), "b⁺");
         let [llf, hlle] = llf_and_hlle(TORO[0].map(normal_state), DIATOMIC);
-        let llf_by_hand = [0.770_914_206_158_649_9, 0.55, 0.0, 0.0, 1.982_350_815_836_528_6];
+        let llf_by_hand = [0.770_914_206_158_652, 0.55, 0.0, 0.0, 1.982_350_815_836_534_2];
         assert_eq!(conserved_bits(llf), llf_by_hand.map(f64::to_bits), "LLF");
         let hlle_by_hand =
-            [0.619_397_864_172_094, 0.638_443_504_282_652_5, 0.0, 0.0, 1.592_737_365_013_956_2];
+            [0.619_397_864_172_094_9, 0.638_443_504_282_653, 0.0, 0.0, 1.592_737_365_013_958_5];
         assert_eq!(conserved_bits(hlle), hlle_by_hand.map(f64::to_bits), "HLLE");
     }
 

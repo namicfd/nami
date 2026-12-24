@@ -29,7 +29,9 @@
 //! it; NaN is always a bug (ADR-0005). A wrong wave-speed bound gives a finite wrong flux,
 //! which those checks pass, so the face loops also assert once per row, in every build, the
 //! flag into which the Riemann solver folds its checks on the bounds at each face
-//! (ADR-20261215-1518), and the update asserts once per row the flag into which the
+//! (ADR-20261215-1518). Where that flag is false because a system has no finite bounds, such as
+//! Euler where two streams collide too fast for an `f64`, the message names the cell and that
+//! cause. The update asserts once per row the flag into which the
 //! coordinates fold their checks on each cell's areas, volume and time step
 //! (ADR-20261211-1515). The per-block backstop checks the state at the start of each step: the
 //! initial conditions in init, the checkpoint that a restore sets, and before every step's
@@ -64,7 +66,7 @@ use kernels::integrator::{Stage, combine_registers};
 use kernels::reconstruct::{FaceRow, Reconstruction as _};
 use kernels::reduce::all_finite;
 use kernels::riemann::RiemannSolver;
-use kernels::system::{Direction, EquationSystem as _, FaceFrame as _};
+use kernels::system::{Direction, EquationSystem as _, FaceFrame as _, WaveSpeedBounds as _};
 use kernels::update::{FaceFluxes, Sweep, update_row};
 use mesh::block::{AxisGeometry, Block, BlockLayout, Geometry, InteriorCells};
 use mesh::ghost::{Face, OutflowFill, PeriodicFill};
@@ -1262,18 +1264,62 @@ struct RowChecksFailed {
     direction: Direction,
     /// The row whose faces were computed.
     row: RowPosition,
+    /// The first face of the row whose fan has no finite bounds, if that is the cause: the cell
+    /// above the face, counted from the block's first interior cell along x, y and z. The last
+    /// face of a sweep has the first ghost cell above it.
+    unbounded: Option<[u32; 3]>,
 }
 
 impl fmt::Display for RowChecksFailed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { direction, row } = self;
+        let Self { direction, row, unbounded } = self;
         write!(
             f,
-            "a face failed the Riemann solver's checks in the {direction:?} sweep, row {row:?}, \
-             such as a wave-speed bound below a state's signal speed; a checked build \
-             (`release-checked`) names the check",
-        )
+            "a face failed the Riemann solver's checks in the {direction:?} sweep, row {row:?}, ",
+        )?;
+        match unbounded {
+            Some([along_x, along_y, along_z]) => write!(
+                f,
+                "at the low face of cell ({along_x}, {along_y}, {along_z}): the states on its two \
+                 sides collide so fast that the bounds on their waves are too large for an f64",
+            ),
+            None => write!(
+                f,
+                "such as a wave-speed bound below a state's signal speed; a checked build \
+                 (`release-checked`) names the check",
+            ),
+        }
     }
+}
+
+/// Why the faces of `row` at the positions `span` along x failed the Riemann solver's checks: it
+/// looks for a face whose fan has no finite bounds. It runs only when the row's flag is false.
+fn row_checks_failed<C: Combination>(
+    faces: &FaceStates<'_>,
+    row: RowPosition,
+    span: Range<u32>,
+    frame: &Frame<C>,
+) -> RowChecksFailed {
+    assert!(!span.is_empty(), "a row whose checks failed has faces");
+    let (left_rows, right_rows) = (faces.left.as_rows(), faces.right.as_rows());
+    let extents = left_rows.shape().extents();
+    assert_eq!(right_rows.shape().extents(), extents, "the face states have one shape");
+    let unbounded = span.map(CellIndex::new).find(|&along_x| {
+        let cell = CellPosition { row, along_x };
+        let left = SystemOf::<C>::primitive_load(|index| gather(left_rows, index, cell));
+        let right = SystemOf::<C>::primitive_load(|index| gather(right_rows, index, cell));
+        let (left, right) =
+            (left.to_face_frame(frame.direction), right.to_face_frame(frame.direction));
+        SystemOf::<C>::signal_speeds(left, right, &frame.face).is_unbounded()
+    });
+    let cell = unbounded.map(|along_x| {
+        [
+            along_x.value() - extents.row.ghosts.value(),
+            row.along_y.value() - extents.along_y.ghosts.value(),
+            row.along_z.value() - extents.along_z.ghosts.value(),
+        ]
+    });
+    RowChecksFailed { direction: frame.direction, row, unbounded: cell }
 }
 
 /// The fluxes at the faces along x of every interior row: the reconstruction within each row,
@@ -1302,7 +1348,7 @@ fn fluxes_along_row<C: Combination>(
         for along_x in faces_span(extent).map(CellIndex::new) {
             checks_pass &= face_flux::<C>(faces, flux, CellPosition { row, along_x }, frame);
         }
-        assert!(checks_pass, "{}", RowChecksFailed { direction: frame.direction, row });
+        assert!(checks_pass, "{}", row_checks_failed(faces, row, faces_span(extent), frame));
     }
 }
 
@@ -1343,7 +1389,8 @@ fn fluxes_across_rows<C: Combination>(
         for along_x in interior(extents.row) {
             checks_pass &= face_flux::<C>(faces, flux, CellPosition { row, along_x }, frame);
         }
-        assert!(checks_pass, "{}", RowChecksFailed { direction: frame.direction, row });
+        let span = interior_span(extents.row);
+        assert!(checks_pass, "{}", row_checks_failed(faces, row, span, frame));
     }
 }
 
@@ -1462,7 +1509,7 @@ mod tests {
     use kernels::limiter::{Differences, Limiter};
     use kernels::reconstruct::{DonorCell, FaceRow, Plm, Reconstruction};
     use kernels::riemann::{CheckedFlux, LocalLaxFriedrichs, RiemannSolver};
-    use kernels::system::Direction;
+    use kernels::system::{Direction, EquationSystem, SignalSpeeds, WaveSpeedBounds};
     use mesh::block::BlockMut;
 
     use super::{
@@ -1478,6 +1525,7 @@ mod tests {
         AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
         AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
         AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, Boundary, Combination, Problem,
+        VariableCount, Variables,
     };
 
     /// The velocity along x.
@@ -1528,7 +1576,9 @@ mod tests {
         combination: PhantomData<C>,
     }
 
-    impl<C: Combination<System = Advection>> Problem for Profile<C> {
+    impl<C: Combination<System: EquationSystem<Parameters = AdvectionParameters>>> Problem
+        for Profile<C>
+    {
         type Combination = C;
         type Settings = ();
 
@@ -1666,7 +1716,7 @@ mod tests {
     }
 
     /// Initialises `run` with the combination `C`, the initial `averages` and `overrides`.
-    fn init_with<C: Combination<System = Advection>>(
+    fn init_with<C: Combination<System: EquationSystem<Parameters = AdvectionParameters>>>(
         run: Run,
         averages: &[f64],
         overrides: &[&str],
@@ -1999,6 +2049,122 @@ mod tests {
             let flagged = flagged_step(direction, 4.0);
             assert_eq!(bits(&flagged), bits(&averages(&solver)), "{direction:?}");
         }
+    }
+
+    /// Linear advection whose fan has no finite bounds at a face whose left state is above
+    /// [`FLAGGED_ABOVE`]. It stands in for Euler where two streams collide too fast for an `f64`.
+    #[derive(Clone, Copy, Debug)]
+    struct TooFast;
+
+    impl EquationSystem for TooFast {
+        type Conserved = Scalar;
+        type Parameters = AdvectionParameters;
+        type Primitive = Scalar;
+
+        fn primitive_from_conserved(conserved: Scalar, parameters: &AdvectionParameters) -> Scalar {
+            Advection::primitive_from_conserved(conserved, parameters)
+        }
+
+        fn conserved_from_primitive(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+            Advection::conserved_from_primitive(primitive, parameters)
+        }
+
+        fn flux_physical(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+            Advection::flux_physical(primitive, parameters)
+        }
+
+        fn signal_speed_max(primitive: Scalar, parameters: &AdvectionParameters) -> f64 {
+            Advection::signal_speed_max(primitive, parameters)
+        }
+    }
+
+    impl WaveSpeedBounds for TooFast {
+        fn signal_speeds(
+            left: Scalar,
+            right: Scalar,
+            parameters: &AdvectionParameters,
+        ) -> SignalSpeeds {
+            if left.value > FLAGGED_ABOVE {
+                SignalSpeeds::UNBOUNDED
+            } else {
+                Advection::signal_speeds(left, right, parameters)
+            }
+        }
+
+        fn signal_range(primitive: Scalar, parameters: &AdvectionParameters) -> SignalSpeeds {
+            Advection::signal_range(primitive, parameters)
+        }
+    }
+
+    impl Variables for TooFast {
+        const COUNT: VariableCount = <Advection as Variables>::COUNT;
+
+        fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
+            Advection::conserved_load(value)
+        }
+
+        fn primitive_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
+            Advection::primitive_load(value)
+        }
+
+        fn conserved_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, store: Write) {
+            Advection::conserved_store(state, store);
+        }
+
+        fn primitive_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, store: Write) {
+            Advection::primitive_store(state, store);
+        }
+    }
+
+    /// M0's combination with [`TooFast`] as its system.
+    #[derive(Debug)]
+    struct Unbounded;
+
+    impl Combination for Unbounded {
+        type Coordinates = Cartesian;
+        type Reconstruction = DonorCell;
+        type Riemann = LocalLaxFriedrichs;
+        type System = TooFast;
+
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
+        /// M0's: the flux is LLF's.
+        const COURANT_MAX: f64 = 1.0;
+        const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    /// One step along `direction` of the averages 1, 2, 8 and 1 with [`Unbounded`]: the fan at the
+    /// face between the third and the fourth cell has no finite bounds.
+    fn unbounded_step(direction: Direction) -> Vec<f64> {
+        let run = Run { direction, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let initialised = init_with::<Unbounded>(run, &[1.0, 2.0, 8.0, 1.0], &[]);
+        let mut solver = initialised.expect("the run initialises");
+        let step = solver.step(1.0).expect("the step is taken");
+        assert_eq!(step.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / |a| = 1/8");
+        averages(&solver)
+    }
+
+    // Goal: a fan without finite bounds stops the run in every build with a message that names the
+    // cell and the cause, not only the row, in a sweep along the row. The cell is the fourth, the
+    // one above the face.
+    #[test]
+    #[should_panic(
+        expected = "at the low face of cell (3, 0, 0): the states on its two sides collide so fast \
+                    that the bounds on their waves are too large for an f64"
+    )]
+    fn an_unbounded_fan_names_the_cell_and_the_cause_along_x() {
+        let averages = unbounded_step(Direction::AlongX);
+        unreachable!("the step must panic, not give {averages:?}");
+    }
+
+    // Goal: the same in a sweep across rows, along z, where the row gives the cell's place.
+    #[test]
+    #[should_panic(
+        expected = "at the low face of cell (0, 0, 3): the states on its two sides collide so fast \
+                    that the bounds on their waves are too large for an f64"
+    )]
+    fn an_unbounded_fan_names_the_cell_and_the_cause_across_rows() {
+        let averages = unbounded_step(Direction::AlongZ);
+        unreachable!("the step must panic, not give {averages:?}");
     }
 
     /// A limiter outside Sweby's TVD region: three times the forward difference, whatever the

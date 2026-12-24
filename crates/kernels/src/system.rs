@@ -153,6 +153,23 @@ pub struct SignalSpeeds {
     pub upper: f64,
 }
 
+impl SignalSpeeds {
+    /// The bounds of a fan that no finite `f64`s are known to hold, such as that of two streams
+    /// that collide at thousands of times their sound speed: (−∞, ∞).
+    ///
+    /// They are true bounds that no flux can be computed with. A solver returns a false flag for
+    /// them, and no other complaint, so that the loop over the row stops the run with a message
+    /// that names the cell and this cause (`crate::riemann::CheckedFlux`).
+    pub const UNBOUNDED: Self = Self { lower: f64::NEG_INFINITY, upper: f64::INFINITY };
+
+    /// True for [`SignalSpeeds::UNBOUNDED`]. Bounds of which one alone is infinite are a bug of
+    /// the system that gives them, and false here.
+    #[must_use]
+    pub fn is_unbounded(self) -> bool {
+        self.lower <= f64::NEG_INFINITY && self.upper >= f64::INFINITY
+    }
+}
+
 /// Bounds on the Riemann fan of a system, for generic solvers such as LLF and HLLE (ADR-0037,
 /// point 2), and the signed range of one state's signal speeds, which a solver checks them
 /// against.
@@ -160,7 +177,8 @@ pub trait WaveSpeedBounds: EquationSystem {
     /// Speeds that bound every wave of the Riemann problem between `left` and `right` along the
     /// face normal: `lower` is at most, and `upper` at least, every signed signal speed of the
     /// fan, and they hold the [`WaveSpeedBounds::signal_range`] of each state: `lower` is at
-    /// most each one's `lower`, and `upper` at least each one's `upper`.
+    /// most each one's `lower`, and `upper` at least each one's `upper`. They are finite, or
+    /// [`SignalSpeeds::UNBOUNDED`] where the system knows no finite bounds.
     /// The states and parameters are in the face frame.
     fn signal_speeds(
         left: Self::Primitive,
@@ -216,10 +234,29 @@ pub trait AdmissibleStates: EquationSystem {
 
 #[cfg(test)]
 mod tests {
-    use super::Direction;
+    use super::{Direction, SignalSpeeds};
 
     /// A vector whose components are distinct, so a permutation that moves one is seen.
     const GLOBAL: [f64; 3] = [1.5, -2.25, 0.1];
+
+    // Goal: only the pair (−∞, ∞) is unbounded. One infinite bound, a NaN, the pair the wrong way
+    // round and finite bounds, however large, are not, so that they still fail a solver's checks.
+    #[test]
+    fn only_two_infinite_bounds_are_unbounded() {
+        assert!(SignalSpeeds::UNBOUNDED.is_unbounded(), "the constant is unbounded");
+        let (infinity, nan) = (f64::INFINITY, f64::NAN);
+        let bounded = [
+            (-infinity, f64::MAX),
+            (f64::MIN, infinity),
+            (f64::MIN, f64::MAX),
+            (infinity, -infinity),
+            (nan, infinity),
+            (-infinity, nan),
+        ];
+        for (lower, upper) in bounded {
+            assert!(!SignalSpeeds { lower, upper }.is_unbounded(), "({lower:e}, {upper:e})");
+        }
+    }
 
     fn bits(vector: [f64; 3]) -> [u64; 3] {
         vector.map(f64::to_bits)

@@ -24,6 +24,11 @@
 //! the first check cannot see a bound that is too narrow on one side only: a fan of [−3, 5]
 //! reported as [−1, 5] passes it, though HLLE would then use b⁻ = −1 and add too little
 //! dissipation. The second check trips on it.
+//!
+//! Where a system has no finite bounds ([`SignalSpeeds::UNBOUNDED`]), such as Euler where two
+//! streams collide too fast for an `f64`, there is no flux. The solver then returns a false flag
+//! without a panic of its own, in every build, so that the assertion of the row, which knows the
+//! cell, names it and the cause.
 
 use crate::math;
 use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds};
@@ -57,6 +62,15 @@ pub struct CheckedFlux<Conserved> {
     pub checks_pass: bool,
 }
 
+impl<Conserved> CheckedFlux<Conserved> {
+    /// The answer at a face whose fan has no finite bounds ([`SignalSpeeds::UNBOUNDED`]): a false
+    /// flag. `stand_in` fills the place of the flux that does not exist. The run stops at the
+    /// flag before anything reads it.
+    pub(crate) fn refused(stand_in: Conserved) -> Self {
+        Self { flux: stand_in, checks_pass: false }
+    }
+}
+
 /// The local Lax-Friedrichs flux.
 ///
 /// It is `F = ½ (f(U_l) + f(U_r)) − ½ s (U_r − U_l)`, where f is the physical flux along the
@@ -76,6 +90,9 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
         parameters: &E::Parameters,
     ) -> CheckedFlux<E::Conserved> {
         let speeds = E::signal_speeds(left, right, parameters);
+        if speeds.is_unbounded() {
+            return CheckedFlux::refused(E::flux_physical(left, parameters));
+        }
         debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
         debug_assert!(speeds.upper.is_finite(), "the fan's upper bound must be finite");
         debug_assert!(speeds.lower <= speeds.upper, "the fan's bounds must be ordered");
@@ -236,6 +253,9 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for Hlle {
         parameters: &E::Parameters,
     ) -> CheckedFlux<E::Conserved> {
         let speeds = E::signal_speeds(left, right, parameters);
+        if speeds.is_unbounded() {
+            return CheckedFlux::refused(E::flux_physical(left, parameters));
+        }
         debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
         debug_assert!(speeds.upper.is_finite(), "the fan's upper bound must be finite");
         debug_assert!(speeds.lower <= speeds.upper, "the fan's bounds must be ordered");
@@ -670,6 +690,19 @@ mod tests {
         let speeds = SignalSpeeds { lower: -2.0, upper: f64::INFINITY };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
+    }
+
+    // Goal: a fan without finite bounds is refused by the flag of LLF and of HLLE, in every build,
+    // and not by a panic at the face, which could not name the cell.
+    #[test]
+    fn an_unbounded_fan_is_refused_by_the_flag() {
+        let parameters = misreported(2.0, SignalSpeeds::UNBOUNDED);
+        let (left, right) = (Scalar { value: 1.0 }, Scalar { value: 3.0 });
+        let llf =
+            <LocalLaxFriedrichs as RiemannSolver<Misreported>>::flux(left, right, &parameters);
+        let hlle = <Hlle as RiemannSolver<Misreported>>::flux(left, right, &parameters);
+        assert!(!llf.checks_pass, "LLF's flag");
+        assert!(!hlle.checks_pass, "HLLE's flag");
     }
 
     // Goal: a NaN bound is rejected at the face with a message that names it (checked builds).
