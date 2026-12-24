@@ -27,8 +27,10 @@
 //!   (`docs/exec-plans/active/m1-burgers/plan.md`): moved correctly, the shock position, the
 //!   transonic rarefaction, the observed order and the error ceiling;
 //! - [`euler`]: the exact solution of the Riemann problem of the Euler equations and its cell
-//!   averages for seven problems, five of them Toro's tests, and the checks against them of
-//!   milestone M2: moved correctly, the shock position and the outflow boundary.
+//!   averages for seven problems, five of them Toro's tests, the exact cell averages of three
+//!   smooth waves ([`euler::smooth`]), and the checks against them of milestone M2: moved
+//!   correctly, the shock position and the outflow boundary on Riemann problems, and the observed
+//!   order and the error ceiling on the smooth waves.
 //!
 //! Manufactured solutions and reference data are planned to live here too. Every reference is to be
 //! anchored to something outside the agent swarm, such as published tables (Toro), generated source

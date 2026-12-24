@@ -46,11 +46,13 @@ impl fmt::Display for Axis {
     }
 }
 
-/// A boundary type that a combination can declare, once a check of it exists: until then
-/// `crate::checks::boundary_checks` refuses it, as it does [`Boundary::Outflow`].
+/// A boundary type that a combination can declare, once a check of it exists for its system.
 ///
-/// Each type gets its own reference (ADR-0007, Rules for writing references): the declared types
-/// select the boundary checks through an exhaustive `match` (`crate::checks::boundary_checks`).
+/// Until then `crate::checks::boundary_checks` refuses it, as it does [`Boundary::Outflow`] for
+/// the scalar laws. Each type gets its own reference (ADR-0007, Rules for writing references): the
+/// declared types and the system select the boundary checks through an exhaustive `match`
+/// (`crate::checks::boundary_checks`). For Euler's outflow it selects none, since that check
+/// compares with the exact Riemann solution and is one of `crate::euler::exact_checks`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Boundary {
     /// Periodic on [0, 1): the cell after the last is the first.

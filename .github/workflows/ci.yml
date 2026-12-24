@@ -1,17 +1,11 @@
 # Blocking gate for pull requests and the merge queue (ADR-0009). Target: about 5 minutes.
-# The gate runs the recipes of `just check-full`, which developers and agents run locally, in
-# three parallel jobs: the static checks, the tests, and the tests of `crates/` and `apps/` in
-# the release-checked and release profiles (`gate (release-checked tests)` runs both;
-# ADR-20261222-1807). While the repository variable
-# `NAMI_BAZEL_RUNNER` is set, a pull request from this repository and a merge group run them
-# instead in one job, `gate (bazel)`, through Bazel at home
-# (ADR-20261204-1907, ADR-20261205-0356); a push to `main` runs neither, as the merge queue
-# checked its commit; a fork's pull request takes the three jobs, and so does every run while
-# the variable is unset. The job `gate`, the required check, passes only when the jobs of one
-# path all passed and the other's were skipped, and is skipped on a push that ran neither. Each
-# of the three names its recipes on a `run: just ...` line, and the xtask test
-# `ci_gate_recipes`, which `just check` runs, fails unless those lines run every recipe of
-# `just check-full`, each once, and the Bazel job runs `bazel/check-full.sh`.
+# The required check `gate` runs `bazel/check-full.sh`, which developers and agents run locally:
+# the static checks, the tests, and the tests of `crates/` and `apps/` in the release-checked and
+# release profiles (ADR-20261222-1807). The xtask test `ci_gate_runs_check_full`
+# (`xtask/tests/workflows.rs`) fails unless the job runs that script, with nothing that could
+# skip it or hide its failure, and the script has its four parts.
+# On cargo beside it: `lints (UI tests)`, which has no Bazel form yet, and `test integrity`, which
+# builds the base's `xtask`.
 name: ci
 
 on:
@@ -34,122 +28,86 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The four jobs that run the recipes, `gate (checks)`, `gate (tests)`, `gate (release-checked
-  # tests)` and `lints (UI tests)`, run for a pull request from `namicfd/nami` on the
-  # maintainer's self-hosted `nami-home` runner while the repository variable
-  # `NAMI_CHECKS_RUNNER` holds its labels, `["self-hosted","nami-home"]`, and on `ubuntu-latest`
-  # when it is unset. Every other event, a merge group or a push to `main`, and a pull request
-  # from a fork always ask for `ubuntu-latest`: the merge queue never waits for the home pool
-  # for these jobs (its `gate (bazel)` does, while `NAMI_BAZEL_RUNNER` is set), and `main`'s
-  # push runs save on GitHub the caches that merge groups and forks' pull requests restore (the
-  # setup action saves none at home); while `NAMI_BAZEL_RUNNER` is set, a push skips the first
-  # three, so only `lints (UI tests)` saves its cache then (ADR-20261205-0356). The aggregator
-  # `gate` stays on GitHub's runners (ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829,
-  # docs/operations/self-hosted-runners.md). The `if:` of the first three is the cargo path of
-  # the gate: they are skipped when `gate (bazel)` runs in their place (ADR-20261204-1907),
-  # and on a push to `main` while `NAMI_BAZEL_RUNNER` is set (ADR-20261205-0356).
-  checks:
-    name: gate (checks)
-    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.event_name != 'push') || github.event.pull_request.head.repo.fork == true }}
-    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-        with:
-          cache: gate-checks
-      - name: just fmt-check tidy clippy doc deny dylint
-        run: just fmt-check tidy clippy doc deny dylint
-
-  tests:
-    name: gate (tests)
-    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.event_name != 'push') || github.event.pull_request.head.repo.fork == true }}
-    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 25
+  # The gate, the required check: `bazel/check-full.sh --config=ci`, the command that developers
+  # and agents run locally (ADR-20261204-1907, ADR-20261217-0159), then the two checks that need
+  # the pull request's base. Nothing else runs these checks in CI, and no other job stands in for
+  # this one (ADR-20261222-2121).
+  # It runs for every pull request and merge group. A push to `main` does not run it: the merge
+  # queue checked that commit (ADR-20261205-0356).
+  # The repository variable `NAMI_BAZEL_RUNNER` only names its runner:
+  # `["self-hosted","nami-home"]` sends it to the maintainer's runner; without the variable, and
+  # for a fork's pull request always, it runs on `ubuntu-latest`, with the same commands and
+  # without the host's cache (ADR-20261217-0159, point 5). The home image sets
+  # `NAMI_BAZEL_CACHE` to the host's cache, which only a build of `main` writes and each job reads
+  # through a throwaway layer, and `NAMI_BAZEL_JOBS`, and puts the pinned bazelisk on `PATH`;
+  # `bazel/bazel.sh` reads them. The cache only saves time: without it the job builds from
+  # nothing, and its timeout allows for that.
+  gate:
+    name: gate
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') || fromJSON(vars.NAMI_BAZEL_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: ${{ (vars.NAMI_BAZEL_RUNNER == '' || github.event.pull_request.head.repo.fork) && 90 || 45 }}
     # Reading pull requests lets check-pr find the head branch of a merge-queue entry. A PR's
     # own head comes from the event.
     permissions:
       contents: read
       pull-requests: read
     steps:
+      # A diagnostic only: the host's note on its cache (which commit of `main` built it, or
+      # why there is none) goes to the job's summary and to its log, to explain a cold build.
+      # The log is the copy that GitHub's API serves (`gh run view --log`); a summary is not.
+      # It never fails the job; GitHub's runners have no such file.
+      - name: The host's Bazel cache status
+        run: cat /run/nami-cache-status 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
       # Two commits deep: a PR's test merge and, in the merge queue, the PR's own commit are
       # compared with their first parent.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      - uses: ./.github/actions/setup
-        with:
-          cache: gate-tests
-      # taskui's tests render headlessly through gpui's wgpu renderer, which needs a Vulkan
-      # driver, and draw text with a system font. A GitHub runner has no GPU: Mesa's software
-      # driver, lavapipe, renders instead (ADR-20261201-2115, point 5).
-      # The two apps link libxkbcommon, through gpui's Wayland backend.
-      # Ubuntu's mirror sometimes takes over ten minutes for `apt-get`, so on GitHub's runners
-      # the downloaded packages are cached, keyed on the runner's image and the names the step
-      # may install (`.github/actions/mesa-cache`), and on `main` the job's last step saves them
-      # after a miss: pull requests and the merge queue restore `main`'s and save none.
-      # The install has its own limit of 10 minutes, and the job's 25 hold those 10 and 15 for
-      # the rest, so that a slow mirror leaves the tests their time, within the merge queue's 60
-      # (ADR-20261203-0937, point 8). The home runner restores and saves no cache (point 7).
-      - name: Mesa's packages from the cache, on GitHub's runners
-        id: mesa-cache
-        uses: ./.github/actions/mesa-cache
-        with:
-          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core-libxkbcommon-dev
-      - name: Mesa's software Vulkan, a font and libxkbcommon, if the runner lacks them
-        id: mesa
-        timeout-minutes: 10
+      # The home image has both. bazel/bazel.sh runs bazelisk only if its sha256 is the one
+      # pinned there, and fails otherwise.
+      - name: The pinned bazelisk and the runner's cores, on GitHub's runners
+        if: runner.environment == 'github-hosted'
         run: |
-          missing=()
-          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
-            || missing+=(mesa-vulkan-drivers)
-          /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
-          [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
-          [[ -e /usr/lib/x86_64-linux-gnu/libxkbcommon.so ]] || missing+=(libxkbcommon-dev)
-          if (( ${#missing[@]} > 0 )); then
-            echo "installing: ${missing[*]}"
-            # From the cache when it was restored. Else, or when that install fails, from the
-            # mirror, and on `main` the job's save step, if it has one, saves the download,
-            # unless a cache already holds the key.
-            debs="${RUNNER_TEMP}/mesa-debs"
-            if ! { compgen -G "${debs}/*.deb" > /dev/null \
-              && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
-              # A failed install from the cache can leave dpkg interrupted, and apt refuses to
-              # install until dpkg has finished configuring what it unpacked. On a miss there is
-              # nothing to finish. If dpkg cannot finish, the step fails, and so does its job.
-              sudo dpkg --configure -a
-              rm -rf "${debs}"
-              sudo apt-get clean
-              sudo apt-get update -q
-              sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
-              # The download is empty when finishing dpkg installed every missing package at
-              # the index's versions. `save` is set once the packages are copied, so that the
-              # job's save step, if it has one, keeps them also when the install is cut short.
-              if compgen -G '/var/cache/apt/archives/*.deb' > /dev/null; then
-                mkdir -p "${debs}"
-                cp /var/cache/apt/archives/*.deb "${debs}/"
-                echo "save=true" >> "$GITHUB_OUTPUT"
-                sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
-              fi
-            fi
-          fi
-      - name: just test
-        run: just test
-      # The determinism hash (ADR-0005): the canonical problem set runs twice, and the hashes of
-      # both runs must equal each other and `crates/solver/determinism.txt`
-      # (`xtask/src/determinism.rs`). A change of output bits fails here until the pull request
-      # writes the new hashes with `cargo xtask determinism --write`; `results label` then
-      # labels it `changes-results`. After the tests, whose build holds most of what it builds.
-      - name: cargo xtask determinism
-        run: cargo xtask determinism
-      # A pull request or merge group that changes or removes a hash line that its base's
-      # `crates/solver/determinism.txt` has must set `RESULTS_VERSION` in
-      # `crates/solver/src/output.rs` to the base's plus one; a new problem's line or an edited
-      # comment needs none (ADR-20261217-0324). The base is the one that check-pr takes: a pull
-      # request's test merge's first parent, once the step has checked that the checkout is the
-      # test merge, or a merge group's base. The command reads the two files and runs no problem.
-      - name: A changed existing hash line increments RESULTS_VERSION
-        if: github.event_name != 'push'
+          mkdir -p tools-local
+          curl --fail --silent --show-error --location --retry 3 --output tools-local/bazelisk \
+            https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+          chmod +x tools-local/bazelisk
+          echo "NAMI_BAZEL_JOBS=$(nproc)" >> "$GITHUB_ENV"
+      # Exactly the environment that the host's cache builder runs Bazel with, so that every
+      # action key matches the cached one: Bazel and its repository rules see PATH and HOME,
+      # and the deny repository rule's `cargo metadata` sees CARGO_TARGET_DIR
+      # (ADR-20261204-1907, point 6). The builder also sets CHECK_FULL_STATUS_FILE, which
+      # check-full.sh unsets before Bazel starts. The image's values pass through; PATH is the
+      # builder's.
+      - name: bazel/check-full.sh --config=ci
+        run: |
+          env -i \
+            PATH=/home/runner/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            HOME="${HOME}" LANG=C.UTF-8 \
+            NAMI_BAZEL_CACHE="${NAMI_BAZEL_CACHE:-}" NAMI_BAZEL_JOBS="${NAMI_BAZEL_JOBS:-}" \
+            ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="${CARGO_TARGET_DIR}"} \
+            bazel/check-full.sh --config=ci
+      # The xtask that the gate's first part built, in that part's configuration, so that this
+      # builds nothing. A copy, because check-pr runs Bazel, which may replace `.bazel/bin`.
+      - name: The gate's xtask, for the two checks below
+        run: |
+          env -i \
+            PATH=/home/runner/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            HOME="${HOME}" LANG=C.UTF-8 \
+            NAMI_BAZEL_CACHE="${NAMI_BAZEL_CACHE:-}" NAMI_BAZEL_JOBS="${NAMI_BAZEL_JOBS:-}" \
+            ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="${CARGO_TARGET_DIR}"} \
+            bazel/bazel.sh build --config=check --config=ci //xtask:xtask
+          cp .bazel/bin/xtask/xtask "${RUNNER_TEMP}/xtask"
+      # A PR is checked out as GitHub's test merge, whose first parent is the tip of `main` it
+      # merges into. The event's base commit can be older than that tip, and then every file
+      # `main` gained since counts as the PR's change (#125). Against `HEAD^1` the PR is
+      # judged on what its merge changes on `main`, as the merge queue judges each entry on
+      # its squashed commit (ADR-20261129-1827). The step fails closed unless the second
+      # parent is the PR head: otherwise `HEAD^1` could be the PR's own earlier commit. A
+      # merge group names its base, which can be older than the checkout.
+      - name: The base that the two checks below compare with
+        id: base
         env:
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -164,184 +122,50 @@ jobs:
             base="${QUEUE_BASE}"
             git fetch --quiet --no-tags --depth=1 origin "$base"
           else
-            echo "error: a ${GITHUB_EVENT_NAME} event has no base for RESULTS_VERSION" >&2
+            echo "error: a ${GITHUB_EVENT_NAME} event has no base" >&2
             exit 1
           fi
-          cargo xtask determinism --results-version "$base"
-      # Here, after the tests, because check-pr runs the task's acceptance tests with nextest,
-      # which the tests' build makes fast.
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
+      # A pull request or merge group that changes or removes a hash line that its base's
+      # `crates/solver/determinism.txt` has must set `RESULTS_VERSION` in
+      # `crates/solver/src/output.rs` to the base's plus one; a new problem's line or an edited
+      # comment needs none (ADR-20261217-0324). The command reads the two files and runs no
+      # problem: `//:determinism`, in the gate above, compares the hashes with that file.
+      - name: A changed existing hash line increments RESULTS_VERSION
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: '"${RUNNER_TEMP}/xtask" determinism --results-version "${BASE}"'
       # A PR may set only its own task's `passes`, the task of its branch `task/<id>`, from
       # false to true, and only when that task's acceptance tests pass in this run; no change
       # sets one back to false (ADR-20261129-1827). On `task/<id>` branches this also lists
       # files outside the task's owner_paths (advisory), and fails a PR from `task/<id>` that
       # leaves its own `passes` false (ADR-20261201-2013).
+      # check-pr runs the acceptance tests through Bazel, in the environment and with the
+      # configuration of the gate's first part, whose results of the same tests count
+      # (ADR-20261222-2121). GH_TOKEN is for its question to GitHub: it takes the variable out of
+      # the environment that Bazel starts in.
       - name: A PR sets only its own task's passes
-        if: github.event_name != 'push'
         env:
-          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          BASE: ${{ steps.base.outputs.base }}
           HEAD_REF: ${{ github.head_ref || github.event.merge_group.head_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-        # A PR is checked out as GitHub's test merge, whose first parent is the tip of `main` it
-        # merges into. The event's base commit can be older than that tip, and then every file
-        # `main` gained since counts as the PR's change (#125). Against `HEAD^1` the PR is
-        # judged on what its merge changes on `main`, as the merge queue judges each entry on
-        # its squashed commit (ADR-20261129-1827). The step fails closed unless the second
-        # parent is the PR head: otherwise `HEAD^1` could be the PR's own earlier commit. A
-        # merge group names its base, which can be older than the checkout.
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-            if [[ "$(git rev-parse --quiet --verify 'HEAD^2')" != "${PR_HEAD_SHA}" ]]; then
-              echo "error: the checkout is not GitHub's test merge of ${PR_HEAD_SHA}" >&2
-              exit 1
-            fi
-            base="$(git rev-parse HEAD^1)"
-            cargo xtask task check-pr "$base" "$HEAD_REF" "$PR_NUMBER" \
-              --author "$PR_AUTHOR" --head-repo "$PR_HEAD_REPO" --repo "$REPOSITORY"
-          elif [[ "${GITHUB_EVENT_NAME}" == "merge_group" ]]; then
-            base="${QUEUE_BASE}"
-            git fetch --quiet --no-tags --depth=1 origin "$base"
-            cargo xtask task check-pr "$base" "${HEAD_REF#refs/heads/}" ""
+            entry=("$HEAD_REF" "$PR_NUMBER" --author "$PR_AUTHOR" --head-repo "$PR_HEAD_REPO"
+              --repo "$REPOSITORY")
           else
-            echo "error: a ${GITHUB_EVENT_NAME} event has no base for check-pr" >&2
-            exit 1
+            entry=("${HEAD_REF#refs/heads/}" "")
           fi
-      # After the tests, whatever they concluded, and on `main` only: the packages the install
-      # downloaded, for the next job on this runner image.
-      - name: Save Mesa's packages for the next job on this image
-        if: >-
-          always() && runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
-          steps.mesa.outputs.save == 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/mesa-debs
-          key: ${{ steps.mesa-cache.outputs.key }}
-
-  release-checked:
-    name: gate (release-checked tests)
-    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.event_name != 'push') || github.event.pull_request.head.repo.fork == true }}
-    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-        with:
-          cache: gate-checked
-      # As in `gate (tests)`: taskui's tests render with Mesa's software Vulkan.
-      - name: Mesa's packages from the cache, on GitHub's runners
-        id: mesa-cache
-        uses: ./.github/actions/mesa-cache
-        with:
-          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core-libxkbcommon-dev
-      - name: Mesa's software Vulkan, a font and libxkbcommon, if the runner lacks them
-        id: mesa
-        timeout-minutes: 10
-        run: |
-          missing=()
-          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
-            || missing+=(mesa-vulkan-drivers)
-          /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
-          [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
-          [[ -e /usr/lib/x86_64-linux-gnu/libxkbcommon.so ]] || missing+=(libxkbcommon-dev)
-          if (( ${#missing[@]} > 0 )); then
-            echo "installing: ${missing[*]}"
-            # From the cache when it was restored. Else, or when that install fails, from the
-            # mirror, and on `main` the job's save step, if it has one, saves the download,
-            # unless a cache already holds the key.
-            debs="${RUNNER_TEMP}/mesa-debs"
-            if ! { compgen -G "${debs}/*.deb" > /dev/null \
-              && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
-              # A failed install from the cache can leave dpkg interrupted, and apt refuses to
-              # install until dpkg has finished configuring what it unpacked. On a miss there is
-              # nothing to finish. If dpkg cannot finish, the step fails, and so does its job.
-              sudo dpkg --configure -a
-              rm -rf "${debs}"
-              sudo apt-get clean
-              sudo apt-get update -q
-              sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
-              # The download is empty when finishing dpkg installed every missing package at
-              # the index's versions. `save` is set once the packages are copied, so that the
-              # job's save step, if it has one, keeps them also when the install is cut short.
-              if compgen -G '/var/cache/apt/archives/*.deb' > /dev/null; then
-                mkdir -p "${debs}"
-                cp /var/cache/apt/archives/*.deb "${debs}/"
-                echo "save=true" >> "$GITHUB_OUTPUT"
-                sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
-              fi
-            fi
-          fi
-      - name: just test-checked test-release
-        run: just test-checked test-release
-      # After the tests, whatever they concluded, and on `main` only: the packages the install
-      # downloaded, for the next job on this runner image.
-      - name: Save Mesa's packages for the next job on this image
-        if: >-
-          always() && runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
-          steps.mesa.outputs.save == 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/mesa-debs
-          key: ${{ steps.mesa-cache.outputs.key }}
-
-  # The required check. On a pull request and a merge group it runs after the other jobs of
-  # the gate whatever they concluded, so that it never counts as skipped. The gate has two
-  # paths, and the repository variable `NAMI_BAZEL_RUNNER` switches between them
-  # (ADR-20261204-1907): the cargo path, `gate (checks)`, `gate (tests)` and `gate
-  # (release-checked tests)`, and the Bazel path, `gate (bazel)`. On a pull request and a merge
-  # group, each job's `if:` runs exactly one of them; the other's jobs are skipped. `gate`
-  # passes only when one path ran, every job of it passed, and every job of the other path was
-  # skipped: a failed, cancelled or skipped part of the path that ran fails it, and so does a
-  # run where both paths, or neither, ran. In a cancelled run, `gate` therefore shows failed,
-  # not cancelled; `!cancelled()` would skip it instead, and a skipped required check passes.
-  # `guardrails`'s required `ratchet` job works the same way. On a push to `main` while
-  # `NAMI_BAZEL_RUNNER` is set, neither path runs, as the merge queue checked the commit and
-  # the host's cache builder builds it with Bazel, and `gate`'s own `if:` skips it too: a push
-  # has no required check (ADR-20261205-0356).
-  gate:
-    name: gate
-    needs: [checks, tests, release-checked, bazel]
-    if: ${{ always() && (vars.NAMI_BAZEL_RUNNER == '' || github.event_name != 'push') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: One path of the gate ran, and every part of it passed
-        env:
-          CHECKS: ${{ needs.checks.result }}
-          TESTS: ${{ needs.tests.result }}
-          RELEASE_CHECKED: ${{ needs.release-checked.result }}
-          BAZEL: ${{ needs.bazel.result }}
-        run: |
-          cargo=()
-          bazel=()
-          for part in "gate (checks)=${CHECKS}" "gate (tests)=${TESTS}" \
-            "gate (release-checked tests)=${RELEASE_CHECKED}" "gate (bazel)=${BAZEL}"; do
-            echo "${part%=*}: ${part##*=}"
-            if [[ "${part%=*}" == "gate (bazel)" ]]; then
-              bazel+=("${part##*=}")
-            else
-              cargo+=("${part##*=}")
-            fi
-          done
-          every() {
-            local wanted="$1"
-            shift
-            for result in "$@"; do
-              [[ "${result}" == "${wanted}" ]] || return 1
-            done
-          }
-          if every success "${cargo[@]}" && every skipped "${bazel[@]}"; then
-            echo "The cargo path ran and passed."
-          elif every skipped "${cargo[@]}" && every success "${bazel[@]}"; then
-            echo "The Bazel path ran and passed."
-          else
-            echo "error: not exactly one path of the gate ran and passed; read the log of" \
-              "each part above that is not \`success\` or \`skipped\`" >&2
-            exit 1
-          fi
+          env -i \
+            PATH=/home/runner/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            HOME="${HOME}" LANG=C.UTF-8 GH_TOKEN="${GH_TOKEN}" \
+            NAMI_BAZEL_CACHE="${NAMI_BAZEL_CACHE:-}" NAMI_BAZEL_JOBS="${NAMI_BAZEL_JOBS:-}" \
+            ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="${CARGO_TARGET_DIR}"} \
+            "${RUNNER_TEMP}/xtask" task check-pr "$BASE" "${entry[@]}"
 
   # `test integrity` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046): tests change
   # only with a human's consent. What the label could lift in the repository's own tools,
@@ -368,7 +192,7 @@ jobs:
         with:
           fetch-depth: 0
       # A pull request's base is its test merge's first parent, and a merge group's is the
-      # group's parent, as in `A PR sets only its own task's passes` above: the event's base
+      # group's parent, as in `gate`'s step for its base above: the event's base
       # commit can be older than either. The step fails closed on any other checkout or event.
       # The job runs none of the setup action's pinned tools, so it does without the action: the
       # step installs the toolchain that the base pins and builds the base's xtask from nothing,
@@ -402,32 +226,16 @@ jobs:
           cargo xtask test-integrity --root "${GITHUB_WORKSPACE}" --base "${base}" \
             --pr "${number}"
 
-  # `base` and `kernels` build for `x86_64-unknown-none`, a target with no `std`, so that a
-  # dependency or a `cfg` that pulls in `std` fails, whatever their `no_std` attribute says
-  # (ADR-0003). `just bare-metal` adds the target and runs the same build. A required check
-  # once the maintainer adds it to the ruleset (docs/operations/github-setup.md, step 14).
-  # Its `if:` is the cargo path's, as in `gate (checks)`: while `gate (bazel)` runs, it is
-  # skipped, and `bazel/check-full.sh` builds the two crates for the target instead
-  # (//bazel:bare_metal, in its `check` part; ADR-20261205-1214, point 1). Deleting
-  # `NAMI_BAZEL_RUNNER` switches it back.
-  bare-metal:
-    name: bare metal
-    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.event_name != 'push') || github.event.pull_request.head.repo.fork == true }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      # The target is added here, not listed in rust-toolchain.toml: listed there, every
-      # `rustup toolchain install` of the pinned toolchain would download it, the one in
-      # .github/actions/setup included, though only this job and `just bare-metal` build for it.
-      - name: Install the toolchain of rust-toolchain.toml and the target
-        run: |
-          rustup toolchain install
-          rustup target add x86_64-unknown-none
-      - name: cargo build for x86_64-unknown-none
-        run: cargo build --locked -p base -p kernels --target x86_64-unknown-none
-
   # The dylint library's own UI tests: each lint fires where it must and stays silent elsewhere.
+  # On cargo, because Bazel does not run them yet (`bazel/README.md`, "What stays on cargo").
+  # For a pull request from `namicfd/nami` it runs on the maintainer's self-hosted `nami-home`
+  # runner while the repository variable `NAMI_CHECKS_RUNNER` holds its labels,
+  # `["self-hosted","nami-home"]`, and on `ubuntu-latest` when it is unset. Every other event, a
+  # merge group or a push to `main`, and a pull request from a fork always ask for
+  # `ubuntu-latest`: the merge queue never waits for the home pool for this job, and `main`'s
+  # push runs save on GitHub the cache that merge groups and forks' pull requests restore (the
+  # setup action saves none at home) (ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829,
+  # docs/operations/self-hosted-runners.md).
   lints:
     name: lints (UI tests)
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
@@ -444,132 +252,9 @@ jobs:
         working-directory: lints
         run: cargo test --locked
 
-  # The Bazel path of the gate (ADR-20261204-1907; phase 2 of ADR-20261204-1031): `just
-  # check-full` through Bazel, `bazel/check-full.sh --config=ci`, in place of `gate (checks)`,
-  # `gate (tests)` and `gate (release-checked tests)`. It runs while the repository variable
-  # `NAMI_BAZEL_RUNNER` names a runner, `["self-hosted","nami-home"]`, and only for a pull
-  # request from this repository and for a merge group, so that the merge queue checks with
-  # Bazel what it merges (ADR-20261205-0356); a fork's pull request takes the cargo path, and
-  # a push to `main` runs neither path while the variable is set. Deleting the variable
-  # switches every run back to the cargo path. The image sets `NAMI_BAZEL_CACHE` to the host's
-  # cache, which only a build of `main` writes and each job reads through a throwaway layer,
-  # and `NAMI_BAZEL_JOBS`, and puts the pinned
-  # bazelisk on `PATH`; `bazel/bazel.sh` reads them. The cache only saves time: without it the
-  # job builds from nothing, and its timeout allows for that. It fails as the cargo jobs do.
-  # `lints (UI tests)` runs on both paths, as Bazel does not run the lints' UI tests.
-  bazel:
-    name: gate (bazel)
-    if: ${{ vars.NAMI_BAZEL_RUNNER != '' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.event.pull_request.head.repo.fork != true }}
-    runs-on: ${{ fromJSON(vars.NAMI_BAZEL_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 45
-    # As in `gate (tests)`, for check-pr.
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      # A diagnostic only: the host's note on its cache (which commit of `main` built it, or
-      # why there is none) goes to the job's summary and to its log, to explain a cold build.
-      # The log is the copy that GitHub's API serves (`gh run view --log`); a summary is not.
-      # It never fails the job; GitHub's runners have no such file.
-      - name: The host's Bazel cache status
-        run: cat /run/nami-cache-status 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
-      # Two commits deep, as in `gate (tests)`, for check-pr.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-      # Exactly the environment that the host's cache builder runs Bazel with, so that every
-      # action key matches the cached one: Bazel and its repository rules see PATH and HOME,
-      # and the deny repository rule's `cargo metadata` sees CARGO_TARGET_DIR
-      # (ADR-20261204-1907, point 6). The builder also sets CHECK_FULL_STATUS_FILE, which
-      # check-full.sh unsets before Bazel starts. The image's values pass through; PATH is the
-      # builder's.
-      - name: bazel/check-full.sh --config=ci
-        run: |
-          env -i \
-            PATH=/home/runner/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-            HOME="${HOME}" LANG=C.UTF-8 \
-            NAMI_BAZEL_CACHE="${NAMI_BAZEL_CACHE:-}" NAMI_BAZEL_JOBS="${NAMI_BAZEL_JOBS:-}" \
-            ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="${CARGO_TARGET_DIR}"} \
-            bazel/check-full.sh --config=ci
-      # check-pr stays on cargo (bazel/README.md): the pinned toolchain and nextest, which the
-      # image already holds, then the same step as `gate (tests)`'s.
-      - uses: ./.github/actions/setup
-        with:
-          cache: gate-tests
-          tools: cargo-nextest
-      # A PR may set only its own task's `passes`, the task of its branch `task/<id>`, from
-      # false to true, and only when that task's acceptance tests pass in this run; no change
-      # sets one back to false (ADR-20261129-1827). On `task/<id>` branches this also lists
-      # files outside the task's owner_paths (advisory), and fails a PR from `task/<id>` that
-      # leaves its own `passes` false (ADR-20261201-2013).
-      - name: A PR sets only its own task's passes
-        if: github.event_name != 'push'
-        env:
-          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
-          HEAD_REF: ${{ github.head_ref || github.event.merge_group.head_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          REPOSITORY: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-        # A PR is checked out as GitHub's test merge, whose first parent is the tip of `main` it
-        # merges into. The event's base commit can be older than that tip, and then every file
-        # `main` gained since counts as the PR's change. Against `HEAD^1` the PR is
-        # judged on what its merge changes on `main`, as the merge queue judges each entry on
-        # its squashed commit (ADR-20261129-1827). The step fails closed unless the second
-        # parent is the PR head: otherwise `HEAD^1` could be the PR's own earlier commit. A
-        # merge group names its base, which can be older than the checkout.
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-            if [[ "$(git rev-parse --quiet --verify 'HEAD^2')" != "${PR_HEAD_SHA}" ]]; then
-              echo "error: the checkout is not GitHub's test merge of ${PR_HEAD_SHA}" >&2
-              exit 1
-            fi
-            base="$(git rev-parse HEAD^1)"
-            cargo xtask task check-pr "$base" "$HEAD_REF" "$PR_NUMBER" \
-              --author "$PR_AUTHOR" --head-repo "$PR_HEAD_REPO" --repo "$REPOSITORY"
-          elif [[ "${GITHUB_EVENT_NAME}" == "merge_group" ]]; then
-            base="${QUEUE_BASE}"
-            git fetch --quiet --no-tags --depth=1 origin "$base"
-            cargo xtask task check-pr "$base" "${HEAD_REF#refs/heads/}" ""
-          else
-            echo "error: a ${GITHUB_EVENT_NAME} event has no base for check-pr" >&2
-            exit 1
-          fi
-      # The determinism hash, as in `gate (tests)`: Bazel does not run it.
-      - name: cargo xtask determinism
-        run: cargo xtask determinism
-      # A pull request or merge group that changes or removes a hash line that its base's
-      # `crates/solver/determinism.txt` has must set `RESULTS_VERSION` in
-      # `crates/solver/src/output.rs` to the base's plus one; a new problem's line or an edited
-      # comment needs none (ADR-20261217-0324). The base is the one that check-pr takes: a pull
-      # request's test merge's first parent, once the step has checked that the checkout is the
-      # test merge, or a merge group's base. The command reads the two files and runs no problem.
-      - name: A changed existing hash line increments RESULTS_VERSION
-        if: github.event_name != 'push'
-        env:
-          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-            if [[ "$(git rev-parse --quiet --verify 'HEAD^2')" != "${PR_HEAD_SHA}" ]]; then
-              echo "error: the checkout is not GitHub's test merge of ${PR_HEAD_SHA}" >&2
-              exit 1
-            fi
-            base="$(git rev-parse HEAD^1)"
-          elif [[ "${GITHUB_EVENT_NAME}" == "merge_group" ]]; then
-            base="${QUEUE_BASE}"
-            git fetch --quiet --no-tags --depth=1 origin "$base"
-          else
-            echo "error: a ${GITHUB_EVENT_NAME} event has no base for RESULTS_VERSION" >&2
-            exit 1
-          fi
-          cargo xtask determinism --results-version "$base"
-
   # A pull request that changes the canonical problem set's output bits must change
-  # `crates/solver/determinism.txt` (the determinism hash in the gate, on either path, fails
-  # until it does). This job labels a pull request `changes-results` when its test merge no
+  # `crates/solver/determinism.txt` (`//:determinism`, in the gate, fails until it
+  # does). This job labels a pull request `changes-results` when its test merge no
   # longer has, word for word, a hash line that `main`'s file has (a changed, removed or
   # renamed problem, or a removed file), or when it changes the line that declares
   # `RESULTS_VERSION` in `crates/solver/src/output.rs`, so that the reviewer app never

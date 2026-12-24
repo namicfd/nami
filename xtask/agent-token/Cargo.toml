@@ -10,7 +10,7 @@ license.workspace = true
 # The baseline for the repository's own tools (ADR-20261223-0701), the same table in `xtask`,
 # `agent-token`, `task-model` and `lints`: cargo cannot inherit a part of the workspace's table.
 # The full table, `[workspace.lints]`, holds for `crates/` and `apps/`. Warnings are denied in
-# `just` and CI through `-D warnings`. The bans are `clippy.toml`'s.
+# the gate through `-D warnings`. The bans are `clippy.toml`'s.
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 unwrap_used = "deny"

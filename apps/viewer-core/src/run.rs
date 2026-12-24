@@ -135,6 +135,7 @@ impl Run {
 fn time_read(listed: &OutputTime, known: &[RunTime]) -> Result<RunTime, Error> {
     let refused = |refusal| Error::system(&listed.path, &refusal, FIX_READ);
     let metadata = fs::metadata(&listed.path).map_err(refused)?;
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "Linux tells every modification time")]
     let modified = metadata.modified().map_err(refused)?;
     let stamp = Stamp { inode: metadata.ino(), modified };
     let place = known.binary_search_by_key(&listed.number, |time| time.number);
@@ -402,5 +403,37 @@ mod tests {
         let error = run.poll().expect_err("the output time holds no index");
         assert!(error.message.contains("000001.ndf"), "the path is named: {error}");
         assert_eq!(run, before);
+    }
+
+    // Goal: a run that holds only a `scalars` output is opened like any other.
+    #[test]
+    fn a_run_of_only_scalars_can_be_opened() {
+        let directory = scratch("a_run_of_only_scalars");
+        fs::write(directory.0.join("totals.jsonl"), "").expect("a scalars file can be written");
+        let run = Run::open(&directory.0).expect("the run can be opened");
+        assert!(run.outputs().is_empty(), "no output time is finished");
+        assert_eq!(run.scalars().len(), 1, "the scalars are listed");
+    }
+
+    // Goal: an output time that a writer removes between the listing and its reading is an error
+    // that names it, not a panic. Method: read a listed time whose directory is not there.
+    #[test]
+    fn an_output_time_that_is_gone_is_an_error() {
+        let directory = scratch("an_output_time_that_is_gone");
+        let path = directory.0.join("000003.ndf");
+        let error = time_read(&OutputTime { number: 3, path }, &[]).expect_err("it is gone");
+        assert!(error.message.contains("000003.ndf"), "the path is named: {error}");
+    }
+
+    // Goal: a run that knows an output time twice is a bug, which the next poll reports.
+    #[test]
+    #[should_panic(expected = "the known times are in number order")]
+    fn a_time_known_twice_is_a_bug() {
+        let directory = scratch("a_time_known_twice");
+        write(&directory.0, &Written::new(Values::F64(&[1.0, 2.0])));
+        let mut run = Run::open(&directory.0).expect("the run can be opened");
+        let output = run.outputs.first_mut().expect("the output is listed");
+        output.times = [&output.times[..], &output.times[..]].concat().into();
+        let _changed = run.poll().expect("the run can be polled");
     }
 }

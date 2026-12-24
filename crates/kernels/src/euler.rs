@@ -60,6 +60,7 @@
 //! signs bit for bit, except that a bound of zero may keep the sign of its zero.
 
 mod fan;
+pub mod hllc;
 
 use core::ops::{Add, Mul, Sub};
 

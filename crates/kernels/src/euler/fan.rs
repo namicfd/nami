@@ -284,6 +284,7 @@ pub(super) fn wave_bounds(
 #[cfg(test)]
 mod tests {
     use super::{above, below, wave_bounds};
+    use crate::euler::hllc::Hllc;
     use crate::euler::{Euler, EulerParameters, EulerPrimitive};
     use crate::math;
     use crate::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
@@ -296,8 +297,9 @@ mod tests {
         gamma: f64,
         /// The states (ρ, u, p) on the left and on the right.
         sides: [[f64; 3]; 2],
-        /// The speeds of the outer waves of the exact solution, rounded away from the fan: the left
-        /// one down and the right one up, to the innermost `f64` that a bound may equal.
+        /// The speeds of the outer waves of the exact solution, rounded away from the fan: the
+        /// left one down and the right one up, to the innermost `f64` that a bound may
+        /// equal.
         waves: [f64; 2],
         /// The exact bounds, with p̂ for p* and widened to the other state's range, rounded to
         /// nearest.
@@ -483,7 +485,7 @@ mod tests {
     }
 
     // Goal: where p̂/`p_A` or the bound on a sound speed is too large for an `f64`, the bounds are
-    // the unbounded ones, in every build, with no panic, and LLF and HLLE refuse the face by their
+    // the unbounded ones, in every build, with no panic, and the solvers refuse the face by their
     // flags. Method: the issue's streams at ±1000 and γ = 1.001, whose ln(p̂/p) is 811; faster
     // ones, whose physical flux is too large for an `f64` too; a sound speed whose square is one
     // step below the largest `f64`; a γp that rounds to the largest `f64`, though its sound speed
@@ -509,6 +511,8 @@ mod tests {
             let hlle = <Hlle as RiemannSolver<Euler>>::flux(left, right, &parameters);
             assert!(!llf.checks_pass, "{left:?}, {right:?}: LLF's flag");
             assert!(!hlle.checks_pass, "{left:?}, {right:?}: HLLE's flag");
+            let hllc = Hllc::flux(left, right, &parameters);
+            assert!(!hllc.checks_pass, "{left:?}, {right:?}: HLLC's flag");
         }
         let (left, right) = (state([1.0, 846.0, 1.0]), state([1.0, -846.0, 1.0]));
         let SignalSpeeds { lower, upper } = wave_bounds(left, right, EulerParameters::new(1.001));

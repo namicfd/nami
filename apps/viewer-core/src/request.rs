@@ -250,6 +250,7 @@ impl Sampling {
 
     /// The first cell of `sample`, or the count of cells for the sample past the last.
     fn start(self, sample: u32) -> u32 {
+        assert!(self.samples <= self.cells.value(), "each sample holds a cell");
         assert!(sample <= self.samples, "sample {sample} is at most one past the last");
         let scaled = u64::from(sample) * u64::from(self.cells.value());
         let start = u32::try_from(scaled.div_euclid(u64::from(self.samples)));
@@ -307,8 +308,10 @@ fn combine(partials: &[Partial], sampling: Sampling) -> Box<[f64]> {
     let ordered = partials.is_sorted_by_key(|partial| partial.sample);
     assert!(ordered, "along one axis the tree's order is the samples'");
     let samples = partials.chunk_by(|before, after| before.sample == after.sample);
+    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "zip ends first")]
+    let numbers = 0..sampling.samples;
     let averages: Box<[f64]> = samples
-        .zip(0..sampling.samples)
+        .zip(numbers)
         .map(|(parts, sample)| {
             assert!(parts.iter().all(|part| part.sample == sample), "every sample has a partial");
             let sums: Vec<f64> = parts.iter().map(|part| part.sum).collect();
@@ -410,12 +413,14 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use ndf::names::INDEX_FILE;
-    use ndf::write::Values;
+    use ndf::blocks::Key;
+    use ndf::index::{Description, VariableNumber};
+    use ndf::names::{INDEX_FILE, RecordFileName};
+    use ndf::write::{Layout, Values, Writer};
 
     use super::*;
     use crate::run::Run;
-    use crate::run::support::{Written, scratch, write};
+    use crate::run::support::{Written, description, scratch, write};
 
     /// The request for `samples` samples of `density` in the first time of the output `field`.
     fn request(run: &Path, samples: u32) -> ProfileRequest {
@@ -639,5 +644,116 @@ mod tests {
         assert!(vast.contains("more than a 64-bit count holds"), "{vast}");
         let listed = Run::open(&run.0).expect_err("the output time is damaged");
         assert!(listed.message.contains("more than a 64-bit count holds"), "{listed}");
+    }
+
+    /// Writes the first time of the output `field` into the run's directory `run`: one block for
+    /// each of `keys`, each cell holding 1, of what `described` says.
+    fn write_blocks(run: &Path, described: &Description, keys: &[Key]) {
+        assert!(!keys.is_empty(), "an output holds a block");
+        let layout = Layout { keys, file_count: 1 };
+        let mut writer = Writer::new(&run.join("field"), described, layout, "[advection]\n");
+        let output = writer.begin(0, Moment { time: 0.0, steps: 0 }).expect("it can be begun");
+        let held = usize::try_from(described.mesh.values(Centring::Centre)).expect("few values");
+        let ones = vec![1.0; held];
+        for (block, _key) in (0..).zip(keys) {
+            let number = BlockNumber::new(block);
+            let written = output.write(number, VariableNumber::new(0), Values::F64(&ones));
+            written.expect("a block can be written");
+        }
+        output.finish().expect("the output can be finished");
+    }
+
+    /// The description of an output of `cells` cells in blocks of `block_cells`.
+    fn described(cells: [u32; 3], block_cells: [u32; 3]) -> Description {
+        assert!(block_cells.iter().all(|&along| along > 0), "blocks have cells");
+        let whole = Written::new(Values::F64(&[1.0]));
+        description(&Written { cells, block_cells, ..whole })
+    }
+
+    // Goal: the largest output time's number is a number like any other.
+    #[test]
+    fn the_largest_output_time_can_be_asked_for() {
+        let run = scratch("the_largest_output_time");
+        write(&run.0, &Written { number: NUMBER_MAX, ..Written::new(Values::F64(&[1.0, 2.0])) });
+        let asked = ProfileRequest { number: NUMBER_MAX, ..request(&run.0, 2) };
+        let answer = profile(&asked).expect("the profile can be answered");
+        assert_eq!(bits(&answer.values), bits(&[1.0, 2.0]), "its values");
+    }
+
+    // Goal: a stored value that is not finite is an error that says so, not a panic. Method:
+    // write over the record file of an output time of two values with two NaNs.
+    #[test]
+    fn a_stored_nan_is_an_error() {
+        let run = scratch("a_stored_nan");
+        write(&run.0, &Written::new(Values::F64(&[1.0, 2.0])));
+        let file = RecordFileName { file: 0, count: 1 }.to_string();
+        let path = run.0.join("field").join("000000.ndf").join(file);
+        fs::write(&path, [f64::NAN.to_le_bytes(); 2].concat()).expect("it can be written over");
+        let message = refusal(&request(&run.0, 2));
+        assert!(message.contains("not finite"), "the refusal says why: {message}");
+    }
+
+    // Goal: a run with more than one level is refused, and the message says how many it has.
+    #[test]
+    fn a_refined_run_is_refused() {
+        let run = scratch("a_refined_run");
+        let mut refined = described([2, 1, 1], [2, 1, 1]);
+        refined.mesh.levels = 2;
+        write_blocks(&run.0, &refined, &[Key::new(0, [0; 3])]);
+        let message = refusal(&request(&run.0, 2));
+        assert!(message.contains("one level, and this one has 2"), "{message}");
+    }
+
+    // Goal: blocks that do not lie one after the other along the active axis are refused, each
+    // for one fault alone, though they have as many cells along the axis as the mesh: a second
+    // block at another level, one block too far, or beside the axis; and two blocks that are each
+    // two cells wide across it. Method: write such blocks, and first two that do fill the mesh.
+    #[test]
+    fn blocks_that_do_not_fill_the_mesh_are_refused() {
+        let run = scratch("blocks_that_do_not_fill");
+        let halves = described([4, 1, 1], [2, 1, 1]);
+        let first = Key::new(0, [0; 3]);
+        write_blocks(&run.0, &halves, &[first, Key::new(0, [1, 0, 0])]);
+        let answer = profile(&request(&run.0, 4)).expect("these blocks fill the mesh");
+        assert_eq!(bits(&answer.values), bits(&[1.0; 4]), "the values written");
+        for (fault, second) in [
+            ("another level", Key::new(1, [1, 0, 0])),
+            ("too far", Key::new(0, [2, 0, 0])),
+            ("beside the axis", Key::new(0, [1, 1, 0])),
+        ] {
+            write_blocks(&run.0, &halves, &[first, second]);
+            let message = refusal(&request(&run.0, 4));
+            assert!(message.contains("do not fill the mesh along x"), "{fault}: {message}");
+        }
+        write_blocks(&run.0, &described([4, 1, 1], [2, 2, 1]), &[first, Key::new(0, [1, 0, 0])]);
+        let wide = refusal(&request(&run.0, 4));
+        assert!(wide.contains("do not fill the mesh along x"), "two cells wide: {wide}");
+    }
+
+    // Goal: values are averaged up to the limit that keeps a sample's sum finite, half the
+    // largest finite value over the sample's cells, and refused beyond it, also when only one of
+    // them is. Method: samples of two cells, whose limit is a quarter of the largest value.
+    #[test]
+    fn values_are_averaged_up_to_their_limit() {
+        let run = scratch("values_are_averaged");
+        let limit = f64::MAX / 4.0;
+        let answer = profile_of(&run.0, &[limit; 2], CellCount::new(2), 1);
+        assert_eq!(bits(&answer.values), bits(&[limit]), "at the limit");
+        write(&run.0, &Written::new(Values::F64(&[1.0, limit.next_up()])));
+        let message = refusal(&request(&run.0, 1));
+        assert!(message.contains("too large to average"), "past the limit: {message}");
+    }
+
+    // Goal: the samples' edges are measured from the domain's lower bound, and the last is the
+    // upper bound itself. Method: a domain from -1 to 3, and one from -0.3 to 0.1, whose width
+    // added to its lower bound rounds to 0.10000000000000003.
+    #[test]
+    fn edges_reach_from_the_lower_bound_to_the_upper_one() {
+        let cells = CellCount::new(4);
+        let line = Line { axis: Axis::AlongX, cells, block_cells: cells, lower: -1.0, upper: 3.0 };
+        let whole = edges(line, Sampling::new(cells, 4));
+        assert_eq!(bits(&whole), bits(&[-1.0, 0.0, 1.0, 2.0, 3.0]), "a cell a sample");
+        let rounded = edges(Line { lower: -0.3, upper: 0.1, ..line }, Sampling::new(cells, 1));
+        assert_eq!(bits(&rounded), bits(&[-0.3, 0.1]), "the bounds themselves");
     }
 }

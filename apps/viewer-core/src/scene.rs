@@ -363,6 +363,7 @@ pub struct Figure {
 /// its averages, if an axis asks for fewer than 2 or more than 100 intervals, or if `measure`
 /// gives a width that is negative or not finite.
 pub fn lay_out<M: MeasureText>(plot: &Plot, measure: &M) -> Result<Figure> {
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     assert_plot(plot);
     let size = plot.size;
     ensure!(
@@ -378,7 +379,9 @@ pub fn lay_out<M: MeasureText>(plot: &Plot, measure: &M) -> Result<Figure> {
     }
     let outline = Stroke { colour: INK, width: RULE_WIDTH };
     items.push(Item::Rectangle(Rectangle { area: frame.area, fill: None, stroke: Some(outline) }));
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     push_horizontal_ticks(&mut items, &frame, &plot.font);
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     push_vertical_ticks(&mut items, &frame, &plot.font);
     push_axis_labels(&mut items, &frame, plot, measure)?;
     push_legend(&mut items, &frame, plot, measure)?;
@@ -409,6 +412,7 @@ fn assert_plot(plot: &Plot) {
                     assert!(sample.ordinate.is_finite(), "the line {name} has {sample:?}");
                 }
             }
+            // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
             Curve::Steps(cells) => assert_cells(cells, name),
         }
     }
@@ -692,8 +696,8 @@ fn push_legend<M: MeasureText>(
 mod tests {
     use super::{
         Anchor, AxisSettings, Cells, Colour, Curve, DIGIT_MIDDLE, Figure, Font, GAP, INK, Item,
-        LEGEND_SAMPLE, MARGIN, MeasureText, PAPER, Plot, Point, Sample, Scale, Series, Size,
-        TICK_LENGTH, Text, lay_out,
+        LEGEND_BORDER, LEGEND_SAMPLE, MARGIN, MeasureText, PAPER, Plot, Point, Rectangle, Sample,
+        Scale, Series, Size, TICK_LENGTH, Text, lay_out,
     };
 
     /// The colour of the series under test, which no other line of a plot has but its legend's.
@@ -1063,5 +1067,149 @@ mod tests {
         zero.vertical.scale = Scale::Logarithmic;
         let refused = lay_out(&zero, &MONOSPACE).expect_err("0 has no logarithm");
         assert!(refused.to_string().contains("above zero"), "the refusal says why: {refused}");
+    }
+
+    /// The rectangles of `figure`, in the order they are drawn.
+    fn rectangles(figure: &Figure) -> Vec<&Rectangle> {
+        let found = figure.scene.items.iter().filter_map(|item| match item {
+            Item::Rectangle(rectangle) => Some(rectangle),
+            Item::Polyline(_) | Item::Markers(_) | Item::Raster(_) | Item::Text(_) => None,
+        });
+        found.collect()
+    }
+
+    // Goal: a font without a size is a bug, which `lay_out` reports.
+    #[test]
+    #[should_panic(expected = "a font has a positive size")]
+    fn a_font_without_a_size_is_a_bug() {
+        let mut plot = parabola();
+        plot.font.size = 0.0;
+        let _figure = lay_out(&plot, &MONOSPACE).expect("laid out");
+    }
+
+    // Goal: a step plot whose cells' edges are out of order, also past the first two, is a bug.
+    #[test]
+    #[should_panic(expected = "the steps run have edges 2 and 1 out of order")]
+    fn cells_out_of_order_are_a_bug() {
+        let cells = Cells { edges: Box::new([0.0, 2.0, 1.0]), averages: Box::new([1.0, 2.0]) };
+        let steps = Series { name: "run".to_owned(), colour: RED, curve: Curve::Steps(cells) };
+        let _figure = lay_out(&plot_of(vec![steps]), &MONOSPACE).expect("laid out");
+    }
+
+    // Goal: the frame leaves the room that its texts take above and below it, and is outlined in
+    // ink. Method: at a font of 12 pixels, 8 + 12 + 4 + 6 pixels lie above the frame and
+    // 5 + 4 + 12 + 4 + 12 + 8 below it, in a scene 300 pixels high.
+    #[test]
+    fn the_frame_leaves_room_above_and_below() {
+        let figure = lay_out(&parabola(), &MONOSPACE).expect("laid out");
+        let area = figure.frame.area;
+        assert_eq!(area.top.to_bits(), 30.0_f64.to_bits(), "the room above");
+        assert_eq!(area.bottom().to_bits(), 255.0_f64.to_bits(), "the room below");
+        let drawn = rectangles(&figure);
+        let [outline, _legend] = &drawn[..] else { unreachable!("the frame and the legend") };
+        assert_eq!(outline.area.left.to_bits(), area.left.to_bits(), "around the frame");
+        assert_eq!(outline.area.top.to_bits(), area.top.to_bits(), "around the frame");
+        assert_eq!(outline.area.width.to_bits(), area.width.to_bits(), "around the frame");
+        assert_eq!(outline.area.height.to_bits(), area.height.to_bits(), "around the frame");
+        assert_eq!(outline.fill, None, "the frame is not filled");
+        let stroke = outline.stroke.expect("the frame has an outline");
+        assert_eq!(stroke.colour, INK, "the frame is drawn in ink");
+    }
+
+    // Goal: texts of no width take no room. Method: lay out the parabola with a measurer that
+    // gives every text the width zero, and pin the frame's left edge and the legend's width to
+    // the gaps alone.
+    #[test]
+    fn texts_of_no_width_take_no_room() {
+        let figure = lay_out(&parabola(), &Advance(0.0)).expect("laid out");
+        let left = MARGIN + GAP + TICK_LENGTH;
+        assert_eq!(figure.frame.area.left.to_bits(), left.to_bits(), "only the gaps");
+        let drawn = rectangles(&figure);
+        let [_outline, legend] = &drawn[..] else { unreachable!("the frame and the legend") };
+        let width = GAP + LEGEND_SAMPLE + GAP + GAP;
+        assert_eq!(legend.area.width.to_bits(), width.to_bits(), "only the sample and the gaps");
+    }
+
+    // Goal: the room on the frame's left is for half the first horizontal label, not the last.
+    // Method: powers of ten from `0.0001` to `1`, beside the vertical axis's short labels.
+    #[test]
+    fn the_first_horizontal_label_sets_the_room_on_the_left() {
+        let mut plot = plot_of(vec![line("run", RED, &[(1.0e-4, 0.0), (1.0, 4.0)])]);
+        plot.horizontal.scale = Scale::Logarithmic;
+        let figure = lay_out(&plot, &MONOSPACE).expect("laid out");
+        let half = MONOSPACE.width("0.0001", &plot.font) / 2.0;
+        assert_eq!(figure.frame.area.left.to_bits(), (MARGIN + half).to_bits(), "half `0.0001`");
+        assert_texts_inside(&figure, &MONOSPACE);
+    }
+
+    // Goal: each axis has at most the intervals asked for, and as many as fit, on both scales.
+    // Method: at most four intervals over ranges that five would divide more finely (0 to 1 by
+    // 0.2, and five decades one by one), and over four decades, which three would not divide one
+    // by one.
+    #[test]
+    fn an_axis_has_the_intervals_asked_for() {
+        let labels = |high: f64, scale: Scale| -> Vec<String> {
+            let low = if scale == Scale::Linear { 0.0 } else { 1.0 };
+            let mut plot = plot_of(vec![line("run", RED, &[(low, 0.0), (high, 4.0)])]);
+            plot.horizontal.scale = scale;
+            let figure = lay_out(&plot, &MONOSPACE).expect("laid out");
+            figure.frame.horizontal.ticks.iter().map(|tick| tick.label.clone()).collect()
+        };
+        assert_eq!(labels(1.0, Scale::Linear), ["0.0", "0.5", "1.0"], "0 to 1");
+        let decades = labels(1.0e4, Scale::Logarithmic);
+        assert_eq!(decades, ["1", "10", "100", "1000", "10000"], "four decades");
+        assert_eq!(labels(1.0e5, Scale::Logarithmic), ["1e0", "1e2", "1e4", "1e6"], "five");
+    }
+
+    // Goal: a value too large for an axis is refused with an error, not a panic.
+    #[test]
+    fn a_value_too_large_for_an_axis_is_refused() {
+        let plot = plot_of(vec![line("run", RED, &[(0.0, 0.0), (1.0e301, 4.0)])]);
+        let refused = lay_out(&plot, &MONOSPACE).expect_err("beyond the axis");
+        assert!(refused.to_string().contains("magnitude up to"), "it says why: {refused}");
+    }
+
+    // Goal: the horizontal axis's label needs half its width on each side of the frame's centre,
+    // and no more. Method: a label of 216 pixels, whose whole width would not fit on one side.
+    #[test]
+    fn a_label_that_fits_around_the_centre_is_laid_out() {
+        let mut plot = parabola();
+        plot.horizontal.label = "x".repeat(30);
+        let figure = lay_out(&plot, &MONOSPACE).expect("the label fits");
+        assert_texts_inside(&figure, &MONOSPACE);
+    }
+
+    // Goal: the legend's box has a border and ends a gap below its last row, and each row's
+    // sample runs from a gap inside the box, at the middle of the digits, to a gap before the
+    // name. Method: lay out two series and pin the box's height, its border, and each row's
+    // points, in their order, and its name's position.
+    #[test]
+    fn the_legend_places_each_sample_before_its_name() {
+        let exact = line("exact", BLUE, &[(0.0, 0.5), (2.0, 3.5)]);
+        let plot = plot_of(vec![line("run", RED, &[(0.0, 0.0), (2.0, 4.0)]), exact]);
+        let figure = lay_out(&plot, &MONOSPACE).expect("laid out");
+        let drawn = rectangles(&figure);
+        let [_outline, legend] = &drawn[..] else { unreachable!("the frame and the legend") };
+        let height = GAP + 12.0 + GAP + 12.0 + GAP;
+        assert_eq!(legend.area.height.to_bits(), height.to_bits(), "two rows and their gaps");
+        let border = legend.stroke.expect("the legend has a border");
+        assert_eq!(border.colour, LEGEND_BORDER, "the border's colour");
+        let items = &figure.scene.items;
+        let rows = items.get(items.len() - 4..).expect("the legend's rows are drawn last");
+        for (row, baseline) in rows
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip([legend.area.top + GAP + 12.0, legend.area.top + GAP + 12.0 + 12.0 + GAP])
+        {
+            let [Item::Polyline(sample), Item::Text(name)] = row else { unreachable!("a row") };
+            let top = baseline - DIGIT_MIDDLE * 12.0;
+            let start = Point { left: legend.area.left + GAP, top };
+            let end = Point { left: start.left + LEGEND_SAMPLE, top };
+            let points: Vec<[u64; 2]> = sample.points.iter().map(|&point| bits(point)).collect();
+            assert_eq!(points, [bits(start), bits(end)], "the sample of {name:?}");
+            let position = Point { left: end.left + GAP, top: baseline };
+            assert_eq!(bits(name.position), bits(position), "{name:?}");
+        }
     }
 }
