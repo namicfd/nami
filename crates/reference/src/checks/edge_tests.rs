@@ -161,10 +161,11 @@ impl Scheme for NanSpeed {
     }
 }
 
-// Goal: a wave-speed bound that is not finite fails finite first, whichever check runs the scheme,
-// so that no comparison passes on it (invariants tier). Method: upwind that reports NaN as its
-// bound and is sound otherwise; the finite check and conservation both report it as finite first,
-// with the run, the check and the value in the line.
+// Goal: a wave-speed bound that is not finite fails finite first in the finite check and in
+// conservation, which read a finished run back (invariants tier). Total variation is an exception:
+// on an advection scheme it never reads the bound. Method: upwind that reports NaN as its bound and
+// is sound otherwise; both checks report it as finite first, with the run, the check and the value
+// in the line.
 #[test]
 fn a_wave_speed_bound_that_is_not_finite_fails_finite_first() {
     for check in [Check::Finite, Check::Conservation { method: METHOD }] {
