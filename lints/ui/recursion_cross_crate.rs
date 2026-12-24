@@ -234,6 +234,37 @@ impl Ord for Coin {
     }
 }
 
+// Recursive: the arguments of `max` name `Page` in a closure, beside an item of an item, a type
+// that projects from itself.
+#[derive(PartialEq, Eq)]
+struct Page(u32);
+struct Book(u32);
+
+impl PartialOrd for Page {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Page {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let nested = [[[self.0].into_iter()].into_iter(), [[other.0].into_iter()].into_iter()];
+        let book: Book = nested.into_iter().collect();
+        book.0.cmp(&other.0)
+    }
+}
+
+impl<Block> FromIterator<Block> for Book
+where
+    Block: Iterator,
+    Block::Item: Iterator<Item: Into<u32>>,
+{
+    fn from_iter<Source: IntoIterator<Item = Block>>(source: Source) -> Self {
+        let pages = source.into_iter().flatten().flatten().map(|value| Page(value.into()));
+        Book(pages.max().map_or(0, |page| page.0))
+    }
+}
+
 // Reported, an over-approximation: `max_by_key` never calls `nth`, but its bound is `Iterator`,
 // which has it.
 struct Strides(u32);
@@ -318,6 +349,7 @@ fn main() {
     println!("{:?} {}", Ticks(1).next(), Failure::from(1).0);
     println!("{} {} {}", Pair(1).clone().0, Couple(1).clone().0, Echo(1).clone().0);
     println!("{:?} {:?}", Card(1).cmp(&Card(2)), Coin(1).cmp(&Coin(2)));
+    println!("{:?}", Page(1).cmp(&Page(2)));
     println!("{:?} {}", Strides(2).nth(0), Keys::default());
     println!("{:?} {} {}", sorted(vec![Key(1)]), doubled(&[Key(1)]), wrapped());
     println!("{}", <Label as Borrow<u32>>::borrow(&Label(1)));

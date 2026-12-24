@@ -161,7 +161,7 @@
 //!   to it with the types of the call. Missed are an impl that the function reaches through `dyn
 //!   Trait`, as `DebugStruct::field` reaches the `Debug` impl of a field, and a bound whose
 //!   arguments do not normalize, or name an associated type of itself that no `where` clause
-//!   resolves, as `C::Next::Next`.
+//!   resolves, as `C::Next::Next`, and nothing of this crate beside it.
 //! - A method with type or const parameters of its own that a function of another crate calls back
 //!   is searched with all of its parameters abstract, those of its impl included, since what the
 //!   caller passes is not known (`called_back`). A cycle that only some instantiation closes is
@@ -1351,18 +1351,18 @@ fn cloned_parts<'tcx>(tcx: TyCtxt<'tcx>, (item, args): CallSite<'tcx>) -> Vec<Ty
 /// returns, as `Cell` in `map(Cell)`, and the parameter to what a `where` clause says of it, as
 /// in `S: Iterator<Item = Cell>`.
 ///
-/// Arguments that name an associated type of itself, as `C::Next::Next`, reach none, so that the
-/// walk ends for a `trait Chain { type Next: Chain; }`.
+/// A parameter does not count where the arguments name an associated type of itself, as
+/// `C::Next::Next`, so that the walk ends for a `trait Chain { type Next: Chain; }`. The rest
+/// still does: the closure in `rows.flatten().map(|value| Cell(value))` names `Rows::Item::Item`
+/// and `Cell`.
 fn may_reach_local_impl(args: GenericArgsRef<'_>) -> bool {
     let parts = || args.iter().flat_map(GenericArg::walk).filter_map(GenericArg::as_type);
-    if parts().any(projects_from_itself) {
-        return false;
-    }
+    let endless = parts().any(projects_from_itself);
     parts().any(|part| match part.kind() {
         TyKind::Adt(adt, _) => adt.did().is_local(),
         TyKind::Dynamic(bounds, ..) => bounds.principal_def_id().is_some_and(DefId::is_local),
         TyKind::FnDef(function, _) => function.is_local(),
-        TyKind::Param(_) => true,
+        TyKind::Param(_) => !endless,
         _ => false,
     })
 }

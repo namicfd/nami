@@ -120,11 +120,29 @@ error: `<Coin as std::cmp::Ord>::cmp` is recursive: <Coin as std::cmp::Ord>::cmp
 LL |     fn cmp(&self, other: &Self) -> Ordering {
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+error: `<Page as std::cmp::PartialOrd>::partial_cmp` is recursive: <Page as std::cmp::PartialOrd>::partial_cmp -> <Page as std::cmp::Ord>::cmp -> std::iter::Iterator::collect -> <Book as std::iter::FromIterator<Block>>::from_iter -> std::iter::Iterator::max -> <Page as std::cmp::PartialOrd>::partial_cmp. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:244:5
+   |
+LL |     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Page as std::cmp::Ord>::cmp` is recursive: <Page as std::cmp::Ord>::cmp -> std::iter::Iterator::collect -> <Book as std::iter::FromIterator<Block>>::from_iter -> std::iter::Iterator::max -> <Page as std::cmp::Ord>::cmp. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:250:5
+   |
+LL |     fn cmp(&self, other: &Self) -> Ordering {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Book as std::iter::FromIterator<Block>>::from_iter` is recursive: <Book as std::iter::FromIterator<Block>>::from_iter -> std::iter::Iterator::max -> <Page as std::cmp::Ord>::cmp -> std::iter::Iterator::collect -> <Book as std::iter::FromIterator<Block>>::from_iter. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:262:5
+   |
+LL |     fn from_iter<Source: IntoIterator<Item = Block>>(source: Source) -> Self {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
 error: `<Strides as std::iter::Iterator>::nth` is recursive: <Strides as std::iter::Iterator>::nth -> std::iter::Iterator::max_by_key -> <Strides as std::iter::Iterator>::nth. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
-  --> $DIR/recursion_cross_crate.rs:248:5
+  --> $DIR/recursion_cross_crate.rs:279:5
    |
 LL |     fn nth(&mut self, _skipped: usize) -> Option<u32> {
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 21 previous errors
+error: aborting due to 24 previous errors
 
