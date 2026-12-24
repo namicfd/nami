@@ -659,8 +659,8 @@ struct Interval {
     end: f64,
 }
 
-/// The window of `interval` on N cells: both ends cell edges, `start` in [−1, 1) and `end`
-/// above it by at most 1.
+/// The window of `interval` on N cells: both ends are cell edges in [−1, 2], and `end` is above
+/// `start` by at most 1.
 fn window(interval: Interval, cells: u32) -> Window {
     let Interval { start, end } = interval;
     assert!(start < end, "a window [{start}, {end}) is not empty");
