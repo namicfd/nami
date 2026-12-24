@@ -710,6 +710,9 @@ solver has no boundary condition but the periodic one, which becomes false.
   `crates/solver/determinism.txt`, and the existing ones must not change, so `RESULTS_VERSION`
   stays (ADR-20261217-0324). `the_canonical_set_covers_every_m2_component` checks that the
   set names the Euler system, HLLC and outflow.
+  The task also adds `"euler"` to the `examples` of `//:determinism` in the root `BUILD.bazel`,
+  which name the binaries that the test gets: without it, the test fails on the first of these
+  problems.
 
 ## Open questions for the code owner
 
