@@ -8,13 +8,14 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
 
-// Recursive: `max` calls `Rank::cmp`, which calls `max` again.
+// Recursive: `max` compares with `<`, which calls `Rank::partial_cmp`, that calls `Rank::cmp`, and
+// that calls `max` again.
 #[derive(PartialEq, Eq)]
 struct Rank(u32);
 
 impl PartialOrd for Rank {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.0.cmp(&other.0))
+        Some(self.cmp(other))
     }
 }
 
@@ -127,6 +128,56 @@ impl Default for Bag {
     }
 }
 
+// Recursive: the `next` that a `for` loop calls is that of the standard library's `Take`, which
+// calls `Ticks::next`.
+struct Ticks(u32);
+
+impl Iterator for Ticks {
+    type Item = u32;
+
+    fn next(&mut self) -> Option<u32> {
+        let mut last = None;
+        for tick in Ticks(self.0).take(2) {
+            last = Some(tick);
+        }
+        last
+    }
+}
+
+// Recursive: `?` converts the error through the standard library, which calls `from`.
+struct Failure(u32);
+
+impl From<u32> for Failure {
+    fn from(code: u32) -> Failure {
+        rejected(code).err().unwrap_or(Failure(code))
+    }
+}
+
+fn rejected(code: u32) -> Result<(), Failure> {
+    Err(code)?;
+    Ok(())
+}
+
+// Recursive: the compiler's `clone` of a tuple clones each element, here below the standard
+// library's `to_vec`, and called directly.
+struct Pair(u32);
+
+impl Clone for Pair {
+    fn clone(&self) -> Self {
+        let copies = [(Pair(self.0), 1_u32)].to_vec();
+        Pair(copies[0].1)
+    }
+}
+
+struct Couple(u32);
+
+impl Clone for Couple {
+    fn clone(&self) -> Self {
+        let (copy, _) = (Couple(self.0), 1_u32).clone();
+        copy
+    }
+}
+
 // Reported, an over-approximation: `max_by_key` never calls `nth`, but its bound is `Iterator`,
 // which has it.
 struct Strides(u32);
@@ -208,6 +259,8 @@ fn main() {
     println!("{:?} {}", Countdown(1).next(), Metres::from(Feet(1)).0);
     println!("{} {}", Tree(1) == Tree(1), Leaf(1) == Leaf(1));
     println!("{:?} {:?}", Level(1).partial_cmp(&Level(2)), Path(1).into_iter().next());
+    println!("{:?} {}", Ticks(1).next(), Failure::from(1).0);
+    println!("{} {}", Pair(1).clone().0, Couple(1).clone().0);
     println!("{:?} {}", Strides(2).nth(0), Keys::default());
     println!("{:?} {} {}", sorted(vec![Key(1)]), doubled(&[Key(1)]), wrapped());
     println!("{}", <Label as Borrow<u32>>::borrow(&Label(1)));

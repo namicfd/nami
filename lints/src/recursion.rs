@@ -28,7 +28,8 @@
 //! trait that its bounds name, with the types of the call in place of its parameters
 //! (`callbacks`). The bounds are its own, those of the impl or trait around it, the supertraits of
 //! a trait that they name and the bounds on that trait's associated types, and in turn those of an
-//! impl of another crate that meets one: comparing two `Vec<Cell>` calls `Cell`'s `eq`. This
+//! impl of another crate that meets one: comparing two `Vec<Cell>` calls `Cell`'s `eq`. The
+//! `Clone` that the compiler implements for a tuple or a closure clones each part. This
 //! over-approximates: the function may call another method of the trait, or none. The report then
 //! names the function of the other crate on the path and says what the lint took it to do. It
 //! needs no exemption: the method that closes such a cycle can move to an impl of its own type.
@@ -39,6 +40,8 @@
 //!
 //! - a path to a function, whether it is called or used as a value: `f(x)`, `T::f(x)`, and the `f`
 //!   in `apply(f, x)` or `.map(T::f)`;
+//! - a call that the compiler writes for `for` or `?`, such as `Iterator::next` and the
+//!   `From::from` that converts an error;
 //! - a method call `x.f()`;
 //! - an operator that type checking resolved to a trait method: `a + b`, `a == b`, `-a`, `!a`,
 //!   `*a`, `a += b` and `a[i]` (`Index::index`; type checking names `index_mut` where the place is
@@ -153,9 +156,8 @@
 //!
 //! - A call back from a function of another crate is seen only where a bound of that function leads
 //!   to it with the types of the call. Missed are an impl that the function reaches through `dyn
-//!   Trait`, as `DebugStruct::field` reaches the `Debug` impl of a field, a bound whose arguments
-//!   do not normalize, and a call that type checking records without its generic arguments, as in
-//!   the code that the compiler writes for `?` and for a `for` loop.
+//!   Trait`, as `DebugStruct::field` reaches the `Debug` impl of a field, and a bound whose
+//!   arguments do not normalize.
 //! - A method with type or const parameters of its own that a function of another crate calls back
 //!   is searched with all of its parameters abstract, those of its impl included, since what the
 //!   caller passes is not known (`called_back`). A cycle that only some instantiation closes is
@@ -241,8 +243,8 @@ use rustc_middle::mir::{Operand, TerminatorKind};
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 use rustc_middle::ty::print::{FmtPrinter, Printer};
 use rustc_middle::ty::{
-    ClosureKind, EarlyBinder, GenericArg, GenericArgs, GenericArgsRef, Instance, InstanceKind, Ty,
-    TyCtxt, TyKind, TypeckResults, TypingEnv,
+    ClosureKind, EarlyBinder, GenericArg, GenericArgs, GenericArgsRef, Instance, InstanceKind,
+    ShimKind, Ty, TyCtxt, TyKind, TypeckResults, TypingEnv,
 };
 use rustc_span::def_id::{DefId, LocalDefId};
 use rustc_span::sym;
@@ -1012,8 +1014,7 @@ impl<'tcx> CallCollector<'tcx> {
         for adjustment in adjustments {
             if let Adjust::Deref(DerefAdjustKind::Overloaded(deref)) = adjustment.kind {
                 let method = deref.method_call(self.tcx);
-                // `add_call` drops a call whose arguments are incomplete, which is right only
-                // for desugared calls. These arguments are built here, so they must be complete.
+                // These arguments are built here, so they must be complete.
                 assert_eq!(
                     self.tcx.generics_of(method).count(),
                     1,
@@ -1025,18 +1026,24 @@ impl<'tcx> CallCollector<'tcx> {
         }
     }
 
+    /// Adds a call to `function`, which the path `expression` names. Type checking records no
+    /// arguments at the paths that the compiler writes for `for` and `?`, but the type of every
+    /// path to a function has them.
+    fn add_path(&mut self, expression: &'tcx Expr<'tcx>, function: DefId) {
+        let TyKind::FnDef(_, args) = *self.typeck.expr_ty(expression).kind() else {
+            unreachable!("a path to a function has the type of that function");
+        };
+        self.add_call(function, self.tcx.instantiate_bound_regions_with_erased(args));
+    }
+
     fn add_call(&mut self, callee: DefId, args: GenericArgsRef<'tcx>) {
-        // Desugared calls (`for` loops, `?`) can carry no recorded arguments. Resolving those
-        // would crash the compiler, so they are dropped. Their callees are lang items of the
-        // standard library, never functions of this crate.
-        let complete = args.len() == self.tcx.generics_of(callee).count();
-        assert!(
-            complete || !callee.is_local(),
-            "a call to a function of this crate records all its generic arguments"
+        // Resolving a call without all its arguments would crash the compiler.
+        assert_eq!(
+            args.len(),
+            self.tcx.generics_of(callee).count(),
+            "a call names an argument for every generic parameter of its callee"
         );
-        if complete {
-            let _newly_added = self.sites.insert((callee, args));
-        }
+        let _newly_added = self.sites.insert((callee, args));
     }
 }
 
@@ -1049,7 +1056,7 @@ impl<'tcx> Visitor<'tcx> for CallCollector<'tcx> {
                 if let Res::Def(DefKind::Fn | DefKind::AssocFn, def_id) =
                     self.typeck.qpath_res(path, ex.hir_id)
                 {
-                    self.add_call(def_id, self.typeck.node_args(ex.hir_id));
+                    self.add_path(ex, def_id);
                 }
             }
             // A method call, or an operator that type checking resolved to a trait method:
@@ -1197,9 +1204,10 @@ fn callbacks<'tcx>(
 
 /// The traits that the bounds of `item`, a function or a trait, name when it is instantiated
 /// with `args`, each with its own arguments, `Self` first. For a trait these are the trait
-/// itself, its supertraits and the bounds on its associated types. Left out are the `Fn` traits,
-/// a trait whose arguments name no type of this crate, and one whose arguments do not normalize,
-/// since resolving a method needs normalized arguments.
+/// itself, its supertraits and the bounds on its associated types, and for the `Clone` of a tuple
+/// or a closure, which the compiler implements, the `Clone` of each part. Left out are the `Fn`
+/// traits, a trait whose arguments name no type of this crate, and one whose arguments do not
+/// normalize, since resolving a method needs normalized arguments.
 fn bounds<'tcx>(
     tcx: TyCtxt<'tcx>,
     typing_env: TypingEnv<'tcx>,
@@ -1216,7 +1224,11 @@ fn bounds<'tcx>(
             clauses.extend(bounded.iter_instantiated_copied(tcx, own).map(|bound| bound.unzip().0));
         }
     }
-    let mut named = Vec::new();
+    let mut named: Vec<CallSite<'tcx>> = cloned_parts(tcx, (item, args))
+        .into_iter()
+        .map(|part| (item, tcx.mk_args(&[part.into()])))
+        .filter(|&(_, part_args)| names_local_type(part_args))
+        .collect();
     for clause in clauses {
         // A bound that is no trait, such as `T::Item = f64`, gives the function nothing to call.
         let Some(bound) = clause.skip_norm_wip().as_trait_clause() else {
@@ -1293,14 +1305,29 @@ fn called_back<'tcx>(
     Called { instance: (function, args), typing_env, through }
 }
 
-/// Whether `args` name a struct, enum, union or trait object of this crate, at any depth. An impl
-/// of this crate for a trait of another crate names one in the trait's arguments (the orphan
-/// rule).
+/// The types of the values that the compiler's own `clone` clones, if `item` is `Clone` and `args`
+/// name a tuple or a closure as its `Self`: the elements, or the captures. Empty for any other
+/// trait or type, whose `clone` is an impl's.
+fn cloned_parts<'tcx>(tcx: TyCtxt<'tcx>, (item, args): CallSite<'tcx>) -> Vec<Ty<'tcx>> {
+    if tcx.lang_items().clone_trait() != Some(item) {
+        return Vec::new();
+    }
+    assert_eq!(args.len(), 1, "`Clone` has `Self` as its only generic parameter");
+    match args.type_at(0).kind() {
+        TyKind::Tuple(elements) => elements.to_vec(),
+        TyKind::Closure(_, closure_args) => closure_args.as_closure().upvar_tys().to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether `args` name a struct, enum or union of this crate, or a trait object of a trait of this
+/// crate, at any depth. An impl of this crate for a trait of another crate names one in the
+/// trait's arguments (the orphan rule).
 fn names_local_type(args: GenericArgsRef<'_>) -> bool {
     args.iter().flat_map(GenericArg::walk).filter_map(GenericArg::as_type).any(|part| {
         match part.kind() {
             TyKind::Adt(adt, _) => adt.did().is_local(),
-            TyKind::Dynamic(..) => true,
+            TyKind::Dynamic(bounds, ..) => bounds.principal_def_id().is_some_and(DefId::is_local),
             _ => false,
         }
     })
@@ -1375,7 +1402,8 @@ fn callee_instance<'tcx>(
 }
 
 /// The function that a call site reaches when the function around it is instantiated with
-/// `caller_args`, of any crate, or `None` if it is an intrinsic or a compiler-generated shim.
+/// `caller_args`, of any crate, or `None` if it is an intrinsic or a compiler-generated shim other
+/// than that of `Clone::clone`, which its declaration stands in for.
 fn resolved_callee<'tcx>(
     tcx: TyCtxt<'tcx>,
     typing_env: TypingEnv<'tcx>,
@@ -1392,7 +1420,11 @@ fn resolved_callee<'tcx>(
                 def: InstanceKind::Item(callee) | InstanceKind::Virtual(callee, _),
                 args,
             })) => Some((callee, args)),
-            // An intrinsic or a compiler-generated shim: no body in this crate.
+            // The compiler's `clone` of a tuple or a closure, which clones its parts (`bounds`).
+            Ok(Some(Instance { def: InstanceKind::Shim(ShimKind::Clone(..)), .. })) => {
+                Some((declared, args))
+            }
+            // An intrinsic or another compiler-generated shim: no body in this crate.
             Ok(Some(_)) => None,
             // Too generic to name an impl: the trait's own declaration stands in.
             Ok(None) | Err(_) => Some((declared, args)),
