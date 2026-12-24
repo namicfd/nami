@@ -705,9 +705,9 @@ mod tests {
     }
 
     // Goal: blocks that do not lie one after the other along the active axis are refused, each
-    // for one fault alone, though they hold as many cells as the mesh: a second block at another
-    // level, one block too far, or beside the axis; and a single block that is two cells wide
-    // across it. Method: write such blocks, and first two that do fill the mesh.
+    // for one fault alone, though they have as many cells along the axis as the mesh: a second
+    // block at another level, one block too far, or beside the axis; and two blocks that are each
+    // two cells wide across it. Method: write such blocks, and first two that do fill the mesh.
     #[test]
     fn blocks_that_do_not_fill_the_mesh_are_refused() {
         let run = scratch("blocks_that_do_not_fill");
