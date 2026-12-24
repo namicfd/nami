@@ -807,9 +807,10 @@ pub const EULER_OUTFLOW_RATIO: f64 = 0.15;
 ///   two feet move the cell's integral by at most 2 · 8 · 3.62 < 58, and the average by 58 N;
 /// - the ends y of a piece, which lie 9 off with their own rounding, and move the mean of U J,
 ///   whose slope is at most 13.6 (4 · 1.29 from U and 2.8 · 3 from J), by 123;
-/// - the coefficients. Those of every polynomial but 1 − 2y and its product with y (1 − y) are not
-///   negative, on a whole period and so on each piece. A coefficient of a product that adds m terms
-///   takes m roundings more than its two factors have. So y (1 − y) errs by 1 + 2 of its value, and
+/// - the coefficients. Those of any one polynomial but 1 − 2y and its product with y (1 − y) have
+///   one sign, on a whole period and so on each piece: not positive for the shear wave's w and ρw,
+///   not negative for the others. So the terms of a product do not cancel, and a coefficient that
+///   adds m of them takes m roundings more than its two factors have: y (1 − y) errs by 1 + 2, and
 ///   its square φ by 9. φ's coefficients are at most 8/3, which makes φ/16 at most 1/7 of c₀: c₀
 ///   errs by 9/7 + 1 < 2.3, and c₀², c₀⁴, c₀⁵ and c₀⁷, with at most 5, 9, 5 and 9 terms, by 9.6,
 ///   28.2, 35.5 and 54.1. The factors 1/γ and 1/(γ − 1) add 6.3, the product with J 4, and J itself
