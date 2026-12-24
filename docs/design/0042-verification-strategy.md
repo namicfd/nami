@@ -12,6 +12,10 @@
   constrained transport
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Amends and the Summary are not conditional,
   since the ADR is in force (ADR-20261129-1613, point 4)
+- Changed: 2026-12-24, #1271, ruled by the maintainer: point 2, the anchors of shallow
+  water's source term ([question 2 of the M3 plan](https://github.com/namicfd/nami/pull/1235#issuecomment-8025869016));
+  point 4, shallow water is rotated between x and y only
+  ([question 8](https://github.com/namicfd/nami/pull/1235#issuecomment-8034522267))
 
 ## Context
 
@@ -39,9 +43,11 @@ ADR-0001 rules out a crate. The closed PR #4 proposed Rust constants instead (it
    - advection: the exact solution;
    - Burgers: the exact Riemann solution and Rankine–Hugoniot speeds;
    - Euler: Toro's tables;
-   - shallow water: the exact dam break and the lake at rest;
+   - shallow water: the exact dam break and the lake at rest; for its source term, which is the
+     bed's, the exact steady flow over a bump and the exact wave on a uniform slope;
    - MHD: Ryu–Jones Riemann problems and linear waves against Athena++'s published thresholds;
-   - source terms, curvilinear coordinates and diffusion: SymPy-generated manufactured solutions.
+   - other source terms, curvilinear coordinates and diffusion: SymPy-generated manufactured
+     solutions.
 3. **Athena++ is a second source of reference data,** besides PyClaw, for MHD and constrained
    transport. It is pinned, its data is committed with provenance, and only a maintainer-approved
    PR regenerates it.
@@ -55,7 +61,8 @@ ADR-0001 rules out a crate. The closed PR #4 proposed Rust constants instead (it
    - rotation along x, y and z, by a cyclic permutation of the axes. It holds for cell-centred
      schemes only if the face frame orders the transverse components cyclically (for a y face:
      z, then x) and cell-level norms such as |v|² and |B|² add their squared components in an
-     order that no permutation changes, such as smallest first;
+     order that no permutation changes, such as smallest first. Shallow water is rotated between
+     x and y only, since z is its vertical;
    - constrained-transport combinations are left out of these two tests until M5's plan shows how
      they hold. Writing the corner formula as the 1D field plus terms that are exactly zero needs
      data uniform in y and z, and a Riemann solver whose electric field for equal left and right
