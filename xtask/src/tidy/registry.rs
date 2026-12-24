@@ -777,6 +777,19 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0011",
     },
     Rule {
+        identifier: "review-ratchet",
+        kind: RuleKind::Source,
+        summary: "The style guide has at most as many `[review]` tags as the rule allows.",
+        detail: "Counts `[review]`, in backticks, in `docs/TIGER_STYLE.md` from its first `## ` \
+                 heading on, as the section on the rules left to review does. The number allowed \
+                 is `limit` in `review_ratchet` in `xtask/src/tidy/docs.rs`. The firing fixture \
+                 holds one tag more, which a test checks, so the ratchet reports a raise as a \
+                 loosening. A pull request that gives a reviewed rule a mechanism lowers the \
+                 limit, and removes as many tags from that fixture. Not seen: a limit above the \
+                 count, a rule without any tag, and a `[review]` tag that replaces another.",
+        reference: "ADR-0033",
+    },
+    Rule {
         identifier: "rules-doc",
         kind: RuleKind::Workspace,
         summary: "Nothing is committed at `docs/RULES.md`: `cargo xtask rules` prints the rules \

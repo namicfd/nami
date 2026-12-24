@@ -1,0 +1,9 @@
+<!-- path: docs/TIGER_STYLE.md -->
+# A style guide with few reviewed rules
+
+The tag `[review]` is explained here.
+
+## Rules
+
+- One. `[review]`
+- Two. `[tidy:usize]` `[review]`

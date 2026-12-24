@@ -104,7 +104,7 @@
         "reference::combinations::tests::the_euler_courant_limits_match_their_derivations",
         "reference::euler::tests::every_euler_row_holds_on_its_control"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m2-math",

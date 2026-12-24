@@ -23,7 +23,8 @@ pub struct Combination<'name> {
     pub integrator: &'name str,
     /// The coordinates of the mesh, such as `Cartesian`.
     pub coordinates: &'name str,
-    /// The boundary conditions of the run, such as `periodic`.
+    /// The boundary conditions that the combination runs with: `periodic`, or
+    /// `periodic and outflow` for one that runs with either.
     pub boundaries: &'name str,
 }
 
@@ -48,12 +49,14 @@ pub struct Row {
     pub properties: Properties,
     /// The Courant number ν up to which the row's doc comment proves every claim of the row, in
     /// (0, 1]: the largest the solver may step the combination at. ν is Δt |a| / Δx
-    /// for linear advection and Δt max |ū| / Δx for Burgers' equation, with max |ū| over the
-    /// state each step starts from.
+    /// for linear advection, Δt max |ū| / Δx for Burgers' equation and Δt max(|ū| + c) / Δx for
+    /// the Euler equations, with the maximum over the state each step starts from. An Euler row
+    /// claims no bound on its solution, and its limit is the one that its doc comment proves on
+    /// the linearised system.
     pub courant_limit: f64,
 }
 
-/// The supported combinations, one row each. M0's row comes first, then M0b's, then M1's.
+/// The supported combinations, one row each: M0's row first, then M0b's, M1's and M2's.
 ///
 /// M0 has one (`M0_ROW`). M0b (`docs/exec-plans/active/m0b-higher-order/plan.md`, open
 /// question 2, option (b)) adds thirteen: donor cell with HLLE under forward Euler
@@ -64,8 +67,11 @@ pub struct Row {
 /// (`docs/exec-plans/active/m1-burgers/plan.md`, decision 1) adds twenty-one for Burgers'
 /// equation, paired as M0b's are, with the exact Riemann solver beside LLF and HLLE: donor cell
 /// under forward Euler with each of the three (`burgers_donor_cell`), and PLM with each
-/// limiter and each of the three under SSP-RK2 or SSP-RK3 (`burgers_plm`).
-pub const TABLE: [Row; 35] = [
+/// limiter and each of the three under SSP-RK2 or SSP-RK3 (`burgers_plm`). M2
+/// (`docs/exec-plans/active/m2-euler/plan.md`, `m2-reference-rows`) adds twenty-one for the Euler
+/// equations, paired the same way, with HLLC in the place of the exact solver: donor cell
+/// (`euler_donor_cell`) and PLM (`euler_plm`).
+pub const TABLE: [Row; 56] = [
     M0_ROW,
     DONOR_CELL_HLLE_ROW,
     plm(Limiter::Minmod, "LLF", SspRungeKutta::Two),
@@ -101,6 +107,27 @@ pub const TABLE: [Row; 35] = [
     burgers_plm(Limiter::MonotonizedCentral, "HLLE", SspRungeKutta::Three),
     burgers_plm(Limiter::MonotonizedCentral, "exact", SspRungeKutta::Two),
     burgers_plm(Limiter::MonotonizedCentral, "exact", SspRungeKutta::Three),
+    euler_donor_cell("LLF"),
+    euler_donor_cell("HLLE"),
+    euler_donor_cell("HLLC"),
+    euler_plm(Limiter::Minmod, "LLF", SspRungeKutta::Two),
+    euler_plm(Limiter::Minmod, "LLF", SspRungeKutta::Three),
+    euler_plm(Limiter::Minmod, "HLLE", SspRungeKutta::Two),
+    euler_plm(Limiter::Minmod, "HLLE", SspRungeKutta::Three),
+    euler_plm(Limiter::Minmod, "HLLC", SspRungeKutta::Two),
+    euler_plm(Limiter::Minmod, "HLLC", SspRungeKutta::Three),
+    euler_plm(Limiter::VanLeer, "LLF", SspRungeKutta::Two),
+    euler_plm(Limiter::VanLeer, "LLF", SspRungeKutta::Three),
+    euler_plm(Limiter::VanLeer, "HLLE", SspRungeKutta::Two),
+    euler_plm(Limiter::VanLeer, "HLLE", SspRungeKutta::Three),
+    euler_plm(Limiter::VanLeer, "HLLC", SspRungeKutta::Two),
+    euler_plm(Limiter::VanLeer, "HLLC", SspRungeKutta::Three),
+    euler_plm(Limiter::MonotonizedCentral, "LLF", SspRungeKutta::Two),
+    euler_plm(Limiter::MonotonizedCentral, "LLF", SspRungeKutta::Three),
+    euler_plm(Limiter::MonotonizedCentral, "HLLE", SspRungeKutta::Two),
+    euler_plm(Limiter::MonotonizedCentral, "HLLE", SspRungeKutta::Three),
+    euler_plm(Limiter::MonotonizedCentral, "HLLC", SspRungeKutta::Two),
+    euler_plm(Limiter::MonotonizedCentral, "HLLC", SspRungeKutta::Three),
 ];
 
 /// M0's row (`docs/exec-plans/active/m0-advection/plan.md`, `reference-suite`): linear advection
@@ -383,6 +410,137 @@ const fn burgers_plm(
     Row { combination, properties, courant_limit }
 }
 
+/// The row of the Euler equations of gas dynamics with donor cell, the `riemann_solver` flux
+/// (`LLF`, `HLLE` or `HLLC`) and forward Euler, on a Cartesian mesh with periodic or outflow
+/// boundaries. Its Courant limit is 1.
+///
+/// The step is Δt = ν Δx / s with s = max(|ū| + c) over the averages it starts from, and u is the
+/// velocity normal to the faces. The three fluxes are those of the M2 plan's Numerics, over the
+/// bounds λ⁻ and λ⁺ on the fan of Guermond and Popov (2016), widened to hold both states' ranges.
+///
+/// - **Formal order 1.** On smooth data the two averages at a face differ from its state by O(Δx),
+///   and each flux is consistent and Lipschitz near a uniform state, so the scheme is first order,
+///   as forward Euler is. On the entropy wave its leading error is derived, per flux
+///   (`crate::thresholds::EULER_ENTROPY_ERROR_COEFFICIENT_LLF` and its neighbours), and picks the
+///   row's error ceiling.
+/// - **Neither monotone nor TVD.** Both are properties of a scalar law: the exact solution itself
+///   leaves the range of its initial data, as the density of Toro's test 5 does between its two
+///   shocks. `crate::checks::select` refuses either claim for a system.
+/// - **Courant limit 1, on the linearised system.** About a uniform state the equations are ∂U/∂t +
+///   A ∂U/∂x = 0, where A has the eigenvalues a = u − c, u (three times) and u + c (Toro ch. 3), s
+///   = |u| + c and λ = Δt / Δx = ν / s. Each flux, linearised there, is ½ A (`U_L` + `U_R`) − ½ D
+///   (`U_R` − `U_L`), and D has the eigenvectors of A, with an eigenvalue d per field, below. So
+///   each field w moves by itself, by
+///
+///   wᵢ′ = (1 − λd) wᵢ + ½ λ (d + a) wᵢ₋₁ + ½ λ (d − a) wᵢ₊₁.
+///
+///   For each flux |a| ≤ d ≤ s. The weights sum to 1, and none is negative for λd ≤ 1, so every
+///   field stays within the range of its neighbours, and the scheme is stable, for ν ≤ s / max d.
+///   Each flux has d = s for the faster acoustic field, |a| = s, so the limit is 1. It is reached:
+///   the data (−1)ⁱ in that field is multiplied by 1 − 2ν in each step, and grows for ν > 1.
+///   - LLF: as both states tend to the uniform one, p̂ tends to p, so λ⁻ and λ⁺ tend to the two
+///     acoustic speeds, and max(|λ⁻|, |λ⁺|) to s. It multiplies `U_R` − `U_L`, so its own change is
+///     of second order. d = s for every field.
+///   - HLLE: with b⁻ = min(0, u − c) and b⁺ = max(0, u + c), d = ((b⁺ + b⁻) a − 2 b⁺ b⁻) / (b⁺ −
+///     b⁻), and d + a = 2 b⁺ (a − b⁻) / (b⁺ − b⁻) and d − a = −2 b⁻ (b⁺ − a) / (b⁺ − b⁻) are not
+///     negative, as a lies in [b⁻, b⁺]. d is linear in a, b⁺ at a = b⁺ and −b⁻ at a = b⁻, so it is
+///     at most max(b⁺, −b⁻) = s.
+///   - HLLC: to first order in the jump, S* and the star pressure are those between two acoustic
+///     waves, S* = ½ (`u_L` + `u_R`) − (`p_R` − `p_L`) / (2ρc) and p* = ½ (`p_L` + `p_R`) − ½ ρc
+///     (`u_R` − `u_L`); each star density differs from its side by (p* − `p_K`) / c²; and v and w
+///     jump at the contact alone. That is the exact solution of the linear Riemann problem, so the
+///     flux is the upwind one of each field: d = |a|. The changes of `S_L` and `S_R` multiply S* −
+///     `u_K`, and are of second order.
+///
+/// Nothing here is proven of the nonlinear scheme at a strong shock, where the fan's bound can
+/// exceed s, and a face's own Courant number ν. `reference`'s controls keep every state admissible
+/// on the plan's reference problems at the runs' ν = `crate::thresholds::COURANT_NUMBER` = 0.45
+/// (`crate::euler`), below the limit.
+const fn euler_donor_cell(riemann_solver: &'static str) -> Row {
+    let properties = Properties {
+        system: System::Euler,
+        monotone: false,
+        tvd: false,
+        boundaries: &[Boundary::Periodic, Boundary::Outflow],
+        ..M0_ROW.properties
+    };
+    assert!(properties.formal_order == 1, "donor cell is first order");
+    assert!(
+        matches!(properties.method, Method::DonorCellForwardEuler),
+        "the row's method is donor cell with forward Euler",
+    );
+    Row { combination: euler_combination(riemann_solver), properties, courant_limit: 1.0 }
+}
+
+/// The name of the Euler equations with donor cell, the `riemann_solver` flux and forward Euler.
+const fn euler_combination(riemann_solver: &'static str) -> Combination<'static> {
+    assert!(
+        matches!(riemann_solver.as_bytes(), b"LLF" | b"HLLE" | b"HLLC"),
+        "an Euler row's Riemann solver is LLF, HLLE or HLLC",
+    );
+    Combination {
+        system: "Euler",
+        riemann_solver,
+        boundaries: "periodic and outflow",
+        ..M0_ROW.combination
+    }
+}
+
+/// The row of the Euler equations with PLM with `limiter`, the `riemann_solver` flux (`LLF`,
+/// `HLLE` or `HLLC`) and `integrator`, on a Cartesian mesh with periodic or outflow boundaries,
+/// named as [`plm`] names advection's. Its Courant limit is ½.
+///
+/// The slopes are those of the primitive variables ρ, u, v, w and p, each limited by itself.
+///
+/// - **Formal order 2,** as [`burgers_plm`] derives: away from the extrema of smooth data each
+///   slope is q′ Δx + O(Δx²), so both states at a face are its state up to O(Δx²), and each flux is
+///   consistent and Lipschitz near a uniform state. The primitive variables of a cell's averages
+///   are their own averages up to O(Δx²). SSP-RK2 and SSP-RK3 are second and third order in time.
+///   The order shortfalls are [`plm`]'s, per limiter, and the measured ceilings are per limiter,
+///   solver and integrator (`crate::thresholds::ERROR_CEILINGS_EULER_PLM`).
+/// - **Neither monotone nor TVD,** as [`euler_donor_cell`] says.
+/// - **Courant limit ½, on the linearised system** of [`euler_donor_cell`], with its a, d, s and λ.
+///   There the primitive variables are a constant matrix times the conserved ones, so a cell's
+///   average is the mean of its two face states. With p and q the states on the left and on the
+///   right of a face, and faces j and j + 1 at the ends of cell i, a forward-Euler stage is, in
+///   each field,
+///
+///   wᵢ′ = (½ − β⁺) pⱼ₊₁ + (½ − β⁻) qⱼ + β⁺ pⱼ + β⁻ qⱼ₊₁, with β⁺ = ½ λ (d + a) and
+///   β⁻ = ½ λ (d − a).
+///
+///   Both β are non-negative and at most λs = ν, as |a| ≤ d ≤ s. So for ν ≤ ½ each field's new
+///   average is a convex combination of its values in the four face states, and the faster acoustic
+///   field, whose larger β is ν, needs that ν. Each primitive variable of a face state lies between
+///   the averages of the two cells at the face, since |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|) (Sweby 1984).
+///   - Where one field alone varies, its stage is TVD for ν ≤ ½. The differences Δ⁻ and Δ⁺ of the
+///     primitive variables are then multiples of one eigenvector, and so is the slope, since each
+///     limiter is odd and homogeneous of degree 1. So w is reconstructed as a scalar is, no other
+///     field appears, and Harten's form in [`burgers_plm`], with the difference quotients ½ (d ± a)
+///     of the flux, at most L = s in size, proves TVD for 2λL ≤ 1 (Harten 1983).
+///   - Where several fields vary, limiting the primitive variables mixes the fields' slopes, and no
+///     such proof holds, even on the linearised system.
+///
+///   SSP-RK2 and SSP-RK3 are convex combinations of forward-Euler stages, with SSP coefficient 1,
+///   so a step keeps the bound at the same ν (Gottlieb and Shu 1998). The ½ is what this argument
+///   proves; it is not shown to be sharp for the limited scheme.
+///
+/// The runs step at ν = `crate::thresholds::COURANT_NUMBER` = 0.45, below the limit, where
+/// `reference`'s controls keep every state admissible on the plan's reference problems
+/// (`crate::euler`).
+const fn euler_plm(
+    limiter: Limiter,
+    riemann_solver: &'static str,
+    integrator: SspRungeKutta,
+) -> Row {
+    let method = Method::Plm { limiter, integrator };
+    let donor_cell = euler_donor_cell(riemann_solver);
+    let properties = Properties { formal_order: 2, method, ..donor_cell.properties };
+    assert!(!properties.tvd, "no scheme for a system is proven TVD");
+    assert!(!properties.monotone, "nor monotone");
+    let combination = plm_combination(donor_cell.combination, method);
+    Row { combination, properties, courant_limit: 0.5 }
+}
+
 /// A combination that has no row in [`TABLE`]. Its `Display` is the `ERROR` line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MissingRow<'name> {
@@ -422,8 +580,9 @@ pub fn lookup<'name>(combination: &Combination<'name>) -> Result<Properties, Mis
 #[cfg(test)]
 mod tests {
     use super::{Combination, Row, TABLE, lookup};
-    use crate::checks::{Check, select};
+    use crate::checks::{Check, boundary_checks, select};
     use crate::contract::{Boundary, Limiter, Method, SspRungeKutta, System};
+    use crate::euler::{EulerCheck, exact_checks};
     use crate::thresholds::{BURGERS_COURANT_NUMBER, COURANT_NUMBER};
 
     /// The M0 combination, as the plan names it.
@@ -465,6 +624,14 @@ mod tests {
     const BURGERS_PLM_LIMITS: [(&str, f64); 3] =
         [("LLF", 1.0 / 3.0), ("HLLE", 0.5), ("exact", 0.5)];
 
+    /// M2's combination of donor cell, LLF and forward Euler for the Euler equations: M0's with
+    /// the system `Euler` and both boundaries.
+    const EULER_COMBINATION: Combination<'static> =
+        Combination { system: "Euler", boundaries: "periodic and outflow", ..M0_COMBINATION };
+
+    /// M2's Riemann solvers for the Euler equations, as the plan names them.
+    const EULER_RIEMANN_SOLVERS: [&str; 3] = ["LLF", "HLLE", "HLLC"];
+
     /// The one row of `combination`, whose properties [`lookup`] returns.
     fn row_of(combination: &Combination<'_>) -> Row {
         let mut rows = TABLE.iter().filter(|row| row.combination == *combination);
@@ -479,8 +646,9 @@ mod tests {
     // names it, so an implementer cannot wire in a combination whose claims reference has not
     // decided. Method: look up PLM minmod under forward Euler (a component with a row, in a
     // combination that open question 2 leaves out), and the M0 combination with each other
-    // field changed alone: the integrator to SSP-RK2, which M0b gives no donor-cell row, and
-    // the Riemann solver to HLLC, which no row names.
+    // field changed alone: the integrator to SSP-RK2, which M0b gives no donor-cell row, the
+    // Riemann solver to HLLC, which only Euler rows name, and the system to Euler, whose rows name
+    // both boundaries.
     #[test]
     fn a_combination_without_a_row_fails() {
         let plm = Combination { reconstruction: "PLM minmod", ..M0_COMBINATION };
@@ -697,7 +865,6 @@ mod tests {
     fn every_m1_component_has_a_row() {
         let burgers = || TABLE.iter().filter(|row| row.combination.system == "Burgers");
         assert_eq!(burgers().count(), 21, "three donor-cell rows and eighteen PLM rows");
-        assert_eq!(TABLE.len(), 35, "M0b's fourteen advection rows and M1's twenty-one");
         let uses = |name: &str| {
             burgers()
                 .filter(|row| {
@@ -735,11 +902,230 @@ mod tests {
         }
     }
 
+    /// The one Euler row of `reconstruction`, `riemann_solver` and `integrator`.
+    fn euler_row(reconstruction: &str, riemann_solver: &str, integrator: &str) -> Row {
+        let row = row_of(&Combination {
+            reconstruction,
+            riemann_solver,
+            integrator,
+            ..EULER_COMBINATION
+        });
+        assert_eq!(row.properties.system, System::Euler, "{} claims so", row.combination);
+        assert_eq!(row.properties.boundaries.len(), 2, "{} has both", row.combination);
+        row
+    }
+
+    // Goal: each Euler donor-cell row claims what its doc comment derives: the Euler equations,
+    // formal order 1, donor cell with forward Euler. Method: look up donor cell under forward
+    // Euler with each Riemann solver, by the names the plan fixes.
+    #[test]
+    fn the_euler_donor_cell_rows_declare_order_one() {
+        for riemann_solver in EULER_RIEMANN_SOLVERS {
+            let row = euler_row("donor cell", riemann_solver, "forward Euler");
+            let properties = row.properties;
+            assert_eq!(properties.formal_order, 1, "{} is first order", row.combination);
+            let method = Method::DonorCellForwardEuler;
+            assert_eq!(properties.method, method, "{}: its method", row.combination);
+        }
+    }
+
+    // Goal: each Euler PLM row claims what its doc comment derives: the Euler equations, formal
+    // order 2, and the method of its own limiter and integrator, which picks its ceilings. Method:
+    // look up every PLM reconstruction with every Euler Riemann solver and SSP integrator, by the
+    // names the plan fixes.
+    #[test]
+    fn the_euler_plm_rows_declare_order_two() {
+        let mut rows = 0_u32;
+        for (reconstruction, limiter) in PLM_LIMITERS {
+            for riemann_solver in EULER_RIEMANN_SOLVERS {
+                rows += assert_euler_plm_rows(reconstruction, limiter, riemann_solver);
+            }
+        }
+        assert_eq!(rows, 18, "three limiters, three Riemann solvers and two integrators");
+    }
+
+    /// Asserts the order and the method of the Euler rows of `reconstruction` with `limiter` and
+    /// `riemann_solver` under each SSP integrator, and returns how many rows it checked.
+    fn assert_euler_plm_rows(reconstruction: &str, limiter: Limiter, riemann_solver: &str) -> u32 {
+        let mut rows = 0_u32;
+        for (integrator, ssp) in SSP_INTEGRATORS {
+            let row = euler_row(reconstruction, riemann_solver, integrator);
+            let properties = row.properties;
+            assert_eq!(properties.formal_order, 2, "{} is second order", row.combination);
+            let method = Method::Plm { limiter, integrator: ssp };
+            assert_eq!(properties.method, method, "{}: its method", row.combination);
+            rows += 1;
+        }
+        rows
+    }
+
+    // Goal: every component of M2's Euler rows appears in a row under the name the plan fixes, and
+    // the table's Euler rows are the plan's twenty-one combinations and no others: donor cell under
+    // forward Euler and PLM with each limiter under SSP-RK2 or SSP-RK3, each with LLF, HLLE and
+    // HLLC, which no other system has. Method: count the Euler rows that use each name, check that
+    // each is distinct, that none pairs donor cell with an SSP integrator or PLM with forward
+    // Euler, and that the three systems' rows are the whole table.
+    #[test]
+    fn every_m2_component_has_a_row() {
+        let euler = || TABLE.iter().filter(|row| row.combination.system == "Euler");
+        assert_eq!(euler().count(), 21, "three donor-cell rows and eighteen PLM rows");
+        assert_eq!(TABLE.len(), 56, "fourteen advection rows, and twenty-one each of M1 and M2");
+        let uses = |name: &str| {
+            euler()
+                .filter(|row| {
+                    let Combination { reconstruction, riemann_solver, integrator, .. } =
+                        row.combination;
+                    [reconstruction, riemann_solver, integrator].contains(&name)
+                })
+                .count()
+        };
+        assert_eq!(uses("donor cell"), 3, "donor cell: one row per Riemann solver");
+        assert_eq!(uses("forward Euler"), 3, "forward Euler: the donor-cell rows");
+        for (name, _) in PLM_LIMITERS {
+            assert_eq!(uses(name), 6, "{name}: three Riemann solvers times two integrators");
+        }
+        for name in EULER_RIEMANN_SOLVERS {
+            assert_eq!(uses(name), 7, "{name}: six PLM rows and donor cell");
+        }
+        for (name, _) in SSP_INTEGRATORS {
+            assert_eq!(uses(name), 9, "{name}: three limiters times three Riemann solvers");
+        }
+        for (position, row) in euler().enumerate() {
+            let combination = row.combination;
+            let distinct = euler().take(position).all(|other| other.combination != combination);
+            assert!(distinct, "{combination} has one row");
+            let donor_cell = combination.reconstruction == "donor cell";
+            let forward_euler = combination.integrator == "forward Euler";
+            assert_eq!(donor_cell, forward_euler, "{combination}: donor cell, forward Euler");
+            assert_eq!(row.properties.system, System::Euler, "{combination}: Euler's row");
+            assert_eq!(combination.coordinates, "Cartesian", "{combination}: Cartesian");
+        }
+        for row in TABLE.iter().filter(|row| row.combination.riemann_solver == "HLLC") {
+            assert_eq!(row.properties.system, System::Euler, "{}: HLLC", row.combination);
+        }
+    }
+
+    // Goal: every Euler row runs with both boundaries, so that no check of either is left out, and
+    // claims neither TVD nor monotone, which are properties of scalar laws. Method: read the claims
+    // of each Euler row and the name of its boundaries, and the checks they select: translation
+    // invariance for the periodic one, Euler's own for the outflow one, and no bound on a scalar.
+    #[test]
+    fn every_euler_row_lists_both_boundaries_and_neither_tvd_nor_monotone() {
+        let mut rows = 0_u32;
+        for row in TABLE.iter().filter(|row| row.properties.system == System::Euler) {
+            let (combination, properties) = (row.combination, row.properties);
+            let both = [Boundary::Periodic, Boundary::Outflow];
+            assert_eq!(properties.boundaries, both, "{combination}: both boundaries");
+            assert_eq!(combination.boundaries, "periodic and outflow", "{combination}: its name");
+            assert!(!properties.tvd, "{combination}: no system's scheme is proven TVD");
+            assert!(!properties.monotone, "{combination}: nor monotone");
+            let method = properties.method;
+            let generic = select(&properties);
+            assert!(generic.contains(&Check::Admissible), "{combination}: admissible states");
+            assert!(!generic.contains(&Check::TotalVariation { method }), "{combination}");
+            assert!(!generic.contains(&Check::MaximumPrinciple { method }), "{combination}");
+            let periodic = boundary_checks(&properties);
+            assert_eq!(*periodic, [Check::TranslationInvariance], "{combination}: periodic");
+            assert!(exact_checks(&properties).contains(&EulerCheck::Outflow), "{combination}");
+            rows += 1;
+        }
+        assert_eq!(rows, 21, "every Euler row is read");
+    }
+
+    /// One field of the Euler equations linearised about a uniform state of sound speed 1.
+    #[derive(Clone, Copy, Debug)]
+    struct Field {
+        /// The normal velocity u of the state.
+        normal: f64,
+        /// The field's speed a: u − 1, u or u + 1.
+        speed: f64,
+    }
+
+    impl Field {
+        /// The fields at u − c, u and u + c for u from −3 to 3 in quarters.
+        fn all() -> Box<[Self]> {
+            let fields: Box<[Self]> = (-12_i32..=12)
+                .map(|quarters| 0.25 * f64::from(quarters))
+                .flat_map(|normal| [-1.0, 0.0, 1.0].map(|sound| (normal, normal + sound)))
+                .map(|(normal, speed)| Self { normal, speed })
+                .collect();
+            assert_eq!(fields.len(), 75, "three fields of each of 25 states");
+            assert!(fields.iter().all(|field| field.speed.abs() <= 4.0), "|u| + c is at most 4");
+            fields
+        }
+
+        /// The dissipation d of the flux of `riemann_solver` on the field, as `euler_donor_cell`'s
+        /// doc comment derives it.
+        fn dissipation(self, riemann_solver: &str) -> f64 {
+            let Self { normal, speed } = self;
+            let lower = if normal < 1.0 { normal - 1.0 } else { 0.0 };
+            let upper = if normal > -1.0 { normal + 1.0 } else { 0.0 };
+            assert!(lower < upper, "the bounds hold a sound speed on some side of 0");
+            assert!((speed - normal).abs() <= 1.0, "a wave moves through the gas at most at c");
+            match riemann_solver {
+                "LLF" => normal.abs() + 1.0,
+                "HLLE" => ((upper + lower) * speed - 2.0 * (upper * lower)) / (upper - lower),
+                "HLLC" => speed.abs(),
+                other => unreachable!("{other} is not a Riemann solver of an Euler row"),
+            }
+        }
+
+        /// The largest ν = λs at which a stage of `method` with `riemann_solver` keeps the weights
+        /// of its convex combination non-negative on the field: s/d for donor cell, from
+        /// 1 − λd ≥ 0, and s/(d + |a|) for PLM, from ½ − ½ λ (d + |a|) ≥ 0.
+        fn courant_limit(self, method: Method, riemann_solver: &str) -> f64 {
+            let fastest = self.normal.abs() + 1.0;
+            let dissipation = self.dissipation(riemann_solver);
+            assert!(self.speed.abs() <= dissipation, "{self:?}: no weight of a neighbour is < 0");
+            assert!(dissipation <= fastest, "{self:?}: no flux dissipates more than LLF");
+            match method {
+                Method::DonorCellForwardEuler => fastest / dissipation,
+                Method::Plm { .. } => fastest / (dissipation + self.speed.abs()),
+            }
+        }
+    }
+
+    /// The largest ν of [`Field::courant_limit`] on each of [`Field::all`].
+    fn limits_of_fields(method: Method, riemann_solver: &str) -> Box<[f64]> {
+        let limits: Box<[f64]> = Field::all()
+            .into_iter()
+            .map(|field| field.courant_limit(method, riemann_solver))
+            .collect();
+        assert!(!limits.is_empty(), "a system has fields");
+        assert!(limits.iter().all(|limit| *limit > 0.0), "every field steps forward");
+        limits
+    }
+
+    // Goal: each Euler row's Courant limit is the one its doc comment derives on the linearised
+    // system, so a limit that is too high or too low fails. Method: for u from −3 to 3 in quarters
+    // at c = 1, which holds both signs, the sonic points, and gas at rest, and for the fields at
+    // u − c, u and u + c, the largest ν that keeps every weight of the row's convex combination
+    // non-negative; the least of them is the row's limit, bit for bit, since the field that sets it
+    // has d = |a| = s, all exact in binary, and rounding is monotone for the others.
+    #[test]
+    fn the_euler_courant_limits_match_their_derivations() {
+        let mut rows = 0_u32;
+        for row in TABLE.iter().filter(|row| row.properties.system == System::Euler) {
+            let limits = limits_of_fields(row.properties.method, row.combination.riemann_solver);
+            let least = limits
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, |least: f64, limit| if limit < least { limit } else { least });
+            let declared = row.courant_limit;
+            assert_eq!(declared.to_bits(), least.to_bits(), "{}: ν ≤ {least}", row.combination);
+            let expected: f64 = if row.properties.formal_order == 1 { 1.0 } else { 0.5 };
+            assert_eq!(least.to_bits(), expected.to_bits(), "{}: 1 or ½", row.combination);
+            rows += 1;
+        }
+        assert_eq!(rows, 21, "every Euler row is read");
+    }
+
     // Goal: every row's Courant limit lies in (0, 1], and the reference runs of its system step
     // below it, so the checks test each claim where the row makes it: advection at
-    // `COURANT_NUMBER`, below M0b's limits, 1 for donor cell and ½ for PLM, and Burgers'
-    // equation at `BURGERS_COURANT_NUMBER`, below every Burgers row's. Method: compare each
-    // row's limit with the runs' ν of its system, and each advection row's with its method's.
+    // `COURANT_NUMBER`, below M0b's limits, 1 for donor cell and ½ for PLM, the Euler equations
+    // at the same ν and with the same limits, and Burgers' equation at `BURGERS_COURANT_NUMBER`,
+    // below every Burgers row's. Method: compare each row's limit with the runs' ν of its system,
+    // and each advection row's with its method's.
     #[test]
     fn every_row_keeps_its_claims_at_the_runs_courant_number() {
         for row in &TABLE {
