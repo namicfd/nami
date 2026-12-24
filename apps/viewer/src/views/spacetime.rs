@@ -101,7 +101,10 @@ mod tests {
             assert_eq!(raster.pixels.get_pixel(column, 2), expected, "column {column}");
         }
         for content in ["0.125", "0.375", "0.875"] {
-            assert!(texts(&scene, content) == 1, "the time {content} has a tick");
+            assert_eq!(texts(&scene, content), 1, "the time {content} has a tick");
+        }
+        for content in ["1.5", "2.0"] {
+            assert_eq!(texts(&scene, content), 1, "the value {content} has a tick at the bar");
         }
         for name in ["x", "u", "t, a row per output"] {
             assert_eq!(texts(&scene, name), 1, "{name} is named");
