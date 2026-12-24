@@ -7,7 +7,7 @@
 use super::contracts::Stepped;
 use super::invariants::{overshoot_per_step, sum_compensated};
 use super::steps::each_step;
-use super::{Case, Check, Failure, each_run};
+use super::{Case, Check, Failure, Shared, each_run};
 use crate::contract::{BurgersScheme, Method, System};
 
 /// After every step n, the entropy Σ ūᵢ² exceeds the entropy before the step, and the initial
@@ -47,12 +47,13 @@ use crate::contract::{BurgersScheme, Method, System};
 pub(super) fn entropy_decay<S: BurgersScheme>(
     cases: &[Case],
     method: Method,
+    shared: &mut Shared,
 ) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the entropy check runs at least one case");
     let check = Check::EntropyDecay { method };
     let constant = overshoot_per_step(System::Burgers, method);
     assert!(constant >= 1.75, "the extra step covers the comparison's 3.5ε N M² for K ≥ 1.75");
-    each_run::<Stepped<S>, _>(cases, |case, problem| {
+    each_run::<Stepped<S>, _>(cases, shared, |case, problem, _| {
         let initial = problem.initial();
         let entropy_initial = entropy_of(initial.averages());
         let magnitude = initial.largest();
