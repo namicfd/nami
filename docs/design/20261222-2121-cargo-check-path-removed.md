@@ -93,7 +93,8 @@ ratchet and the nightly's cargo-gamma on cargo for now.
   `ci_gate_checks_the_passes_with_bazel_s_xtask` and
   `ci_gate_checks_the_results_version_increment` pin the two steps after it.
   `xtask/tests/workflow_runners.rs` pins the `runs-on:` line.
-- Point 3: `ci_gate_reruns_the_determinism_hash`, in the same file.
+- Point 3: `ci_gate_reruns_the_determinism_hash`, in the same file, which pins the command of
+  `//:determinism` and its data to the letter.
 - Point 4: `xtask/tests/task_passes.rs`, with a fake Bazel, and the unit tests of
   `xtask/src/task/acceptance.rs`. That the wrappers print libtest's lines is what every acceptance
   run rests on: without them it fails.
@@ -118,6 +119,16 @@ ratchet and the nightly's cargo-gamma on cargo for now.
     which runs that script, still ends with it (point 6).
   - Tidy's `cross-ref` no longer reports a citation, below `docs/`, of the three deleted commands
     and the three deleted files named at the end of this section.
+  - `bare metal` is no longer a required check of its own (point 5).
+  - `taskui.yml` no longer runs for a change to `.config/**` or `.github/actions/setup/**` alone:
+    both of its path filters, `pull_request` and `push`, drop the two. Only the deleted cargo
+    steps read them. Neither of its jobs is a required check.
+  - Tests of the tooling are deleted: `xtask/tests/ci_gate_recipes.rs` and most of
+    `xtask/tests/workflows.rs`. They held the cargo jobs, the `justfile` and the Bazel job in
+    step, and read which commands of a workflow, a recipe or a script run the tests, so that no
+    such step could be skipped or fail unseen. For `gate` the pins under Enforcement stand in
+    their place, and the macOS and mutation jobs keep checks of their own. No test looks any more
+    for a step in another job, an action or a script that runs the workspace's tests.
 - **`.config/nextest.toml` has no gate that reads it.** It stays as it is, by the ruling, for whoever
   runs nextest by hand.
 - **On GitHub's runners the gate builds cold.** A fork's pull request, and every run while
