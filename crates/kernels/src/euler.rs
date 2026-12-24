@@ -470,7 +470,8 @@ fn pressure_two_rarefactions(sides: Sides, parameters: EulerParameters) -> f64 {
 
 /// The factor √(1 + (γ + 1)/(2γ) (p̂ − p)₊ / p): how much faster than sound the outer wave into
 /// the state `ahead`, of pressure p, can move when the pressure behind it is at most
-/// `pressure_behind`, p̂. It is 1 for a rarefaction, whose head moves at the sound speed.
+/// `pressure_behind`, p̂. It is 1 where p̂ ≤ p. The estimate p̂ can exceed p even where the exact
+/// wave is a rarefaction, whose head moves at the sound speed, and that only widens the bound.
 fn shock_factor(ahead: EulerPrimitive, pressure_behind: f64, parameters: EulerParameters) -> f64 {
     let gamma = parameters.gamma;
     debug_assert!(ahead.pressure > 0.0, "the factor divides by a positive pressure");
