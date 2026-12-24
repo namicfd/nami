@@ -130,8 +130,8 @@ replacement, not only the offence.
 
 ## 5. Make the documents agree
 
-No check asks for a tag, so a rule may merge untagged, and `cargo xtask rules` lists it. A rule
-whose tag you add makes the PR wait for the owner, since the style guide is core.
+No check asks for a new rule's tag, so a rule may merge untagged, and `cargo xtask rules` lists it.
+A rule whose tag you add makes the PR wait for the owner, since the style guide is core.
 
 - Tag the rule in `docs/TIGER_STYLE.md`: `[tidy:<id>]`, `[clippy:<lint>]`, `[rustc:<lint>]` or
   `[dylint:<lint>]`. If the rule is new, add its paragraph there: the rule, its reason and an
