@@ -603,12 +603,13 @@ mod tests {
     };
     use image::Rgba;
 
-    use super::{BoardView, STILL_READING};
+    use super::{BoardView, CARD, STILL_READING};
     use crate::app::{self, Scope, testing};
     use crate::board::{self, Board, Rect};
-    use crate::headless::{Shot, WINDOW, headless_app, render};
+    use crate::headless::{SceneWindow, Shot, WINDOW, headless_app, render};
     use crate::live::{PERIOD, Source};
     use crate::model;
+    use crate::scene::Area;
 
     /// The colour, as `0x00RRGGBB`, of the device pixel at the logical point `(left, top)`.
     fn colour_at(shot: &Shot, left: u16, top: u16) -> u32 {
@@ -714,6 +715,70 @@ mod tests {
                 assert!(pixels_of(&shot, top, label) > 0, "{}'s task ID", card.task);
                 assert!(pixels_of(&shot, bottom, note) > 0, "{}'s state word", card.task);
             }
+        }
+    }
+
+    /// The distances from the left side of `rect` to the first column with text and to the end of
+    /// the last one. Text is what has more blue than halfway: the dark theme's text has, and its
+    /// backgrounds and a done card's edge have not.
+    fn text_columns(shot: &Shot, rect: Rect) -> (u16, u16) {
+        let blue = |left: u16, top: u16| colour_at(shot, left, top).to_be_bytes()[3];
+        let inked = |column: &u16| {
+            (rect.top..rect.top + rect.height).any(|top| blue(rect.left + column, top) >= 0x80)
+        };
+        let first = (0..rect.width).find(inked).expect("the area has text");
+        let last = (0..rect.width).rev().find(inked).expect("the area has text");
+        (first, last + 1)
+    }
+
+    /// The lengths, in logical pixels, that the zoom scales in the lane `alpha` and its card
+    /// `a-done` at `percent`: the widths of the heading, the task ID and the state word, the place
+    /// where the task ID begins, the width of the card's edge and the reach of its round corner.
+    fn drawn_lengths(percent: u16) -> [(&'static str, u16); 6] {
+        let window = app::WINDOW;
+        let zoomed = testing::state().after(&app::Action::Zoom(percent)).expect("a zoom");
+        let scene = zoomed.scene(window);
+        let area = |name: &str| {
+            let element = scene.elements.iter().find(|element| element.identifier == name);
+            let Area { left, top, width, height } = element.expect("it is shown").area;
+            let distance = |side: i16| u16::try_from(side).expect("it begins in the window");
+            Rect { left: distance(left), top: distance(top), width, height }
+        };
+        let (heading, card) = (area("alpha"), area("a-done"));
+        let mut opened = SceneWindow::open(scene, window).expect("it opens (see headless.rs)");
+        let shot = opened.shot().expect("the board renders (see headless.rs's tests)");
+        let half = card.height.div_euclid(2);
+        let columns = |from: Rect| text_columns(&shot, from);
+        let width = |(first, end): (u16, u16)| end - first;
+        let label = columns(Rect { height: half, ..card });
+        let note = columns(Rect { top: card.top + half, height: half, ..card });
+        let right = card.left + card.width - 1;
+        let edge = (0..card.width)
+            .find(|column| colour_at(&shot, card.left + column, card.top + half) != 0x002F_7D4F);
+        let corner =
+            (0..card.width).find(|column| colour_at(&shot, right - column, card.top) == CARD);
+        [
+            ("the heading's width", width(columns(heading))),
+            ("the task ID's width", width(label)),
+            ("the state word's width", width(note)),
+            ("the task ID's start", label.0),
+            ("the edge's width", edge.expect("the edge ends")),
+            ("the corner's reach", corner.expect("the corner ends")),
+        ]
+    }
+
+    // Goal: the zoom scales a heading's text and a card's texts, padding, edge and round corners,
+    // as it does their places. Method: measure each in the picture at full and at double size: the
+    // second length is twice the first, give or take two pixels for the glyphs' rounding and the
+    // smoothing. The shortest, the edge, is four pixels at full size, so one that does not grow is
+    // farther off than that.
+    #[test]
+    fn the_zoom_scales_what_is_drawn() {
+        let (full, double) = (drawn_lengths(100), drawn_lengths(200));
+        assert_eq!(full[4].1, 4, "the edge at full size");
+        for ((name, small), (_, large)) in full.into_iter().zip(double) {
+            assert!(small >= 4, "{name} is long enough to tell, not {small}");
+            assert!(large.abs_diff(2 * small) <= 2, "{name}: {small}, then {large}");
         }
     }
 

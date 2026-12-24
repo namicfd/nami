@@ -415,6 +415,31 @@ mod tests {
         assert_eq!(differing(&frames[0], &frames[3]), 0, "back at the first scene");
     }
 
+    // Goal: a frame of one colour is refused exactly while a whole card lies in the window, so that
+    // a lost picture is an error and a view moved off the board is none. Method: a scene moved off
+    // the board draws no card, which is a real frame of one colour; then the window is told that a
+    // card lies in it, as if the renderer had lost that card.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_blank_frame_is_refused_only_with_a_whole_card() {
+        let start = state::testing::state();
+        let far = state::Pan { left: -state::PAN_MAX, top: 0 };
+        let away = start.after(&state::Action::Pan(far)).expect("a pan");
+        let mut window = SceneWindow::open(start.scene(WINDOW), WINDOW).expect(RENDERS);
+        assert!(window.card, "the first scene has a whole card");
+        window.show(away.scene(WINDOW)).expect("the window is open");
+        let blank = window.shot().expect("no card is missing from the frame");
+        assert!(is_one_colour(&blank.image), "nothing lies in the window");
+        window.card = true;
+        let refused = window.shot().map(|shot| shot.image.dimensions());
+        let error = refused.expect_err("a card is missing from the frame");
+        let why = "the board rendered as one colour: nothing was drawn";
+        assert_eq!(error.to_string(), why, "{error:#}");
+        window.show(start.scene(WINDOW)).expect("the window is open");
+        assert!(window.card, "the first scene again");
+        assert!(!is_one_colour(&window.shot().expect(RENDERS).image), "its cards are drawn");
+    }
+
     /// How many pixels differ between two images of one size.
     #[cfg(not(target_os = "macos"))]
     fn differing(first: &RgbaImage, second: &RgbaImage) -> usize {
