@@ -165,7 +165,7 @@ pub struct SignalSpeeds {
 
 impl SignalSpeeds {
     /// The bounds of a fan that no finite `f64`s are known to hold, such as that of two streams
-    /// that collide at thousands of times their sound speed: (−∞, ∞).
+    /// of gas that collide at a thousand times their sound speed at a γ near 1: (−∞, ∞).
     ///
     /// They are true bounds that no flux can be computed with. A solver returns a false flag for
     /// them, and no other complaint, so that the loop over the row stops the run with a message

@@ -416,7 +416,7 @@ mod tests {
             bounds: [-1.613_200_909_557_803_3, 0.881_245_128_924_647_2],
             margin: 4.0e-15,
         },
-        // Streams that collide so fast that p̂/p is 5e304, near the largest that is bounded.
+        // Streams that collide so fast that p̂/p is 5.7e304, near the largest that is bounded.
         Row {
             gamma: 1.001,
             sides: [[1.0, 840.0, 1.0], [1.0, -840.0, 1.0]],
@@ -424,7 +424,7 @@ mod tests {
             bounds: [-2.379_544_490_860_635e152, 2.379_544_490_860_635e152],
             margin: 8.0e-13,
         },
-        // Subnormal pressures, whose γp has 13 bits.
+        // Subnormal pressures, whose γp has 14 and 13 bits.
         Row {
             gamma: 1.4,
             sides: [[1.0, 1.0e-160, 3.0e-320], [1.0, -1.0e-160, 2.0e-320]],
@@ -466,9 +466,10 @@ mod tests {
 
     // Goal: `libm`'s functions are within one unit in the last place, as the proof assumes, where
     // their error is large: 0.848 of a unit for `log`, 0.900 for `log1p` and 0.908 for `expm1`. The
-    // last two arguments are Musl's and FreeBSD's worst in the paper that the module doc cites, and
-    // the first is the worst that random searches found. Method: the exact values, in 60-digit
-    // decimal arithmetic, lie between the two neighbouring `f64`s given here.
+    // last two arguments are the worst in the paper that the module doc cites, for Musl's `log1p`
+    // and for Musl's and FreeBSD's `expm1`, and the first is the worst that random searches found.
+    // Method: the exact values, in 60-digit decimal arithmetic, lie between the two neighbouring
+    // `f64`s given here.
     #[test]
     fn libm_is_within_one_unit() {
         let cases = [

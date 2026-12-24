@@ -43,8 +43,8 @@
 //! **Rounding.** The bounds are guaranteed in `f64`, for every γ in (1, 5/3] and every two
 //! admissible states (ADR-0036, point 2): λ⁻ and λ⁺ are computed in a form whose rounding error
 //! does not grow as γ → 1, and each operation is rounded away from the fan. The private module
-//! `fan` has the formula, the proof and its assumption about `libm`. The margin is a few units in
-//! the last place on ordinary data.
+//! `fan` has the formula, the proof and its assumption about `libm`. The margin is about
+//! 3 · 10⁻¹⁵ of the speed for Sod's problem, and larger for stronger shocks.
 //!
 //! That the bounds hold both states' ranges, whose ends are rounded to nearest, is exact too: `min`
 //! and `max` return one of their arguments, and the bound of a state's own side is computed by the
