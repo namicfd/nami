@@ -1544,7 +1544,7 @@ mod tests {
     }
 
     // Goal: the walk reads sources below no skipped directory, and the documents with rules,
-    // and nothing below the root's `docs/`, `.git/` and `target/`, `lints/target/`, tidy's
+    // and nothing else below the root's `docs/`, `.git/` and `target/`, `lints/target/`, tidy's
     // fixtures or the root `.claude/`; a directory of the same name elsewhere is read.
     #[test]
     fn walked_files_are_recognised() {
