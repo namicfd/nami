@@ -730,9 +730,12 @@ mod tests {
     }
 
     // Goal: reflecting the problem swaps the states and negates u, and the bounds change places
-    // and signs bit for bit. The data round, and none gives a bound of zero. The code's sum
-    // `(c_L + c_R) − ½(γ − 1)(u_R − u_L)` is symmetric, and `c_L + (c_R − ½(γ − 1)(u_R − u_L))` is
-    // not: at γ = 7/5 each of the first two pairs of `others` fails with it.
+    // and signs bit for bit. The data round, and none gives a bound of zero. They are symmetric
+    // because `fan` orders the two sides by their pressures, or by their densities where those are
+    // equal, and gives both sides one bound on p̂/p − 1 where the pressures are equal. At each γ,
+    // the data catch a break of each of the three: the order of the pressures by Toro's test 1 and
+    // the first three pairs of `others`, that of the densities by its sixth pair, and the one bound
+    // by its last two, whose states collide so fast that the bounds are not the widened ones.
     #[test]
     fn the_fan_bounds_are_mirror_symmetric_bitwise() {
         let others = [
@@ -741,6 +744,9 @@ mod tests {
             [[0.3, 0.7, 1.1], [0.9, -0.4, 0.2]],
             [[1.3, 0.1, 0.6], [1.1, 0.3, 0.7]],
             [[0.01, 0.0, 0.01], [1000.0, 0.0, 1000.0]],
+            [[0.1, 12.5, 0.7], [2.8, -17.9, 0.7]],
+            [[1.0, 10.0, 1.0], [1.0, -10.0, 1.0]],
+            [[0.7, 30.0, 1.3], [0.7, -19.0, 1.3]],
         ];
         for gamma in [1.1, DIATOMIC, EulerParameters::GAMMA_MAX] {
             let parameters = EulerParameters::new(gamma);

@@ -19,6 +19,9 @@
 //! p̂/p_B − 1 = (p_A/p_B) (p̂/p_A) − 1.
 //! ```
 //!
+//! Where the pressures are equal, the last line is the one above it, and its bound is taken for
+//! both, so that neither side is preferred.
+//!
 //! For γ → 1, e and g shrink like h, and so do their errors, so the division by h leaves an error
 //! of a few units in the last place of the terms of g/h. Where g ≤ 0, p̂ is at most both pressures
 //! (or N ≤ 0, where the fan opens a vacuum), both outer waves are rarefactions, and q = 1.
@@ -230,13 +233,14 @@ impl Collision {
     fn excesses(self, parameters: EulerParameters) -> [f64; 2] {
         let excess_low = self.excess_low(parameters);
         debug_assert!(excess_low >= 0.0, "only the positive part of the excess counts");
-        if excess_low > 0.0 {
+        if excess_low > 0.0 && self.low.pressure < self.high.pressure {
             let ratio = above(self.low.pressure / self.high.pressure);
             debug_assert!(ratio > 0.0, "the pressures are positive");
             let excess_high = above(above(ratio * above(1.0 + excess_low)) - 1.0);
             [excess_low, if excess_high > 0.0 { excess_high } else { 0.0 }]
         } else {
-            [0.0, 0.0]
+            // Both are 0, or the pressures are equal and the two are one number, with one bound.
+            [excess_low, excess_low]
         }
     }
 }
@@ -247,7 +251,8 @@ impl Collision {
 /// Under (left, right, u) → (right, left, −u) they change places and signs bit for bit: the sides
 /// are ordered by their pressures, and by their densities where those are equal, so that the
 /// arithmetic does not depend on which one is the left one. Two states with the same pressure and
-/// density have the same sound speed, and either order gives the same bits.
+/// density have the same sound speed, and the same bound on p̂/p − 1 ([`Collision::excesses`]), so
+/// that either order gives the same bits.
 pub(super) fn wave_bounds(
     left: EulerPrimitive,
     right: EulerPrimitive,
