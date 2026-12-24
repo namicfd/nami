@@ -9,6 +9,8 @@
   checks on the wave-speed bounds.
 - Changed: 2026-12-23, #1122, ruled by the maintainer: the Context drops the freeze of ADRs, which
   ADR-20261222-1352 ended
+- Changed: 2026-12-24, #1278, ruled by the maintainer: Enforcement, Tests, names a test that sees
+  `LocalLaxFriedrichs::flux` itself return a false flag, where it said that none does
 
 ## Context
 
