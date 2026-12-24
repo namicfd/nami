@@ -202,7 +202,8 @@ From `m3-reference-contract`:
   a rounding bound that the session derives, as a number of units 2⁻⁵³ per step times the steps
   taken. ADR-0007's table asks for "exact or a few ULP"; a few ULP a step is looser, and needs that
   row edited (open question 2). Prototype: over 2 beds, 3 water levels, 3 grids, every scheme
-  of the rows: |hu|/√g and |h + b − η₀| stayed within 2 units of 2⁻⁵³ per step taken, with h + b ≤ 1.
+  of the rows: |hu|/√g and |h + b − η₀| stayed within 2 units of 2⁻⁵³ per step taken, with
+  h + b ≤ 1.
   A centred source without the hydrostatic step gives |hu|/√g = 0.016 at N = 64, some 10¹⁴ units.
 
 From `m3-reference-riemann`, for every row, derived as M2's are, with no measured ceiling on a
@@ -366,12 +367,17 @@ bound, and `AdmissibleStates` (Numerics). It has no source yet. The module doc d
 with the concavity of φ.
 
 The face frame asserts that the direction is x or y. The tests compare bits where the values are
-dyadic. The bounds hold the exact outer wave speeds of the anchor's five tests, with the printed
-speeds (Tables 11 and 12) widened by half a unit of their last digit, since some are rounded
-outward. Before the widening of Numerics, they are the paper's TMSb values for tests 1, 2 and 5.
+dyadic. The bounds hold the outer wave speeds S_L and S_R that Tables 12 and 11 print for the
+anchor's five tests: lower ≤ S_L + 0.00005 and upper ≥ S_R − 0.00005, since the table rounds some
+speeds outward. Before the widening of Numerics, the bounds are the paper's TMSb values for tests
+1, 2 and 5.
 **The printed TMSb values of tests 3 and 4 do not follow from the paper's own Theorem 5,** which
-gives −0.5284 and 4.3776, and 55.8813 and 61.6253, so no test compares with them. Equal depths with
-a velocity difference of round-off size give finite bounds.
+gives −0.5284 and 4.3776, and 55.8813 and 61.6253, so no test compares with them.
+
+A test of the chord's degenerate case asserts on the depth ĥ itself: it is finite, and between the
+smaller depth and h_RR up to rounding, on a pair of states for which the test also asserts that the
+unguarded denominator is 0, such as h_L = h_R = 1, u_L = 1.4667e−16 and u_R = 0. The bounds alone
+would hide a NaN, since `ĥ > h_L` is then false.
 
 ### m3-source-terms
 
@@ -404,7 +410,8 @@ Numerics. Both compute b* and h* with one shared function, so that they agree bi
 Tests: on a flat bed the flux is the inner solver's, bitwise; at rest over a submerged step the
 flux difference equals the source, bitwise, with g = 9.8 and dyadic h and b for which
 ½g(h*²_hi − h*²_lo) rounds differently, which the test asserts, such as h* = 0.75 and 0.6875; the
-flux of the bed is zero; the flux and the source are mirror symmetric; h*_K ≤ 0 on either side clears the flag.
+flux of the bed is zero; the flux and the source are mirror symmetric; h*_K ≤ 0 on either side
+clears the flag.
 
 ### m3-combinations
 
