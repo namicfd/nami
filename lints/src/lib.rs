@@ -240,19 +240,22 @@ dylint_linting::declare_lint! {
     /// ### What it does
     ///
     /// Reports a parameter or return type of a function declared visible outside its own module,
-    /// and the type of any field of a struct, enum variant or union, that is or holds `usize`
-    /// once aliases and associated types are resolved, such as `Idx` after `type Idx = usize;`
-    /// or `&[Idx]`. A method of a trait's definition is as visible as its trait. The module
-    /// `base::index` is exempt, and so is the method of a trait's `impl`, whose signature the
-    /// trait dictates. An array length and a const generic are `usize` by the language, and are
-    /// not reported.
+    /// the type of any field of a struct, enum variant or union, and any associated type that a
+    /// trait's `impl` sets, such as the `Item` of an `Iterator`, if it is or holds `usize` once
+    /// aliases and associated types are resolved, such as `Idx` after `type Idx = usize;` or
+    /// `&[Idx]`. A method of a trait's definition is as visible as its trait. The module
+    /// `base::index` is exempt, and so are the methods of a trait's `impl`, whose signature the
+    /// trait dictates but for the types that the `impl` chooses, and `Index::Output`, whose
+    /// element is reported at the field that stores it. An array length and a const generic are
+    /// `usize` by the language, and are not reported.
     ///
     /// Locals are out of scope, whether their type is written or inferred: `values.len()`, the
     /// position from `enumerate` and the bounds of a slice are `usize`, and must stay usable. Not
     /// seen either: a private function (tidy's `usize` reports one that names `usize`), a
-    /// constant or static, associated ones included, a function in an `extern` block, a closure, a
-    /// bound such as `F: Fn(Idx)` or `impl Iterator<Item = Idx>`, and a `usize` inside a type
-    /// that shows none in its arguments, such as a struct of another crate.
+    /// constant or static, associated ones included, a type that an `impl` puts in for a trait's
+    /// type parameter, the return type of an `async fn`, a function in an `extern` block, a
+    /// closure, a bound such as `F: Fn(Idx)` or `impl Iterator<Item = Idx>`, and a `usize` inside
+    /// a type that shows none in its arguments, such as a struct of another crate.
     ///
     /// ### Why is this bad?
     ///

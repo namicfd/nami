@@ -1,6 +1,6 @@
 // UI test for `nami_usize_alias`: `usize` in a public signature or in any field fires, behind an
-// alias, an associated type or another type; locals, array lengths, const generics, private
-// functions, trait impls and distinct types do not.
+// alias, an associated type or another type, and in an associated type that an `impl` sets; locals,
+// array lengths, const generics, private functions, methods of trait impls and others do not.
 
 // rustc knows the lint's name in a lint-level attribute. An unregistered lint would make rustc
 // warn here that the name is unknown.
@@ -172,6 +172,53 @@ pub fn locals(values: &[f64]) -> f64 {
         }
     }
     sum
+}
+
+// Each iterator here yields a `usize`, which its `impl` chooses as the trait's `Item`.
+pub struct Walk(u32);
+
+impl Iterator for Walk {
+    type Item = Idx;
+
+    fn next(&mut self) -> Option<Idx> {
+        self.0 = self.0.checked_sub(1)?;
+        usize::try_from(self.0).ok()
+    }
+}
+
+pub struct WalkWritten(u32);
+
+impl Iterator for WalkWritten {
+    type Item = (usize, f64);
+
+    fn next(&mut self) -> Option<(usize, f64)> {
+        self.0 = self.0.checked_sub(1)?;
+        usize::try_from(self.0).ok().map(|position| (position, 0.0))
+    }
+}
+
+// A private type too: generic code hands the associated type on.
+struct WalkPrivate(u32);
+
+impl Iterator for WalkPrivate {
+    type Item = Idx;
+
+    fn next(&mut self) -> Option<Idx> {
+        self.0 = self.0.checked_sub(1)?;
+        usize::try_from(self.0).ok()
+    }
+}
+
+// Silent: a typed iterator, and an element that is no `usize`.
+pub struct WalkTyped(u32);
+
+impl Iterator for WalkTyped {
+    type Item = CellIndex;
+
+    fn next(&mut self) -> Option<CellIndex> {
+        self.0 = self.0.checked_sub(1)?;
+        Some(CellIndex(self.0))
+    }
 }
 
 fn main() {}

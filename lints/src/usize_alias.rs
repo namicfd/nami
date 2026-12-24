@@ -14,7 +14,10 @@
 //!   `pub(crate)` counts as public, except at the crate's root, where it says no more than no `pub`
 //!   at all;
 //! - every field of a struct, an enum's variant and a union, private ones too: a field is storage,
-//!   which ADR-0002 wants in `u32`.
+//!   which ADR-0002 wants in `u32`;
+//! - every associated type that a trait's `impl` sets, such as the `Item` of an `Iterator`,
+//!   whatever the visibility of the trait and of the type: the `impl` chooses it, and its methods
+//!   and generic code hand it on. `Index::Output` is exempt (below).
 //!
 //! # Not checked, and why
 //!
@@ -23,19 +26,25 @@
 //!   Rust's slices are, and must stay usable. The lint cannot tell the two uses apart, so a local
 //!   index is for review.
 //! - The module `index` of the crate `base`, with everything below it: it owns the conversions.
-//! - The methods of a trait's `impl`: the trait dictates their signature (`Index<usize>::index`).
-//!   The definition of a local trait is read instead, like any other signature.
+//! - The methods of a trait's `impl`: the trait dictates their signature, but for the types that
+//!   the `impl` chooses. Of those, an associated type is reported where the `impl` sets it, and a
+//!   trait's type parameter is a known gap (below). The definition of a local trait is read like
+//!   any other signature.
+//! - `Index::Output`: it is the type of an element that the indexed value stores, so a `usize`
+//!   there is reported at the field that stores it, not a second time.
 //! - An array's length and the value of a const generic: the language makes them `usize`.
 //!
 //! # Known gaps
 //!
 //! - A private function whose signature hides `usize` behind another name. Tidy reports a `type`
-//!   alias of `usize` where nami declares it, and the name `usize` in any signature, but not an
-//!   associated type of an `impl`, such as `type Position = usize;`.
+//!   alias of `usize` where nami declares it, and the name `usize` in any signature.
 //! - The type of a constant or static. Tidy reports a public free one that names `usize`. Neither
 //!   check reports an associated constant, as in `impl Mesh { pub const GHOSTS: usize = 2; }`.
 //! - Bounds: `F: Fn(Idx)`, `where I: Iterator<Item = Idx>`, and the `Item` of an argument or return
 //!   type `impl Iterator<Item = Idx>`.
+//! - The return type of an `async fn`, which the compiler wraps in a `Future`. Tidy's `async` rule
+//!   refuses the function itself.
+//! - An `Index::Output` of `usize` whose element is not stored in a field of a local type.
 //! - Functions in `extern` blocks, and closures.
 //! - A type that holds `usize` in its own fields but shows none in its arguments, such as a struct
 //!   of another crate. A local one is reported at its field.
@@ -59,15 +68,42 @@ pub fn check_item(context: &LateContext<'_>, lint: &'static Lint, item: &Item<'_
     }
 }
 
-/// Reports `usize` in the signature of an inherent method that is visible outside its module. A
-/// method of a trait's `impl` is skipped: the trait dictates its signature.
+/// Reports `usize` in the signature of an inherent method that is visible outside its module, and
+/// in an associated type that a trait's `impl` sets. A method of a trait's `impl` is skipped: the
+/// trait dictates its signature, but for the types that the `impl` chooses.
 pub fn check_impl_item(context: &LateContext<'_>, lint: &'static Lint, item: &ImplItem<'_>) {
-    let ImplItemKind::Fn(sig, _) = item.kind else {
+    let member = item.owner_id.def_id;
+    let in_trait_impl = context.tcx.trait_impl_of_assoc(member.to_def_id()).is_some();
+    match item.kind {
+        ImplItemKind::Fn(sig, _) if !in_trait_impl => {
+            check_signature(context, lint, member, sig.decl);
+        }
+        ImplItemKind::Type(written) => check_associated_type(context, lint, item, written.span),
+        ImplItemKind::Fn(..) | ImplItemKind::Const(..) => {}
+    }
+}
+
+/// Reports `usize` in the associated type `item` of an `impl`, written at `span`, unless it is
+/// `Index::Output`, the type of a stored element, which is reported at the field that stores it.
+fn check_associated_type(
+    context: &LateContext<'_>,
+    lint: &'static Lint,
+    item: &ImplItem<'_>,
+    span: Span,
+) {
+    let associated = item.owner_id.def_id;
+    let implemented = context
+        .tcx
+        .trait_impl_of_assoc(associated.to_def_id())
+        .map(|implementation| context.tcx.impl_trait_id(implementation));
+    let is_index = implemented.is_some() && implemented == context.tcx.lang_items().index_trait();
+    if is_index || is_in_index_module(context, associated) {
         return;
-    };
-    let in_trait_impl = context.tcx.trait_impl_of_assoc(item.owner_id.to_def_id()).is_some();
-    if !in_trait_impl {
-        check_signature(context, lint, item.owner_id.def_id, sig.decl);
+    }
+    let chosen = context.tcx.type_of(associated).instantiate_identity().skip_norm_wip();
+    if holds_usize(context, chosen) {
+        let place = format!("the associated type `{}` that this `impl` sets", item.ident);
+        report(context, lint, span, &place);
     }
 }
 
