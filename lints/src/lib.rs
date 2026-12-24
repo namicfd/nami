@@ -8,6 +8,8 @@
 //!   on everything).
 //! - `nami_underscore_must_use`: no `#[must_use]` value bound to an `_name` and dropped
 //!   (`TIGER_STYLE.md`, Errors).
+//! - `nami_usize_alias`: no `usize` in a public signature or a field outside `base::index`, after
+//!   aliases are resolved (ADR-0002).
 //!
 //! What every lint misses: the repository's own tools, which the gate does not lint
 //! (ADR-20261223-0701), and code that the gate does not compile. A gate's dylint step builds every
@@ -35,6 +37,7 @@ mod recursion;
 mod same_type_params;
 mod unbounded_for;
 mod underscore_must_use;
+mod usize_alias;
 
 use rustc_hir::Expr;
 use rustc_lint::{LateContext, LateLintPass, LintStore};
@@ -233,6 +236,66 @@ impl<'tcx> LateLintPass<'tcx> for NamiUnderscoreMustUse {
     }
 }
 
+dylint_linting::declare_lint! {
+    /// ### What it does
+    ///
+    /// Reports a parameter or return type of a function that is visible outside its own module,
+    /// and the type of any field of a struct, enum variant or union, that is or holds `usize`
+    /// once aliases and associated types are resolved, such as `Idx` after `type Idx = usize;`
+    /// or `&[Idx]`. A method of a trait's definition is as visible as its trait. The module
+    /// `base::index` is exempt, and so is the method of a trait's `impl`, whose signature the
+    /// trait dictates. An array length and a const generic are `usize` by the language, and are
+    /// not reported.
+    ///
+    /// Locals are out of scope, whether their type is written or inferred: `values.len()`, the
+    /// position from `enumerate` and the bounds of a slice are `usize`, and must stay usable. Not
+    /// seen either: a private function (tidy's `usize` reports one that names `usize`), a
+    /// constant or static whose type is an alias, a function in an `extern` block, a closure, a
+    /// bound such as `F: Fn(Idx)` or `impl Iterator<Item = Idx>`, and a `usize` inside a type
+    /// that shows none in its arguments, such as a struct of another crate.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// Indices and counts are `u32` newtypes, so that the compiler refuses a cell index where a
+    /// face index belongs, and only `base::index` converts them (ADR-0002). An alias of `usize`
+    /// looks like such a type and is none.
+    pub NAMI_USIZE_ALIAS,
+    Deny,
+    "`usize` in a public signature or a field, after aliases are resolved (ADR-0002)"
+}
+
+dylint_linting::declare_lint_pass!(NamiUsizeAlias => [NAMI_USIZE_ALIAS]);
+
+impl<'tcx> LateLintPass<'tcx> for NamiUsizeAlias {
+    fn check_item(&mut self, context: &LateContext<'tcx>, item: &'tcx rustc_hir::Item<'tcx>) {
+        usize_alias::check_item(context, NAMI_USIZE_ALIAS, item);
+    }
+
+    fn check_impl_item(
+        &mut self,
+        context: &LateContext<'tcx>,
+        item: &'tcx rustc_hir::ImplItem<'tcx>,
+    ) {
+        usize_alias::check_impl_item(context, NAMI_USIZE_ALIAS, item);
+    }
+
+    fn check_trait_item(
+        &mut self,
+        context: &LateContext<'tcx>,
+        item: &'tcx rustc_hir::TraitItem<'tcx>,
+    ) {
+        usize_alias::check_trait_item(context, NAMI_USIZE_ALIAS, item);
+    }
+
+    fn check_field_def(
+        &mut self,
+        context: &LateContext<'tcx>,
+        field: &'tcx rustc_hir::FieldDef<'tcx>,
+    ) {
+        usize_alias::check_field(context, NAMI_USIZE_ALIAS, field);
+    }
+}
+
 /// Registers the lints. dylint calls this once per compiler session.
 ///
 /// dylint finds this function by its symbol name, so the name must not be mangled, and no other
@@ -258,6 +321,8 @@ pub fn register_lints(_session: &Session, lint_store: &mut LintStore) {
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUnboundedFor)));
     lint_store.register_lints(&[NAMI_UNDERSCORE_MUST_USE]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUnderscoreMustUse)));
+    lint_store.register_lints(&[NAMI_USIZE_ALIAS]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUsizeAlias)));
 }
 
 // Goal: each lint fires exactly on the cases in `ui/`, compared against the expected output in
