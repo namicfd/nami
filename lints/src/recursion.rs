@@ -116,7 +116,9 @@
 //!
 //! The search from one function is bounded in instances and in call depth. A function whose
 //! search hits a bound is reported too, because it was not shown to be free of recursion. That
-//! happens when a callee calls itself with generic arguments that grow with every call. The
+//! happens when a callee calls itself with generic arguments that grow with every call. The walk
+//! over the bounds of a function of another crate is bounded in the functions and traits it
+//! reaches, and a function whose search meets one past that bound is reported too. The
 //! types that one dropped value holds are bounded too, and a function whose search meets a
 //! value past that bound is reported in the same way, as is one whose search meets a dropped
 //! value, or a type it holds, that does not normalize, or whose `Drop` impl does not resolve
@@ -158,7 +160,8 @@
 //! - A call back from a function of another crate is seen only where a bound of that function leads
 //!   to it with the types of the call. Missed are an impl that the function reaches through `dyn
 //!   Trait`, as `DebugStruct::field` reaches the `Debug` impl of a field, and a bound whose
-//!   arguments do not normalize.
+//!   arguments do not normalize, or name an associated type of itself that no `where` clause
+//!   resolves, as `C::Next::Next`.
 //! - A method with type or const parameters of its own that a function of another crate calls back
 //!   is searched with all of its parameters abstract, those of its impl included, since what the
 //!   caller passes is not known (`called_back`). A cycle that only some instantiation closes is
@@ -378,7 +381,10 @@ struct Step<'tcx> {
 
 /// A function of another crate may call back into more than `INSTANCES_PER_ROOT_MAX` functions
 /// and traits.
-struct CallbacksUnbounded;
+struct CallbacksUnbounded {
+    /// The function of the other crate.
+    foreign: DefId,
+}
 
 /// What the search from one function found.
 enum Outcome<'tcx> {
@@ -386,9 +392,11 @@ enum Outcome<'tcx> {
     Acyclic,
     /// One shortest call path from the function back to itself, both ends included.
     Cycle(Vec<Step<'tcx>>),
-    /// The search hit `INSTANCES_PER_ROOT_MAX` or `CALL_DEPTH_MAX`, in this function, or a call
-    /// in this function hit the first of them in `callbacks`.
+    /// The search hit `INSTANCES_PER_ROOT_MAX` or `CALL_DEPTH_MAX`, in this function.
     Unbounded(LocalDefId),
+    /// This function calls a function of another crate, the second, whose bounds lead to more than
+    /// `INSTANCES_PER_ROOT_MAX` functions and traits.
+    UnboundedCallbacks(LocalDefId, DefId),
     /// A value that the function drops holds more than `DROPPED_TYPES_MAX` types.
     UnboundedDrop(LocalDefId),
     /// A value that the function drops, or a type it holds, does not normalize or has a `Drop`
@@ -420,6 +428,15 @@ pub fn check_crate(context: &LateContext<'_>, lint: &'static Lint) {
                  deep. The search stopped in `{}`, which probably calls itself with generic \
                  arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)",
                 tcx.def_path_str(stopped_in.to_def_id())
+            ),
+            Outcome::UnboundedCallbacks(caller, foreign) => format!(
+                "`{name}` cannot be shown to be free of recursion: the search reached `{}`, \
+                 which calls `{}` of another crate, whose bounds lead to more than \
+                 {INSTANCES_PER_ROOT_MAX} functions and traits. Most likely an impl of one of the \
+                 traits has an associated type that grows without end: call the function with \
+                 types whose bounds end (ADR-0006)",
+                tcx.def_path_str(caller.to_def_id()),
+                tcx.def_path_str(foreign)
             ),
             // The type is not printed: it is what grew too large.
             Outcome::UnboundedDrop(stopped_in) => format!(
@@ -1111,8 +1128,11 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
             Err(DropUnknown::TooLarge) => return Outcome::UnboundedDrop(function),
             Err(DropUnknown::Unnormalized) => return Outcome::UnnormalizedDrop(function),
         }
-        let Ok(called_back) = foreign_callees(scope, instance) else {
-            return Outcome::Unbounded(function);
+        let called_back = match foreign_callees(scope, instance) {
+            Ok(called_back) => called_back,
+            Err(CallbacksUnbounded { foreign }) => {
+                return Outcome::UnboundedCallbacks(function, foreign);
+            }
         };
         let direct = callees.into_iter().map(|callee| Called {
             instance: callee,
@@ -1186,7 +1206,7 @@ fn callbacks<'tcx>(
             return Ok(found);
         };
         if index == INSTANCES_PER_ROOT_MAX {
-            return Err(CallbacksUnbounded);
+            return Err(CallbacksUnbounded { foreign });
         }
         items.extend(bounds(tcx, typing_env, (item, item_args)));
         if tcx.def_kind(item) != DefKind::Trait {
@@ -1330,16 +1350,33 @@ fn cloned_parts<'tcx>(tcx: TyCtxt<'tcx>, (item, args): CallSite<'tcx>) -> Vec<Ty
 /// The others can lead to one through an associated type: the function's type to what the function
 /// returns, as `Cell` in `map(Cell)`, and the parameter to what a `where` clause says of it, as
 /// in `S: Iterator<Item = Cell>`.
+///
+/// Arguments that name an associated type of itself, as `C::Next::Next`, reach none, so that the
+/// walk ends for a `trait Chain { type Next: Chain; }`.
 fn may_reach_local_impl(args: GenericArgsRef<'_>) -> bool {
-    args.iter().flat_map(GenericArg::walk).filter_map(GenericArg::as_type).any(|part| {
-        match part.kind() {
-            TyKind::Adt(adt, _) => adt.did().is_local(),
-            TyKind::Dynamic(bounds, ..) => bounds.principal_def_id().is_some_and(DefId::is_local),
-            TyKind::FnDef(function, _) => function.is_local(),
-            TyKind::Param(_) => true,
-            _ => false,
-        }
+    let parts = || args.iter().flat_map(GenericArg::walk).filter_map(GenericArg::as_type);
+    if parts().any(projects_from_itself) {
+        return false;
+    }
+    parts().any(|part| match part.kind() {
+        TyKind::Adt(adt, _) => adt.did().is_local(),
+        TyKind::Dynamic(bounds, ..) => bounds.principal_def_id().is_some_and(DefId::is_local),
+        TyKind::FnDef(function, _) => function.is_local(),
+        TyKind::Param(_) => true,
+        _ => false,
     })
+}
+
+/// Whether `part` is an associated type of a type that names the same associated type, as
+/// `C::Next::Next`, which no `where` clause resolved.
+fn projects_from_itself(part: Ty<'_>) -> bool {
+    let TyKind::Alias(_, projection) = part.kind() else {
+        return false;
+    };
+    let within = projection.args.iter().flat_map(GenericArg::walk).filter_map(GenericArg::as_type);
+    within.into_iter().any(
+        |inner| matches!(inner.kind(), TyKind::Alias(_, other) if other.kind == projection.kind),
+    )
 }
 
 /// Adds to `callees` the instances of this crate that an instance calls, its calls first and its
