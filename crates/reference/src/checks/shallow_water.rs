@@ -462,7 +462,7 @@ impl<S: ShallowWaterScheme> Contract for SteppedShallowWater<S> {
         check: Check,
         context: &str,
     ) -> Result<Box<[Stride]>, Failure> {
-        assert!(time > self.time(), "{context}: a run advances to a later time");
+        assert!(time >= self.time(), "{context}: a run does not go back in time");
         assert!(time.is_finite(), "{context}: a run ends at a finite time");
         drive_through(self, Course { time, steps_most: STEP_LIMIT, check, context })
     }

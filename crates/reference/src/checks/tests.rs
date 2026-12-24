@@ -1328,6 +1328,19 @@ fn a_shallow_water_step_longer_than_the_cfl_limit_fails_the_step_rule() {
     assert!(line.starts_with("ERROR step-rule: smooth, N = 32"), "the line: {line}");
 }
 
+// Goal: a scheme that stops before the end time is reported, also by the lake at rest, which would
+// otherwise pass a lake that it saw for a part of its run. Method: the control whose clock and
+// water stand still from its sixth step on fails the step rule and the lake, whose line says where
+// the run stops.
+#[test]
+fn a_shallow_water_scheme_that_stalls_fails_the_step_rule_and_the_lake() {
+    let failed = shallow_report::<hydrostatic::Stalls>(&shallow_cases());
+    assert_failed(&failed, &[Check::StepRule, LAKE]);
+    let line = failed.failures()[1].to_string();
+    assert!(line.starts_with("ERROR lake-at-rest: lake over a bump, N = 32"), "the line: {line}");
+    assert!(line.contains("the run stops at t = "), "where it stops: {line}");
+}
+
 // Goal: an update of h and u in place of h and hu, which gives a wrong shock, fails conservation of
 // momentum (invariants tier; FVM §13.1). Method: the control with Rusanov's flux for ½u² + gh; run
 // alone, the conservation check fails it as itself, in the momentum along x, on the dam break: over

@@ -61,6 +61,9 @@ pub(crate) enum Defect {
     NegativeDepth,
     /// Writes a NaN into the depth of the first cell after each step.
     ProducesNan,
+    /// From its sixth step on leaves its clock and its water as they are. It counts the step, and
+    /// reports the bound of the state it is in.
+    Stalls,
     /// Gives the bed Rusanov's diffusion, which moves it from cell to cell and keeps its total.
     DiffusesBed,
 }
@@ -158,6 +161,14 @@ pub(crate) struct ProducesNan;
 
 impl Flaw for ProducesNan {
     const DEFECT: Defect = Defect::ProducesNan;
+}
+
+/// Marks [`Defect::Stalls`].
+#[derive(Debug)]
+pub(crate) struct Stalls;
+
+impl Flaw for Stalls {
+    const DEFECT: Defect = Defect::Stalls;
 }
 
 /// Marks [`Defect::DiffusesBed`].
@@ -358,6 +369,11 @@ impl<F: Flaw> ShallowWaterScheme for HydrostaticRusanov<F> {
         let speeds: Box<[f64]> = states.iter().map(State::speed).collect();
         let speed = largest_magnitude(&speeds);
         assert!(speed > 0.0, "water has a celerity, so its step is finite");
+        if F::DEFECT == Defect::Stalls && self.steps >= 5 {
+            self.steps += 1;
+            self.wave_speed = speed;
+            return;
+        }
         let cells = f64::from(u32::try_from(states.len() - 2).expect("cells fit in u32"));
         let full = self.courant / (cells * speed);
         let remaining = time - self.time;
@@ -443,6 +459,7 @@ impl<F: Flaw> HydrostaticRusanov<F> {
             | Defect::LargeStep
             | Defect::NegativeDepth
             | Defect::ProducesNan
+            | Defect::Stalls
             | Defect::DiffusesBed => face.rusanov_flux(),
         };
         assert!(rise.is_finite(), "the beds are finite");
@@ -468,6 +485,7 @@ impl<F: Flaw> HydrostaticRusanov<F> {
             | Defect::LargeStep
             | Defect::NegativeDepth
             | Defect::ProducesNan
+            | Defect::Stalls
             | Defect::DiffusesBed => high.left.pressure - low.right.pressure,
         };
         assert!(self.gravity > 0.0, "g is positive");

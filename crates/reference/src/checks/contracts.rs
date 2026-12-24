@@ -145,9 +145,10 @@ pub(crate) trait Contract: Sized {
     /// one call.
     ///
     /// A run that the check steps ([`Stepwise`]) may stop short of `time` without a failure: at a
-    /// step that does not advance its time, or after [`STEP_LIMIT`] steps. Only the step rule
+    /// step that does not advance its time, or after [`STEP_LIMIT`] steps. The step rule
     /// reports that the run stopped short, and every selection for such a system includes it
-    /// (`super::select`). The other checks judge the state the run stopped at.
+    /// (`super::select`), as the lake at rest does for its own runs. The other checks judge the
+    /// state the run stopped at.
     ///
     /// # Errors
     ///
