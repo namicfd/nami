@@ -44,8 +44,8 @@ pub(crate) fn handle() -> Div {
 /// The button that closes the window, at the bar's right end.
 pub(crate) fn close_button() -> Stateful<Div> {
     // #[gamma::skip(literal, reason = "an id only has to differ from the other elements' ids")]
-    let id = "close";
-    div().id(id).px_3().child("×").on_click(|_, window, _| window.remove_window())
+    let name = "close";
+    div().id(name).px_3().child("×").on_click(|_, window, _| window.remove_window())
 }
 
 /// The strips and squares that resize the window, to be drawn over all else.
@@ -173,10 +173,10 @@ mod tests {
             // gpui makes a text a whole number of pixels wide.
             let sign = Pixels::from(Measurer::new(system).width("×", &font)).ceil();
             let end = px(640.0) - px(24.0) - sign;
-            let at = |left| point(left, px(20.0));
+            let place = |left| point(left, px(20.0));
             let none = Modifiers::default();
-            clicked.simulate_mouse_down(at(end + px(0.5)), MouseButton::Left, none);
-            clicked.simulate_mouse_up(at(end - px(beyond)), MouseButton::Left, none);
+            clicked.simulate_mouse_down(place(end + px(0.5)), MouseButton::Left, none);
+            clicked.simulate_mouse_up(place(end - px(beyond)), MouseButton::Left, none);
             clicked.run_until_parked();
             assert_eq!(clicked.windows().len(), open_after, "released {beyond} outside its end");
         }
