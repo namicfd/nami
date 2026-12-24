@@ -336,9 +336,15 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use viewer_core::scene::{Curve, Item, Scene, Size};
+
     use super::testing::Monospace;
-    use super::{BAR_HEIGHT, State, ViewKind};
+    use super::{Action, BAR_HEIGHT, LINE, STEPS, State, ViewKind, test_plot};
     use crate::headless::WindowSize;
+    use crate::views::compare::Comparison;
+    use crate::views::profile::testing::{Change, Scratch};
+    use crate::views::scalars::testing::ScalarsFile;
+    use crate::views::spacetime::Diagram;
 
     // Goal: a scene fills the window below the switcher's bar, and a window with no room for it
     // is an error, not a panic, since a script may ask for any size. Method: lay out the initial
@@ -369,5 +375,99 @@ mod tests {
              profile, test, scalars, compare, convergence, spacetime",
             "named"
         );
+    }
+
+    // Goal: the test view draws what it documents, a line through three samples and the steps of
+    // four cells, each under its name, on axes with a name. Method: read the plot of any size.
+    #[test]
+    fn the_test_view_plots_a_line_and_steps() {
+        let plot = test_plot(Size { width: 640.0, height: 452.0 });
+        assert_eq!(plot.horizontal.label, "x", "the horizontal axis");
+        assert_eq!(plot.vertical.label, "u", "the vertical axis");
+        let [line, steps] = &*plot.series else { panic!("two series") };
+        assert_eq!((&*line.name, line.colour), ("line", LINE), "the line comes first");
+        assert_eq!((&*steps.name, steps.colour), ("steps", STEPS), "then the steps");
+        let (Curve::Line(samples), Curve::Steps(cells)) = (&line.curve, &steps.curve) else {
+            panic!("a line and steps");
+        };
+        let places: Vec<(f64, f64)> =
+            samples.iter().map(|sample| (sample.abscissa, sample.ordinate)).collect();
+        assert_eq!(places, [(0.0, 0.0), (0.5, 1.0), (1.0, 4.0)], "the line's samples");
+        assert_eq!(*cells.edges, [0.0, 0.25, 0.5, 0.75, 1.0], "the cells' edges");
+        assert_eq!(*cells.averages, [1.0, 3.0, 2.0, 0.5], "the cells' averages");
+    }
+
+    // Goal: a run that cannot be opened, and one that cannot be drawn, are errors, not panics,
+    // since a script may name any. Method: open a run that does not exist; then open one, give
+    // it cells whose edges are the same number, and lay out its scene.
+    #[test]
+    fn a_run_that_cannot_be_shown_is_refused() {
+        let scratch = Scratch::new("app-refused");
+        let first = State::initial();
+        let none = Action::Profile(scratch.overlay(&["none"]));
+        let missing = first.after(&none).expect_err("no such run").to_string();
+        assert!(missing.contains("cannot open the run"), "{missing}");
+        scratch.write("one", (0, 0.5), &[1.0, 2.0, 3.0, 4.0]);
+        let open = Action::Profile(scratch.overlay(&["one"]));
+        let state = first.after(&open).expect("the run opens");
+        let bounds = [
+            Change { old: "lower.x = 0e0", new: "lower.x = 1e0" },
+            Change { old: "upper.x = 1e0", new: "upper.x = 1.0000000000000002e0" },
+        ];
+        scratch.reindex("one", &bounds);
+        let narrow = state.scene(&Monospace).expect_err("no width to draw").to_string();
+        assert!(narrow.contains("too narrow to draw"), "{narrow}");
+    }
+
+    /// The comparison of `u` in the first output of the run `one` with that run itself.
+    fn against_itself(scratch: &Scratch) -> Comparison {
+        Comparison {
+            output: "field".into(),
+            number: 0,
+            variable: "u".into(),
+            run: scratch.run("one"),
+            other: Some(scratch.run("one")),
+        }
+    }
+
+    /// The points of the longest line of `scene`, and the pixels in a row of its widest raster.
+    fn finest(scene: &Scene) -> (usize, u32) {
+        let mut found = (0, 0);
+        for item in &scene.items {
+            match item {
+                Item::Polyline(line) => found.0 = found.0.max(line.points.len()),
+                Item::Raster(raster) => found.1 = found.1.max(raster.pixels.width()),
+                Item::Markers(_) | Item::Rectangle(_) | Item::Text(_) => {}
+            }
+        }
+        found
+    }
+
+    // Goal: a view of more cells or steps than the window has columns draws one sample a column,
+    // so that a long run costs no more than the window can show. Method: in the first state's
+    // window, 640 wide, a run of 1000 cells, whose samples are drawn as two points each in the
+    // profile and the comparison and as a pixel each in the diagram; and a scalars file of 20 000
+    // steps, all 2 but for one spike, of which the line keeps the first and the last step of
+    // every column, the spike, and the last step of all, which is a column of its own.
+    #[test]
+    fn a_view_draws_one_sample_for_each_column_of_the_window() {
+        let scratch = Scratch::new("app-columns");
+        let averages: Vec<f64> = (0_u32..1000).map(f64::from).collect();
+        scratch.write("one", (0, 0.5), &averages);
+        let file = ScalarsFile::long("app-columns", 20_000, 12_345);
+        let diagram =
+            Diagram { output: "field".into(), variable: "u".into(), run: scratch.run("one") };
+        for (action, points, pixels) in [
+            (Action::Profile(scratch.overlay(&["one"])), Some(2 * 640), 0),
+            (Action::Compare(against_itself(&scratch)), Some(2 * 640), 0),
+            (Action::Scalars(file.drift()), Some(2 * 640 + 2), 0),
+            (Action::SpaceTime(diagram), None, 640),
+        ] {
+            let state = State::initial().after(&action).expect("it opens");
+            let scene = state.scene(&Monospace).expect("the window holds the scene");
+            let (longest, widest) = finest(&scene);
+            assert!(points.is_none_or(|expected| longest == expected), "{action:?}: {longest}");
+            assert_eq!(widest, pixels, "{action:?}: the raster's columns");
+        }
     }
 }

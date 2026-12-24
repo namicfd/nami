@@ -43,7 +43,9 @@ pub(crate) fn handle() -> Div {
 
 /// The button that closes the window, at the bar's right end.
 pub(crate) fn close_button() -> Stateful<Div> {
-    div().id("close").px_3().child("×").on_click(|_, window, _| window.remove_window())
+    // #[gamma::skip(literal, reason = "an id only has to differ from the other elements' ids")]
+    let id = "close";
+    div().id(id).px_3().child("×").on_click(|_, window, _| window.remove_window())
 }
 
 /// The strips and squares that resize the window, to be drawn over all else.
@@ -74,10 +76,15 @@ fn placed(edge: ResizeEdge) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Decorations, Modifiers, TestAppContext, Tiling, VisualTestContext, point, px};
+    use gpui::{
+        Decorations, Modifiers, MouseButton, MouseDownEvent, Pixels, PlatformInput, TestAppContext,
+        Tiling, VisualTestContext, WindowHandle, point, px, size,
+    };
+    use viewer_core::scene::{Font, MeasureText as _};
 
-    use crate::app::State;
-    use crate::window::open;
+    use crate::app::{FONT_FAMILY, State, ViewKind};
+    use crate::paint::Measurer;
+    use crate::window::{AppView, open};
 
     // Goal: where the desktop draws no frame, the bar has a button at its right end that closes
     // the window; where the desktop draws one, the app adds no button. Method: click at the bar's
@@ -97,6 +104,99 @@ mod tests {
             clicked.simulate_click(point(px(620.0), px(14.0)), Modifiers::default());
             context.run_until_parked();
             assert_eq!(context.windows().len(), open_after, "{decorations:?}");
+        }
+    }
+
+    /// A window of gpui's test platform on the first state, 640 wide and `height` high, where the
+    /// desktop draws no frame.
+    fn unframed(height: f32) -> (WindowHandle<AppView>, VisualTestContext) {
+        let context = TestAppContext::single();
+        let window = context.update(|app| open(State::initial(), app)).expect("the window opens");
+        context.simulate_window_resize(window.into(), size(px(640.0), px(height)));
+        let client = Decorations::Client { tiling: Tiling::default() };
+        context.simulate_window_decorations_change(window.into(), client);
+        context.run_until_parked();
+        (window, VisualTestContext::from_window(window.into(), &context))
+    }
+
+    // Goal: the strips that resize the window are 6 thick and the corners' squares 12 wide, and
+    // what lies under them gets no click there, while just past them it does. Method: half a pixel
+    // inside and outside each, click the first tab, which begins at the left edge, or the button
+    // that closes the window, at its right end; for those at the bottom, in a window as high as
+    // the bar.
+    #[test]
+    fn the_strips_and_corners_cover_what_lies_under_them() {
+        for (height, left, top, reached) in [
+            (480.0, 30.0, 5.5, false),
+            (480.0, 30.0, 6.5, true),
+            (480.0, 5.5, 20.0, false),
+            (480.0, 6.5, 20.0, true),
+            (28.0, 30.0, 22.5, false),
+            (28.0, 30.0, 21.5, true),
+            (480.0, 11.5, 9.0, false),
+            (480.0, 12.5, 9.0, true),
+            (28.0, 11.5, 19.0, false),
+            (28.0, 12.5, 19.0, true),
+        ] {
+            let (window, mut clicked) = unframed(height);
+            clicked.simulate_click(point(px(left), px(top)), Modifiers::default());
+            let view = window.update(&mut clicked.cx, |view, _, _| view.state().view);
+            let expected = if reached { ViewKind::Profile } else { ViewKind::Test };
+            assert_eq!(view.expect("it is open"), expected, "{left}, {top} of {height}");
+        }
+        for (height, right, top, reached) in [
+            (480.0, 5.5, 20.0, false),
+            (480.0, 6.5, 20.0, true),
+            (480.0, 11.5, 9.0, false),
+            (480.0, 12.5, 9.0, true),
+            (28.0, 11.5, 19.0, false),
+            (28.0, 12.5, 19.0, true),
+        ] {
+            let (_, mut clicked) = unframed(height);
+            clicked.simulate_click(point(px(640.0 - right), px(top)), Modifiers::default());
+            clicked.run_until_parked();
+            let closed = clicked.windows().is_empty();
+            assert_eq!(closed, reached, "{right} from the right, {top} of {height}");
+        }
+    }
+
+    // Goal: the button that closes the window shows its sign, so it is as wide as the sign and a
+    // padding of 12 on both sides. Method: press half a pixel inside its left end, and let go
+    // there, which closes the window, or half a pixel outside it, which does not. A press outside
+    // would move the window, which gpui's test platform panics on.
+    #[test]
+    fn the_close_button_is_as_wide_as_its_sign() {
+        for (beyond, open_after) in [(-0.5, 0), (0.5, 1)] {
+            let (_, mut clicked) = unframed(480.0);
+            let system = clicked.update(|window, _| window.text_system().clone());
+            let font = Font { family: FONT_FAMILY.to_owned(), size: 14.0 };
+            let sign = Pixels::from(Measurer::new(system).width("×", &font));
+            let end = px(640.0) - px(24.0) - sign;
+            let at = |left| point(left, px(20.0));
+            let none = Modifiers::default();
+            clicked.simulate_mouse_down(at(end + px(0.5)), MouseButton::Left, none);
+            clicked.simulate_mouse_up(at(end - px(beyond)), MouseButton::Left, none);
+            clicked.run_until_parked();
+            assert_eq!(clicked.windows().len(), open_after, "released {beyond} outside its end");
+        }
+    }
+
+    // Goal: a press on a strip that resizes the window reaches no listener after the strip's.
+    // Method: press on the top strip, and in the scene, which has no listener, and read whether
+    // gpui says that the event goes on.
+    #[test]
+    fn a_press_on_a_strip_goes_no_further() {
+        let (_, mut pressed) = unframed(480.0);
+        for (top, goes_on) in [(3.0, false), (300.0, true)] {
+            let press = PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(320.0), px(top)),
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            });
+            let result = pressed.update(|window, app| window.dispatch_event(press, app));
+            assert_eq!(result.propagate, goes_on, "a press {top} below the top");
         }
     }
 }
