@@ -41,13 +41,19 @@
 //! left of the left shock. So the bounds are `min(λ⁻, u_R − c_R)` and `max(λ⁺, u_L + c_L)`.
 //!
 //! **Rounding.** The bounds on the waves are proven in exact arithmetic, and hold here only up to
-//! rounding. The power 1/z = 2γ/(γ − 1) multiplies the relative rounding error of N / D, so a
-//! computed bound can lie inside the speed of a shock:
+//! rounding: a computed bound can lie inside the speed of a shock. No check sees that: LLF and HLLE
+//! compare the fan with the states' own ranges only. At γ = 7/5 and pressures of order 1 the
+//! largest shortfall measured against an exact solve is about ten units in the last place, at a
+//! weak shock, where p̂ − p* is small. Three things amplify it:
 //!
-//! - at γ = 7/5, by a few units in the last place, at a weak shock, where p̂ − p* is small;
-//! - by more as γ tends to 1, like 1/(γ − 1), and there at stronger shocks too. At γ = 1 + 1e−12 it
-//!   can be more than 1e−4 of the speed, and at the smallest γ above 1 more than a tenth. No check
-//!   sees that: LLF and HLLE compare the fan with the states' own ranges only.
+//! - γ near 1: the power 1/z = 2γ/(γ − 1) multiplies the relative error of N / D, there at stronger
+//!   shocks too. At γ = 1 + 1e−12 the shortfall can be more than 1e−4 of the speed, and at the
+//!   smallest γ above 1 more than a tenth;
+//! - N small beside `c_L + c_R`: N is then a small difference of large terms, as where two gases
+//!   separate fast and one pressure is far below the other. At γ = 7/5 and a ratio of 1e12 between
+//!   the pressures, the shortfall can be more than a hundred units in the last place;
+//! - a pressure far from 1: the rounding of the exponents counts in proportion to `|ln p|`. With γ
+//!   = 7/5 and pressures of about 1e150, the shortfall can again be more than a hundred units.
 //!
 //! That the bounds hold both states' ranges is exact: `min` and `max` return one of their
 //! arguments, and for a bound's own state the root of a number that is at least 1 rounds to at
@@ -75,7 +81,7 @@ pub struct Euler;
 /// The parameters of the Euler equations: the ratio of specific heats γ of the γ-law.
 ///
 /// It is in (1, 5/3], the range for which the bounds on the fan are proven in exact arithmetic.
-/// Very near 1 rounding can break them (module doc, Rounding).
+/// Rounding can break them, and very near 1 by much (module doc, Rounding).
 #[derive(Clone, Copy, Debug)]
 pub struct EulerParameters {
     /// The ratio γ. Only [`EulerParameters::new`] sets it, so it is in the range.
@@ -764,9 +770,9 @@ mod tests {
     }
 
     // Goal: reflecting the problem swaps the states and negates u, and the bounds change places
-    // and signs bit for bit. The data round, and none gives a bound of zero. On the first two pairs
-    // at γ = 7/5 the sums `(c_L + c_R) − ½(γ − 1)(u_R − u_L)` and `c_L + (c_R − ½(γ − 1)(u_R −
-    // u_L))` give other bits of a bound, so the second, which is not symmetric, fails.
+    // and signs bit for bit. The data round, and none gives a bound of zero. The code's sum
+    // `(c_L + c_R) − ½(γ − 1)(u_R − u_L)` is symmetric, and `c_L + (c_R − ½(γ − 1)(u_R − u_L))` is
+    // not: at γ = 7/5 each of the first two pairs of `others` fails with it.
     #[test]
     fn the_fan_bounds_are_mirror_symmetric_bitwise() {
         let others = [
@@ -833,13 +839,12 @@ mod tests {
     }
 
     // Goal: a finite state whose squared speeds overflow, or whose squared sound speed underflows
-    // to 0, is refused with the name of
-    // the variable, and is not admissible, instead of panicking in `crate::math`. A state just
-    // inside is not refused, and it converts and has a finite signal speed. Method: γ = 3/2. The
-    // square of 1e200 overflows, 1/1e−310 is an infinite velocity, three squares of 1.2e154 are
-    // each finite and their sum is not, so p is −∞, and E = 2 at the smallest density gives p = 1
-    // and an infinite γp/ρ. At ρ = 1e10 and E = 2e−320, p is 1e−320 and γp/ρ is below the smallest
-    // `f64`.
+    // to 0, is refused with the name of the variable, and is not admissible, instead of panicking
+    // in `crate::math`. A state just inside is not refused, and it converts and has a finite signal
+    // speed. Method: γ = 3/2. The square of 1e200 overflows, 1/1e−310 is an infinite velocity,
+    // three squares of 1.2e154 are each finite and their sum is not, so p is −∞, and E = 2 at the
+    // smallest density gives p = 1 and an infinite γp/ρ. At ρ = 1e10 and E = 2e−320, p is 1e−320
+    // and γp/ρ is below the smallest `f64`.
     #[test]
     fn a_state_whose_squared_speeds_leave_the_range_is_refused_without_a_panic() {
         let parameters = EulerParameters::new(1.5);
