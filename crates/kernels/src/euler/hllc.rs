@@ -19,9 +19,9 @@
 //!
 //! **Contacts.** On an isolated contact or shear `S*` is u and the star states are the face
 //! states, so the flux is the exact one where the wave stands still and the upwind one where it
-//! moves. That is exact arithmetic: here it holds up to rounding, and bit for bit only on data
-//! whose star states come out equal to the face states, such as a stationary contact between
-//! densities that are powers of two.
+//! moves. That is exact arithmetic: here it holds up to rounding. It holds bit for bit where the
+//! whole fan has passed the face, and on data whose star states come out equal to the face states,
+//! such as a stationary contact between densities that are powers of two.
 //!
 //! **Mirror symmetry.** Under (left, right, u) → (right, left, −u) the fluxes of the mass, the
 //! transverse momentum and the energy change sign, and that of the normal momentum stays, bit for
@@ -86,6 +86,8 @@ impl RiemannSolver<Euler> for Hllc {
 ///
 /// [`Fan::new`] and [`Fan::checks_pass`] have no `debug_assert!` on the solver's checks, so that a
 /// test can see the flag false; [`Hllc::flux`] asserts them first, per face, in checked builds.
+/// The exception is a normal velocity that is not finite, which a checked build stops wherever it
+/// is read.
 #[derive(Clone, Copy)]
 struct Fan {
     /// The outer wave into the left state.
@@ -341,9 +343,9 @@ mod tests {
 
     // Goal: F(U, U) = f(U), and the mirrored problem gives the mirrored flux, bit for bit.
     // Method:
-    // - Equal states: where ρ and |u| are powers of two, or u is 0, S* is u and the star states are
-    //   the face states bit for bit, although the bounds, the pressure and the energy round. Faster
-    //   than sound the flux is f(U) whatever the state.
+    // - Equal states: where ρ is a power of two, and u is 0 or |u| a power of two, S* is u and the
+    //   star states are the face states bit for bit, although the bounds and the energy round.
+    //   Faster than sound the flux is f(U) whatever the state.
     // - Mirror: Toro's tests with transverse velocities that differ, and a face that the whole fan
     //   has passed. Toro's test 2 is symmetric, so there S* = 0.
     #[test]
