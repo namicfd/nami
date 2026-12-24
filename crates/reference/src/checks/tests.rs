@@ -1060,7 +1060,7 @@ const GRAVITY: f64 = 9.8;
 /// The variables h, u, v and b of one cell, along x.
 type Water = [f64; 4];
 
-/// The M3 plan's dam break, h = 1 | ½ over a flat bed that is not at 0, sheared and set moving.
+/// A dam break, h = 1 | ½, over a flat bed that is not at 0, sheared and set moving.
 const SHEARED_DAM_BREAK: [Water; 2] = [[1.0, 0.25, 0.5, 0.25], [0.5, 0.0, -0.25, 0.25]];
 
 /// Two shocks, h = 1 and u = 3 running into h = ½ at rest, over a flat bed.
@@ -1385,9 +1385,8 @@ fn a_shallow_water_nan_fails_finite_first() {
 }
 
 // Goal: on an outflow run over a flat bed the totals are held to what the far states' fluxes bring
-// in, as Euler's are, and over a slope they are held to nothing. Method: the antisymmetric flux, 0
-// between equal states, passes conservation on the periodic cases and fails it on the outflow ones;
-// the slope alone, with no total to hold, is refused.
+// in, as Euler's are. Method: the antisymmetric flux, 0 between equal states, passes conservation
+// on the periodic cases and fails it on the outflow ones.
 #[test]
 fn an_inconsistent_shallow_water_flux_fails_conservation_on_an_outflow_run() {
     type Antisymmetric = HydrostaticRusanov<hydrostatic::ReflectsWithoutNegating>;

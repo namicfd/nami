@@ -177,7 +177,15 @@ fn stays_at_rest<S: ShallowWaterScheme>(
                 Err(Failure { check, message })
             },
         )?;
-        assert!(reached >= case.end_time(), "the lake was judged to the end of its run");
+        assert!(reached.is_finite(), "each step ends at a finite time");
+        if reached < case.end_time() {
+            let context = SteppedShallowWater::<S>::describe(&problem, case.label());
+            let message = format!(
+                "{context}: the run stops at t = {reached}, not at the end time {}",
+                case.end_time(),
+            );
+            return Err(Failure { check, message });
+        }
     }
     Ok(())
 }

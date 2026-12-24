@@ -819,9 +819,9 @@ pub const SHALLOW_WATER_BED_ROUNDING: f64 = 2.0 * f64::EPSILON;
 /// How far a lake at rest may move per stage, relative to its level η₀: 12 units of 2⁻⁵³.
 ///
 /// After n steps of s stages |h + b − η₀| ≤ n s · this · η₀ and |hu| ≤ n s · this · η₀ c₀, with c₀
-/// = √(gη₀) (`crate::checks::lake`). ADR-0007 asks for a few ULP a step. It is
-/// derived for the scheme of the M3 plan ("The scheme"), hydrostatic reconstruction with the flux
-/// LLF or HLLE, at [`COURANT_NUMBER`] and over a bed of at most half the level.
+/// = √(gη₀) (`crate::checks::lake`). ADR-0007 asks for a few ULP a step. The factor is derived for
+/// the scheme that the M3 plan's Numerics describe, hydrostatic reconstruction with the flux LLF or
+/// HLLE, at [`COURANT_NUMBER`] and over a bed of at most half the level.
 ///
 /// **What one step introduces.** In exact arithmetic the step keeps the lake. With e the error of h
 /// + b over η₀ and q that of hu over c₀ η₀, in units of u, one forward-Euler step from a lake adds:
@@ -859,7 +859,7 @@ pub const SHALLOW_WATER_BED_ROUNDING: f64 = 2.0 * f64::EPSILON;
 /// assumption. With it SSP-RK2 stays below 21.3 n + 2.4 ≤ 24 n and SSP-RK3 below 26.4 n + 2.4 ≤ 36
 /// n. A run that breaks it may fail a correct scheme; no flaw passes by it.
 ///
-/// A centred source without the hydrostatic step moves the water by 0.016 at N = 64 (the M3 plan,
+/// A centred source without the hydrostatic step gives |hu|/√g = 0.016 at N = 64 (the M3 plan,
 /// Checks), more than 10¹⁰ times this bound after 200 stages.
 pub const SHALLOW_WATER_LAKE_ROUNDING: f64 = 6.0 * f64::EPSILON;
 
