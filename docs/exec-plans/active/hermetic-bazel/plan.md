@@ -250,6 +250,7 @@ after it is updated to match:
 - **A test that links needs `cc`.** `task_passes` runs `cargo nextest` on a fixture crate, which
   links. It gets the compiler of Bazel's C toolchain as `cc` (`xtask_test(cc = True)`), the
   host's gcc, which the build links with: a known gap that `hermetic-c-toolchain` closes.
+  Since #1251 no test runs nextest or links through cargo, and the `cc` option is gone.
 - **A declared file whose link points nowhere fails the copy,** naming it, instead of being left
   out silently (#573's review); `a_declared_link_that_points_nowhere_fails` tests it, and
   `crate_tests_get_an_empty_path_and_doc_tests_the_base` tests `crate_test.sh`.
@@ -690,8 +691,8 @@ Its description says `Part of #545`.
   `bazel/hermetic.sh` makes as `cc`.
 - **`cc` by label.** rules_cc's `$(CC)` is the tool's path in the execution root, which a
   test's runfiles do not hold, so `xtask_test(cc = True)` names the same file,
-  `@c_toolchain//:bin/gcc`, with the files a link reads. It is still the one way to give a
-  test a compiler.
+  `@c_toolchain//:bin/gcc`, with the files a link reads. #1251 deleted that option and the
+  `cc` link with the last test that used them.
 - **The toolchain target lies in `bazel/BUILD.bazel`,** so that toolchain resolution on macOS
   does not fetch the Linux packages to read its constraints. On macOS, rules_cc still detects
   the image's toolchain (#617).

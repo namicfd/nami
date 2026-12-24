@@ -487,7 +487,7 @@ supplies only the xtask binaries). The gate itself, a fork's included, runs on B
   host's `git`; integrity from the commit hash), the base, which comes from the machine
   (`bazel/hermetic.sh`), and on macOS the image's C toolchain, which rules_cc detects there.
 - **The C toolchain on Linux runs the base and loads glibc.** `bazel/c_tool.sh`, the pinned
-  gcc's and binutils' wrapper, runs the base's `env` and `bash`, which load
+  gcc's and binutils' wrapper, runs the base's `env`, `bash` and `realpath`, which load
   libraries of the host's; gcc, collect2, `as` and `ld` load the packages' own libraries
   and, of the host's, only glibc. What a link reads, start files and C library included, is
   the tree's. A build script that probes the machine (`pkg-config`) still finds what the

@@ -15,7 +15,7 @@
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base, and both as
 //!   `TMPDIR` a symbolic link to a fresh, empty directory below `$TEST_TMPDIR` in place of the
 //!   caller's, and a doc test that link as its `TEST_TMPDIR` too;
-//! - on Linux, every link uses the pinned C toolchain, and no C toolchain of the host's is
+//! - on Linux, the build gets the pinned C toolchain, and no C toolchain of the host's is
 //!   detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
 //! - `cargo_package.bzl` gives the tests of the GUI apps, taskui and viewer, on Linux, the
 //!   environment that loads the pinned lavapipe driver and fonts, and no other package's tests get
@@ -337,12 +337,12 @@ fn a_declared_link_that_points_nowhere_fails() {
     fake.remove();
 }
 
-// Goal: every Rust link on Linux, the build's and a doc test's, uses the pinned C toolchain and
-// no other (ADR-20261206-1406, point 4): `.bazelrc` turns rules_cc's detection of the host's
-// toolchain off on Linux and registers no toolchain of its own, `MODULE.bazel` registers
-// rules_rust's toolchains and one C toolchain, whose tools lie in the repository of pinned
-// Ubuntu packages that `bazel/debs.bzl`'s `deb_c_toolchain` makes; and `bazel/xtask.bzl` gives
-// no test rules_cc's `$(CC)`. Method: read the files as text.
+// Goal: every Rust link of the build on Linux uses the pinned C toolchain and no other
+// (ADR-20261206-1406, point 4): `.bazelrc` turns rules_cc's detection of the host's toolchain off
+// on Linux and registers no toolchain of its own, `MODULE.bazel` registers rules_rust's toolchains
+// and one C toolchain, whose tools lie in the repository of pinned Ubuntu packages that
+// `bazel/debs.bzl`'s `deb_c_toolchain` makes; and `bazel/xtask.bzl` gives no test rules_cc's
+// `$(CC)`. Method: read the files as text.
 #[test]
 fn cc_comes_from_the_pinned_c_toolchain() {
     let root = xtask::workspace_root();

@@ -3,8 +3,9 @@
 # repository holds one copy of this script per tool, as bin/<tool>, and each runs the tool of
 # that name from the repository's root/, the Ubuntu packages of gcc and binutils.
 #
-# Bazel's link actions, and the doc tests' links, run it through the C toolchain that
-# MODULE.bazel registers. It gives the tool:
+# Bazel's link actions run it through the C toolchain that MODULE.bazel registers, and a test
+# that links (xtask_test(cc = True)) as `cc`, through a link that bazel/hermetic.sh makes: the
+# script follows that link to find the repository. It gives the tool:
 #
 # - the packages' own libraries (libgmp, libmpfr, libisl, libbfd and the rest) first, through
 #   LD_LIBRARY_PATH: of the host only glibc, which runs every program of the base;
@@ -20,10 +21,14 @@
 # with the start files and libraries above.
 set -euo pipefail
 
-# Its own path as given, not resolved: in an action it is relative to the action's directory,
-# so that the headers a compile reports lie below the execution root, where Bazel checks them
-# against the declared files.
+# Its own path: in Bazel's execution root, as given, relative to the action's directory, so
+# that the headers a compile reports lie below the execution root, where Bazel checks them
+# against the declared files; through bazel/hermetic.sh's `cc` link, which lies outside the
+# repository, resolved.
 self="${BASH_SOURCE[0]}"
+if [[ ! -d "${self%/bin/*}/root" ]]; then
+  self="$(realpath -- "$self")"
+fi
 repository="${self%/bin/*}"
 tool="${self##*/}"
 root="$repository/root"
