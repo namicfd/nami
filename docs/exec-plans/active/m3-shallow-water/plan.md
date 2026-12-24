@@ -230,7 +230,7 @@ discontinuous problem (M2's open question 6):
   at most 0.27 of the initial data's at N = 32, over every problem and scheme;
 - **the shock position** from h and from hu, of the shock that moves right in the dam break and in
   the two shocks. Prototype, donor cell: within 0.3 cells. The left shock of the two shocks is not
-  checked: a second prototype put it 0.9 to 1.2 cells off from h, and more from hu, whose
+  checked: at N = 64 and 128 a prototype put it 0.9 to 1.2 cells off from h, and more from hu, whose
   jump there is small;
 - **outflow:** the dam break and its mirror image, run past the times their waves leave.
   Prototype at t = ¼: 0.013 of the initial distance, against 0.24 with a reflecting face.
