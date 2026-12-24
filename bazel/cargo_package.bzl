@@ -83,9 +83,10 @@ RUN_BY_WRAPPER = "run_by_wrapper"
 # The tag of the rustdoc check, which .bazelrc leaves out of the nightly and release builds.
 RUSTDOC = "rustdoc"
 
-# The tests that run a scheme on every reference case, on as many threads as there are cores. Bazel
-# books one core for a test, so on the three of the hosted macOS runner it would start three of them
-# at once, and each would take up to three times as long, against a limit of 300 s.
+# The long tests of the references, which keep several threads busy: libtest's, one per test up to
+# the number of cores, and those that some of the tests spawn. Bazel books one core for a test, so
+# on the three cores of the hosted macOS runner it would run three of these at once, each on a share
+# of the cores, against a limit of 300 s. Booking three cores (wrapped_test) runs each alone there.
 THREADED_TESTS = [
     "//crates/reference:reference_unit_test",
     "//crates/solver:advection_reference_test",
@@ -384,6 +385,10 @@ def cargo_package(
         srcs = native.glob(["src/**"]),
         visibility = ["//visibility:public"],
     )
+    for label in THREADED_TESTS:
+        package, _, test = label.removeprefix("//").partition(":")
+        if package == native.package_name() and not native.existing_rule(test):
+            fail("THREADED_TESTS names {}, which does not exist".format(label))
 
 def _rustdoc(name, crate):
     """The rustdoc check: the documentation of `crate`, private items included, without a warning.
