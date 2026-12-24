@@ -116,8 +116,9 @@ each session checks the ones it uses against the source, as ADR-0007 asks for To
   λ⁺ = u_R + c_R √(1 + (γ + 1)/(2γ) · (p̂ − p_R)₊ / p_R)
 
   bound every wave of the fan. The common estimates, Davis's and Einfeldt's Roe-averaged
-  speeds, are not guaranteed bounds; the paper gives cases where they miss a shock. The session
-  that writes them checks the paper's statements, the range of γ included.
+  speeds, are not guaranteed bounds: they miss a shock on some data (Toro, Müller and Siviglia,
+  *Bounds for wave speeds in the Riemann problem*, 2020, arXiv:2005.04898, tables 5 and 6). The
+  session that writes them checks the paper's statements, the range of γ included.
   - **Widened to hold both states' ranges.** `m1-signed-speeds` makes LLF and HLLE check that
     the fan holds each state's range. The physical fan need not: where two streams collide
     fast, the right state's u_R − c_R lies far left of the left shock, which moves into the
