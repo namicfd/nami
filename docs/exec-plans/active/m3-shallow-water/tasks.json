@@ -61,7 +61,7 @@
     },
     {
       "id": "m3-reference-smooth",
-      "title": "The shear wave, the simple wave and the steady flow over a bump: exact cell averages, observed order, derived order-1 ceilings on the shear wave and measured order-2 error ceilings",
+      "title": "The shear wave and the simple wave over a flat bed: exact cell averages, observed order, derived order-1 ceilings on the shear wave and measured order-2 error ceilings",
       "depends_on": ["m3-reference-riemann"],
       "owner_paths": [
         "crates/reference/src/shallow_water.rs",
@@ -72,10 +72,8 @@
       ],
       "acceptance": [
         "reference::shallow_water::tests::simple_wave_averages_match_a_quadrature_of_the_characteristic_solution",
-        "reference::shallow_water::tests::the_steady_flow_satisfies_bernoullis_relation_and_stays_subcritical",
         "reference::shallow_water::tests::every_smooth_control_passes_every_check_of_its_properties",
         "reference::shallow_water::tests::twice_the_dissipation_fails_each_order_one_ceiling",
-        "reference::shallow_water::tests::a_control_without_the_bed_source_fails_the_order_of_the_steady_flow",
         "reference::shallow_water::tests::a_control_with_half_the_gravity_fails_the_simple_wave_ceilings",
         "reference::shallow_water::tests::the_public_error_ceiling_passes_a_control_and_fails_a_wrong_amplitude",
         "reference::thresholds::tests::the_shallow_water_order_one_ceilings_match_their_derivation",
@@ -84,9 +82,33 @@
       "passes": false
     },
     {
+      "id": "m3-reference-bed",
+      "title": "The two exact solutions that anchor the bed's source term, the steady flow over a bump and the wave on a uniform slope in a window away from the boundaries: exact cell averages, observed order and measured order-2 error ceilings",
+      "depends_on": ["m3-reference-smooth"],
+      "owner_paths": [
+        "crates/reference/src/shallow_water.rs",
+        "crates/reference/src/shallow_water",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/thresholds.rs"
+      ],
+      "acceptance": [
+        "reference::shallow_water::tests::the_steady_flow_satisfies_bernoullis_relation_and_stays_subcritical",
+        "reference::shallow_water::tests::the_averages_on_a_slope_match_a_quadrature_of_the_solution",
+        "reference::shallow_water::tests::the_wave_on_a_slope_satisfies_the_balance_laws",
+        "reference::shallow_water::tests::no_characteristic_from_a_boundary_reaches_the_window",
+        "reference::shallow_water::tests::the_boundaries_add_little_to_the_error_in_the_window",
+        "reference::shallow_water::tests::every_bed_control_passes_every_check_of_its_properties",
+        "reference::shallow_water::tests::a_control_without_the_bed_source_fails_the_order_over_both_beds",
+        "reference::shallow_water::tests::a_source_kept_from_the_first_stage_fails_the_order_on_a_slope",
+        "reference::thresholds::tests::the_measured_ceilings_over_a_bed_match_their_controls"
+      ],
+      "passes": false
+    },
+    {
       "id": "m3-reference-rows",
       "title": "The 14 shallow water rows of reference::combinations::TABLE, each well balanced, with its derived order, boundaries and Courant limit",
-      "depends_on": ["m3-reference-smooth"],
+      "depends_on": ["m3-reference-bed"],
       "owner_paths": [
         "crates/reference/src/combinations.rs",
         "crates/reference/src/thresholds.rs",

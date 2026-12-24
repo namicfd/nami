@@ -14,8 +14,8 @@ equation-system interface across all four systems, before it is frozen". M3 adds
 - hydrostatic reconstruction (ADR-0036, point 1), which keeps a lake at rest, over M0's LLF and
   M0b's HLLE;
 - shallow water's references: its contract, the exact Riemann solver anchored to published star
-  states, the lake at rest, smooth waves and a steady flow over a bump (ADR-0007), and the
-  property `well_balanced` that ADR-0042, point 1, names;
+  states, the lake at rest, smooth waves, a steady flow over a bump and a wave on a uniform slope
+  (ADR-0007), and the property `well_balanced` that ADR-0042, point 1, names;
 - the combinations that the configuration can select, each run against its row, and an example
   problem whose canonical problems join the determinism hash;
 - the review of the equation-system interface, whose output is an ADR that the maintainer accepts
@@ -25,9 +25,9 @@ M3 reuses donor cell, PLM with its three limiters, the SSP Runge–Kutta integra
 boundary and the admissibility trait. It stays 1D, along x or y, on one Cartesian block that
 covers the unit cube.
 
-**This plan is a proposal.** "Open questions", at the end, holds six questions for the code owner,
-each with its options and a recommendation. The rest is written as if each recommendation held; an
-answer that differs changes the plan before the task it touches starts.
+"Open questions", at the end, holds the six questions that this plan asked the code owner, each with
+its options. All six are decided, five as the plan recommended and question 2 with one more
+reference, and the plan is written to those decisions.
 
 **Out of scope:**
 
@@ -135,7 +135,7 @@ feasible. They are no thresholds: each task derives or measures its own.
 ### Problems
 
 g = 9.8, as in the anchor's table. The Riemann problems have a flat bed b = 0 on [0, 1] with
-outflow boundaries; the others are periodic.
+outflow boundaries. The others are periodic, but for the wave on a slope.
 
 | Problem | Left: h, u | Right: h, u | x₀ | t | What it has |
 |---|---|---|---|---|---|
@@ -156,6 +156,22 @@ outflow boundaries; the others are periodic.
   Bernoulli's relation u²/2 + g(h + b) = const (SWASHES, arXiv:1110.0288, equation 8; choosing h
   and solving for b is its inverse method, § 3.2). With h₀ = 1/g and q = 0.3 h₀ it is subcritical
   everywhere, with a Froude number of at most 0.3/0.75^1.5 ≈ 0.462. To t = ¼.
+- **Wave on a uniform slope** (open question 2): the simple wave over the bed b = s(1 − x) with
+  gs = 2, to t = ⅛, with outflow boundaries and checked in a window only.
+  - **It is exact.** Let H(X, t) and U(X, t) solve the equations on a flat bed, and set
+    X = x − ½gst², h = H(X, t) and u = U(X, t) + gst. Then ∂h/∂t + ∂(hu)/∂x is the flat bed's
+    mass equation at X, since ∂X/∂t = −gst cancels the advection by gst. In the same way
+    ∂u/∂t + u ∂u/∂x + g ∂h/∂x is the flat bed's velocity equation plus gs, which is −g ∂b/∂x. The
+    solution is smooth, so its conserved form holds too.
+  - **It moves.** By t = ⅛ the slope has added gst = ¼ to the velocity and shifted the wave by
+    ½gst² = 1/64, on top of the wave's own motion. The profile is continued periodically for the
+    exact averages, which come from the simple wave's; b's are exact, since b is linear.
+  - **The window is ¼ ≤ x ≤ ¾.** Neither boundary is exact there: an outflow ghost cell copies the
+    bed next to it, so the slope stops at the face. No characteristic of the solution is faster than
+    1.625, so none from a boundary passes x = 0.204 or 1 − 0.204 by t = ⅛. The scheme's own
+    signals are faster but decay: the prototype compared the run with one on [−½, 3/2], and at
+    N = 128 and 256 the boundaries changed the window's error by less than 2 % of itself. At
+    N = 64 it was up to 8 %.
 
 **The anchor** (ADR-0007, point 3) is Toro, Müller and Siviglia, *Bounds for wave speeds in the
 Riemann problem*, 2020, arXiv:2005.04898, Table 10: the star depth and velocity of five tests at
@@ -196,14 +212,15 @@ From `m3-reference-contract`:
 - **finite, determinism, admissible, wave-speed bound and step rule,** as M2's checks have them,
   with |u| + √(gh);
 - **rotation** between x and y only, and **mirror** with u negated and the bed reflected;
-- **conservation** of h and hv on every run, and of hu on a flat bed only, since the bed exerts a
-  force. The bed keeps its values up to round-off. The margins count the source's rounding;
+- **conservation** of h and hv on every run but the wave on a slope, whose state at the boundaries
+  is not constant, and of hu on a flat bed only, since the bed exerts a force. The bed keeps its
+  values up to round-off. The margins count the source's rounding;
 - **lake at rest,** for every row that declares `well_balanced`: |hu| and |h + b − η₀| stay below
   a rounding bound that the session derives, as a number of units 2⁻⁵³ per step times the steps
-  taken. ADR-0007's table asks for "exact or a few ULP"; a few ULP a step is looser, and needs that
-  row edited (open question 2). Prototype: over 2 beds, 3 water levels, 3 grids, every scheme
-  of the rows: |hu|/√g and |h + b − η₀| stayed within 2 units of 2⁻⁵³ per step taken, with
-  h + b ≤ 1.
+  taken. ADR-0007's table asks for "exact or a few ULP"; `m3-reference-contract` edits it to a few
+  ULP a step for the lake (open question 2). Prototype: over 2 beds, 3 water levels, 3 grids and
+  every scheme of the rows, |hu|/√g and |h + b − η₀| stayed within 2 units of 2⁻⁵³ per step taken,
+  with h + b ≤ 1.
   A centred source without the hydrostatic step gives |hu|/√g = 0.016 at N = 64, some 10¹⁴ units.
 
 From `m3-reference-riemann`, for every row, derived as M2's are, with no measured ceiling on a
@@ -218,22 +235,33 @@ discontinuous problem (M2's open question 6):
 - **outflow:** the dam break and its mirror image, run past the times their waves leave.
   Prototype at t = ¼: 0.013 of the initial distance, against 0.24 with a reflecting face.
 
-From `m3-reference-smooth`, at N = 64, 128 and 256:
+From `m3-reference-smooth` on the flat-bed waves, and `m3-reference-bed` on the two problems over a
+bed, at N = 64, 128 and 256:
 
-- **observed order** on the shear wave, the simple wave and the steady flow, for every row;
+- **observed order** on the shear wave, the simple wave, the steady flow and the wave on a slope,
+  for every row. On the slope, the L1 error sums the cells of the window only;
 - **error ceilings:** derived for order 1 on the shear wave, where v obeys an advection equation
   with diffusion ½Δx(D − νu²/(|u| + c)) with D = |u| + c for LLF and max(|u|, c) for HLLE;
-  measured for order 2 on all three, by ADR-20261215-2128. Prototype at N = 256: donor cell's
+  measured for order 2 on all four, by ADR-20261215-2128. Prototype at N = 256: donor cell's
   error is within 2 % of the derived one for both fluxes. On the shear wave the finest pair's
   error ratio is 3.62 or more for minmod, above `ERROR_RATIO_SECOND_ORDER_MINMOD` = 3.482, and
-  4.12 or more for van Leer and MC. At t = 1 minmod's margin almost vanishes, hence t = ¼.
+  4.12 or more for van Leer and MC. At t = 1 minmod's margin almost vanishes, hence t = ¼. On the
+  slope it is 1.99 or more for donor cell, 3.66 or more for minmod, and 4.05 or more for van Leer
+  and MC.
 
-**What each source check can and cannot see.** Without the source, the steady flow's error does
-not shrink with N. With a centred source that is not well balanced it still converges, so only the
-lake catches that one. Both are steady, and ADR-0007 does not accept steady checks alone: the
-moving problems are the flat-bed ones, which the same combinations run with the source switched on.
-None of them sees a source that is taken from the wrong stage of a step, so `m3-source-terms`
-tests that directly.
+**What each source check can and cannot see.**
+
+| Wrong source | Lake at rest | Steady flow | Wave on a slope |
+|---|---|---|---|
+| none | fails | fails: the error does not shrink with N | fails: the error does not shrink |
+| centred, not well balanced | fails | passes: it still converges | not relied on |
+| kept from a step's first stage | passes | passes | fails for order 2 |
+
+The lake and the steady flow are steady, and ADR-0007 does not accept steady checks alone. The wave
+on a slope is the one that moves over a bed. Prototype: with the source of the first stage used in
+every stage, the finest pair's error ratio on the slope falls to 2.6 or less for every limiter with
+SSP-RK2 and SSP-RK3, below minmod's 3.482, while the steady flow's ratio and the lake's bound do
+not notice. `m3-source-terms` also tests that error directly, in one step.
 
 ## Rules that bite
 
@@ -250,7 +278,7 @@ tests that directly.
 
 ## Sessions
 
-The four `m3-reference-*` tasks are references (ADR-0007): a session that claims one claims no
+The five `m3-reference-*` tasks are references (ADR-0007): a session that claims one claims no
 other task of this plan but a reference. Each merges only with the maintainer's approval, since
 `crates/reference/` is protected. The kernel and solver tasks never edit `crates/reference/`.
 
@@ -260,7 +288,7 @@ other task of this plan but a reference. Each merges only with the maintainer's 
 
 ```
 m2-reference-rows ── m3-reference-contract ── m3-reference-riemann ── m3-reference-smooth
-m3-reference-smooth ── m3-reference-rows
+m3-reference-smooth ── m3-reference-bed ── m3-reference-rows
 m2-euler ── m3-shallow-water
 m3-shallow-water, m2-combinations ── m3-source-terms ── m3-hydrostatic
 m3-reference-rows, m3-hydrostatic ── m3-combinations
@@ -269,8 +297,9 @@ m3-combinations ── m3-interface-review
 ```
 
 - **The references** run in series: they share `reference`'s files. They follow
-  `m2-reference-rows`, the last M2 task that owns those files.
-- **`m3-shallow-water`** needs only `m2-euler`, which is on `main`, so it can start at once.
+  `m2-reference-rows`, the last M2 task that owns those files, which is on `main`, so
+  `m3-reference-contract` can start at once.
+- **`m3-shallow-water`** needs only `m2-euler`, which is on `main`, so it can start at once too.
 - **`m3-source-terms`** follows `m2-combinations`, which owns `problem.rs` and `time_loop.rs`, and
   `m3-shallow-water`, with which it shares `crates/kernels/src/lib.rs`.
 - **`m3-combinations`** needs the rows it runs against: references land before the feature.
@@ -287,6 +316,7 @@ app's approval; the table names what it needs beyond that.
 | `m3-reference-contract` | yes: `crates/reference/`, ADR-0007 and ADR-0042 | none |
 | `m3-reference-riemann` | yes: `crates/reference/` | none |
 | `m3-reference-smooth` | yes: `crates/reference/` | none |
+| `m3-reference-bed` | yes: `crates/reference/` | none |
 | `m3-reference-rows` | yes: `crates/reference/` | none |
 | `m3-shallow-water` | no | none |
 | `m3-source-terms` | no | none: existing results keep their bits |
@@ -309,10 +339,16 @@ Shallow water's contract in `reference`, and the generic checks on it.
   existing row. The property selects the lake's check; a row of another system that claims it is
   refused.
 - The derived margins: conservation with the source's rounding, and the lake's units per step.
-- **The policy edits that open question 2 asks for,** in place (ADR-20261222-1352): ADR-0007's row
-  on invariants, for the lake's bound per step; ADR-0042, point 2, for the steady flow as an anchor
-  of the bed's source term; and `docs/ARCHITECTURE.md` § 7.2 to match. If the answer is another
-  option, the edits follow it.
+- **The policy edits that open question 2 allows,** in place (ADR-20261222-1352), and no others:
+  - ADR-0007's row on invariants: the lake at rest to a few ULP a step. Every other invariant of
+    that row keeps "exact or a few ULP";
+  - ADR-0042, point 2: the steady flow over a bump and the wave on a uniform slope as anchors of
+    shallow water's source term. SymPy's manufactured solutions stay the anchor of the others.
+
+  `docs/ARCHITECTURE.md` § 7.2 is updated to match both. The code owner's answer is not their
+  approval: this task's PR still waits for it.
+- **The contract carries what the later references need:** a bed that is not flat with outflow
+  boundaries, and an L1 error over a window of whole cells.
 - **Positive control,** independent of `kernels`: donor cell with Rusanov's flux, hydrostatic
   reconstruction, the source and forward Euler.
 - **Negative controls:** no source, and a centred one, −g h̄ Δb, each fail the lake; a scheme that
@@ -330,23 +366,40 @@ the checks "moved correctly", shock position and outflow.
   too few; averages match a quadrature of the sampled solution and conserve each total.
 - **Positive controls:** donor cell with LLF and with HLLE over the chord's bound, and with
   Godunov's flux from the exact solver, on every problem. **If a control's depth is not positive
-  on a problem,** the session stops and reports it, as open question 4 may then need another
-  answer.
+  on a problem,** the session stops and reports it: the decision on open question 4 may then have
+  to be asked again.
 - **Negative controls:** a no-op fails every moved-correctly check; a control with g halved in its
   flux fails the shock position; reflecting ghost cells at either face alone fail outflow.
 - The moved-correctly check is also public on averages, for `m3-example`, as Euler's is.
 
 ### m3-reference-smooth
 
-The shear wave, the simple wave and the steady flow: exact averages, observed order and ceilings.
+The two waves over a flat bed, shear and simple: exact averages, observed order and ceilings.
+
+- **Positive controls:** the donor-cell controls, and PLM with each limiter and each of LLF and
+  HLLE under SSP-RK2 and SSP-RK3.
+- **Negative controls:** twice the dissipation fails each order-1 ceiling; g halved in the flux
+  fails the simple wave's ceilings.
+- The error ceiling is also public on averages, for `m3-example`.
+
+### m3-reference-bed
+
+The two exact solutions over a bed that is not flat, which anchor the source term: the steady flow
+over a bump and the wave on a uniform slope (Problems). Exact averages, observed order and measured
+order-2 ceilings, on the controls of `m3-reference-smooth`.
 
 - The steady flow's averages of b hold h⁻², which is not a polynomial. The session takes them from
   a quadrature with a derived error, below the rounding of the runs.
-- **Positive controls:** the donor-cell controls, and PLM with each limiter and each of LLF and
-  HLLE under SSP-RK2 and SSP-RK3.
-- **Negative controls:** twice the dissipation fails each order-1 ceiling; no source fails the
-  steady flow's order; g halved in the flux fails the simple wave's ceilings.
-- The error ceiling is also public on averages, for `m3-example`.
+- **The wave on a slope** takes its averages from the simple wave's, shifted by ½gst², with gst · h
+  added to hu. Self-tests: they match a quadrature of the solution that Problems states; that
+  solution satisfies the two balance laws over a cell and a time interval, up to the quadrature's
+  error; and the window lies beyond the reach of every characteristic from a boundary.
+- **The window's margin.** The session measures again, on its controls, what the boundaries add to
+  the window's error, against a run on a domain twice as wide. **If it is more than a tenth of the
+  error at N = 128 or 256,** the session stops and reports it: the window or the end time must then
+  change, not the ceiling.
+- **Negative controls:** no source fails the order of both problems; a source kept from the first
+  stage of a step fails the order of the wave on a slope for a PLM control.
 
 ### m3-reference-rows
 
@@ -479,10 +532,19 @@ maintainer's decision on the ADR is what does.
   the unsubmerged steps among those.
 - **Not checked:** the published version of Audusse et al., Toro's books on shallow water, LeVeque's
   chapter 13, and Stoker's book. Nothing above rests on them alone.
+- **The wave on a slope** rests on the derivation in Problems, checked by the planner's prototype
+  against the equations, and on no published source. Mangeney, Heinrich and Roche (*Analytical
+  solution for testing debris avalanche numerical models*, Pure Appl. Geophys. 157, 2000) solve a
+  dam break on a slope, and may use the same change of frame. The planner could not get the text:
+  `m3-reference-bed`'s session cites it if it reads it there.
 
 The session that uses a statement checks it against its source, as in M2.
 
 ## Open questions for the code owner
+
+All six are decided (the code owner's answers of 2026-12-24):
+<https://github.com/namicfd/nami/pull/1235#issuecomment-8025869016>. Each question keeps its
+options and their reasons, and ends with the option that holds.
 
 1. **Where the bed lives.**
    - (a) **In the state, as a fourth variable with zero flux.** Pro: outputs, checkpoints, ghost
@@ -492,7 +554,7 @@ The session that uses a statement checks it against its source, as in M2.
      Con: a new kind of block data, with its own ghost fill, output, checkpoint and
      reconstruction, designed from one example.
 
-   Recommended: (a). The interface review takes it up again with M4 in view.
+   Decided: (a), as recommended. The interface review takes it up again with M4 in view.
 
 2. **The references for the source term.** Two ADRs bear on it. ADR-0042, point 2, anchors shallow
    water in "the exact dam break and the lake at rest", and in another line "source terms" in
@@ -500,8 +562,8 @@ The session that uses a statement checks it against its source, as in M2.
    few ULP", which nobody may change without you; round-off builds up over a run's steps.
    - (a) **The lake, to a few ULP a step, and the exact steady flow over a bump.**
      `m3-reference-contract` edits both ADRs to say so. Pro: both exact, no new tool. Con: it
-     loosens ADR-0007's row, and neither problem is a moving solution over a bed; the per-stage
-     test of `m3-source-terms` covers the error that this could hide.
+     loosens ADR-0007's row, and neither problem is a moving solution over a bed; only the
+     per-stage test of `m3-source-terms` then covers the error that this could hide.
    - (b) **(a), and an exact wave on a uniform slope:** a flat-bed solution seen from a frame that
      accelerates with the slope. Pro: it moves. Con: it is not periodic, so it needs a window away
      from the boundaries and more reference code.
@@ -509,7 +571,9 @@ The session that uses a statement checks it against its source, as in M2.
      Python toolchain, a protected task in `tools/`, and a forcing term in the solver that depends
      on place and time. The lake's bound needs its edit under every option.
 
-   Recommended: (a). (c) comes with the first source term that has no exact solution.
+   Decided: (b), where the plan had recommended (a). `m3-reference-contract` may edit ADR-0007, for
+   the lake's bound per step and that row only, and ADR-0042, for the two exact solutions as
+   anchors; its PR still needs a code owner's approval.
 
 3. **HLLC for shallow water.** § 3.1 of `docs/ARCHITECTURE.md` lists it.
    - (a) **With M4,** where shear in 2D flows makes the difference. Con: until then LLF and HLLE
@@ -517,7 +581,7 @@ The session that uses a statement checks it against its source, as in M2.
    - (b) **In M3.** Pro: complete. Con: one more kernel task and 7 more rows, for a field that
      carries only v in 1D.
 
-   Recommended: (a).
+   Decided: (a), as recommended.
 
 4. **Bed steps that reach the surface, and dry states.** ADR-0035 defers wet/dry fronts.
    - (a) **Stop the run,** with a message. Pro: no clamp, and no wrong flow computed silently.
@@ -525,14 +589,14 @@ The session that uses a statement checks it against its source, as in M2.
    - (b) **Audusse et al.'s max(0, h*),** counted and reported per step. Pro: robust over any bed.
      Con: it is a clamp, dry cells also need a rule for u = hu/h, and it opens the deferred topic.
 
-   Recommended: (a).
+   Decided: (a), as recommended.
 
 5. **Friction.** No ADR names it.
    - (a) **Not in M3.** Pro: small. Con: the source-term point is tested by one real source.
    - (b) **Manning's law in M3.** Pro: a second source, so tuples too. Con: stiff in shallow water,
      so it needs an implicit step that nami does not have, and references of its own.
 
-   Recommended: (a).
+   Decided: (a), as recommended.
 
 6. **What "frozen" means after the interface review.**
    - (a) **The ADR lists the traits, and a later PR that changes one edits that ADR.** Policy ADRs
@@ -542,4 +606,4 @@ The session that uses a statement checks it against its source, as in M2.
      new check for a mistake that has not happened.
    - (c) **No freeze:** the ADR records the review, and traits change like any code.
 
-   Recommended: (a).
+   Decided: (a), as recommended, with no new check.
