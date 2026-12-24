@@ -142,7 +142,8 @@ mod tests {
 
     // Goal: powers that an `f64` holds exactly come back exact. Method: compare the bits, first for
     // the exponents that `libm::pow` returns early for (0, 1, -1, 2 and 0.5), then for cases that
-    // run its general algorithm: integer and fractional exponents, and both ends of the range.
+    // run its general algorithm: integer and fractional exponents, both ends of the range, and a
+    // power too small for an `f64`, which is `+0.0`.
     #[test]
     fn pow_of_exact_cases_is_exact() {
         let early = [(3.7, 0.0, 1.0), (3.7, 1.0, 3.7), (8.0, -1.0, 0.125), (1.5, 2.0, 2.25)];
@@ -150,7 +151,7 @@ mod tests {
         let integer = [(2.0, 10.0, 1024.0), (3.0, 5.0, 243.0), (2.0, -3.0, 0.125)];
         let fractional = [(4.0, 1.5, 8.0), (2.25, 1.5, 3.375), (16.0, -0.25, 0.5)];
         let (smallest, large) = (f64::from_bits(1), f64::from_bits(0x7FE0_0000_0000_0000));
-        let ends = [(2.0, -1074.0, smallest), (2.0, 1023.0, large)];
+        let ends = [(2.0, -1100.0, 0.0), (2.0, -1074.0, smallest), (2.0, 1023.0, large)];
         let general = integer.into_iter().chain(fractional).chain(ends);
         for (base, exponent, expected) in early.into_iter().chain(root).chain(general) {
             let power = pow(Power { base, exponent });
@@ -159,11 +160,12 @@ mod tests {
     }
 
     // Goal: the wrapper returns `libm::pow`'s bits unchanged where the power is not exact. Method:
-    // compare the bits for exponents of the kind that the gamma law gives, on both sides of 1.
+    // compare the bits for bases on both sides of 1, and for exponents of the kind that the gamma
+    // law gives: -1/7 and 7 are the fan bounds' at a gamma of 7/5.
     #[test]
     fn pow_is_libms_pow_bitwise() {
-        for base in [f64::MIN_POSITIVE, 1.0e-3, 0.1, 0.9, 1.1, 10.0, 460.894, f64::MAX] {
-            for exponent in [-0.4, 1.0 / 7.0, 0.2, 5.0 / 7.0] {
+        for base in [f64::MIN_POSITIVE, 1.0e-3, 0.1, 0.9, 1.1, 10.0, 460.894, 1.0e40] {
+            for exponent in [-0.4, -1.0 / 7.0, 0.2, 5.0 / 7.0, 7.0] {
                 let power = pow(Power { base, exponent });
                 let expected = libm::pow(base, exponent);
                 assert_eq!(power.to_bits(), expected.to_bits(), "{base:e} to the {exponent}");
@@ -185,6 +187,15 @@ mod tests {
     #[should_panic(expected = "pow base must be positive")]
     fn pow_rejects_a_zero_base() {
         let power = pow(Power { base: 0.0, exponent: 2.0 });
+        unreachable!("pow must panic, not return {power}");
+    }
+
+    // Goal: an infinite base fails at the call. With this exponent `libm::pow` would return zero,
+    // which the checks on the result let through.
+    #[test]
+    #[should_panic(expected = "pow base must be finite")]
+    fn pow_rejects_an_infinite_base() {
+        let power = pow(Power { base: f64::INFINITY, exponent: -0.4 });
         unreachable!("pow must panic, not return {power}");
     }
 
