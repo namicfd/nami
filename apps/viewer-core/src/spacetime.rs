@@ -239,7 +239,7 @@ impl SpaceTime {
 /// # Errors
 ///
 /// - cells too narrow for their edges to differ;
-/// - values that no axis covers ([`Axis::linear`]), or that span too little to divide into colours;
+/// - values that no axis covers ([`Axis::linear`]);
 /// - a scene too small for the frame beside the labels, or for the labels above it.
 ///
 /// # Panics
