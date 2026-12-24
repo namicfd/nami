@@ -432,14 +432,15 @@ mod tests {
         found
     }
 
-    // Goal: a view of more cells or steps than the window has columns draws one sample a column,
-    // so that a long run costs no more than the window can show. Method: in the first state's
-    // window, 640 wide, two runs of 1000 cells, whose samples are drawn as two points each in the
-    // profile and the comparison and as a pixel each in the diagram; and a scalars file of 20 000
-    // steps, all 2 but for one spike, of which the line keeps the first and the last step of
-    // every column, the spike, and the last step of all, which is a column of its own.
+    // Goal: the window's width bounds what a view draws of a long run: of more cells than the
+    // window has columns, the profile, the comparison and the diagram draw one sample a column,
+    // and of a long scalars file the line keeps at most four samples a column. Method: in the
+    // first state's window, 640 wide, two runs of 1000 cells, whose samples are drawn as two
+    // points each in the profile and the comparison and as a pixel each in the diagram; and a
+    // file of 20 000 steps, all 2 but for one spike, of which the line keeps the first and the
+    // last step of every column, the spike, and the last step of all, a column of its own.
     #[test]
-    fn a_view_draws_one_sample_for_each_column_of_the_window() {
+    fn a_view_is_thinned_to_the_columns_of_the_window() {
         let scratch = Scratch::new("app-columns");
         let averages: Vec<f64> = (0_u32..1000).map(f64::from).collect();
         for run in ["one", "two"] {
