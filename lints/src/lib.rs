@@ -239,7 +239,7 @@ impl<'tcx> LateLintPass<'tcx> for NamiUnderscoreMustUse {
 dylint_linting::declare_lint! {
     /// ### What it does
     ///
-    /// Reports a parameter or return type of a function that is visible outside its own module,
+    /// Reports a parameter or return type of a function declared visible outside its own module,
     /// and the type of any field of a struct, enum variant or union, that is or holds `usize`
     /// once aliases and associated types are resolved, such as `Idx` after `type Idx = usize;`
     /// or `&[Idx]`. A method of a trait's definition is as visible as its trait. The module

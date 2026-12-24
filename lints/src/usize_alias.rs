@@ -10,7 +10,7 @@
 //! What is read:
 //!
 //! - the parameters and the return type of a free function, an inherent method and a method of a
-//!   trait's definition, if the function is visible outside the module that holds it. So
+//!   trait's definition, if the function is declared visible outside the module that holds it. So
 //!   `pub(crate)` counts as public, except at the crate's root, where it says no more than no `pub`
 //!   at all;
 //! - every field of a struct, an enum's variant and a union, private ones too: a field is storage,
@@ -23,8 +23,8 @@
 //!   Rust's slices are, and must stay usable. The lint cannot tell the two uses apart, so a local
 //!   index is for review.
 //! - The module `index` of the crate `base`, with everything below it: it owns the conversions.
-//! - The methods of a trait's `impl`: the trait dictates their signature (`Index<usize>::index`). A
-//!   local trait is reported at its definition.
+//! - The methods of a trait's `impl`: the trait dictates their signature (`Index<usize>::index`).
+//!   The definition of a local trait is read instead, like any other signature.
 //! - An array's length and the value of a const generic: the language makes them `usize`.
 //!
 //! # Known gaps
@@ -39,6 +39,8 @@
 //! - Functions in `extern` blocks, and closures.
 //! - A type that holds `usize` in its own fields but shows none in its arguments, such as a struct
 //!   of another crate. A local one is reported at its field.
+//! - A `usize` that an `impl` puts in for a trait's type parameter: with `trait At<P> { fn
+//!   at(&self, place: P); }`, neither the definition nor `impl At<Idx>` is reported.
 //! - An associated type that depends on a type parameter (`T::Position`): only the caller knows it.
 
 use clippy_utils::diagnostics::span_lint;
@@ -125,7 +127,8 @@ fn report(context: &LateContext<'_>, lint: &'static Lint, span: Span, place: &st
     span_lint(context, lint, span, message);
 }
 
-/// True if code outside the module that holds `function` can name it.
+/// True if `function` is declared visible outside the module that holds it. Only its own
+/// visibility is read: a `pub` method of a private struct counts, though no outside code names it.
 fn is_visible_outside_module(context: &LateContext<'_>, function: LocalDefId) -> bool {
     let module = context.tcx.parent_module_from_def_id(function).to_def_id();
     match context.tcx.visibility(function) {
