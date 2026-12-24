@@ -3,6 +3,8 @@
 - Date: 2026-11-24
 - Deciders: maintainer
 - Summary: `assert!` at function boundaries, before loops and once per step. `debug_assert!` only for per-cell checks in kernels. Overflow checks stay on in release.
+- Changed: 2026-12-24, #1266, ruled by the maintainer: Build profiles, the crates of `crates/` are
+  at opt-level 1 in dev and test builds.
 
 ## Context
 
@@ -52,7 +54,7 @@ opt-level = 1
 
 `release-checked` runs in CI for convergence tests, the seeded simulation and fuzzing, so that expensive checks run at optimised speed.
 
-**The crates of `crates/` are built at opt-level 1 in dev and test builds,** in Cargo (`Cargo.toml`) and in Bazel (`.bazelrc`) alike. Debug assertions and overflow checks stay on, so every check of the dev profile still runs, and no result changes: rustc keeps IEEE semantics at every opt-level (ADR-0005). The reason is the reference suites, which step real solvers: at opt-level 0 the 21 Euler combinations against their rows took 2169 s of CPU time, more than Bazel's limit of 300 s for a test allows on the runners' cores, and at opt-level 1 they take 270 s. The tools and the apps stay at opt-level 0.
+**The crates of `crates/` are built at opt-level 1 in dev and test builds,** in Cargo (`Cargo.toml`) and in Bazel (`.bazelrc`) alike. Debug assertions and overflow checks stay on, so every check of the dev profile still runs, and no result changes: rustc keeps IEEE semantics at every opt-level (ADR-0005). The reason is the reference suites, which step real solvers: at opt-level 0 the 21 Euler combinations against their rows took 1461 s of CPU time and hit Bazel's limit of 300 s for a test, and at opt-level 1 they take 171 s. The price is the build: a cold one of nami's own crates takes 2.9 times the CPU time. The tools and the apps stay at opt-level 0.
 
 ## Enforcement
 
