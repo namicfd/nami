@@ -4,13 +4,13 @@
 - Deciders: maintainer (the code owner, through their proxy, on 2026-12-06)
 - Summary: Bazel's test runner keeps its own PATH. Every test program runs through a hermetic
   wrapper in `bazel/` that sets the program's PATH, with no C compiler on it. On Linux the build
-  and the doc tests link with a pinned C toolchain. On the macOS jobs' host, the Rust tools and
-  git are pinned as on Linux, and the base is the image's.
+  links with a pinned C toolchain. On the macOS jobs' host, the Rust tools and git are pinned as
+  on Linux, and the base is the image's.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: points 4 and 5, Enforcement and Consequences:
   Linux's pinned gcc and macOS's pinned git
-- Changed: 2026-12-24, #1251, ruled by the maintainer: the Summary, points 4 and 5, Enforcement and
-  Consequences: no test runs cargo-nextest or a cargo that links, so neither cargo-nextest nor
-  `cc` is on a test's `PATH`
+- Changed: 2026-12-24, #1251, ruled by the maintainer: the Summary, Context, points 4 and 5,
+  Enforcement and Consequences: no test runs cargo-nextest or a cargo that links, so neither
+  cargo-nextest nor `cc` is on a test's `PATH`
 
 ## Context
 
@@ -55,12 +55,12 @@ GNU coreutils, glibc and the Ubuntu git.
 3. **The guard checks the wrapper.** The check that `hermetic-guard` adds holds that every test
    runs through a hermetic wrapper, in one of the forms above, instead of that the rule's `PATH`
    is empty.
-4. **Every link uses the build's C toolchain, and no test has a `cc`.** On Linux the build's only
-   C toolchain is `@c_toolchain`: gcc, its binutils and the C library's development files, as
-   pinned packages. On macOS it is the image's, which rules_cc detects. A doc test links its
-   examples with that toolchain, which rules_rust names to rustdoc by its path. No test's cargo
-   links a binary, so no wrapper puts a `cc` on a test's `PATH`. A test that comes to need one
-   gets the compiler of the build's C toolchain, as a declared input.
+4. **The build links with one C toolchain, and no test has a `cc`.** On Linux the build's only C
+   toolchain is `@c_toolchain`: gcc, its binutils and the C library's development files, as
+   pinned packages. On macOS it is the image's, which rules_cc detects. No test's cargo links a
+   binary, so no wrapper puts a `cc` on a test's `PATH`. A test that comes to need one gets the
+   compiler of the build's C toolchain, as a declared input. rules_rust names that compiler to a
+   doc test's rustdoc by its path. No doc example links today, and on Linux one would fail (#1256).
 5. **macOS: the Rust tools and git pinned, the base the image's.** On the macOS jobs' aarch64
    macOS, the wrappers give a test the same pinned Rust tools as on Linux: rules_rust's
    aarch64-apple-darwin toolchains through rustup 1.29.3, each by sha256. git comes from the pinned
@@ -100,13 +100,12 @@ for compiled tests (2026-12-06, on #588).
   directory; Bazel's own scripts still do, which changes no test result.
 - Each crate test has two targets, the wrapper and its compiled test, which doubles the test
   targets in `bazel query`, though not what `bazel test //...` runs.
-- On Linux, the build's Rust links and the doc tests' use the pinned gcc, binutils and C library
-  files; their programs load the host's glibc, and their wrapper, `bazel/c_tool.sh`, runs the
-  base's `env` and `bash` (`bazel/README.md`, Known limits).
-- On macOS, a new runner image can change the base programs that the tests run, and the clang
-  that the build and the doc tests link with. The macOS Bazel cache is keyed by the image
-  (ADR-20261205-1214, point 6), so a new image starts a new cache, but within one image those
-  programs are pinned by nothing.
+- On Linux, every Rust link action of the build uses the pinned gcc, binutils and C library files;
+  their programs load the host's glibc, and their wrapper, `bazel/c_tool.sh`, runs the base's
+  `env`, `bash` and `realpath` (`bazel/README.md`, Known limits).
+- On macOS, a new runner image can change the base programs that the tests run and the clang that
+  the build links with. The macOS Bazel cache is keyed by the image (ADR-20261205-1214, point 6),
+  so a new image starts a new cache, but within one image those programs are pinned by nothing.
 
 ## Alternatives considered
 

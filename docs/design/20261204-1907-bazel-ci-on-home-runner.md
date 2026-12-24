@@ -19,8 +19,6 @@
   and what depends on the image; the merge queue's 60 minutes
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `.bazelrc` and `bazel/` have no
   code owner (ADR-20261222-1353)
-- Changed: 2026-12-24, #1251, ruled by the maintainer: point 7, `bazel/c_tool.sh` no longer runs
-  `realpath`
 
 ## Context
 
@@ -179,10 +177,10 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
    in the same PR, and the host's builder with it.
 7. **Machine-dependent results are cached per runner image.** Some results depend on the image,
    not on a declared input: what build-script probes (`pkg-config`) find, the host's glibc, which
-   the pinned C toolchain's programs load like every program of the build, the base's `env`
-   and `bash`, which its wrapper `bazel/c_tool.sh` runs (`bazel/README.md`, Known limits), and
-   on macOS the image's C toolchain and libraries, which rules_cc detects, and its base and
-   clang. Their results are cached, because the builder and the jobs run the same image
+   the pinned C toolchain's programs load like every program of the build, the base's `env`,
+   `bash` and `realpath`, which its wrapper `bazel/c_tool.sh` runs (`bazel/README.md`, Known
+   limits), and on macOS the image's C toolchain and libraries, which rules_cc detects, and its
+   base and clang. Their results are cached, because the builder and the jobs run the same image
    and every change of the image starts an empty cache. No test is tagged `no-remote`, `external`
    or any other tag that ADR-20261207-0215, point 1, bans, and every result is cached as any
    other. Locally, a system update does not empty the agents' shared cache, a known limit of the
