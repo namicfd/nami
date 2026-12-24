@@ -688,7 +688,7 @@ Its description says `Part of #545`.
 - **One wrapper, `bazel/c_tool.sh`.** Each tool is a copy of it, `bin/<tool>`: it gives gcc
   `--sysroot` and `-B` into the tree, the packages' libraries and a `PATH` of the tree's
   programs alone, and it finds the tree from its own path, through the link that
-  `bazel/hermetic.sh` makes as `cc`.
+  `bazel/hermetic.sh` makes as `cc`. #1251 deleted that link and the step that followed it.
 - **`cc` by label.** rules_cc's `$(CC)` is the tool's path in the execution root, which a
   test's runfiles do not hold, so `xtask_test(cc = True)` names the same file,
   `@c_toolchain//:bin/gcc`, with the files a link reads. #1251 deleted that option and the
@@ -699,8 +699,8 @@ Its description says `Part of #545`.
 - **No mold.** `bazel/bazel.sh` no longer adds `-fuse-ld=mold` where the machine has it:
   with `-B` and `PATH` into the tree, which holds no mold, the flag would fail every link.
   Bazel's link actions run the pinned binutils' `ld`.
-- **Known limit:** the wrapper runs the base's `env`, `bash` and `realpath`, which load
-  libraries of the host's, as every wrapper in `bazel/` does.
+- **Known limit:** the wrapper runs the base's `env` and `bash` (and `realpath`, until #1251), which
+  load libraries of the host's, as every wrapper in `bazel/` does.
 - **C compiles pass Bazel's header check:** the wrapper gives gcc its own and the sysroot's
   header directories by paths below the execution root (`-nostdinc`, `-idirafter`), after
   the caller's, and the toolchain declares them (`cxx_builtin_include_directories`), so that a
