@@ -13,7 +13,7 @@
   covers
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement of point 4, the expect budget
   has a line of its own in CODEOWNERS (ADR-20261222-1353)
-- Changed: 2026-12-24, #1242, ruled by the maintainer: point 6, a mutant that is shown to hang takes
+- Changed: 2026-12-24, #1273, ruled by the maintainer: point 6, a mutant that is shown to hang takes
   a reasoned skip, which loosens what a skip may answer
 
 ## Context
@@ -47,7 +47,8 @@ with skips raises the budget, which only a human may do (ADR-0006).
    #818 and #819, may each raise `xtask/expect-budget.txt`, its total and its rows, by exactly the
    reasoned skips that they add under points 2 and 3, in the same PR, each skip listed under Rule
    changes with its reason. #812's raise is 4, from 98 to 102. ADR-20261217-1032 gives every pull
-   request that fixes nightly survivors the same. Any other raise goes to the maintainer.
+   request that fixes nightly survivors the same. Any raise but these and
+   point 6's goes to the maintainer.
 5. **Merged pull requests stay as they are,** also those that reshaped code for a mutant.
 6. **A mutant that is shown to hang takes a reasoned skip,** though it is not equivalent. It is
    shown to hang when its run reaches the time limit on a machine that is not overloaded, and the
@@ -88,7 +89,7 @@ The maintainer decided point 6 on 2026-12-24, in a comment by the code owner `cx
   mutant would be.
 - A mutant skipped under point 6 is not run again: if a later change made it end, nothing would
   report that.
-- A raise beyond the pull requests of point 4 still waits for the maintainer.
+- A raise beyond the pull requests of points 4 and 6 still waits for the maintainer.
 
 ## Alternatives considered
 
