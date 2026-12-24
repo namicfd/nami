@@ -771,6 +771,7 @@ pub(crate) fn finished<'place, C: Contract>(
         None => run::<C>(problem, case.end_time(), check, case.label())?,
     };
     assert_eq!(ended.averages.len(), C::initial(problem).values().len(), "the problem's run");
+    assert_eq!(ended.totals.len(), C::VARIABLES.len(), "each variable has a total");
     assert!(ended.wave_speed.is_finite(), "a finished run has a finite wave-speed bound");
     Ok(place.insert(ended))
 }

@@ -266,10 +266,11 @@ pub(crate) fn smooth_errors<S: EulerScheme>(wave: SmoothWave) -> Result<[(u32, f
 /// failed.
 fn errors_of(wave: SmoothWave, evolved: &Evolved) -> Result<[(u32, f64); 3], String> {
     let mut errors = RESOLUTIONS.map(|cells| (cells, 0.0));
-    for ((cells, error), run) in errors.iter_mut().zip(evolved) {
-        let averages = run.as_ref().map_err(String::clone)?;
-        let rows = EulerVariable::ALL.map(|variable| euler_row(averages, variable));
-        *error = SmoothRun::new(wave, *cells).error(rows)?;
+    for ((cells, error), ended) in errors.iter_mut().zip(evolved) {
+        let run = SmoothRun::new(wave, *cells);
+        let averages = ended.as_ref().map_err(String::clone)?;
+        assert_eq!(averages.len(), 5 * run.cells().to_usize(), "the run at this N");
+        *error = run.error(EulerVariable::ALL.map(|variable| euler_row(averages, variable)))?;
     }
     assert!(errors.is_sorted_by(|(coarse, _), (fine, _)| coarse < fine), "coarsest first");
     assert!(errors.iter().all(|(_, error)| *error >= 0.0), "an L1 error is never negative");
@@ -348,11 +349,13 @@ fn error_ceiling(
 fn ceiling(check: EulerCheck, wave: SmoothWave, evolved: &Evolved) -> Result<(), EulerFailure> {
     assert_eq!(check.wave(), Some(wave), "the runs are on the wave of the check");
     assert!(RESOLUTIONS.is_sorted(), "the resolutions increase");
-    for (cells, run) in RESOLUTIONS.into_iter().zip(evolved) {
+    for (cells, ended) in RESOLUTIONS.into_iter().zip(evolved) {
+        let run = SmoothRun::new(wave, cells);
         let averages =
-            run.as_ref().map_err(|message| EulerFailure { check, message: message.clone() })?;
+            ended.as_ref().map_err(|message| EulerFailure { check, message: message.clone() })?;
+        assert_eq!(averages.len(), 5 * run.cells().to_usize(), "the run at this N");
         let rows = EulerVariable::ALL.map(|variable| euler_row(averages, variable));
-        ceiling_verdict(check, SmoothRun::new(wave, cells), rows)?;
+        ceiling_verdict(check, run, rows)?;
     }
     Ok(())
 }
