@@ -210,10 +210,13 @@ pub(crate) fn check_adr_number(
 ///
 /// A file that starts with YAML frontmatter is exempt. In a fixture, the line that names its path
 /// comes before the first line.
+///
+/// The style guide's own rule, `review-ratchet`, is reported from here too, with frontmatter or
+/// without.
 pub(crate) fn check_markdown_title(relative: &Path, text: &str) -> Vec<Violation> {
     assert!(relative.is_relative(), "the path is relative to the root");
     if has_frontmatter(text) {
-        return Vec::new();
+        return review_ratchet(relative, text);
     }
     let is_fixture = text.lines().next().and_then(super::fixture_virtual_path).is_some();
     let first = if is_fixture { 2 } else { 1 };
@@ -233,7 +236,35 @@ pub(crate) fn check_markdown_title(relative: &Path, text: &str) -> Vec<Violation
                        `## <heading>` or lower (ADR-0033, point 10)";
         violations.push(Violation::new(relative, number, "markdown-title", message));
     }
+    violations.extend(review_ratchet(relative, text));
     violations
+}
+
+/// The rule `review-ratchet` (ADR-0033, point 10): the style guide has at most as many `[review]`
+/// tags as the number written here. Raising it is a deliberate loosening (ADR-20261222-1448).
+///
+/// A tag is counted as `cargo xtask rules` counts it: below the guide's first section heading,
+/// since the text before it explains the tags. The report names no line, because any of the tags
+/// may be the one too many.
+fn review_ratchet(relative: &Path, text: &str) -> Vec<Violation> {
+    assert!(relative.is_relative(), "the path is relative to the root");
+    let limit = 56;
+    if relative != Path::new(super::STYLE_GUIDE) {
+        return Vec::new();
+    }
+    let (_, sections) = text.split_once("\n## ").unwrap_or_default();
+    let count = sections.matches("`[review]`").count();
+    if count <= limit {
+        return Vec::new();
+    }
+    let message = format!(
+        "{count} `[review]` tags, and at most {limit} are allowed; give the new rule a mechanism \
+         and tag it with that instead (docs/playbooks/add-a-guardrail.md). If only review can hold \
+         it, raising `limit` in `review_ratchet` in xtask/src/tidy/docs.rs loosens this rule: it \
+         needs a policy ADR that lists the cut, and a code owner's approval (that playbook, \
+         A deliberate loosening; ADR-0033, point 10)"
+    );
+    vec![Violation::new(relative, 0, "review-ratchet", message)]
 }
 
 /// Whether `text` starts with YAML frontmatter: a first line `---`, and a later one that closes it.
@@ -1368,6 +1399,46 @@ mod tests {
         assert_eq!(lines("# A\n\n```\n```\n# B\n"), [5], "after a code block");
         assert_eq!(lines("# A\n\n``` a ` b\n# B\n"), [4], "a run of backticks in prose");
         assert_eq!(lines("A\n\n# B\n\n# C\n"), [1, 5], "the first H1 is the one to move");
+    }
+
+    // Goal: the style guide may hold as many `[review]` tags as the rule allows and not one more,
+    // tags before the first section and tags in other documents do not count, and the message
+    // names both numbers. Frontmatter exempts the guide from `markdown-title` only. The firing
+    // fixture holds one tag more than allowed, so that the ratchet sees any raise as a loosening.
+    // Method: search for the first count that fires, so that lowering the number needs no change
+    // here.
+    #[test]
+    fn review_ratchet_rule_fires() {
+        let guide = |count: usize| {
+            format!(
+                "# A\n\n`[review]`: judgement.\n\n## B\n\n{}",
+                "- C. `[review]`\n".repeat(count)
+            )
+        };
+        let check = |path: &str, text: &str| super::check_markdown_title(Path::new(path), text);
+        let style_guide = "docs/TIGER_STYLE.md";
+        let first = (0..1000)
+            .find(|&count| !check(style_guide, &guide(count)).is_empty())
+            .expect("a guide with too many tags is reported");
+        assert!(first > 1, "some tags are allowed");
+        let found = check(style_guide, &guide(first));
+        assert_eq!(rules(&found), ["review-ratchet"], "one report for the whole guide");
+        assert_eq!(found[0].line, 0, "no line is the one too many");
+        let numbers = format!("{first} `[review]` tags, and at most {} are allowed", first - 1);
+        assert!(found[0].message.starts_with(&numbers), "{}", found[0].message);
+        assert_eq!(check("docs/a.md", &guide(first)), Vec::new(), "another document");
+        let with_frontmatter = |count: usize| format!("---\nname: a\n---\n\n{}", guide(count));
+        assert_eq!(check(style_guide, &with_frontmatter(first)), found, "after frontmatter");
+        assert_eq!(check(style_guide, &with_frontmatter(first - 1)), Vec::new(), "allowed there");
+        let fixture =
+            crate::workspace_root().join("xtask/fixtures/tidy/review-ratchet.fires.fixture");
+        let fixture_text =
+            std::fs::read_to_string(fixture).expect("the firing fixture is readable");
+        let (_, sections) = fixture_text.split_once("\n## ").expect("the fixture has a section");
+        let tag_count = sections.matches("`[review]`").count();
+        assert_eq!(tag_count, first, "the firing fixture holds one tag more than is allowed");
+        let explained = format!("# A\n\n{}\n## B\n", "`[review]`\n".repeat(first));
+        assert_eq!(check(style_guide, &explained), Vec::new(), "before the first section");
     }
 
     // Goal: a directory lists as sorted relative paths, and a missing directory is an error.
