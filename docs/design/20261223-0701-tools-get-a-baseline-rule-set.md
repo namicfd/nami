@@ -29,6 +29,8 @@
   clippy's pedantic group with a few lints and the bans of `clippy.toml`, and the tidy rules that
   apply everywhere. 26 tidy rules and 3 dylint lints that caught little in the product, or that a
   stock tool covers, are gone.
+- Changed: 2026-12-24, #1229, ruled by the maintainer: Consequences, a test holds seven tags of tidy
+  rules and dylint lints to the tooling
 
 ## Context
 
@@ -309,8 +311,10 @@ xtask/src/tidy/style_guide.rs: check no longer calls check_tool_names
 - A change to a tool passes the gate with fewer rounds. The code of the rules and lints, with their
   cases, is about 41% shorter: about 33,700 lines, from about 57,600.
 - **The style guide's tags are prose,** but for `[clippy:..]` and `[rustc:..]`, which
-  `clippy_fixtures.rs` holds to the lint table. Nothing checks that another tag names a mechanism
-  that exists. A pull request that removes a check removes its tags.
+  `clippy_fixtures.rs` holds to the lint table, and for the tags of six tidy rules and one dylint
+  lint: the test `strict_rust_rules_are_tagged` in `xtask/src/tidy/registry.rs` lists these seven
+  checks, and requires that each exists and that the guide tags a rule with it. Nothing checks that
+  any other tag names a mechanism that exists. A pull request that removes a check removes its tags.
 - **In the tools, a test file that no `mod` reaches runs no test, and no check says so.** Rust
   ignores the file without a word. `cargo xtask test-integrity` still counts its tests, so it does
   not see that `mod tests;` was removed.
