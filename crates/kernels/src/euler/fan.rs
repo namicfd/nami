@@ -298,12 +298,13 @@ mod tests {
     /// The star pressure is the root of `f_L(p) + f_R(p) = u_L − u_R`, the velocity changes across
     /// the two outer waves (Toro, § 4.2), by bisection in ln p and then Newton's method until a
     /// step is below 10⁻⁷⁵ of p. The waves move at `u ∓ c √((γ + 1)/(2γ) p*/p + (γ − 1)/(2γ))`
-    /// where p* is above p, and else at u ∓ c. Nothing there uses p̂ or this module's formula;
-    /// only `bounds` has p̂, in the published form. In most rows the shocks are so weak that p̂ −
-    /// p* is below the rounding, so that nothing but the margin keeps the bound outside the
-    /// wave: rounded to nearest, the published formula gives bounds inside the fan by 82 units
-    /// in the last place for the shock that nearly stands still, 302 at pressures of 1e150, 400
-    /// at γ = 1.01, 928 at 1.001, and 6 · 10¹⁰ at 1 + 10⁻¹².
+    /// where p* is above p, and else at u ∓ c. This module's formula is not used: p̂ enters, in the
+    /// published form, only as the first upper end of the bisection and in `bounds`.
+    ///
+    /// In most rows the shocks are so weak that p* and p̂ agree to rounding. Then only the margin
+    /// keeps the bound outside the wave. Rounded to nearest, the published formula gives bounds
+    /// inside the fan by 82 units in the last place for the shock that nearly stands still, 302 at
+    /// pressures of 1e150, 400 at γ = 1.01, 928 at 1.001, and 6 · 10¹⁰ at 1 + 10⁻¹².
     const ROWS: [Row; 14] = [
         // Sod.
         Row {
