@@ -148,7 +148,7 @@
         "kernels::shallow_water::tests::a_non_positive_depth_is_not_admissible",
         "kernels::shallow_water::tests::the_parameters_refuse_a_gravity_that_is_not_positive_and_finite"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-source-terms",
