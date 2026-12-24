@@ -178,6 +178,20 @@ impl Clone for Couple {
     }
 }
 
+// Recursive: the compiler's `clone` of a closure clones what it captures.
+struct Echo(u32);
+
+impl Clone for Echo {
+    fn clone(&self) -> Self {
+        let inner = Echo(self.0);
+        let read = move || {
+            let whole = &inner;
+            whole.0
+        };
+        Echo(Some(read).clone().map_or(0, |again| again()))
+    }
+}
+
 // Reported, an over-approximation: `max_by_key` never calls `nth`, but its bound is `Iterator`,
 // which has it.
 struct Strides(u32);
@@ -260,7 +274,7 @@ fn main() {
     println!("{} {}", Tree(1) == Tree(1), Leaf(1) == Leaf(1));
     println!("{:?} {:?}", Level(1).partial_cmp(&Level(2)), Path(1).into_iter().next());
     println!("{:?} {}", Ticks(1).next(), Failure::from(1).0);
-    println!("{} {}", Pair(1).clone().0, Couple(1).clone().0);
+    println!("{} {} {}", Pair(1).clone().0, Couple(1).clone().0, Echo(1).clone().0);
     println!("{:?} {}", Strides(2).nth(0), Keys::default());
     println!("{:?} {} {}", sorted(vec![Key(1)]), doubled(&[Key(1)]), wrapped());
     println!("{}", <Label as Borrow<u32>>::borrow(&Label(1)));

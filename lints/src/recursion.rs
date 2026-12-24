@@ -1307,7 +1307,8 @@ fn called_back<'tcx>(
 
 /// The types of the values that the compiler's own `clone` clones, if `item` is `Clone` and `args`
 /// name a tuple or a closure as its `Self`: the elements, or the captures. Empty for any other
-/// trait or type, whose `clone` is an impl's.
+/// trait or type. The compiler also clones the parts of an async closure and a coroutine, which are
+/// left out because nami bans `async`.
 fn cloned_parts<'tcx>(tcx: TyCtxt<'tcx>, (item, args): CallSite<'tcx>) -> Vec<Ty<'tcx>> {
     if tcx.lang_items().clone_trait() != Some(item) {
         return Vec::new();

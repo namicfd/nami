@@ -84,11 +84,17 @@ error: `<Couple as std::clone::Clone>::clone` is recursive: <Couple as std::clon
 LL |     fn clone(&self) -> Self {
    |     ^^^^^^^^^^^^^^^^^^^^^^^
 
+error: `<Echo as std::clone::Clone>::clone` is recursive: <Echo as std::clone::Clone>::clone -> <std::option::Option<T> as std::clone::Clone>::clone -> <Echo as std::clone::Clone>::clone. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:185:5
+   |
+LL |     fn clone(&self) -> Self {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
 error: `<Strides as std::iter::Iterator>::nth` is recursive: <Strides as std::iter::Iterator>::nth -> std::iter::Iterator::max_by_key -> <Strides as std::iter::Iterator>::nth. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
-  --> $DIR/recursion_cross_crate.rs:192:5
+  --> $DIR/recursion_cross_crate.rs:206:5
    |
 LL |     fn nth(&mut self, _skipped: usize) -> Option<u32> {
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 15 previous errors
+error: aborting due to 16 previous errors
 
