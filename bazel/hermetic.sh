@@ -8,12 +8,11 @@
 #   system has, linked from where the wrapper's own PATH finds them; on Linux also glibc 2.39 or
 #   later, which hermetic_check_glibc checks;
 # - the pinned tools that Bazel downloads by sha256: git, on Linux from the Ubuntu packages of
-#   @test_tools, on macOS from the conda-forge packages of @test_tools_macos; rustup over the
-#   toolchains of @rustup_toolchains; cargo-nextest; and, for a test that links, a C compiler
-#   as `cc`: on Linux the gcc of the pinned C toolchain, @c_toolchain, which the build itself
-#   links with, on macOS the image's /usr/bin/clang (ADR-20261206-1406, point 4: a known gap).
+#   @test_tools, on macOS from the conda-forge packages of @test_tools_macos; and rustup over
+#   the toolchains of @rustup_toolchains.
 #
-# Nothing else: a program outside them is not found, and the test fails, naming it. The
+# Nothing else, so no `cc` either (ADR-20261206-1406, point 4): a program outside them is not
+# found, and the test fails, naming it. The
 # variables a pinned tool needs to find its own files point into its tree, and no variable of
 # the host's environment reaches the test (hermetic_tools_env).
 #
@@ -204,9 +203,6 @@ directory $scratch; move it, or give the wrapper another scratch parent"
 #                           @test_tools_macos on macOS (required)
 #   --toolchains <file>     the ROOT marker of @rustup_toolchains (required)
 #   --rustup <file>         rustup-init (required)
-#   --nextest <file>        cargo-nextest (required)
-#   --cc <file>             the C compiler for `cc` (optional): the pinned C toolchain's gcc
-#                           on Linux, the image's clang on macOS; it must be an executable file
 #
 # Relative paths are runfiles paths. The arguments after `--` are left in HERMETIC_ARGUMENTS.
 hermetic_options() {
@@ -214,8 +210,6 @@ hermetic_options() {
   HERMETIC_TOOLS=""
   HERMETIC_TOOLCHAINS=""
   HERMETIC_RUSTUP=""
-  HERMETIC_NEXTEST=""
-  HERMETIC_CC=""
   while [[ $# -gt 0 && "$1" != -- ]]; do
     [[ $# -ge 2 ]] || hermetic_fail "the option $1 has no value"
     case "$1" in
@@ -223,8 +217,6 @@ hermetic_options() {
       --tools) HERMETIC_TOOLS="$(hermetic_absolute "$2")" ;;
       --toolchains) HERMETIC_TOOLCHAINS="$(hermetic_absolute "$2")" ;;
       --rustup) HERMETIC_RUSTUP="$(hermetic_absolute "$2")" ;;
-      --nextest) HERMETIC_NEXTEST="$(hermetic_absolute "$2")" ;;
-      --cc) HERMETIC_CC="$(hermetic_absolute "$2")" ;;
       *) hermetic_fail "unknown option $1" ;;
     esac
     shift 2
@@ -232,14 +224,11 @@ hermetic_options() {
   [[ "${1:-}" == -- ]] || hermetic_fail "the options end with --"
   shift
   local required=(scratch-parent:HERMETIC_SCRATCH_PARENT tools:HERMETIC_TOOLS
-    toolchains:HERMETIC_TOOLCHAINS rustup:HERMETIC_RUSTUP nextest:HERMETIC_NEXTEST) pair variable
+    toolchains:HERMETIC_TOOLCHAINS rustup:HERMETIC_RUSTUP) pair variable
   for pair in "${required[@]}"; do
     variable="${pair#*:}"
     [[ -n "${!variable}" ]] || hermetic_fail "the option --${pair%%:*} is missing"
   done
-  if [[ -n "$HERMETIC_CC" && ! ( -f "$HERMETIC_CC" && -x "$HERMETIC_CC" ) ]]; then
-    hermetic_fail "the C compiler $HERMETIC_CC (--cc) is no executable file"
-  fi
   HERMETIC_ARGUMENTS=("$@")
 }
 
@@ -275,10 +264,6 @@ hermetic_tools_env() {
   for proxy in "${HERMETIC_RUSTUP_PROXIES[@]}"; do
     ln -sfn "$HERMETIC_RUSTUP" "$bin/$proxy"
   done
-  ln -sfn "$HERMETIC_NEXTEST" "$bin/cargo-nextest"
-  if [[ -n "$HERMETIC_CC" ]]; then
-    ln -sfn "$HERMETIC_CC" "$bin/cc"
-  fi
 
   local rustup_home="$scratch/rustup-home" toolchain
   local toolchains="${HERMETIC_TOOLCHAINS%/*}"

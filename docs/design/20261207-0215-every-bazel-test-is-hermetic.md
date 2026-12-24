@@ -9,6 +9,8 @@
   that takes it out of the sandbox or a cache; `no_test_reads_the_host_environment` keeps it so.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: point 1, `USER` and the machine's flags;
   point 4 and Consequences, what depends on the image
+- Changed: 2026-12-24, #1251, ruled by the maintainer: Consequences, no test runs macOS's
+  clang
 
 ## Context
 
@@ -103,8 +105,7 @@ only in review (ADR-20261206-1406, Enforcement).
 - `bazel_hermetic` reruns under Bazel on any change of the checkout, which takes about a
   second.
 - Known gaps, each with its fix or its record:
-  - on macOS, the base programs (ADR-20261206-1406, point 5) and clang (#617; ADR-20261206-1406,
-    point 4) are the image's;
+  - on macOS, the base programs (ADR-20261206-1406, point 5) are the image's;
   - a test process loads the host's glibc, and the Vulkan loader lists `/etc/vulkan`'s implicit
     layers and reads its settings (`bazel/README.md`, Known limits);
   - taskui's doc test gets none of the pinned driver's environment (#625), and taskui has no doc
