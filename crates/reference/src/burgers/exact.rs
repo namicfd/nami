@@ -86,6 +86,7 @@ impl Smooth {
         assert!(self.offset.is_finite(), "the offset {} is finite", self.offset);
         assert!(self.bump.is_finite(), "the bump {} is finite", self.bump);
         let top = self.offset + self.bump;
+        // #[gamma::skip(relational.ge_to_gt, reason = "a zero bump gives equal ends")]
         if self.bump >= 0.0 { (self.offset, top) } else { (top, self.offset) }
     }
 
@@ -169,6 +170,7 @@ pub(crate) fn foot(profile: Smooth, point: Point, limit: u32) -> Foot {
     let mut iterations = 0_u32;
     for _ in 0..limit {
         if high - low <= FOOT_WIDTH {
+            // #[gamma::skip(loop.break_to_continue, reason = "the bracket stays narrow enough")]
             break;
         }
         let middle = low.midpoint(high);
@@ -215,6 +217,7 @@ fn smooth_averages(profile: Smooth, count: u32, time: f64) -> Box<[f64]> {
     let primitive: Box<[f64]> = (0..=count)
         .map(|edge| {
             let point = Point { position: f64::from(edge) / cells, time };
+            // #[gamma::skip(expr.increment, expr.decrement, reason = "48 steps are enough")]
             let found = foot(profile, point, FOOT_ITERATIONS);
             assert!(found.iterations <= FOOT_ITERATIONS, "the bisection kept to its limit");
             let position = found.position;
@@ -307,6 +310,7 @@ impl Waves {
             Wave { origin: 0.5, left, right },
             Wave { origin: 1.0, left: right, right: left },
         ];
+        // #[gamma::skip(relational.gt_to_ge, reason = "a tie is between equal values")]
         let reach = if left.abs() > right.abs() { left.abs() } else { right.abs() };
         assert!(reach * time <= 0.5, "no wave passes ½ from its origin by t = {time}");
         for pair in waves.windows(2) {
@@ -327,6 +331,7 @@ impl Waves {
         let [first, middle, last] = self.waves;
         let gap =
             |before: Wave, after: Wave| before.ends(self.time).1.midpoint(after.ends(self.time).0);
+        // #[gamma::skip(relational.lt_to_le, reason = "both waves hold the state there")]
         let wave = if position < gap(first, middle) {
             first
         } else if position < gap(middle, last) {
@@ -349,6 +354,7 @@ fn riemann_averages(waves: Waves, count: u32) -> Box<[f64]> {
         .iter()
         .flat_map(|wave| {
             let (start, end) = wave.ends(waves.time);
+            // #[gamma::skip(collection.reverse_array, reason = "the points are sorted below")]
             [start, end]
         })
         .collect();
@@ -357,6 +363,7 @@ fn riemann_averages(waves: Waves, count: u32) -> Box<[f64]> {
             let (start, end) = (f64::from(cell) / cells, f64::from(cell + 1) / cells);
             let mut points: Vec<f64> =
                 ends.iter().copied().filter(|&point| start < point && point < end).collect();
+            // #[gamma::skip(iter.remove_sort, reason = "waves that have not met end in order")]
             points.sort_by(f64::total_cmp);
             // A shock's two ends coincide: one split point, so that no piece is empty.
             points.dedup_by(|later, earlier| later.to_bits() == earlier.to_bits());
@@ -374,3 +381,6 @@ fn riemann_averages(waves: Waves, count: u32) -> Box<[f64]> {
     assert_eq!(averages.len(), CellCount::new(count).to_usize(), "one average per cell");
     averages
 }
+
+#[cfg(test)]
+mod tests;
