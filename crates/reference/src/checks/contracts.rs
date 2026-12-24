@@ -266,36 +266,6 @@ pub(super) fn reach_per_step(method: Method) -> u32 {
     crossed
 }
 
-/// A window of whole cells on the periodic line: `count` cells from cell `first` on, wrapping
-/// at N.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Window {
-    /// The first cell, below N.
-    pub(crate) first: u32,
-    /// The number of cells, at most N.
-    pub(crate) count: u32,
-}
-
-/// The L1 distance Σ |ūᵢ − v̄ᵢ| Δx over the cells of `window`, of two sets of finite averages of
-/// one variable on the same N cells, with a compensated sum.
-pub(crate) fn l1_distance_over(left: &[f64], right: &[f64], window: Window) -> f64 {
-    assert_eq!(left.len(), right.len(), "the averages must be on the same cells");
-    let cells = CellCount::from_usize(left.len()).value();
-    let Window { first, count } = window;
-    assert!(first < cells, "a window starts at one of the {cells} cells, not {first}");
-    assert!(count <= cells, "a window of {count} cells fits in {cells}");
-    let terms = left
-        .iter()
-        .zip(right)
-        .cycle()
-        .skip(CellCount::new(first).to_usize())
-        .take(CellCount::new(count).to_usize())
-        .map(|(left_average, right_average)| (left_average - right_average).abs());
-    let distance = sum_compensated(terms) / f64::from(cells);
-    assert!(distance >= 0.0, "an L1 distance is never negative, got {distance}");
-    distance
-}
-
 /// The first average of `averages` that is not finite, with its position, as a phrase for an
 /// `ERROR` line.
 fn non_finite_average(averages: &[f64]) -> Option<String> {
@@ -614,24 +584,5 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
         assert!(self.largest > 0.0, "a Burgers run starts from a state not at rest");
         let scale = f64::from(self.cells.value()) * self.largest;
         Box::new([Total { scale, inflow: Some(0.0) }])
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Window, l1_distance_over};
-
-    // Goal: an L1 error over a window counts the window's cells and no other, so that the wave on a
-    // slope can leave out the cells near its boundaries (the M3 plan, Problems). Method: eight
-    // cells that all differ, by distinct powers of two, over the middle half and over a window
-    // that wraps: (4 + 8 + 16 + 32)/8 and (128 + 1)/8.
-    #[test]
-    fn a_windowed_l1_distance_counts_the_windows_cells_alone() {
-        let averages = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0];
-        let exact = [0.0; 8];
-        let middle = l1_distance_over(&averages, &exact, Window { first: 2, count: 4 });
-        assert_eq!(middle.to_bits(), 7.5_f64.to_bits(), "the middle half: {middle}");
-        let wrapped = l1_distance_over(&exact, &averages, Window { first: 7, count: 2 });
-        assert_eq!(wrapped.to_bits(), 16.125_f64.to_bits(), "the window wraps: {wrapped}");
     }
 }

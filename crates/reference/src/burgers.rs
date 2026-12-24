@@ -50,7 +50,7 @@ use core::fmt;
 use base::index::CellCount;
 use exact::{Shape, Smooth, States, Wave, Waves, exact_cell_averages};
 
-use crate::checks::contracts::{Stepped, Window, l1_distance_over};
+use crate::checks::contracts::Stepped;
 use crate::checks::invariants::sum_compensated;
 use crate::checks::{Case, Check, boundary_checks, run as run_to_end, select};
 use crate::contract::{
@@ -585,6 +585,27 @@ fn finite_and_sized(averages: &[f64], cells: CellCount) -> Result<(), String> {
     Ok(())
 }
 
+/// The L1 distance Σ |ūᵢ − v̄ᵢ| Δx over the cells of `window`, of two sets of finite averages
+/// on the same N cells, with a compensated sum.
+pub(crate) fn l1_distance_over(left: &[f64], right: &[f64], window: Window) -> f64 {
+    assert_eq!(left.len(), right.len(), "the averages must be on the same cells");
+    let cells = CellCount::from_usize(left.len()).value();
+    let Window { first, count } = window;
+    assert!(first < cells, "a window starts at one of the {cells} cells, not {first}");
+    assert!(count <= cells, "a window of {count} cells fits in {cells}");
+    // #[gamma::skip(iter.take_to_skip, reason = "without take, cycle() never ends")]
+    let terms = left
+        .iter()
+        .zip(right)
+        .cycle()
+        .skip(CellCount::new(first).to_usize())
+        .take(CellCount::new(count).to_usize())
+        .map(|(left_average, right_average)| (left_average - right_average).abs());
+    let distance = sum_compensated(terms) / f64::from(cells);
+    assert!(distance >= 0.0, "an L1 distance is never negative, got {distance}");
+    distance
+}
+
 /// The L1 distance over all N cells.
 fn l1_distance(left: &[f64], right: &[f64]) -> f64 {
     assert_eq!(left.len(), right.len(), "the averages must be on the same cells");
@@ -620,6 +641,16 @@ fn waves_at_end(problem: RiemannProblem) -> Waves {
     waves
 }
 
+/// A window of whole cells on the periodic line: `count` cells from cell `first` on, wrapping
+/// at N.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Window {
+    /// The first cell, below N.
+    pub(crate) first: u32,
+    /// The number of cells, at most N.
+    pub(crate) count: u32,
+}
+
 /// An interval [`start`, `end`) of the line.
 #[derive(Clone, Copy, Debug)]
 struct Interval {
@@ -629,8 +660,8 @@ struct Interval {
     end: f64,
 }
 
-/// The window of `interval` on N cells: both ends cell edges, `start` in [−1, 1) and `end`
-/// above it by at most 1.
+/// The window of `interval` on N cells: both ends are cell edges in [−1, 2], and `end` is above
+/// `start` by at most 1.
 fn window(interval: Interval, cells: u32) -> Window {
     let Interval { start, end } = interval;
     assert!(start < end, "a window [{start}, {end}) is not empty");
@@ -682,6 +713,7 @@ fn shock_position(problem: RiemannProblem, averages: &[f64]) -> Result<(), Strin
     let Window { first, count } = window(interval, cells);
     assert!(count < cells, "the window holds only the shock's neighbourhood");
     assert!(shock.left > shock.right, "a shock is compressive");
+    // #[gamma::skip(iter.take_to_skip, reason = "without take, cycle() never ends")]
     let mass = sum_compensated(
         averages
             .iter()

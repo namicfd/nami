@@ -218,13 +218,13 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   so `viewer-core` would go unlinted there: both scripts narrow it to `-//apps/taskui/...
   -//apps/viewer/...`, and their comments say so. Then dylint covers `viewer-core` on both
   paths, as ADR-20261217-0002, point 1, relies on.
-- **macOS** (ADR-20261217-0004, Enforcement, point 7): `.github/workflows/taskui.yml` gains a
+- **macOS** (ADR-20261217-0004, Enforcement, point 7): `.github/workflows/gpui-apps.yml` gains a
   `viewer (macos)` job beside `taskui (macos)`, and its `paths` widen to the crates the viewer
   builds from: `crates/ndf/**`, `crates/kernels/**`, `crates/reference/**` and
   `crates/base/**`. A workflow of the viewer's own would do as well; extending the existing
-  one is less to keep. Renaming the file for all gpui apps would edit
-  `xtask/tests/workflows.rs`, which `rustdoc-gate` and `determinism-matrix` own, so it waits for
-  #985 after them, which also adds a test that pins the job and its render step.
+  one is less to keep. `the_macos_job_runs_the_tests_and_the_binary` in
+  `xtask/tests/workflows.rs` pins the job and its render step, and
+  `the_macos_jobs_cover_every_gpui_app_and_what_it_builds_from` its `paths` (#985).
 - **`.github/CODEOWNERS`** gains `/apps/viewer/tests/golden/`, `/apps/viewer/tests/golden.rs`,
   `/apps/viewer-core/tests/golden/` and `/apps/viewer-core/tests/golden.rs`, each for
   `@cxkoda` (ADR-20261217-0002, point 5), and
@@ -298,7 +298,7 @@ The viewer renders any state to PNG headlessly (ADR-20261217-0002, point 3), as 
 - `viewer::headless` renders a window with a fixed label to PNG. On Linux,
   `a_fixed_label_renders_at_the_window_size` checks the size and that the label's pixels are
   drawn; a render of one colour is an error. `main.rs` gains the command that renders a state
-  to a file, and `taskui.yml`'s `viewer (macos)` job runs it and uploads the PNG, exiting
+  to a file, and `gpui-apps.yml`'s `viewer (macos)` job runs it and uploads the PNG, exiting
   non-zero on a failure or an image of one colour, as taskui's job does.
 
 Protected: `docs/design/` and `.github/`; `rust_source.rs` is a rule path, so the
