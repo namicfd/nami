@@ -125,19 +125,27 @@ each session checks the ones it uses against the source, as ADR-0007 asks for To
     slower post-shock gas. So Euler's bounds are lower = min(λ⁻, u_R − c_R) and
     upper = max(λ⁺, u_L + c_L). They stay guaranteed bounds, and are wider than the fan only
     there.
-  - **Cost:** three powers per face (`math::pow`, `m2-math`), two square roots for the factors
-    and two for the sound speeds. The speed comparison of M4 measures it; this plan changes no
-    ADR to save it.
-  - **Rounding.** The bound is proven in exact arithmetic, and the kernels guarantee it only up
-    to rounding. Where p̂ equals p* (two rarefactions), the positive parts are 0 and the bounds
-    are the heads' speeds, computed as the ranges are. Where a shock is weak, p̂ − p* is small,
-    and a computed bound can lie a few ulps inside the shock's speed. No test pins the rounding's
-    direction, and the module doc says so. The widening has no such caveat. `m1-signed-speeds`'
-    check that the fan holds both states' ranges compares computed values, and holds bitwise:
-    for the other state's range because `min` and `max` return one of their computed
-    arguments; for the bound's own state because rounding is monotone, so the factor
-    √(1 + …) rounds to at least 1 and u_L − c_L √(…) to at most u_L − c_L, provided c is
-    computed as `signal_range` computes it.
+  - **Cost:** four functions of `libm` per face (`log`, `expm1`, `log1p` and `expm1` again), or
+    two where p̂ is at most both pressures, and up to eight square roots: two for the factors, four
+    for the bounds on the sound speeds and two for both states' ranges. The speed comparison of
+    M4 measures it; this plan changes no ADR to save it.
+  - **Rounding.** The bounds are guaranteed in `f64` (ADR-0036, point 2; #1223), for every γ in
+    (1, 5/3] and every two admissible states. The published form of p̂ multiplies a rounding error
+    by 2γ/(γ − 1), so `kernels::euler` computes p̂ relative to the lower pressure with `log1p`
+    and `expm1`, whose error does not grow as γ → 1, and rounds every operation away from the fan by
+    one `f64`, and every function of `libm` by two. The module doc of `kernels::euler::fan` has the
+    proof, which assumes that `log`, `log1p` and `expm1` of the pinned `libm` are within one unit in
+    the last place, and the size of the margin: about 3 · 10⁻¹⁵ for Sod's problem. A test holds
+    the bounds to exact solutions in 100-digit arithmetic. `m1-signed-speeds`' check that the fan
+    holds both states' ranges compares computed values, and holds bitwise: for the other state's
+    range because `min` and `max` return one of their computed arguments, and for the bound's own
+    state because rounding is monotone and the bound is computed as the range is, but rounded
+    outward and with a factor of at least 1.
+  - **Overflow.** Where two streams collide so fast that p̂ is too large for an `f64`, or where γp
+    or γp/ρ is near an end of the range of `f64` or the pressures are so far apart that rounding
+    leaves no finite bound, the bounds are `SignalSpeeds::UNBOUNDED`, LLF, HLLE and HLLC return
+    a false flag, and the row's assertion stops the run with a message that names the cell and
+    the possible causes.
 - **LLF and HLLE on Euler** are M0's and M0b's generic solvers over these bounds. Euler is the
   first system whose fan has waves in both directions at once in M2's problems, so HLLE's
   b⁺b⁻ term acts in every Riemann problem, not only at a transonic face as in M1.
@@ -558,8 +566,9 @@ edits.
 
 `kernels::math` gains what M2's kernels and example call:
 
-- `pow`, over `libm::pow`, for the fan bounds: its domain asserted on every call (a positive,
-  finite base and a finite exponent), as `sqrt`'s is;
+- `pow`, over `libm::pow`, for the fan bounds (#1223 has since moved them to `log`, `log1p` and
+  `expm1`): its domain asserted on every call (a positive, finite base and a finite exponent),
+  as `sqrt`'s is;
 - `cos`, over `libm::cos`, for the exact cell averages of Shu–Osher's sine in `m2-example`.
 
 Nothing else in `kernels::math` changes: M4 decides the checks and the backends (open question 1).
@@ -716,11 +725,12 @@ options and their reasons, and ends with the option that holds.
    behind `debug_assert!`s, and at 0.1× to 0.9× with a copy of today's `math::sqrt` (libm's
    inline-asm `sqrtsd` and an `assert!` per call), depending on inlining. A loop vectorises
    only if no call in it can panic and LLVM can vectorise every function it calls (the
-   prototype's findings 1 and 2). M2's Euler face loops call `math::sqrt` four times, the new
-   `math::pow` three times, and `math::min` and `math::max`, and each of them asserts on every
-   call (`crates/kernels/src/math.rs`). libm's `sqrt` is opaque inline asm, and its `pow` a
-   software routine with branches, whose cost the prototype did not measure. So no change to
-   `sqrt` alone makes M2's loops vectorise.
+   prototype's findings 1 and 2). M2's Euler face loops call `math::sqrt` four times (since
+   #1223, up to eight in the bounds on the fan), the new `math::pow` three times (since #1223:
+   `log`, `log1p` and `expm1`, four calls), and `math::min` and `math::max`, and each of them
+   asserts on every call (`crates/kernels/src/math.rs`). libm's `sqrt` is opaque inline asm, and
+   its `pow` a software routine with branches, whose cost the prototype did not measure. So no
+   change to `sqrt` alone makes M2's loops vectorise.
    - (a) **Decide at M4, and change nothing in M2.** `m2-math` adds `pow` and `cos`, asserting
      on every call as `sqrt` does, and M2's kernels call `math::sqrt`, `pow`, `min` and `max`
      as they are: their face loops stay scalar. M4's plan, which brings the first comparison

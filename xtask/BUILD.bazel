@@ -2,7 +2,7 @@
 
 Each test declares the checkout files it reads (traced with strace, bazel/README.md), so that
 Bazel reruns it only when one of them changes. Every test runs with the pinned tools of
-bazel/hermetic.sh: rustup over the toolchains that rules_rust pins, cargo-nextest, and git.
+bazel/hermetic.sh: rustup over the toolchains that rules_rust pins, and git.
 """
 
 load("//bazel:cargo_package.bzl", "cargo_package", "check_integration_tests")
@@ -115,6 +115,12 @@ INTEGRATION = {
         "//apps/taskui:Cargo.toml",
         "//apps/viewer:Cargo.toml",
         "//apps/viewer-core:Cargo.toml",
+        # With the apps' manifests, those of what the gpui apps build from.
+        "//crates/base:Cargo.toml",
+        "//crates/kernels:Cargo.toml",
+        "//crates/ndf:Cargo.toml",
+        "//crates/reference:Cargo.toml",
+        "//task-model:Cargo.toml",
         # `ci_gate_builds_the_no_std_crates_for_bare_metal` checks that the toolchain lists no target.
         "//:rust-toolchain.toml",
         # It also checks that the gate builds //bazel:bare_metal and what that builds.
