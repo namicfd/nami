@@ -101,10 +101,12 @@ failed=0
 ignored=0
 while read -r name; do
   out="$outputs/${name//::/__}"
+  # In libtest's words, which `cargo xtask task check-pr` reads in the test's log
+  # (xtask/src/task/acceptance.rs).
   if [[ -e "$out.ok" ]]; then
-    continue
+    echo "test $name ... ok"
   elif [[ -e "$out.ignored" ]]; then
-    echo "not run: $name is #[ignore]d"
+    echo "test $name ... ignored, not run"
     ignored=$((ignored + 1))
   else
     echo "---- $name ----"

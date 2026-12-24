@@ -45,7 +45,8 @@ reads it. Examples: `<example>_example` for `examples/<example>.rs`, built with 
 dev-dependencies, as cargo builds it, and not run. Build script:
 `<name>_build_script`, and `<name>_build_script_binary` for the linting aspects. Documentation:
 `<name>_rustdoc` for the library and `<name>_bin_rustdoc` for the binary (`_rustdoc`). Files:
-`all_files` (see `all_files`), and `sources` for `src/`.
+`all_files` (see `all_files`), `sources` for `src/`, and the manifest and the `.txt` files beside
+it by their names.
 
 A package's BUILD file is only this macro's `load` and one call of it, without `run_tests`,
 `test_env` or `test_tags` (tidy's `build-file-form`, ADR-20261204-1031): those arguments are
@@ -82,6 +83,16 @@ RUN_BY_WRAPPER = "run_by_wrapper"
 
 # The tag of the rustdoc check, which .bazelrc leaves out of the nightly and release builds.
 RUSTDOC = "rustdoc"
+
+# The long tests of the references, which keep several threads busy: libtest's, one per test up to
+# the number of cores, and those that some of the tests spawn. Bazel books one core for a test, so
+# on the three cores of the hosted macOS runner it would run three of these at once, each on a share
+# of the cores, against a limit of 300 s. Booking three cores (wrapped_test) runs each alone there.
+THREADED_TESTS = [
+    "//crates/reference:reference_unit_test",
+    "//crates/solver:advection_reference_test",
+    "//crates/solver:burgers_reference_test",
+]
 
 # Layouts that cargo turns into targets and cargo_package does not model.
 UNMODELLED = [
@@ -365,8 +376,16 @@ def cargo_package(
             proc_macro_deps = proc_macro_deps,
             data = data,
             lint_config = lints,
+            # `//:determinism` runs the solver's (bazel/checks.bzl).
+            visibility = ["//visibility:public"],
         )
-    native.exports_files(["Cargo.toml"], visibility = ["//visibility:public"])
+
+    # The manifest, and the text files beside it, such as the solver's determinism.txt, for the
+    # targets elsewhere that read them.
+    native.exports_files(
+        ["Cargo.toml"] + native.glob(["*.txt"], allow_empty = True),
+        visibility = ["//visibility:public"],
+    )
     all_files()
 
     # The package's sources, for tests that read them (the style guide quotes the kernels).
@@ -375,6 +394,12 @@ def cargo_package(
         srcs = native.glob(["src/**"]),
         visibility = ["//visibility:public"],
     )
+    # A renamed test would book one core again without a word. An entry is not caught if no package
+    # that calls this macro has its package path, or if it names a target that is no test.
+    for label in THREADED_TESTS:
+        package, _, test = label.removeprefix("//").partition(":")
+        if package == native.package_name() and not native.existing_rule(test):
+            fail("THREADED_TESTS names {}, which does not exist".format(label))
 
 def _rustdoc(name, crate):
     """The rustdoc check: the documentation of `crate`, private items included, without a warning.
@@ -458,8 +483,9 @@ def wrapped_test(name, path, env = {}, needs = [], data = [], toolchains = [], t
         needs: crate_test.sh's `--needs` arguments: variables of `env` that name a file.
         data: the test's runtime data besides the compiled test and bazel/hermetic.sh.
         toolchains: targets that define make variables of `env`.
-        tags: the test's tags.
+        tags: the test's tags, besides the cores that one of THREADED_TESTS books.
     """
+    label = "//{}:{}".format(native.package_name(), name)
     sh_test(
         name = name,
         srcs = ["//bazel:crate_test.sh"],
@@ -467,7 +493,7 @@ def wrapped_test(name, path, env = {}, needs = [], data = [], toolchains = [], t
         data = [":" + name + "_bin", HERMETIC] + data,
         env = env,
         toolchains = toolchains,
-        tags = tags,
+        tags = tags + (["cpu:3"] if label in THREADED_TESTS else []),
     )
 
 def all_files(exclude = []):

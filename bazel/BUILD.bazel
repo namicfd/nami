@@ -13,7 +13,9 @@ exports_files([
     "cargo_package.bzl",
     "check-full.sh",
     "checkout_test.sh",
+    "checks.bzl",
     "crate_test.sh",
+    "determinism_write.sh",
     "hermetic.sh",
     "ratchet.sh",
     "test_integrity.sh",
@@ -25,6 +27,12 @@ exports_files([
 config_setting(
     name = "stamped",
     values = {"stamp": "true"},
+)
+
+# --config=release and --config=release-checked, which build with -c opt (.bazelrc).
+config_setting(
+    name = "optimised",
+    values = {"compilation_mode": "opt"},
 )
 
 # The pinned C toolchain of x86_64 Linux, which MODULE.bazel registers: the toolchain and its
@@ -39,7 +47,7 @@ toolchain(
     toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
 )
 
-# The target with no `std` of CI's `bare metal` job and `just bare-metal` (ADR-0003). Its
+# The target with no `std` that the gate builds `base` and `kernels` for (ADR-0003). Its
 # standard library is MODULE.bazel's, pinned by sha256 (ADR-20261204-1031, point 2).
 platform(
     name = "x86_64-unknown-none",

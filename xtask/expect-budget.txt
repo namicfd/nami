@@ -1,4 +1,10 @@
-144
+179
+apps/viewer-core/src/axes.rs gamma 14
+apps/viewer-core/src/request.rs gamma 1
+apps/viewer-core/src/run.rs gamma 1
+apps/viewer-core/src/scene.rs gamma 4
+apps/viewer-core/src/svg.rs gamma 14
+apps/viewer/src/frame.rs gamma 1
 crates/alloc-guard/src/lib.rs gamma 2
 crates/alloc-guard/src/lib.rs unsafe_code 1
 crates/kernels/src/burgers.rs gamma 6

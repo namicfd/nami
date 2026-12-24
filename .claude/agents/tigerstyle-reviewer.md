@@ -22,7 +22,7 @@ Read these before reviewing:
 - `docs/TIGER_STYLE.md`;
 - the ADRs the diff touches or relies on, in `docs/design/` (policy) and `docs/decisions/` (technical).
 
-Read the full files around each hunk, not only the diff. Use `git diff <base>...HEAD` and `git log <base>..HEAD` in the checkout. You may run read-only commands, `just check` and individual tests. Do not edit files in the checkout, commit or push.
+Read the full files around each hunk, not only the diff. Use `git diff <base>...HEAD` and `git log <base>..HEAD` in the checkout. You may run read-only commands, `bazel/check.sh` and individual tests. Do not edit files in the checkout, commit or push.
 
 The checkout is shared: it is the author's own, and another reviewer builds and runs it and its `target/` at the same time, so a file you change there, even for a moment, can make its runs fail or end up in the PR. Never change a file in it. To try a patch, make your own scratch copy of the head, with its own `target/`, and remove it when you are done:
 
@@ -50,9 +50,10 @@ dylint does not run on `apps/taskui` and `apps/viewer`, so what only its lints c
 The tools (`xtask/`, `task-model/` and `lints/`) have a baseline only (ADR-20261223-0701). In them the machines flag formatting and line length, compiler warnings, clippy's pedantic group (function length included), `unwrap()`, `todo!`, `dbg!`, `#[allow]`, the bans of `clippy.toml`, the tidy rules that read every file, and dependencies. **No machine flags these in a tool:**
 - recursion, and a `loop` or `while` without a bound;
 - direct indexing, and an `as` cast that the pedantic group's cast lints let pass;
-- an assertion without a message.
+- an assertion without a message;
+- a swallowed `Result`, such as `let _ = fallible();`, `let _unused = fallible();` or `fallible().ok();`. Only a bare `fallible();` is a compiler warning.
 
-Report one there when it can go wrong, such as a recursion or a loop as deep or as long as its input, or an index that the input can push out of range. Do not report it as style: the tools follow the style guide in spirit.
+Report one there when it can go wrong, such as a recursion or a loop as deep or as long as its input, an index that the input can push out of range, or a dropped error that hides a failure. Do not report it as style: the tools follow the style guide in spirit.
 
 If the PR does pass those checks, the checks are not where the risk is.
 
@@ -60,7 +61,7 @@ If the PR does pass those checks, the checks are not where the risk is.
 
 1. **Weakened guardrails.** This is the most important category. A PR may change protected paths (ADR-0015), and most of the tooling has no code owner, so that your review may be the only one that reads it (ADR-20261222-1353). Check any change to these:
    - `clippy.toml`, `Cargo.toml` lint tables, `deny.toml`;
-   - `xtask/`, `task-model/`, `lints/`, `bazel/`, the root Bazel files, `justfile`, `.github/`, `.claude/`;
+   - `xtask/`, `task-model/`, `lints/`, `bazel/`, the root Bazel files, `.github/`, `.claude/`;
    - thresholds or reference data;
    - the expect budget, or a test's expected values. One raise is no weakening: in a fix for nightly survivors, a file's `gamma` row and the total may rise by exactly the reasoned cargo-gamma directives, such as `gamma::skip`, it adds there, each listed under Rule changes with its reason (ADR-20261217-1032). Report a skip that is not listed, a reason that does not hold, or live code reshaped for a mutant (ADR-20261215-1734).
 

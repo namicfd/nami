@@ -9,8 +9,8 @@
 //! state's are in `super::steps`.
 
 use super::contracts::{Advected, Contract, Total, Variable, named, rows};
-use super::{Case, Check, Failure, Run, describe, each_run, read_back, run};
-use crate::contract::{InitialAverages, Method, Problem, Scheme, System};
+use super::{Case, Check, Failure, Shared, describe, each_run, finished, read_back};
+use crate::contract::{Boundary, InitialAverages, Method, Problem, Scheme, System};
 use crate::thresholds::{
     CONSERVATION_CONSTANT, CONSERVATION_CONSTANT_BURGERS, CONSERVATION_CONSTANT_BURGERS_PLM_STAGE,
     CONSERVATION_CONSTANT_EULER, CONSERVATION_CONSTANT_EULER_PLM_STAGE,
@@ -59,11 +59,14 @@ pub(super) fn overshoot_per_step(system: System, method: Method) -> f64 {
 }
 
 /// Every run's averages and wave-speed bound are finite, before any other comparison.
-pub(super) fn finite<C: Contract>(cases: &[Case<C::Initial>]) -> Result<(), Failure> {
+pub(super) fn finite<C: Contract>(
+    cases: &[Case<C::Initial>],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the finite check runs at least one case");
-    each_run::<C, _>(cases, |case, problem| {
-        let finished: Run = run::<C>(&problem, case.end_time(), Check::Finite, case.label())?;
-        assert_eq!(finished.averages.len(), C::initial(&problem).values().len(), "cells kept");
+    each_run::<C, _>(cases, shared, |case, problem, place| {
+        let ended = finished::<C>(place, &problem, case, Check::Finite)?;
+        assert_eq!(ended.averages.len(), C::initial(&problem).values().len(), "cells kept");
         Ok(())
     })
 }
@@ -91,27 +94,36 @@ pub(super) fn finite<C: Contract>(cases: &[Case<C::Initial>]) -> Result<(), Fail
 pub(super) fn conservation<C: Contract>(
     cases: &[Case<C::Initial>],
     method: Method,
+    shared: &mut Shared,
 ) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the conservation check runs at least one case");
     let check = Check::Conservation { method };
     let constant = conservation_per_step(C::SYSTEM, method);
-    each_run::<C, _>(cases, |case, problem| {
+    each_run::<C, _>(cases, shared, |case, problem, place| {
         let context = C::describe(&problem, case.label());
-        let mut scheme = C::start(&problem);
-        scheme.advance_accounted(case.end_time(), check, &context)?;
-        let finished = read_back(&scheme, check, &context)?;
+        let stopped;
+        let ended = match C::boundary(&problem) {
+            // Nothing flows in, so the run is accounted for to its end.
+            Boundary::Periodic => finished::<C>(place, &problem, case, check)?,
+            Boundary::Outflow => {
+                let mut scheme = C::start(&problem);
+                let strides = scheme.advance_accounted(case.end_time(), check, &context)?;
+                stopped = read_back(&scheme, strides, check, &context)?;
+                &stopped
+            }
+        };
         let initial = C::initial(&problem).values();
-        assert_eq!(finished.averages.len(), initial.len(), "a run keeps its cells");
+        assert_eq!(ended.averages.len(), initial.len(), "a run keeps its cells");
         let starts = rows::<C>(initial);
-        let ends = rows::<C>(&finished.averages);
-        for (((variable, start), (_, end)), total) in starts.zip(ends).zip(&finished.totals) {
-            let allowed = constant * f64::EPSILON * total.scale * f64::from(finished.steps);
+        let ends = rows::<C>(&ended.averages);
+        for (((variable, start), (_, end)), total) in starts.zip(ends).zip(&ended.totals) {
+            let allowed = constant * f64::EPSILON * total.scale * f64::from(ended.steps);
             let changed = Changed { variable, start, end };
             conserves::<C>(&changed, total, allowed).map_err(|phrase| Failure {
                 check,
                 message: format!(
                     "{context}: {phrase} after {} steps, C_mass = {constant} for {method}",
-                    finished.steps,
+                    ended.steps,
                 ),
             })?;
         }
@@ -171,18 +183,17 @@ fn conserves<C: Contract>(
 ///
 /// Q is computed as t |a| N / ν: with |a| = 1 and N a power of two, its only rounding is the
 /// division, within the three the threshold counts.
-pub(super) fn step_count<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
+pub(super) fn step_count<S: Scheme>(cases: &[Case], shared: &mut Shared) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the step-count check runs at least one case");
-    each_run::<Advected<S>, _>(cases, |case, problem| {
-        let finished =
-            run::<Advected<S>>(&problem, case.end_time(), Check::StepCount, case.label())?;
+    each_run::<Advected<S>, _>(cases, shared, |case, problem, place| {
+        let ended = finished::<Advected<S>>(place, &problem, case, Check::StepCount)?;
         let cells = f64::from(problem.cells().value());
         let quotient = case.end_time() * problem.speed().abs() * cells / problem.courant();
         let steps_least = (quotient * (1.0 - STEP_COUNT_ROUNDING)).ceil();
         let steps_most = (quotient * (1.0 + STEP_COUNT_ROUNDING)).ceil();
         assert!(steps_least >= 1.0, "a run to a positive time takes at least one step");
         assert!(steps_most - steps_least <= 1.0, "the bounds are at most one step apart");
-        let steps = f64::from(finished.steps);
+        let steps = f64::from(ended.steps);
         if steps_least <= steps && steps <= steps_most {
             Ok(())
         } else {
@@ -192,7 +203,7 @@ pub(super) fn step_count<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
                     "{}: {} steps to t = {}, outside the {steps_least} to {steps_most} that ν = {} \
                      gives",
                     describe(&problem, case.label()),
-                    finished.steps,
+                    ended.steps,
                     case.end_time(),
                     problem.courant(),
                 ),
@@ -209,19 +220,20 @@ pub(super) fn step_count<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
 pub(super) fn range_preserved<C: Contract>(
     cases: &[Case<C::Initial>],
     method: Method,
+    shared: &mut Shared,
 ) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the maximum principle runs at least one case");
     assert_eq!(C::VARIABLES.len(), 1, "the maximum principle is a property of scalar laws");
     let check = Check::MaximumPrinciple { method };
     let constant = overshoot_per_step(C::SYSTEM, method);
-    each_run::<C, _>(cases, |case, problem| {
-        let finished = run::<C>(&problem, case.end_time(), check, case.label())?;
+    each_run::<C, _>(cases, shared, |case, problem, place| {
+        let ended = finished::<C>(place, &problem, case, check)?;
         let range = Range::spanning(C::initial(&problem).values());
-        let margin = constant * f64::EPSILON * range.magnitude * f64::from(finished.steps);
+        let margin = constant * f64::EPSILON * range.magnitude * f64::from(ended.steps);
         assert!(margin >= 0.0, "the round-off margin {margin} is not negative");
         let (lower, upper) = (range.least - margin, range.greatest + margin);
         assert!(lower <= upper, "the widened range [{lower}, {upper}] is not empty");
-        for (position, average) in finished.averages.iter().enumerate() {
+        for (position, average) in ended.averages.iter().enumerate() {
             if lower <= *average && *average <= upper {
                 continue;
             }
@@ -260,13 +272,14 @@ pub(super) fn range_preserved<C: Contract>(
 pub(super) fn variation_bounded<C: Contract>(
     cases: &[Case<C::Initial>],
     method: Method,
+    shared: &mut Shared,
 ) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the total-variation check runs at least one case");
     assert_eq!(C::VARIABLES.len(), 1, "the total variation falls only in scalar laws");
     let check = Check::TotalVariation { method };
     let constant = overshoot_per_step(C::SYSTEM, method);
     assert!(constant >= 6.0, "the extra step covers the comparison's 6ε N M for K ≥ 6");
-    each_run::<C, _>(cases, |case, problem| {
+    each_run::<C, _>(cases, shared, |case, problem, _| {
         let initial = C::initial(&problem).values();
         let variation_initial = variation_of(initial);
         let magnitude = Range::spanning(initial).magnitude;
@@ -275,7 +288,7 @@ pub(super) fn variation_bounded<C: Contract>(
         let mut scheme = C::start(&problem);
         for stop in 1..=VARIATION_STOPS {
             let time = case.end_time() * f64::from(stop) / f64::from(VARIATION_STOPS);
-            scheme.advance_to(time, check, &context)?;
+            let _strides = scheme.advance_to(time, check, &context)?;
             let averages = scheme.averages();
             assert_eq!(averages.len(), initial.len(), "a run keeps its cells");
             let variation = variation_of(averages);
@@ -313,14 +326,16 @@ pub(crate) fn variation_of(averages: &[f64]) -> f64 {
 
 /// The scheme's wave-speed bound is at least |a|, which `reference` knows from the problem it
 /// set up, not from the scheme's system.
-pub(super) fn wave_speed_bound<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
+pub(super) fn wave_speed_bound<S: Scheme>(
+    cases: &[Case],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the wave-speed check runs at least one case");
-    each_run::<Advected<S>, _>(cases, |case, problem: Problem<'_>| {
-        let check = Check::WaveSpeedBound;
-        let finished = run::<Advected<S>>(&problem, case.end_time(), check, case.label())?;
+    each_run::<Advected<S>, _>(cases, shared, |case, problem: Problem<'_>, place| {
+        let ended = finished::<Advected<S>>(place, &problem, case, Check::WaveSpeedBound)?;
         let speed_true = problem.speed().abs();
         assert!(speed_true > 0.0, "the problem's speed is not zero");
-        if finished.wave_speed >= speed_true {
+        if ended.wave_speed >= speed_true {
             Ok(())
         } else {
             Err(Failure {
@@ -328,7 +343,7 @@ pub(super) fn wave_speed_bound<S: Scheme>(cases: &[Case]) -> Result<(), Failure>
                 message: format!(
                     "{}: the wave-speed bound {:e} is below the true speed |a| = {speed_true}",
                     describe(&problem, case.label()),
-                    finished.wave_speed,
+                    ended.wave_speed,
                 ),
             })
         }

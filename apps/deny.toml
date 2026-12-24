@@ -1,6 +1,6 @@
 # Supply-chain policy for the apps under `apps/` (ADR-20261201-2115, point 3). Code-owned
 # (ADR-0008). The root `deny.toml` checks the rest of the workspace, unchanged, and leaves the
-# apps out; `just deny` runs both checks.
+# apps out; `bazel/check.sh` runs both checks.
 #
 # The licences and sources are those that gpui's tree at the pinned Zed revision, and the trees
 # of the other direct dependencies that point 2 allows, need, each named here. A licence or

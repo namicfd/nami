@@ -11,7 +11,11 @@
 //! gpui, which `taskui` and `viewer` depend on, until the lints move to a nightly that can
 //! (ADR-20261203-0900, ADR-20261217-0002, point 4). Every other member is linted, under `apps/` or
 //! not, but the repository's own tools, which are held to a baseline without these lints
-//! (ADR-20261223-0701). The root toolchain still builds, tests and lints the skipped members with
+//! (ADR-20261223-0701). `--exclude` only stops cargo from selecting a member: cargo still runs the
+//! dylint driver on one that a linted member depends on. With cargo-dylint's `--no-deps`, the
+//! driver loads the lints only for a package that cargo selected, for which it sets
+//! `CARGO_PRIMARY_PACKAGE`; a linted member is selected, so it is linted also where another
+//! member depends on it. The root toolchain still builds, tests and lints the skipped members with
 //! clippy.
 //!
 //! The check of the workspace is incremental, as cargo's `dev` profile is by default, even
@@ -59,6 +63,9 @@ pub const INCREMENTAL: [&str; 2] = ["--config", "build.incremental=true"];
 /// The arguments of `cargo`: every lint on every workspace member and target, except the
 /// members that [`SKIPPED`] names, checked incrementally ([`INCREMENTAL`]).
 ///
+/// `--no-deps` lints only the members that cargo selects: `--exclude` alone does not keep the
+/// lints off a skipped member that a linted one depends on, as `viewer-core` does on `task-model`.
+///
 /// `--keep-going` checks every target even after one fails: without it cargo starts no new
 /// target then, and the ratchet, which plants the lint UI cases of a crate's directory that
 /// report an error together and runs this command once on them, would see only the cases that
@@ -66,7 +73,7 @@ pub const INCREMENTAL: [&str; 2] = ["--config", "build.incremental=true"];
 #[must_use]
 pub fn arguments() -> Vec<String> {
     let mut arguments: Vec<String> =
-        ["dylint", "--all", "--", "--workspace"].map(str::to_owned).into();
+        ["dylint", "--all", "--no-deps", "--", "--workspace"].map(str::to_owned).into();
     for member in SKIPPED {
         assert!(!member.is_empty(), "a name: {member}");
         assert!(!member.contains(['*', '?', '[']), "a name: {member}");
@@ -294,8 +301,8 @@ mod tests {
         assert_eq!(linted(&command, &members), ["kernels", "viewer-core"], "{command:?}");
         let skipped = ["agent-token", "task-model", "taskui", "viewer", "xtask"];
         assert_eq!(SKIPPED, skipped, "only the tools, taskui and viewer are skipped");
-        let expected = "dylint --all -- --workspace --exclude agent-token --exclude task-model \
-                        --exclude taskui --exclude viewer --exclude xtask \
+        let expected = "dylint --all --no-deps -- --workspace --exclude agent-token \
+                        --exclude task-model --exclude taskui --exclude viewer --exclude xtask \
                         --all-targets --keep-going --locked --config build.incremental=true";
         assert_eq!(command.join(" "), expected, "the command cargo runs");
     }

@@ -29,7 +29,7 @@ use super::godunov::{self, Godunov};
 use super::plm::{Central, Fromm, Plm, Rk3};
 use super::rusanov::{self, Rusanov};
 use super::schemes::{
-    AlwaysAlongY, AxisDependent, CountsStages, Flaw, IgnoresAxis, LargeStep, Leaks,
+    Alternating, AlwaysAlongY, AxisDependent, CountsStages, Flaw, IgnoresAxis, LargeStep, Leaks,
     MirrorAsymmetric, NoOp, NonMonotone, Nondeterministic, ProducesNan, Shift, ShortStep, Sound,
     SpeedUnderestimated, Upwind,
 };
@@ -213,6 +213,17 @@ fn a_scheme_that_runs_along_y_for_x_fails_rotation() {
 fn a_nondeterministic_scheme_fails() {
     let expected = [Check::Determinism, Check::MirrorSymmetry, Check::Rotation];
     assert_failed(&report::<Nondeterministic>(), &expected);
+}
+
+// Goal: determinism compares two runs made one after the other, not one with a run that the report
+// shares, which other runs separate from it (determinism tier). Method: upwind that perturbs its
+// first average in every second instance. The finite check first makes one instance for each of the
+// six runs, three resolutions with two speeds, so instances an even count apart would agree.
+#[test]
+fn a_scheme_that_alternates_fails_determinism() {
+    let checks = [Check::Finite, Check::Determinism];
+    let failed = run_checks::<Upwind<Alternating>>(&checks, &cases());
+    assert_failed(&failed, &[Check::Determinism]);
 }
 
 // Goal: a scheme that steps past the CFL limit of the configured ν fails the step count

@@ -417,6 +417,14 @@ impl EulerCheck {
         name
     }
 
+    /// The smooth wave whose runs the check reads, if it reads any.
+    fn wave(self) -> Option<SmoothWave> {
+        match self {
+            Self::Order { wave, .. } | Self::ErrorCeiling { wave, .. } => Some(wave),
+            Self::MovedCorrectly | Self::ShockPosition | Self::Outflow => None,
+        }
+    }
+
     /// The problems whose runs, each a [`Run`], the check reads. Outflow has runs of its own
     /// ([`Flow::past_the_ends`]), and so have the checks on the smooth waves
     /// ([`smooth::SmoothRun`]).
@@ -498,11 +506,9 @@ pub fn run_exact_check<S: EulerScheme>(check: EulerCheck) -> Result<(), EulerFai
     match check {
         EulerCheck::MovedCorrectly | EulerCheck::ShockPosition => riemann::<S>(check),
         EulerCheck::Outflow => outflow::<S>(),
-        EulerCheck::Order { wave, formal_order, method } => {
-            smooth::order::<S>(wave, formal_order, method)
-                .map_err(|message| EulerFailure { check, message })
+        EulerCheck::Order { .. } | EulerCheck::ErrorCeiling { .. } => {
+            smooth::run_smooth_check::<S>(check, &mut None)
         }
-        EulerCheck::ErrorCeiling { .. } => smooth::ceiling::<S>(check),
     }
 }
 
