@@ -1474,9 +1474,10 @@ mod tests {
         assert!(!is_planned(""), "the empty id is not planned");
     }
 
-    // Goal: the style guide tags the rules that the strict-rust plan's tidy rules and lints check,
-    // since no other check compares these tags with the tooling (ADR-20261223-0701). Each name must
-    // also be a rule or a lint that exists, so that removing a check fails here until its tag goes.
+    // Goal: the style guide names, in at least one tag each, the listed tidy rules and lint of the
+    // strict-rust plan, since no other check compares these tags with the tooling
+    // (ADR-20261223-0701). Each must also exist: a change that removes one fails here, and takes
+    // both its name off this list and its tags out of the guide.
     #[test]
     fn strict_rust_rules_are_tagged() {
         let root = crate::workspace_root();
