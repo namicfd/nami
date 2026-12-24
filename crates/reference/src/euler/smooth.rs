@@ -202,8 +202,15 @@ pub fn check_euler_smooth<S: EulerScheme>(
     solver: RiemannSolver,
 ) -> Box<[EulerFailure]> {
     let checks = smooth_checks(properties, solver);
+    assert!(!checks.is_empty(), "every row has checks on the smooth waves");
+    let mut waves = SmoothWave::ALL.map(|wave| (wave, None));
+    let mut run = |check: EulerCheck| {
+        let own = waves.iter_mut().find(|(wave, _)| check.wave() == Some(*wave));
+        let (_, place) = own.expect("a check on a smooth wave names the wave");
+        run_smooth_check::<S>(check, place)
+    };
     let failures: Box<[EulerFailure]> =
-        checks.iter().filter_map(|&check| super::run_exact_check::<S>(check).err()).collect();
+        checks.iter().filter_map(|&check| run(check).err()).collect();
     for failure in &failures {
         assert!(!failure.message.contains('\n'), "a failure is one line: {failure}");
     }
@@ -211,13 +218,59 @@ pub fn check_euler_smooth<S: EulerScheme>(
     failures
 }
 
-/// The L1 errors of the scheme `S` on `wave` at each of [`RESOLUTIONS`], coarsest first.
+/// A scheme's averages at the end time of the runs on one wave at each of [`RESOLUTIONS`], coarsest
+/// first, or the message of a run's `ERROR` line ([`SmoothRun::evolve`]).
+type Evolved = [Result<Box<[f64]>, String>; 3];
+
+/// The runs of the scheme `S` on `wave`: those that `place` holds, or new ones, which it keeps for
+/// the wave's other check.
+fn evolved<S: EulerScheme>(wave: SmoothWave, place: &mut Option<Evolved>) -> &Evolved {
+    assert!(RESOLUTIONS.is_sorted(), "the resolutions increase");
+    let runs = place
+        .get_or_insert_with(|| RESOLUTIONS.map(|cells| SmoothRun::new(wave, cells).evolve::<S>()));
+    assert!(runs.iter().flatten().all(|run| !run.is_empty()), "a finished run has averages");
+    runs
+}
+
+/// Runs one check of [`smooth_checks`] on the scheme `S`, with the runs on its wave that `place`
+/// holds, if any ([`evolved`]).
+///
+/// # Errors
+///
+/// The [`EulerFailure`] of [`super::run_exact_check`].
+pub(super) fn run_smooth_check<S: EulerScheme>(
+    check: EulerCheck,
+    place: &mut Option<Evolved>,
+) -> Result<(), EulerFailure> {
+    assert!(check.wave().is_some(), "{check} is a check on a smooth wave");
+    match check {
+        EulerCheck::Order { wave, formal_order, method } => {
+            order::<S>(wave, formal_order, method, place)
+                .map_err(|message| EulerFailure { check, message })
+        }
+        EulerCheck::ErrorCeiling { wave, .. } => ceiling(check, wave, evolved::<S>(wave, place)),
+        EulerCheck::MovedCorrectly | EulerCheck::ShockPosition | EulerCheck::Outflow => {
+            unreachable!("{check} is not a check on a smooth wave")
+        }
+    }
+}
+
+/// The L1 errors of the scheme `S` on `wave` at each of [`RESOLUTIONS`], coarsest first, for
+/// the tests that measure the ceilings.
+#[cfg(test)]
 pub(crate) fn smooth_errors<S: EulerScheme>(wave: SmoothWave) -> Result<[(u32, f64); 3], String> {
+    errors_of(wave, evolved::<S>(wave, &mut None))
+}
+
+/// The L1 errors of the runs `evolved` on `wave`, coarsest first, or the message of the first that
+/// failed.
+fn errors_of(wave: SmoothWave, evolved: &Evolved) -> Result<[(u32, f64); 3], String> {
     let mut errors = RESOLUTIONS.map(|cells| (cells, 0.0));
-    for (cells, error) in &mut errors {
+    for ((cells, error), ended) in errors.iter_mut().zip(evolved) {
         let run = SmoothRun::new(wave, *cells);
-        let averages = run.evolve::<S>()?;
-        *error = run.error(EulerVariable::ALL.map(|variable| euler_row(&averages, variable)))?;
+        let averages = ended.as_ref().map_err(String::clone)?;
+        assert_eq!(averages.len(), 5 * run.cells().to_usize(), "the run at this N");
+        *error = run.error(EulerVariable::ALL.map(|variable| euler_row(averages, variable)))?;
     }
     assert!(errors.is_sorted_by(|(coarse, _), (fine, _)| coarse < fine), "coarsest first");
     assert!(errors.iter().all(|(_, error)| *error >= 0.0), "an L1 error is never negative");
@@ -226,10 +279,11 @@ pub(crate) fn smooth_errors<S: EulerScheme>(wave: SmoothWave) -> Result<[(u32, f
 
 /// The observed order of the scheme `S` on `wave`: on the finest pair, `e_coarse` ≥ 2^(p − δ)
 /// `e_fine`, which says that the observed order is at least p − δ.
-pub(super) fn order<S: EulerScheme>(
+fn order<S: EulerScheme>(
     wave: SmoothWave,
     formal_order: u8,
     method: Method,
+    place: &mut Option<Evolved>,
 ) -> Result<(), String> {
     // An exhaustive match: a formal order and method with no ratio here have no check, and fail.
     let least_ratio = match (formal_order, method) {
@@ -241,7 +295,8 @@ pub(super) fn order<S: EulerScheme>(
         }
     };
     assert!(least_ratio > 1.0, "an order above 0 means the error falls");
-    let [.., (coarse_cells, coarse), (fine_cells, fine)] = smooth_errors::<S>(wave)?;
+    let [.., (coarse_cells, coarse), (fine_cells, fine)] =
+        errors_of(wave, evolved::<S>(wave, place))?;
     assert_eq!(2 * coarse_cells, fine_cells, "the ratio is that of a doubling");
     if coarse >= least_ratio * fine {
         return Ok(());
@@ -289,21 +344,18 @@ fn error_ceiling(
     Some(ceiling)
 }
 
-/// The error-ceiling `check` of the scheme `S`, over every resolution, stopping at its first
-/// failure.
-pub(super) fn ceiling<S: EulerScheme>(check: EulerCheck) -> Result<(), EulerFailure> {
-    let EulerCheck::ErrorCeiling { wave, .. } = check else {
-        unreachable!("the error ceiling's runs, not those of {check}");
-    };
+/// The error-ceiling `check` of the runs `evolved` on `wave`, over every resolution, stopping at
+/// its first failure.
+fn ceiling(check: EulerCheck, wave: SmoothWave, evolved: &Evolved) -> Result<(), EulerFailure> {
+    assert_eq!(check.wave(), Some(wave), "the runs are on the wave of the check");
     assert!(RESOLUTIONS.is_sorted(), "the resolutions increase");
-    for cells in RESOLUTIONS {
+    for (cells, ended) in RESOLUTIONS.into_iter().zip(evolved) {
         let run = SmoothRun::new(wave, cells);
-        let averages = run.evolve::<S>().map_err(|message| EulerFailure { check, message })?;
-        ceiling_verdict(
-            check,
-            run,
-            EulerVariable::ALL.map(|variable| euler_row(&averages, variable)),
-        )?;
+        let averages =
+            ended.as_ref().map_err(|message| EulerFailure { check, message: message.clone() })?;
+        assert_eq!(averages.len(), 5 * run.cells().to_usize(), "the run at this N");
+        let rows = EulerVariable::ALL.map(|variable| euler_row(averages, variable));
+        ceiling_verdict(check, run, rows)?;
     }
     Ok(())
 }

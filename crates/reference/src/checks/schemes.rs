@@ -30,12 +30,16 @@ const STEP_LIMIT: u32 = 1 << 20;
 /// `crate::thresholds::CONSERVATION_CONSTANT` says is over 10⁸ times its bound.
 const LEAK: f64 = 1.0e-6;
 
-/// The perturbation unit of [`Defect::Nondeterministic`], 2⁻⁶⁰: far below the conservation and
-/// overshoot bounds of a run, far above the smallest normal `f64`.
+/// The perturbation unit of [`Defect::Nondeterministic`] and [`Defect::Alternating`], 2⁻⁶⁰: far
+/// below the conservation and overshoot bounds of a run, far above the smallest normal `f64`.
 const PERTURBATION: f64 = f64::EPSILON / 256.0;
 
 /// Counts the schemes made with [`Defect::Nondeterministic`], so that each starts differently.
 static INSTANCES: AtomicU32 = AtomicU32::new(0);
+
+/// 0 and 1 in turn, for the schemes made with [`Defect::Alternating`]. One test alone makes them,
+/// so that no other test's come between.
+static ALTERNATION: AtomicU32 = AtomicU32::new(0);
 
 /// What is wrong with an [`Upwind`] scheme, if anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +71,8 @@ pub(crate) enum Defect {
     AlwaysAlongY,
     /// Adds k · 2⁻⁶⁰ to the first average, k the number of such schemes made before.
     Nondeterministic,
+    /// Adds 2⁻⁶⁰ to the first average of every second such scheme made.
+    Alternating,
     /// Steps at twice the problem's Courant number, so it takes half the required steps.
     LargeStep,
     /// Steps at 8/9 of the problem's Courant number, ν = 0.4 for 0.45, so it takes about 9/8 of
@@ -193,6 +199,14 @@ pub(crate) struct Nondeterministic;
 
 impl Flaw for Nondeterministic {
     const DEFECT: Defect = Defect::Nondeterministic;
+}
+
+/// Marks [`Defect::Alternating`].
+#[derive(Debug)]
+pub(crate) struct Alternating;
+
+impl Flaw for Alternating {
+    const DEFECT: Defect = Defect::Alternating;
 }
 
 /// Marks [`Defect::LargeStep`].
@@ -325,6 +339,10 @@ impl<F: Flaw> Scheme for Upwind<F> {
         if F::DEFECT == Defect::Nondeterministic {
             let instance = INSTANCES.fetch_add(1, Ordering::Relaxed);
             averages[0] += f64::from(instance) * PERTURBATION;
+        }
+        if F::DEFECT == Defect::Alternating {
+            let turn = ALTERNATION.fetch_xor(1, Ordering::Relaxed);
+            averages[0] += f64::from(turn) * PERTURBATION;
         }
         let courant = if F::DEFECT == Defect::Shift {
             1.0

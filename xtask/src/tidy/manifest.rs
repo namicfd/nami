@@ -217,8 +217,8 @@ pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
 ///
 /// One for each directory under `apps/` that holds a `Cargo.toml`, read from its `[package]`
 /// table (`package_name`). A hidden directory that holds a `Cargo.toml` is an error that
-/// names the file: the shell's `apps/*/Cargo.toml` in `just deny` skips it, so no `cargo deny`
-/// run would check that app with `apps/deny.toml`. A hidden directory without one is no app.
+/// names the file: the target `//:deny_apps` names each app, and a hidden one could go
+/// unchecked by `apps/deny.toml` unseen. A hidden directory without one is no app.
 /// The test
 /// `deny_excludes_exactly_the_apps` reads the apps with this function too, so `deny.toml`'s
 /// exclude list and this rule name the same apps. cargo-deny's check of the nami crates' graph
@@ -248,8 +248,8 @@ pub fn app_crates(root: &Path) -> io::Result<Vec<String>> {
         }
         if hidden {
             let message = format!(
-                "{}: an app in a hidden directory, which `just deny`'s `apps/*/Cargo.toml` skips, \
-                 so no `cargo deny` run checks it with `apps/deny.toml`; rename the directory so \
+                "{}: an app in a hidden directory, which `//:deny_apps` does not hold, so no \
+                 `cargo deny` run checks it with `apps/deny.toml`; rename the directory so \
                  that it does not start with `.`, or remove it",
                 manifest.display()
             );
@@ -1142,14 +1142,12 @@ fn target_table(table: &str) -> String {
 
 /// Reports what declares a feature in a package manifest: a header or a root-table key whose
 /// first segment is `features`, and a key named `optional` at any depth, in a header, a dotted
-/// key or an inline table, since cargo makes an optional dependency a feature. No gate builds
-/// every feature: `cargo_package` passes rustc none, and the cargo path (`cargo xtask dylint`,
-/// clippy, the tests) builds only a crate's default ones, so the code behind a feature would be
-/// checked by one gate only, or by none. A line inside an array or
-/// inline table that an earlier line opened is read for its keys too, so an `optional` in a
-/// multi-line inline table is reported, also after a bracket that the line closes first. A line
-/// that starts inside a multi-line string is text and not read, so a known limit is the keys
-/// after the string's end on that line, as in `""", optional = true }`.
+/// key or an inline table, since cargo makes an optional dependency a feature. No gate builds any
+/// feature, since `cargo_package` passes rustc none, so no gate would check the code behind one.
+/// A line inside an array or inline table that an earlier line opened is read for its keys too, so
+/// an `optional` in a multi-line inline table is reported, also after a bracket that the line
+/// closes first. A line that starts inside a multi-line string is text and not read, so a known
+/// limit is the keys after the string's end on that line, as in `""", optional = true }`.
 pub(crate) fn check_features(relative: &Path, text: &str) -> Vec<Violation> {
     assert!(is_package_manifest(relative), "only a package's manifest is checked");
     let mut violations = Vec::new();
@@ -1190,10 +1188,9 @@ pub(crate) fn check_features(relative: &Path, text: &str) -> Vec<Violation> {
         if declares {
             let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
             let message = "a feature (`[features]` or an `optional` dependency): no gate \
-                           builds every feature, since `cargo_package` passes rustc none and \
-                           the cargo path builds only a crate's default ones, so the dylint \
-                           lints, clippy and the tests would see the code behind it on one \
-                           gate only, or on none. Do without it. A crate that needs one, such \
+                           builds any feature, since `cargo_package` passes rustc none, so \
+                           the dylint lints, clippy and the tests would never see the code \
+                           behind it. Do without it. A crate that needs one, such \
                            as `fabric` with `infiniband` (ADR-0040), needs this rule changed \
                            first, and the code owner decides: an exception narrows it, a \
                            loosening that needs a policy ADR (ADR-0022, point 8)";
@@ -1822,7 +1819,7 @@ mod tests {
         hidden.write("apps/a/Cargo.toml", "[package]\nname = \"a-view\"\n");
         hidden.write("apps/.hidden/Cargo.toml", "[package]\nname = \"hidden\"\n");
         let refused = app_crates(hidden.root()).expect_err("a hidden app is an error");
-        let skipped = "apps/.hidden/Cargo.toml: an app in a hidden directory, which `just deny`";
+        let skipped = "apps/.hidden/Cargo.toml: an app in a hidden directory, which `//:deny_apps`";
         assert!(refused.to_string().contains(skipped), "the error names the file: {refused}");
         assert!(refused.to_string().contains("rename the directory"), "the fix: {refused}");
         scratch.write("apps/c/Cargo.toml", "[package]\nversion = \"1\"\n");
