@@ -120,7 +120,7 @@ ratchet and the nightly's cargo-gamma on cargo for now.
   - Tidy's `cross-ref` no longer reports a citation, below `docs/`, of the three deleted commands
     and the three deleted files named at the end of this section.
   - `bare metal` is no longer a required check of its own (point 5).
-  - `taskui.yml` no longer runs for a change to `.config/**` or `.github/actions/setup/**` alone:
+  - `gpui-apps.yml` no longer runs for a change to `.config/**` or `.github/actions/setup/**` alone:
     both of its path filters, `pull_request` and `push`, drop the two. Only the deleted cargo
     steps read them. Neither of its jobs is a required check.
   - Tests of the tooling are deleted: `xtask/tests/ci_gate_recipes.rs` and most of
