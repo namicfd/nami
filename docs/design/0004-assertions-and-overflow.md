@@ -44,9 +44,15 @@ debug-assertions = false
 [profile.release-checked]
 inherits = "release"
 debug-assertions = true
+
+# The same table for each crate of crates/.
+[profile.dev.package.solver]
+opt-level = 1
 ```
 
 `release-checked` runs in CI for convergence tests, the seeded simulation and fuzzing, so that expensive checks run at optimised speed.
+
+**The crates of `crates/` are built at opt-level 1 in dev and test builds,** in Cargo (`Cargo.toml`) and in Bazel (`.bazelrc`) alike. Debug assertions and overflow checks stay on, so every check of the dev profile still runs, and no result changes: rustc keeps IEEE semantics at every opt-level (ADR-0005). The reason is the reference suites, which step real solvers: at opt-level 0 the 21 Euler combinations against their rows took 2169 s of CPU time, more than Bazel's limit of 300 s for a test allows on the runners' cores, and at opt-level 1 they take 270 s. The tools and the apps stay at opt-level 0.
 
 ## Enforcement
 
