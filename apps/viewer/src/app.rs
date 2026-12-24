@@ -419,17 +419,6 @@ mod tests {
         assert!(narrow.contains("too narrow to draw"), "{narrow}");
     }
 
-    /// The comparison of `u` in the first output of the run `one` with that run itself.
-    fn against_itself(scratch: &Scratch) -> Comparison {
-        Comparison {
-            output: "field".into(),
-            number: 0,
-            variable: "u".into(),
-            run: scratch.run("one"),
-            other: Some(scratch.run("one")),
-        }
-    }
-
     /// The points of the longest line of `scene`, and the pixels in a row of its widest raster.
     fn finest(scene: &Scene) -> (usize, u32) {
         let mut found = (0, 0);
@@ -445,7 +434,7 @@ mod tests {
 
     // Goal: a view of more cells or steps than the window has columns draws one sample a column,
     // so that a long run costs no more than the window can show. Method: in the first state's
-    // window, 640 wide, a run of 1000 cells, whose samples are drawn as two points each in the
+    // window, 640 wide, two runs of 1000 cells, whose samples are drawn as two points each in the
     // profile and the comparison and as a pixel each in the diagram; and a scalars file of 20 000
     // steps, all 2 but for one spike, of which the line keeps the first and the last step of
     // every column, the spike, and the last step of all, which is a column of its own.
@@ -453,13 +442,22 @@ mod tests {
     fn a_view_draws_one_sample_for_each_column_of_the_window() {
         let scratch = Scratch::new("app-columns");
         let averages: Vec<f64> = (0_u32..1000).map(f64::from).collect();
-        scratch.write("one", (0, 0.5), &averages);
+        for run in ["one", "two"] {
+            scratch.write(run, (0, 0.5), &averages);
+        }
+        let comparison = Comparison {
+            output: "field".into(),
+            number: 0,
+            variable: "u".into(),
+            run: scratch.run("one"),
+            other: Some(scratch.run("two")),
+        };
         let file = ScalarsFile::long("app-columns", 20_000, 12_345);
         let diagram =
             Diagram { output: "field".into(), variable: "u".into(), run: scratch.run("one") };
         for (action, points, pixels) in [
             (Action::Profile(scratch.overlay(&["one"])), Some(2 * 640), 0),
-            (Action::Compare(against_itself(&scratch)), Some(2 * 640), 0),
+            (Action::Compare(comparison), Some(2 * 640), 0),
             (Action::Scalars(file.drift()), Some(2 * 640 + 2), 0),
             (Action::SpaceTime(diagram), None, 640),
         ] {

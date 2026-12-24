@@ -170,7 +170,8 @@ mod tests {
             let (_, mut clicked) = unframed(480.0);
             let system = clicked.update(|window, _| window.text_system().clone());
             let font = Font { family: FONT_FAMILY.to_owned(), size: 14.0 };
-            let sign = Pixels::from(Measurer::new(system).width("×", &font));
+            // gpui makes a text a whole number of pixels wide.
+            let sign = Pixels::from(Measurer::new(system).width("×", &font)).ceil();
             let end = px(640.0) - px(24.0) - sign;
             let at = |left| point(left, px(20.0));
             let none = Modifiers::default();
