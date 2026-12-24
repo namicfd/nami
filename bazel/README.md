@@ -405,14 +405,9 @@ or a pin changes:
     `cargo-clippy` and the rest), over a rustup home whose only toolchains are the two that
     rules_rust pins for the host, 1.100.0 (the default) and nightly-2026-08-20
     (`@rustup_toolchains`, `@rustup_toolchains_macos`, `bazel/rust_tools.bzl`). rustup cannot
-    install another: `RUSTUP_AUTO_INSTALL=0`, and its download addresses do not resolve;
-  - cargo-nextest (`@cargo_nextest`, `@cargo_nextest_macos`), which no test runs any more;
-  - for a test whose cargo links a binary (`xtask_test`'s `cc`; none does now), `cc`. On Linux it is the
-    gcc of the pinned C toolchain, `@c_toolchain`'s `bin/gcc`, which the build links every
-    crate with (see Pins). On macOS it is the image's
-    `/usr/bin/clang`, since rules_cc's compiler there is a relative path to a wrapper script
-    that the test's files do not hold: a known gap (#617; ADR-20261206-1406, point 4). The wrapper fails when the compiler
-    is no executable file.
+    install another: `RUSTUP_AUTO_INSTALL=0`, and its download addresses do not resolve.
+
+  There is no `cc` among them: no test's cargo links a binary (ADR-20261206-1406, point 4).
 
 `unit_test` runs most unit tests over the tooling files, never crate code or a document;
 `unit_test_tree` runs those that read the whole checkout, and `unit_test_documents` the others
@@ -462,7 +457,6 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | cargo-deny | `MODULE.bazel` (`cargo_deny`, `cargo_deny_macos`) | each release URL and its `.sha256` |
 | rustup | `MODULE.bazel` (`rustup`, `rustup_macos`) | the version in each URL, and the `rustup-init.sha256` beside it |
 | The tests' rustup toolchains | `MODULE.bazel` (`rustup_toolchains`, `rustup_toolchains_macos`) | follow the Rust toolchains above; a component archive that replaces rules_rust's programs (today 1.100.0's rustfmt) needs its version and its sha256 in `RUST_SHA256S` |
-| cargo-nextest | `MODULE.bazel` (`cargo_nextest`, `cargo_nextest_macos`) | each release URL (macOS's is `universal-apple-darwin`); the release publishes no sha256, so download the archive twice, check that both sha256s agree, and pin that one |
 | git and its libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `test_tools`) | a newer snapshot, then each package's `Filename` and `SHA256` from that snapshot's `dists/noble-updates/main/binary-amd64/Packages.xz` (or `noble`'s, `noble-security`'s); a library git newly loads (`readelf -d`, `NEEDED`) gets a package of its own |
 | git and its libraries on macOS | `MODULE.bazel` (`test_tools_macos`) | git's newest `osx-arm64` `.conda` file and its `sha256` from `https://api.anaconda.org/package/conda-forge/<name>/files`, then for each library a file whose version lies within the range that git's `depends` gives; a library that a program of the tree newly loads (an `@rpath/` name in the load commands, `otool -L`, of `bin/git*`, of `libexec/git-core`'s programs and of the dylibs) gets a package of its own, or the program goes into `exclude` |
 | taskui's and viewer's driver, fonts and their libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `taskui_tools`) | as for git; the packages are the Depends closure of `mesa-vulkan-drivers`, `libvulkan1`, `libegl1`, `libglvnd0` and `fonts-dejavu-core` but `libc6`, each at its highest version in the snapshot, `libegl-dev` alone for its link `libEGL.so`, and `libxkbcommon0`, which both apps link, without the `xkb-data` it depends on, as no test reads that; the tree's own `lvp_icd.json` (`files`) copies `api_version` from the new package's `usr/share/vulkan/icd.d/lvp_icd.json`; a driver or layer that a new `mesa-vulkan-drivers` adds is excluded by name |
@@ -491,10 +485,9 @@ supplies only the xtask binaries). The gate itself, a fork's included, runs on B
   `viewer_has_no_doc_example` keep both apps free of anything rustdoc could run as a doc
   example instead. Also the git fetches of `@crate_sources` (the
   host's `git`; integrity from the commit hash), the base, which comes from the machine
-  (`bazel/hermetic.sh`), and on macOS the image's C toolchain, which rules_cc detects there,
-  clang as a test's `cc` included (#617; ADR-20261206-1406, point 4).
+  (`bazel/hermetic.sh`), and on macOS the image's C toolchain, which rules_cc detects there.
 - **The C toolchain on Linux runs the base and loads glibc.** `bazel/c_tool.sh`, the pinned
-  gcc's and binutils' wrapper, runs the base's `env`, `bash` and `realpath`, which load
+  gcc's and binutils' wrapper, runs the base's `env` and `bash`, which load
   libraries of the host's; gcc, collect2, `as` and `ld` load the packages' own libraries
   and, of the host's, only glibc. What a link reads, start files and C library included, is
   the tree's. A build script that probes the machine (`pkg-config`) still finds what the

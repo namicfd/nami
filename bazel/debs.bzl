@@ -23,7 +23,7 @@ built: conda-forge's find their libraries through an `@rpath` relative to themse
 `@loader_path/../lib`, so every library that the tree's programs load beyond the system's must be
 a package of the list; `include` keeps out programs that load any other.
 
-`deb_c_toolchain`: the C toolchain of the build and of a test that links, from such packages.
+`deb_c_toolchain`: the C toolchain of the build and of the doc tests, from such packages.
 gcc and binutils, with every library they load beyond glibc, go into `root/`; the C library
 that a link reads, glibc's own shared objects included, and any other library that a crate links,
 into `sysroot/`, apart, so that the programs' LD_LIBRARY_PATH (bazel/c_tool.sh) never holds a glibc
@@ -194,8 +194,6 @@ load("@rules_cc//cc/private/toolchain:unix_cc_toolchain_config.bzl", "cc_toolcha
 load("@rules_cc//cc/toolchains:cc_toolchain.bzl", "cc_toolchain")
 
 package(default_visibility = ["//visibility:public"])
-
-exports_files(["bin/gcc"])
 
 # The tools and every file they read, headers included.
 filegroup(
