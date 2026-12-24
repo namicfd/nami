@@ -63,8 +63,11 @@
 //! path no canonical problem runs, which keep `RESULTS_VERSION`; and an increment of it that no
 //! changed line calls for. Nothing posts the convergence numbers before and after a change of
 //! the hashes, which ADR-0008 asks for: the pull request's author gives them. A difference that
-//! only another profile, target CPU or platform shows fails the post-merge workflow, not the pull
-//! request.
+//! only another build than the gate's shows does not fail the pull request. It fails the post-merge
+//! workflow if that runs the build: `target-cpu=x86-64`, the `release` profile, or Miri with
+//! [`MIRI_PROBLEM`] alone, on Linux `x86_64`; the `dev` or the `release` profile on macOS
+//! `aarch64`. Nothing compares the hashes of any other build, such as one with the
+//! `release-checked` profile or for another target CPU.
 //!
 //! This command reads `.ndf` checkpoints of major version [`FORMAT_MAJOR`] from the bytes that
 //! ADR-20261217-0003 documents, and the blocks' Morton keys of ADR-0038, with a reader of its own,
