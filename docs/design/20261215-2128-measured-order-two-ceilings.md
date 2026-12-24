@@ -8,7 +8,8 @@
   with its provenance and re-measured by a test. PLM with minmod may fall short of order 2 by
   δ = 0.2, where every other row keeps ADR-0007's δ = 0.1.
 - Changed: 2026-12-24, #1253, ruled by the maintainer: Enforcement names the three tests that
-  re-measure the ceilings, one per equation system, where it named only advection's
+  re-measure the ceilings, one per equation system, where it named only advection's, and says
+  which test anchors each system's control
 
 ## Context
 
@@ -82,7 +83,9 @@ for minmod only, on N = 64, 128 and 256 for every order-2 row, with MC and van L
   `the_burgers_measured_ceilings_match_their_controls` for Burgers and
   `the_euler_measured_ceilings_match_their_controls` for Euler.
   `reference::thresholds::tests::the_fromm_controls_match_their_leading_terms`
-  holds the PLM control within a factor of 1.5 of Fromm's derived error (rule 3).
+  holds advection's PLM control within a factor of 1.5 of Fromm's derived error (rule 3). The
+  Burgers and Euler tests above hold their own PLM controls to it too, Burgers' with the exact
+  Riemann solver and Euler's on the entropy wave.
 - `xtask/tests/crate_graph.rs` checks that `reference` depends on nothing but `base` (rule 2).
 - The minmod rows of `reference::advection::tests::plm_with_each_limiter_passes_every_check_of_its_properties`
   pass only with rule 6's δ, and `reference::thresholds::tests::m0b_constants_match_their_derivations`
