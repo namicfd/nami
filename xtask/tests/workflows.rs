@@ -240,14 +240,16 @@ const MACOS_JOBS: [MacosJob; 2] = [
 ];
 
 /// The path dependencies of the package in `directory`, relative to the repository root, read
-/// from the lines of its manifest that hold `path = "<path>"`, in any dependency table.
+/// from the lines of its manifest that hold `path = "<path>"`, spaced or not, in any dependency
+/// table.
 ///
 /// Known limit: a dependency inherited with `workspace = true` is not followed. The root's
 /// `[workspace.dependencies]` holds no path today.
 fn path_dependencies(directory: &str) -> Vec<String> {
     let manifest = read(&format!("{directory}/Cargo.toml"));
     let lines = manifest.lines().filter(|line| !line.trim_start().starts_with('#'));
-    let values = lines.filter_map(|line| line.split_once("path = \"")?.1.split_once('"'));
+    let unspaced: Vec<String> = lines.map(|line| line.replace(' ', "")).collect();
+    let values = unspaced.iter().filter_map(|line| line.split_once("path=\"")?.1.split_once('"'));
     let resolved = values.map(|(value, _)| {
         let mut parts: Vec<&str> = directory.split('/').collect();
         for part in value.split('/') {
@@ -350,18 +352,22 @@ fn assert_tests_and_renders(workflow: &str, expected: &MacosJob) {
 // to any package it builds from starts the workflow, on a pull request and on a push to `main`
 // (ADR-20261217-0004, Enforcement, point 7). Method: the apps and the packages they build from are
 // read from the manifests, so a new gpui app, or a new path dependency of one, fails this test
-// until the workflow has it. A `!` pattern could take a covered path out again, so none is
-// allowed.
+// until the workflow has it. A gpui app is one whose manifest names gpui outside a comment, in
+// whatever form the dependency has. A `!` pattern could take a covered path out again, so none
+// is allowed.
 #[test]
 fn the_macos_jobs_cover_every_gpui_app_and_what_it_builds_from() {
     let on_gpui = |app: &String| {
-        read(&format!("apps/{app}/Cargo.toml")).lines().any(|line| line.starts_with("gpui = "))
+        let manifest = read(&format!("apps/{app}/Cargo.toml"));
+        manifest.lines().any(|line| !line.trim_start().starts_with('#') && line.contains("gpui"))
     };
     let apps: Vec<String> = app_names().into_iter().filter(on_gpui).collect();
     assert_eq!(apps, MACOS_JOBS.map(|job| job.app), "each gpui app has its row in `MACOS_JOBS`");
     let workflow = read(GPUI_APPS);
     let paths = paths_of(&workflow, "pull_request");
     assert_eq!(paths, paths_of(&workflow, "push"), "both events have the same `paths`");
+    let push = "\n  push:\n    branches: [main]\n    paths:\n";
+    assert!(workflow.contains(push), "a push to `main` runs it, filtered by `paths` alone");
     assert!(!paths.iter().any(|path| path.starts_with('!')), "no path is left out: {paths:?}");
     assert!(paths.contains(&GPUI_APPS), "a change to the workflow runs it: {paths:?}");
     for app in &apps {
@@ -372,6 +378,7 @@ fn the_macos_jobs_cover_every_gpui_app_and_what_it_builds_from() {
         }
     }
 }
+
 // Goal: the macOS gate runs the whole gate on `macos-latest`, `bazel/check-full.sh --config=ci`,
 // after its setup. It is the one writer of the macOS Bazel cache: one save step, after the gate,
 // only on a push to `main` and only when the image's cache was not restored (ADR-20261205-1214,
