@@ -29,7 +29,7 @@
   clippy's pedantic group with a few lints and the bans of `clippy.toml`, and the tidy rules that
   apply everywhere. 26 tidy rules and 3 dylint lints that caught little in the product, or that a
   stock tool covers, are gone.
-- Changed: 2026-12-24, #1229, ruled by the maintainer: Consequences, a test holds seven tags of tidy
+- Changed: 2026-12-24, #1231, ruled by the maintainer: Consequences, a test holds seven tags of tidy
   rules and dylint lints to the tooling
 
 ## Context
