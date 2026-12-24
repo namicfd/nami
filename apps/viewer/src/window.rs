@@ -116,11 +116,13 @@ impl AppView {
         });
         let end = context.listener(|shown, _: &MouseUpEvent, _, _| shown.sliding = false);
         let moves = move |event: &MouseMoveEvent, phase, window: &mut Window, app: &mut App| {
+            // #[gamma::skip(cond.always_true, reason = "a slide to the same place is nothing")]
             if phase == DispatchPhase::Capture {
                 slide(event, window, app);
             }
         };
         let releases = move |event: &MouseUpEvent, phase, window: &mut Window, app: &mut App| {
+            // #[gamma::skip(logical.and_remove_left, reason = "a drag that has ended ends again")]
             if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
                 end(event, window, app);
             }
@@ -151,15 +153,17 @@ impl AppView {
                 shown.step(target, listener_cx);
             }))
         };
+        // #[gamma::skip(literal, collection.reverse_array, reason = "ids only have to differ")]
+        let [earlier_id, slider_id, later_id] = ["earlier", "slider", "later"];
         let before = position.checked_sub(1);
         let after = Some(position + 1).filter(|&next| next <= profiles.last());
-        let earlier = button(StepButton { name: "earlier", sign: "<", target: before });
-        let later = button(StepButton { name: "later", sign: ">", target: after });
+        let earlier = button(StepButton { name: earlier_id, sign: "<", target: before });
+        let later = button(StepButton { name: later_id, sign: ">", target: after });
         let middle = f32::from(SLIDER_HEIGHT - RAIL_HEIGHT) / 2.0;
         let rail = div().absolute().left_0().top(px(middle)).w_full();
         let knob = div().absolute().left(Pixels::from(track.knob(position)));
         let slot = div()
-            .id("slider")
+            .id(slider_id)
             .relative()
             .flex_1()
             .h_full()
@@ -305,8 +309,19 @@ impl Render for AppView {
 /// the module is not compiled there; the others need no renderer.
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
+    use std::cell::Cell;
+    use std::env;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
     use anyhow::Result;
-    use gpui::{App, TestAppContext, WindowHandle, px, size};
+    use gpui::{
+        App, AppContext as _, Context, DispatchPhase, Entity, HeadlessAppContext, IntoElement,
+        Modifiers, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render,
+        Styled as _, TestAppContext, VisualTestContext, Window, WindowHandle, canvas, div, point,
+        px, size,
+    };
     use image::Rgba;
     use viewer_core::scene::{Font, MeasureText as _};
 
@@ -484,6 +499,181 @@ mod tests {
         for (name, colour) in [("line", [31, 119, 180]), ("steps", [214, 39, 40])] {
             assert!(count(colour, false) > 0, "the {name} is drawn");
             assert_eq!(count(colour, true), 0, "the {name} is not over the bar");
+        }
+    }
+
+    /// A window of gpui's test platform on a run of three times, at the first, where a click or a
+    /// drag needs no renderer.
+    fn slider_window(scratch: &Scratch) -> (WindowHandle<AppView>, VisualTestContext) {
+        for (number, time) in [(0, 0.0), (1, 0.5), (2, 1.0)] {
+            scratch.write("run", (number, time), &[time, 2.0]);
+        }
+        let opened = Action::Profile(scratch.overlay(&["run"]));
+        let state = State::initial().after(&opened).expect("the run opens");
+        let context = TestAppContext::single();
+        let window = context.update(|app| open(state, app)).expect("the window opens");
+        context.run_until_parked();
+        (window, VisualTestContext::from_window(window.into(), &context))
+    }
+
+    /// The position of the slider in `window`.
+    fn slider_position(window: WindowHandle<AppView>, context: &mut VisualTestContext) -> u32 {
+        let (_, state) = shown(window, &mut context.cx);
+        state.profile.expect("a run is open").position()
+    }
+
+    // Goal: a window that gpui cannot make is an error that says so, with gpui's reason after it.
+    // Method: an app whose renderer cannot be made.
+    #[test]
+    fn a_window_that_cannot_be_made_is_an_error() {
+        let system = Arc::new(gpui_wgpu::CosmicTextSystem::new(FONT_FAMILY));
+        let mut headless = HeadlessAppContext::with_platform(system, Arc::new(()), || {
+            Err(anyhow::anyhow!("no renderer"))
+        });
+        let error = headless.update(|app| open(State::initial(), app)).expect_err("no window");
+        assert_eq!(format!("{error:#}"), "open a window: no renderer", "the reason");
+    }
+
+    // Goal: an export in the script that `viewer open` runs lands at its path from the current
+    // directory. Method: export to a path that climbs from there to the root, and down to the
+    // test's directory.
+    #[test]
+    fn an_export_before_the_window_is_relative_to_the_current_directory() {
+        let scratch = Scratch::new("window-export");
+        let file = PathBuf::from(&*scratch.run("plot.svg"));
+        let below = file.strip_prefix("/").expect("the test's directory has an absolute path");
+        let current = env::current_dir().expect("there is a current directory");
+        let climbed = current.components().skip(1).map(|_| "..").collect::<PathBuf>();
+        let actions = [Action::Export(climbed.join(below))];
+        let context = TestAppContext::single();
+        let system = context.text_system().clone();
+        let state = state_after(&actions, system).expect("the export is written");
+        assert_eq!(state, State::initial(), "an export leaves the state");
+        assert!(file.is_file(), "{} is written", file.display());
+    }
+
+    // Goal: a click on the track goes to the position whose knob is nearest, to half a pixel.
+    // Method: in a window 640 wide the knob, 8 wide, travels 576 from the track's left end at 28,
+    // so between the first two of three positions the middle lies at 28 + 4 + 576 / 4 = 176.
+    #[test]
+    fn a_click_on_the_track_goes_to_the_nearest_position() {
+        let scratch = Scratch::new("window-nearest");
+        let (window, mut context) = slider_window(&scratch);
+        let row = px(f32::from(BAR_HEIGHT) + f32::from(SLIDER_HEIGHT) / 2.0);
+        for (left, expected) in [(600.0, 2), (175.5, 0), (176.5, 1)] {
+            context.simulate_click(point(px(left), row), Modifiers::default());
+            assert_eq!(slider_position(window, &mut context), expected, "clicked at {left}");
+        }
+    }
+
+    // Goal: the slider follows the mouse only while the left button is held in a drag that began
+    // on it, and only that button's release ends the drag. Method: press on the track, and move
+    // with no button held, as after a release that the window never heard of; let the right button
+    // go, and move with the left one held; then let that go, and move with it held again.
+    #[test]
+    fn only_the_left_button_ends_a_drag() {
+        let scratch = Scratch::new("window-release");
+        let (window, mut context) = slider_window(&scratch);
+        let row = px(f32::from(BAR_HEIGHT) + f32::from(SLIDER_HEIGHT) / 2.0);
+        let [first, second, third] = [40.0, 320.0, 600.0].map(|left| point(px(left), row));
+        let none = Modifiers::default();
+        context.simulate_mouse_down(first, MouseButton::Left, none);
+        context.simulate_mouse_move(third, None, none);
+        assert_eq!(slider_position(window, &mut context), 0, "no button is held");
+        context.simulate_mouse_up(first, MouseButton::Right, none);
+        context.simulate_mouse_move(second, MouseButton::Left, none);
+        assert_eq!(slider_position(window, &mut context), 1, "the left button is still down");
+        context.simulate_mouse_up(second, MouseButton::Left, none);
+        context.simulate_mouse_move(third, MouseButton::Left, none);
+        assert_eq!(slider_position(window, &mut context), 1, "the drag has ended");
+    }
+
+    // Goal: a place at the slider's own position draws nothing again, and one at another does.
+    // Method: count what the view tells gpui while the mouse drags within the first position and
+    // then to the second.
+    #[test]
+    fn a_drag_within_a_position_draws_nothing_again() {
+        let scratch = Scratch::new("window-again");
+        let (window, mut context) = slider_window(&scratch);
+        let view = window.root(&mut context.cx).expect("the window is open");
+        let told = Rc::new(Cell::new(0_u32));
+        let counted = Rc::clone(&told);
+        context.cx.update(|app| {
+            app.observe(&view, move |_, _| counted.set(counted.get() + 1)).detach();
+        });
+        let row = px(f32::from(BAR_HEIGHT) + f32::from(SLIDER_HEIGHT) / 2.0);
+        let none = Modifiers::default();
+        context.simulate_mouse_down(point(px(40.0), row), MouseButton::Left, none);
+        context.simulate_mouse_move(point(px(60.0), row), MouseButton::Left, none);
+        assert_eq!(told.get(), 0, "still at the first position");
+        context.simulate_mouse_move(point(px(320.0), row), MouseButton::Left, none);
+        assert_eq!(told.get(), 1, "at the second");
+    }
+
+    /// Lets an event go no further once it bubbles.
+    fn stop<Event>(_event: &Event, phase: DispatchPhase, _: &mut Window, app: &mut App) {
+        if phase == DispatchPhase::Bubble {
+            app.stop_propagation();
+        }
+    }
+
+    /// The app's view under a layer that lets no movement and no release of the mouse go on.
+    struct Covered(Entity<AppView>);
+
+    impl Render for Covered {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let stops = |_, (), window: &mut Window, _: &mut App| {
+                window.on_mouse_event(stop::<MouseMoveEvent>);
+                window.on_mouse_event(stop::<MouseUpEvent>);
+            };
+            div().size_full().child(self.0.clone()).child(canvas(|_, _, _| (), stops).absolute())
+        }
+    }
+
+    // Goal: a drag follows the mouse, and ends, also where another element keeps the mouse's
+    // events to itself. Method: cover the view with a layer that stops them once they bubble.
+    #[test]
+    fn a_drag_goes_on_under_an_element_that_stops_events() {
+        let scratch = Scratch::new("window-covered");
+        let (window, mut context) = slider_window(&scratch);
+        let (_, state) = shown(window, &mut context.cx);
+        let content = size(px(640.0), px(480.0));
+        let covered = context
+            .cx
+            .open_window(content, |_, covered_cx| Covered(covered_cx.new(|_| AppView::new(state))));
+        let mut events = VisualTestContext::from_window(covered.into(), &context.cx);
+        events.run_until_parked();
+        let row = px(f32::from(BAR_HEIGHT) + f32::from(SLIDER_HEIGHT) / 2.0);
+        let [first, second, third] = [40.0, 320.0, 600.0].map(|left| point(px(left), row));
+        let position = |seen: &mut VisualTestContext| {
+            let read = covered.update(&mut seen.cx, |cover, _, app| cover.0.read(app).state());
+            read.expect("the window is open").profile.expect("a run is open").position()
+        };
+        let none = Modifiers::default();
+        events.simulate_mouse_down(first, MouseButton::Left, none);
+        events.simulate_mouse_move(second, MouseButton::Left, none);
+        assert_eq!(position(&mut events), 1, "the drag follows the mouse");
+        events.simulate_mouse_up(second, MouseButton::Left, none);
+        events.simulate_mouse_move(third, MouseButton::Left, none);
+        assert_eq!(position(&mut events), 1, "the drag has ended");
+    }
+
+    // Goal: the slider's knob has the colour of the ink and its rail that of the rail. Method:
+    // render the slider at its first position, and read the pixels in the knob's middle and in the
+    // rail's, half way along the track.
+    #[test]
+    fn the_slider_has_the_colours_of_ink_and_rail() {
+        let scratch = Scratch::new("window-colours");
+        let (window, mut context) = slider_window(&scratch);
+        let (_, state) = shown(window, &mut context.cx);
+        let shot = render_state(state).expect("it renders (see headless.rs's tests)");
+        let mut scales = 1_u32..=4;
+        let scale = scales.find(|scale| scale * 640 == shot.image.width()).expect("whole");
+        let row = scale * (u32::from(BAR_HEIGHT) + 14);
+        for (left, colour) in [(32, [0x1A, 0x20, 0x2C]), (320, [0xA0, 0xAE, 0xC0])] {
+            let [red, green, blue] = colour;
+            let pixel = *shot.image.get_pixel(scale * left, row);
+            assert_eq!(pixel, Rgba([red, green, blue, u8::MAX]), "the pixel at {left}");
         }
     }
 }

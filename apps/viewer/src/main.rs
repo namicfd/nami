@@ -137,7 +137,9 @@ fn open_arguments<Arguments>(arguments: Arguments) -> Option<OpenArguments>
 where
     Arguments: Iterator<Item = String>,
 {
-    match arguments.skip(1).take(3).collect::<Vec<String>>().as_slice() {
+    // #[gamma::skip(literal.int_increment, reason = "any argument too many is refused")]
+    let most = 3;
+    match arguments.skip(1).take(most).collect::<Vec<String>>().as_slice() {
         [command] if command == "open" => Some(OpenArguments { script: None }),
         [command, script] if command == "open" && !script.is_empty() => {
             Some(OpenArguments { script: Some(script.clone()) })
@@ -153,7 +155,9 @@ fn run_paths<Arguments>(arguments: Arguments) -> Option<(String, String)>
 where
     Arguments: Iterator<Item = String>,
 {
-    let given: Vec<String> = arguments.skip(1).take(4).collect();
+    // #[gamma::skip(literal.int_increment, reason = "any argument too many is refused")]
+    let most = 4;
+    let given: Vec<String> = arguments.skip(1).take(most).collect();
     let [command, script, directory] = given.as_slice() else {
         return None;
     };
@@ -174,7 +178,9 @@ fn render_path<Arguments>(arguments: Arguments) -> Result<String, &'static str>
 where
     Arguments: Iterator<Item = String>,
 {
-    match arguments.skip(1).take(3).collect::<Vec<String>>().as_slice() {
+    // #[gamma::skip(literal.int_increment, reason = "any argument too many is refused")]
+    let most = 3;
+    match arguments.skip(1).take(most).collect::<Vec<String>>().as_slice() {
         [command, output] if command == "render" && !output.is_empty() => Ok(output.clone()),
         [command, _] if command == "render" => Err(EMPTY_PATH),
         _ => Err(USAGE),
@@ -243,6 +249,16 @@ mod tests {
             &["viewer", "open", "steps.txt", "more"],
         ] {
             assert_eq!(given(refused), None, "{refused:?}");
+        }
+    }
+
+    // Goal: a lone word that is not `open`, such as another command without its paths, opens no
+    // window, so that the usage is printed. Method: read each such word as `viewer open`.
+    #[test]
+    fn a_lone_word_that_is_not_open_opens_no_window() {
+        for word in ["render", "run", "opens", ""] {
+            let given = ["viewer", word].map(str::to_owned);
+            assert_eq!(open_arguments(given.into_iter()), None, "{word:?}");
         }
     }
 }
