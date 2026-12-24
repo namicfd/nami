@@ -7,6 +7,8 @@
   `reference`'s own independent implementation of the row's scheme, recorded in `thresholds.rs`
   with its provenance and re-measured by a test. PLM with minmod may fall short of order 2 by
   δ = 0.2, where every other row keeps ADR-0007's δ = 0.1.
+- Changed: 2026-12-24, #1253, ruled by the maintainer: Enforcement names the three tests that
+  re-measure the ceilings, one per equation system, where it named only advection's
 
 ## Context
 
@@ -75,8 +77,11 @@ for minmod only, on N = 64, 128 and 256 for every order-2 row, with MC and van L
 
 - CODEOWNERS on `crates/reference/` (ADR-0008): a measured ceiling, its control and its test
   change only with the code owner's approval, like every threshold.
-- The test `reference::thresholds::tests::measured_ceilings_match_their_controls` re-measures
-  every measured ceiling (rule 4). `reference::thresholds::tests::the_fromm_controls_match_their_leading_terms`
+- Three tests in `reference::thresholds::tests`, one per equation system, re-measure every
+  measured ceiling (rule 4): `measured_ceilings_match_their_controls` for advection,
+  `the_burgers_measured_ceilings_match_their_controls` for Burgers and
+  `the_euler_measured_ceilings_match_their_controls` for Euler.
+  `reference::thresholds::tests::the_fromm_controls_match_their_leading_terms`
   holds the PLM control within a factor of 1.5 of Fromm's derived error (rule 3).
 - `xtask/tests/crate_graph.rs` checks that `reference` depends on nothing but `base` (rule 2).
 - The minmod rows of `reference::advection::tests::plm_with_each_limiter_passes_every_check_of_its_properties`
