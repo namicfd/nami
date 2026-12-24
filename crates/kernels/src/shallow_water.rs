@@ -106,13 +106,15 @@
 //!    bound holds its own state's range as computed. The smaller and the larger of two `f64`s are
 //!    exact.
 //!
-//! Where h and gh are normal numbers, a bound lies outside the exact chord's by a few 10⁻¹⁵ of the
-//! larger |u| + d of the two sides: at most 5.2 · 10⁻¹⁵ in some 56 000 random pairs against a
-//! 100-digit solve, with g and h from 10⁻³⁰⁰ to 10³⁰⁰. That is a sample and not a limit. As a part
-//! of its own side's |u| + d it can be far more, 5 · 10⁻¹⁰ in that sample: where a deep side
-//! recedes from a shallow one so fast that p nearly cancels, p keeps the rounding error of the deep
-//! side's c. Where h or gh is subnormal, its rounding error can be a large part of it, and the
-//! bounds can be far too wide.
+//! *How far outside the exact chord's speeds the bounds lie* was sampled with a Python prototype of
+//! the same operations, not with this code, against a 100-digit solve: some 56 000 random pairs
+//! with normal h and gh, and g and h from 10⁻³⁰⁰ to 10³⁰⁰. There it was at most 5.2 · 10⁻¹⁵ of the
+//! larger |u| + d of the two sides, which is a sample and not a limit. As a part of its own side's
+//! |u| + d it can be far more, 5 · 10⁻¹⁰ in that sample: where a deep side recedes from a shallow
+//! one so fast that p nearly cancels, p keeps the rounding error of the deep side's c. The unit
+//! tests hold this code to 8 · 10⁻¹⁵ of its own side's |u| + d, on their few exact solutions with
+//! normal h and gh. Where h or gh is subnormal, its rounding error can be a large part of it, and
+//! the bounds can be far too wide.
 //!
 //! **Where the run stops** ([`SignalSpeeds::UNBOUNDED`]), with the solver's message that names the
 //! cell: where gh rounds to the largest `f64`, where the bound on `g h_RR`, on `h_RR` or on a
@@ -995,27 +997,29 @@ mod tests {
         },
     ];
 
-    // Goal: the bounds hold the exact fan, with no tolerance (ADR-0036, point 2), before and after
-    // the widening, and lie outside the exact chord's speeds by no more than the margin says.
-    // Method: `ROWS`, and their mirror images, whose speeds are the negated ones.
+    // Goal: the bounds are finite and hold the exact fan, with no tolerance (ADR-0036, point 2),
+    // before and after the widening, and lie outside the exact chord's speeds by no more than the
+    // margin says. Method: `ROWS`, and their mirror images, whose speeds are the negated ones.
     #[test]
     fn the_bounds_hold_the_exact_fan() {
         for row in ROWS {
             let parameters = ShallowWaterParameters::new(row.gravity);
             let [left, right] = row.sides.map(state);
             let images = [mirrored(right), mirrored(left)];
+            let waves = wave_bounds(left, right, parameters);
+            let image = wave_bounds(images[0], images[1], parameters);
+            let widened = ShallowWater::signal_speeds(left, right, &parameters);
+            for speeds in [waves, image, widened] {
+                assert!(speeds.lower.is_finite(), "{row:?}: the lower bound is {}", speeds.lower);
+                assert!(speeds.upper.is_finite(), "{row:?}: the upper bound is {}", speeds.upper);
+            }
             let ([first, last], [chord_lower, chord_upper]) = (row.waves, row.chord);
-            for speeds in [
-                wave_bounds(left, right, parameters),
-                ShallowWater::signal_speeds(left, right, &parameters),
-            ] {
+            for speeds in [waves, widened] {
                 assert!(speeds.lower <= first, "{row:?}: {} bounds the first wave", speeds.lower);
                 assert!(speeds.upper >= last, "{row:?}: {} bounds the last wave", speeds.upper);
             }
-            let image = wave_bounds(images[0], images[1], parameters);
             assert!(image.lower <= -last, "{row:?}: {} bounds the image", image.lower);
             assert!(image.upper >= -first, "{row:?}: {} bounds the image", image.upper);
-            let waves = wave_bounds(left, right, parameters);
             let ([_, normal_left], [_, normal_right]) = (row.sides[0], row.sides[1]);
             let scale_left = normal_left.abs() + (waves.lower - normal_left).abs();
             let scale_right = normal_right.abs() + (waves.upper - normal_right).abs();
