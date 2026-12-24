@@ -66,9 +66,9 @@
 //!
 //! For nearly equal states p and q are as small as their rounding errors, and rounded to nearest
 //! the quotient can be 0/0. So the chord is used only where p > 0 and q > 0 as computed, and
-//! `ĥ = h_RR` elsewhere, which is a bound too. The steps away from the fan (Rounding) make both
-//! positive for such states. The computed q can be negative where gh is so small that the lower
-//! bound on c is 0.
+//! `ĥ = h_RR` elsewhere, which is a bound too. With the steps away from the fan (Rounding), the
+//! computed q can be 0 or less where p is as small as the rounding error of the deeper side's c,
+//! or where gh is so small that the lower bound on c is 0.
 //!
 //! **Why not `h_RR` everywhere.** At rest, the speed that `h_RR` gives for a shock into a state of
 //! depth a grows without limit as a → 0. The chord's ĥ tends to `2√2 √(a h_K)`, with `h_K` the
@@ -105,10 +105,13 @@
 //!    bound holds its own state's range as computed. The smaller and the larger of two `f64`s are
 //!    exact.
 //!
-//! The margin is a few 10⁻¹⁵ of |u| + d where h and gh are normal numbers: at most 1.0 · 10⁻¹⁴ in
-//! some 58 000 random pairs against a 100-digit solve, with g and h from 10⁻³⁰⁰ to 10³⁰⁰, depths up
-//! to 10¹² apart and |u| up to 1000 c. That is a sample and not a limit. Where h or gh is
-//! subnormal, its rounding error can be a large part of it, and the bounds can be far too wide.
+//! Where h and gh are normal numbers, a bound lies outside the exact chord's by a few 10⁻¹⁵ of the
+//! larger |u| + d of the two sides: at most 5.2 · 10⁻¹⁵ in some 56 000 random pairs against a
+//! 100-digit solve, with g and h from 10⁻³⁰⁰ to 10³⁰⁰. That is a sample and not a limit. As a part
+//! of its own side's |u| + d it can be far more, 5 · 10⁻¹⁰ in that sample: where a deep side
+//! recedes from a shallow one so fast that p nearly cancels, p keeps the rounding error of the deep
+//! side's c. Where h or gh is subnormal, its rounding error can be a large part of it, and the
+//! bounds can be far too wide.
 //!
 //! **Where the run stops** ([`SignalSpeeds::UNBOUNDED`]), with the solver's message that names the
 //! cell: where gh rounds to the largest `f64`, where the bound on `g h_RR`, on `h_RR` or on a
