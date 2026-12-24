@@ -384,8 +384,8 @@ pub enum Build<'option> {
     /// Under Miri, on the dylint library's pinned nightly, for [`MIRI_TARGET`], with
     /// [`MIRI_PROBLEM`] alone.
     ///
-    /// nami's one libm function, `sqrt` (`kernels::math`), is computed by libm for this target
-    /// in software, in integer arithmetic and a few basic float operations whose results
+    /// The libm functions that `kernels::math` wraps are computed by libm for this target in
+    /// software, in integer arithmetic and basic float operations whose results
     /// IEEE 754 fixes and Miri does not randomise. So in practice the seed randomises NaN
     /// payloads and addresses more than rounding: the run catches a result that depends on
     /// either, and a float operation without a guaranteed precision that got past clippy's bans.
