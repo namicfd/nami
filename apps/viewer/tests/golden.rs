@@ -6,7 +6,7 @@
 //! there.
 //!
 //! When a view changes on purpose, the test leaves its render in the test's outputs, which Bazel
-//! keeps in `bazel-testlogs/apps/viewer/golden_test/test.outputs/`, or in the temporary directory
+//! keeps in `.bazel/testlogs/apps/viewer/golden_test/test.outputs/`, or in the temporary directory
 //! without Bazel, and names it: look at it, copy it over the image, and the pull request waits
 //! for the code owner.
 #![cfg(not(target_os = "macos"))]
