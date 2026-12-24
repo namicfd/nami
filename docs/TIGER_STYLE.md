@@ -196,10 +196,10 @@ multiply the bug-finding power of fuzzing and seeded simulation.
   must average at least two per function. `[tidy:assertion-density]`
 - **Every assertion has a message** that states the expectation: `"density must be positive"`, not
   `"bad"`. `[clippy:missing_assert_message]`
-- **Use `assert_eq!` for equality.** It prints both values on failure. `[review]`
+- **Use `assert_eq!` for equality.** It prints both values on failure. `[tidy:assertion-shape]`
 - **Split compound assertions.** Prefer `assert!(a, ..); assert!(b, ..);` over
   `assert!(a && b, ..)`. Separate assertions are easier to read and say exactly which condition
-  failed. `[review]`
+  failed. `[tidy:assertion-shape]`
 - **Assert implications with a single-line `if`:** `if a { assert!(b, ".."); }`. `[review]`
 - **Pair assertions.** Enforce each property on at least two code paths. For example, assert
   positivity of reconstructed states when the reconstruction produces them and again when the
@@ -227,7 +227,7 @@ multiply the bug-finding power of fuzzing and seeded simulation.
   - A per-row `assert!` backstop, such as "all finite, density > 0", written as a vectorisable
     reduction.
 
-  `[tidy:debug-assert-placement]` `[review]`
+  `[tidy:debug-assert-placement]` `[tidy:kernel-shape]` `[review]`
 - **No unchecked hints.** `assert_unchecked`, `unreachable_unchecked` and `get_unchecked` are
   unsafe, and `unsafe` exists only in the test allocator crate (ADR-0014). If the optimiser
   needs a fact, a real `assert!` provides it. `[rustc:unsafe_code]` `[tidy:unsafe]`
@@ -265,7 +265,7 @@ multiply the bug-finding power of fuzzing and seeded simulation.
   - `kernels` is `no_std` without `alloc` outside its tests, so `Vec`, `Box` and `String` do not
     exist in its library, and `extern crate alloc`, an `alloc::` path or `extern crate std`, which
     would bring them back, is rejected (ADR-0003, Enforcement). `[compiler]`
-    `[tidy:alloc-free-crate]`
+    `[tidy:alloc-free-crate]` `[tidy:crate-header]`
   - Elsewhere, `Solver::init()` sizes every field, ghost layer, scratch row and output buffer
     once. `[review]`
   - The time loop allocates nothing. `[review]`
@@ -419,7 +419,7 @@ finite-volume codes, and especially in agent-written ones.
 - **Hot loops are free functions over rows, primitives and small `Copy` structs, without `self`.**
   The compiler then does not need to prove it can keep struct fields in registers, and a human
   reader can spot redundant work more easily. This is TigerStyle's rule, and it matches the row
-  design. `[review]`
+  design. `[tidy:kernel-shape]` `[review]`
 
 ### Floating point
 
@@ -432,6 +432,9 @@ finite-volume codes, and especially in agent-written ones.
     result is the same on every platform. `f64::min` and `max` return the other argument for a
     NaN, which hides it, and `f64::clamp` is a silent floor (see below). NaN is always a bug, so
     code asks `is_finite`, never `is_nan` (ADR-0033). `[clippy:disallowed_methods]`
+  - No platform condition (`target_*`, `unix` or `windows` in a `cfg`) in `crates/` outside
+    `kernels::math`. The one exception is the table in `solver` that records the build's target
+    features (ADR-20261206-0045). `[tidy:target-cfg]`
   - `mul_add` is allowed where written explicitly. Never rewrite an expression into `mul_add`
     without a reason, because doing so changes results. `[review]`
   - **Sums use `sum_fixed`** (or `sum_compensated` for conservation totals), never a naive fold.
@@ -564,7 +567,8 @@ finite-volume codes, and especially in agent-written ones.
 - **Prefer nouns that work in prose,** such as `solver.pencil` over `solver.sweeping`. `[review]`
 - **Make arguments impossible to mix up.**
   - A function with two or more parameters of the same type that could be swapped (two `f64`
-    lengths, two `u32` counts) takes newtypes or a parameter struct instead. `[review]`
+    lengths, two `u32` counts) takes newtypes or a parameter struct instead.
+    `[dylint:nami_same_type_params]` `[review]`
   - Symmetric functions such as `minmod(a, b)` are exempt.
   - A function takes at most four parameters, `self` included. Beyond that, the parameters
     that travel together become a struct whose fields name them at the call site. (ADR-0033)
@@ -595,11 +599,13 @@ finite-volume codes, and especially in agent-written ones.
   request number, or an earlier version ("used to", "no longer") goes in the commit message, where
   `git blame` finds it. A reason that outlives the change cites an ADR, and open work is a task.
   Agents act on what comments say: a reference to a closed issue sends them after work that is
-  done. `[review]`
+  done. `[tidy:comment-history]` `[review]`
 - **A comment is part of the change.** Whoever changes code makes the comments and doc comments on
   it true again. A wrong comment is a bug: it misleads more than a missing one. `[review]`
 - **Commit messages are descriptive and say why.** A PR description is not stored in git and does
   not show in `git blame`, so it is no substitute for a commit message. `[review]`
+- **A Markdown document has exactly one H1, its title, on its first line.** (ADR-0033)
+  `[tidy:markdown-title]`
 
 ### Cache invalidation
 
