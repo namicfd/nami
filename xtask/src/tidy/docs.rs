@@ -211,11 +211,12 @@ pub(crate) fn check_adr_number(
 /// A file that starts with YAML frontmatter is exempt. In a fixture, the line that names its path
 /// comes before the first line.
 ///
-/// The style guide's own rule, `review-ratchet`, is reported from here too.
+/// The style guide's own rule, `review-ratchet`, is reported from here too, with frontmatter or
+/// without.
 pub(crate) fn check_markdown_title(relative: &Path, text: &str) -> Vec<Violation> {
     assert!(relative.is_relative(), "the path is relative to the root");
     if has_frontmatter(text) {
-        return Vec::new();
+        return review_ratchet(relative, text);
     }
     let is_fixture = text.lines().next().and_then(super::fixture_virtual_path).is_some();
     let first = if is_fixture { 2 } else { 1 };
@@ -1402,8 +1403,10 @@ mod tests {
 
     // Goal: the style guide may hold as many `[review]` tags as the rule allows and not one more,
     // tags before the first section and tags in other documents do not count, and the message
-    // names both numbers. Method: search for the first count that fires, so that lowering the
-    // number needs no change here.
+    // names both numbers. Frontmatter exempts the guide from `markdown-title` only. The firing
+    // fixture holds one tag more than allowed, so that the ratchet sees any raise as a loosening.
+    // Method: search for the first count that fires, so that lowering the number needs no change
+    // here.
     #[test]
     fn review_ratchet_rule_fires() {
         let guide = |count: usize| {
@@ -1424,6 +1427,16 @@ mod tests {
         let numbers = format!("{first} `[review]` tags, and at most {} are allowed", first - 1);
         assert!(found[0].message.starts_with(&numbers), "{}", found[0].message);
         assert_eq!(check("docs/a.md", &guide(first)), Vec::new(), "another document");
+        let with_frontmatter = |count: usize| format!("---\nname: a\n---\n\n{}", guide(count));
+        assert_eq!(check(style_guide, &with_frontmatter(first)), found, "after frontmatter");
+        assert_eq!(check(style_guide, &with_frontmatter(first - 1)), Vec::new(), "allowed there");
+        let fixture =
+            crate::workspace_root().join("xtask/fixtures/tidy/review-ratchet.fires.fixture");
+        let fixture_text =
+            std::fs::read_to_string(fixture).expect("the firing fixture is readable");
+        let (_, sections) = fixture_text.split_once("\n## ").expect("the fixture has a section");
+        let tag_count = sections.matches("`[review]`").count();
+        assert_eq!(tag_count, first, "the firing fixture holds one tag more than is allowed");
         let explained = format!("# A\n\n{}\n## B\n", "`[review]`\n".repeat(first));
         assert_eq!(check(style_guide, &explained), Vec::new(), "before the first section");
     }
