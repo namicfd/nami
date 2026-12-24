@@ -11,7 +11,7 @@ use core::ops::{Add, Mul, Sub};
 
 use crate::system::{
     AdmissibleStates, Direction, EquationSystem, FaceFrame, Finite, InadmissibleVariable,
-    SignalSpeeds, WaveSpeedBounds,
+    SignalSpeeds, WaveSpeedBounds, Zero,
 };
 
 /// Linear advection of one scalar at a constant velocity.
@@ -69,6 +69,10 @@ impl Finite for Scalar {
     fn is_finite(&self) -> bool {
         self.value.is_finite()
     }
+}
+
+impl Zero for Scalar {
+    const ZERO: Self = Self { value: 0.0 };
 }
 
 impl Add for Scalar {
