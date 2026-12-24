@@ -277,8 +277,9 @@ impl Decades {
         let each = Self { low, high, stride: 1 };
         let limit = i32::try_from(intervals).expect("an axis has at most 100 intervals");
         // #[gamma::skip(range, expr, reason = "a stride of 299 decades covers every range")]
-        let mut strides = (1..=DECADE_HIGHEST).map(|stride| each.rounded_out(stride));
-        let fit = strides.find(|ticks| {
+        let strides = 1..=DECADE_HIGHEST;
+        let mut candidates = strides.map(|stride| each.rounded_out(stride));
+        let fit = candidates.find(|ticks| {
             let is_inside = ticks.low >= DECADE_LOWEST && ticks.high <= DECADE_HIGHEST;
             is_inside && ticks.intervals() <= limit
         });
