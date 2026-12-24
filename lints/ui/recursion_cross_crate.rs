@@ -192,6 +192,48 @@ impl Clone for Echo {
     }
 }
 
+// Recursive: the call of `max` names no type of this crate, but the caller's `where` clause says
+// that the items are `Card`s, so that the bound `Self::Item: Ord` leads to `Card`.
+#[derive(PartialEq, Eq)]
+struct Card(u32);
+struct Hand(u32);
+
+impl PartialOrd for Card {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Card {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let hand: Hand = [Card(self.0), Card(other.0)].into_iter().collect();
+        hand.0.cmp(&other.0)
+    }
+}
+
+impl FromIterator<Card> for Hand {
+    fn from_iter<Source: IntoIterator<Item = Card>>(source: Source) -> Self {
+        Hand(source.into_iter().max().map_or(0, |card| card.0))
+    }
+}
+
+// Recursive: the call of `min` names only the function `Coin`, which returns the items compared.
+#[derive(PartialEq, Eq)]
+struct Coin(u32);
+
+impl PartialOrd for Coin {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Coin {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let least = [self.0, other.0].into_iter().map(Coin).min();
+        least.map_or(0, |coin| coin.0).cmp(&other.0)
+    }
+}
+
 // Reported, an over-approximation: `max_by_key` never calls `nth`, but its bound is `Iterator`,
 // which has it.
 struct Strides(u32);
@@ -275,6 +317,7 @@ fn main() {
     println!("{:?} {:?}", Level(1).partial_cmp(&Level(2)), Path(1).into_iter().next());
     println!("{:?} {}", Ticks(1).next(), Failure::from(1).0);
     println!("{} {} {}", Pair(1).clone().0, Couple(1).clone().0, Echo(1).clone().0);
+    println!("{:?} {:?}", Card(1).cmp(&Card(2)), Coin(1).cmp(&Coin(2)));
     println!("{:?} {}", Strides(2).nth(0), Keys::default());
     println!("{:?} {} {}", sorted(vec![Key(1)]), doubled(&[Key(1)]), wrapped());
     println!("{}", <Label as Borrow<u32>>::borrow(&Label(1)));

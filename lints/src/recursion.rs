@@ -23,16 +23,17 @@
 //! deeply it is nested, because for a generic `T` no impl is known.
 //!
 //! A cycle can cross crates: a generic function of `kernels` calls a trait method whose impl, in
-//! `solver`, calls the function back. A function of another crate reaches a function of this crate
-//! only through a bound, so it is taken to call every method that an impl of this crate gives to a
-//! trait that its bounds name, with the types of the call in place of its parameters
-//! (`callbacks`). The bounds are its own, those of the impl or trait around it, the supertraits of
-//! a trait that they name and the bounds on that trait's associated types, and in turn those of an
-//! impl of another crate that meets one: comparing two `Vec<Cell>` calls `Cell`'s `eq`. The
-//! `Clone` that the compiler implements for a tuple or a closure clones each part. This
-//! over-approximates: the function may call another method of the trait, or none. The report then
-//! names the function of the other crate on the path and says what the lint took it to do. It
-//! needs no exemption: the method that closes such a cycle can move to an impl of its own type.
+//! `solver`, calls the function back. A static call from a function of another crate reaches a
+//! trait method of this crate only through a bound, so the function is taken to call every method
+//! that an impl of this crate gives to a trait that its bounds name, with the types of the call in
+//! place of its parameters (`callbacks`). The bounds are its own, those of the impl or trait around
+//! it, the supertraits of a trait that they name and the bounds on that trait's associated types,
+//! and in turn those of an impl of another crate that meets one: comparing two `Vec<Cell>` calls
+//! `Cell`'s `eq`. The `Clone` that the compiler implements for a tuple or a closure clones each
+//! part. This over-approximates: the function may call another method of the trait, or none. The
+//! report then names the function of the other crate on the path and says what the lint took it to
+//! do. It needs no exemption: the method that closes such a cycle can move to an impl of its own
+//! type.
 //!
 //! Closures count as part of the function that defines them, whether or not they are called.
 //!
@@ -40,8 +41,8 @@
 //!
 //! - a path to a function, whether it is called or used as a value: `f(x)`, `T::f(x)`, and the `f`
 //!   in `apply(f, x)` or `.map(T::f)`;
-//! - a call that the compiler writes for `for` or `?`, such as `Iterator::next` and the
-//!   `From::from` that converts an error;
+//! - a call that the compiler writes for `for` or `?`, such as `Iterator::next` and
+//!   `FromResidual::from_residual`, which converts an error with `From::from`;
 //! - a method call `x.f()`;
 //! - an operator that type checking resolved to a trait method: `a + b`, `a == b`, `-a`, `!a`,
 //!   `*a`, `a += b` and `a[i]` (`Index::index`; type checking names `index_mut` where the place is
@@ -1150,7 +1151,8 @@ fn foreign_callees<'tcx>(
 /// The functions of this crate that `foreign`, a function of another crate, may call when it is
 /// called with `args`: every method that an impl of this crate gives to a trait that a bound of
 /// `foreign` names, whether or not its body calls it. The lint does not see the body, but a
-/// generic function can call a function of a crate that depends on its own only through a bound.
+/// static call there reaches a trait method of a crate that depends on its own only through a
+/// bound. Values that the function drops are read elsewhere (`passed_drops`).
 /// The bounds are read with the call's arguments, so a method is found by resolving it for the
 /// type that the bound is on. The walk follows:
 ///
@@ -1159,9 +1161,9 @@ fn foreign_callees<'tcx>(
 /// - an impl of another crate, whose methods are functions of another crate with bounds of their
 ///   own: `Vec<Cell>: PartialEq` leads to `Cell: PartialEq`.
 ///
-/// A bound that names no type of this crate is not followed: by the orphan rule, no impl of this
-/// crate meets it. Nor is an `Fn` bound: a closure and a function used as a value count for the
-/// function that names them. Fails if the walk reaches more than `INSTANCES_PER_ROOT_MAX`
+/// A bound from which no impl of this crate can be reached is not followed
+/// (`may_reach_local_impl`). Nor is an `Fn` bound: a closure and a function used as a value count
+/// for the function that names them. Fails if the walk reaches more than `INSTANCES_PER_ROOT_MAX`
 /// functions and traits.
 fn callbacks<'tcx>(
     scope: Scope<'_, 'tcx>,
@@ -1174,7 +1176,7 @@ fn callbacks<'tcx>(
     // It is also the work list.
     let mut items: FxIndexSet<CallSite<'tcx>> = FxIndexSet::default();
     let mut found = Vec::new();
-    if names_local_type(args) {
+    if may_reach_local_impl(args) {
         let _newly_added = items.insert((foreign, args));
     }
     // The body returns when `index` is `INSTANCES_PER_ROOT_MAX`, the range's last value.
@@ -1206,7 +1208,7 @@ fn callbacks<'tcx>(
 /// with `args`, each with its own arguments, `Self` first. For a trait these are the trait
 /// itself, its supertraits and the bounds on its associated types, and for the `Clone` of a tuple
 /// or a closure, which the compiler implements, the `Clone` of each part. Left out are the `Fn`
-/// traits, a trait whose arguments name no type of this crate, and one whose arguments do not
+/// traits, a trait from which no impl of this crate can be reached, and one whose arguments do not
 /// normalize, since resolving a method needs normalized arguments.
 fn bounds<'tcx>(
     tcx: TyCtxt<'tcx>,
@@ -1227,7 +1229,7 @@ fn bounds<'tcx>(
     let mut named: Vec<CallSite<'tcx>> = cloned_parts(tcx, (item, args))
         .into_iter()
         .map(|part| (item, tcx.mk_args(&[part.into()])))
-        .filter(|&(_, part_args)| names_local_type(part_args))
+        .filter(|&(_, part_args)| may_reach_local_impl(part_args))
         .collect();
     for clause in clauses {
         // A bound that is no trait, such as `T::Item = f64`, gives the function nothing to call.
@@ -1243,7 +1245,7 @@ fn bounds<'tcx>(
             rustc_middle::ty::Unnormalized::new_wip(bound.args),
         );
         named.extend(
-            normalized.ok().filter(|&own| names_local_type(own)).map(|own| (bound.def_id, own)),
+            normalized.ok().filter(|&own| may_reach_local_impl(own)).map(|own| (bound.def_id, own)),
         );
     }
     named
@@ -1321,14 +1323,20 @@ fn cloned_parts<'tcx>(tcx: TyCtxt<'tcx>, (item, args): CallSite<'tcx>) -> Vec<Ty
     }
 }
 
-/// Whether `args` name a struct, enum or union of this crate, or a trait object of a trait of this
-/// crate, at any depth. An impl of this crate for a trait of another crate names one in the
-/// trait's arguments (the orphan rule).
-fn names_local_type(args: GenericArgsRef<'_>) -> bool {
+/// Whether an impl of this crate may be reached from a bound with the arguments `args`: whether
+/// they name, at any depth, a struct, enum or union of this crate, a trait object of a trait of
+/// this crate, a function of this crate, or a generic parameter. An impl of this crate for a
+/// trait of another crate names one of the first two in the trait's arguments (the orphan rule).
+/// The others can lead to one through an associated type: the function's type to what the function
+/// returns, as `Cell` in `map(Cell)`, and the parameter to what a `where` clause says of it, as
+/// in `S: Iterator<Item = Cell>`.
+fn may_reach_local_impl(args: GenericArgsRef<'_>) -> bool {
     args.iter().flat_map(GenericArg::walk).filter_map(GenericArg::as_type).any(|part| {
         match part.kind() {
             TyKind::Adt(adt, _) => adt.did().is_local(),
             TyKind::Dynamic(bounds, ..) => bounds.principal_def_id().is_some_and(DefId::is_local),
+            TyKind::FnDef(function, _) => function.is_local(),
+            TyKind::Param(_) => true,
             _ => false,
         }
     })
