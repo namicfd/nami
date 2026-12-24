@@ -159,9 +159,9 @@ mod tests {
         }
     }
 
-    // Goal: the wrapper returns `libm::pow`'s bits unchanged where the power is not exact. Method:
-    // compare the bits for bases on both sides of 1, and for exponents of the kind that the gamma
-    // law gives: -1/7 and 7 are the fan bounds' at a gamma of 7/5.
+    // Goal: the wrapper returns `libm::pow`'s bits unchanged, also where the power is not exact.
+    // Method: compare the bits for bases on both sides of 1, and for exponents of the kind that
+    // the gamma law gives: -1/7 and 7 are the fan bounds' at a gamma of 7/5.
     #[test]
     fn pow_is_libms_pow_bitwise() {
         for base in [f64::MIN_POSITIVE, 1.0e-3, 0.1, 0.9, 1.1, 10.0, 460.894, 1.0e40] {
