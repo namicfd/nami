@@ -769,7 +769,7 @@ pub const CONSERVATION_CONSTANT_SHALLOW_WATER: f64 = 12.0;
 ///
 ///   is 0 in exact arithmetic, and what is left of it is round-off. A cell keeps it, as the source
 ///   is not shared by two cells. With ½gh² ≤ ½ S² H, in units of u S² (H + B): the two pressures by
-///   3 roundings each, 3, and their difference, ½; the centred product by 3 roundings, 1.5, its two
+///   at most 3 roundings each, 3, and their difference, ½; the centred product by 3, 1.5, its two
 ///   levels, 1 each times gh ≤ S², 2, and their difference, ½. Those are 7.5, times ν and 3/2:
 ///   5.6;
 /// - one rounding more for adding the source: to the flux difference, which is one in δᵢ, 2φν · 3/2
@@ -831,10 +831,10 @@ pub const SHALLOW_WATER_BED_ROUNDING: f64 = 2.0 * f64::EPSILON;
 ///   difference, by at most 1 together, as the two add up to `h_K`. The mass flux is ½ s times the
 ///   difference of the two, on two faces;
 /// - to q, 10ν. At each face, half the difference of its two pressures ½gh*², which the flux has
-///   beside the cell's own: ½ for the depths' 1, and ½ · 2 · 3 · ½ for 3 roundings of each pressure
-///   of at most ½gη₀²; and the flux's own roundings, HLLE's 5 of a pressure (LLF's are 2), 2.5.
-///   That is 4.5 per face. Then the difference of the fluxes and that of the source's pressures, ½
-///   each. The second part of the source is 0, as donor cell has one state per cell.
+///   beside the cell's own: ½ for the depths' 1, and ½ · 2 · 3 · ½ for at most 3 roundings of each
+///   pressure of at most ½gη₀²; and the flux's own roundings, HLLE's 5 of a pressure (LLF's are 2),
+///   2.5. That is 4.5 per face. Then the difference of the fluxes and that of the source's
+///   pressures, ½ each. The second part of the source is 0, as donor cell has one state per cell.
 ///
 /// So (1.45, 4.5) per step at ν = 9/20. PLM's face states add their own roundings: each depth and
 /// bed rounds once, 1 together, and the two slopes, which are opposite, by 6 roundings of a slope

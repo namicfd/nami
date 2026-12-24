@@ -1063,7 +1063,7 @@ type Water = [f64; 4];
 /// A dam break, h = 1 | ½, over a flat bed that is not at 0, sheared and set moving.
 const SHEARED_DAM_BREAK: [Water; 2] = [[1.0, 0.25, 0.5, 0.25], [0.5, 0.0, -0.25, 0.25]];
 
-/// Two shocks, h = 1 and u = 3 running into h = ½ at rest, over a flat bed.
+/// Two shocks, h = 1 and u = 3 running into h = ½ and u = 0, sheared, over a flat bed.
 const TWO_SHOCKS: [Water; 2] = [[1.0, 3.0, 0.25, 0.0], [0.5, 0.0, 0.5, 0.0]];
 
 /// Shallow water data with the variables `cells`, one per cell.
@@ -1342,7 +1342,7 @@ fn a_shallow_water_scheme_that_stalls_fails_the_step_rule_and_the_lake() {
 }
 
 // Goal: an update of h and u in place of h and hu, which gives a wrong shock, fails conservation of
-// momentum (invariants tier; FVM §13.1). Method: the control with Rusanov's flux for ½u² + gh; run
+// momentum (invariants tier; FVM §12.9). Method: the control with Rusanov's flux for ½u² + gh; run
 // alone, the conservation check fails it as itself, in the momentum along x, on the dam break: over
 // the hill of the smooth case that total is not held.
 #[test]

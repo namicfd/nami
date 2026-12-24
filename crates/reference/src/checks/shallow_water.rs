@@ -46,7 +46,7 @@ pub(super) fn admissible<S: ShallowWaterScheme>(
 /// keeps its height in every cell of every run.
 ///
 /// The normal momentum is held only over a flat bed, since another exerts a force, and no total of
-/// an outflow run over a bed that is not flat, whose state at the boundaries is not constant
+/// an outflow run over a bed that is not flat, whose state at the boundaries may not be constant
 /// ([`Total::inflow`]).
 ///
 /// The bed is a variable of the state with zero flux and no source. Each cell's height may move by

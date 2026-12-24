@@ -52,7 +52,8 @@ pub(crate) struct Total {
     /// What has flowed in through the faces at the ends of the axis: 0 on a periodic run. None
     /// where the total changes by an amount that the check does not know, so that it holds the
     /// total to nothing: shallow water's normal momentum over a bed that is not flat, which exerts
-    /// a force, and all its totals where the state at an outflow boundary is not constant.
+    /// a force, and all its totals on an outflow run over such a bed, whose state at the
+    /// boundaries may not be constant.
     pub(crate) inflow: Option<f64>,
 }
 
