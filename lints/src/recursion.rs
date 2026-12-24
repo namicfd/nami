@@ -148,11 +148,8 @@
 //!   drops nothing that the lint sees, and a type that holds itself through a `Box<dyn Any>` or
 //!   another `dyn Trait` is not reported. Tidy bans `dyn` everywhere except in `xtask`,
 //!   `#[cfg(test)]` modules, the UI cases in `lints/ui/` and a table of excused functions
-//!   (ADR-20261204-1111), so the gap is open in those. In code that a macro generates, which tidy
-//!   does not see, `nami_generated_indirection` reports `dyn` (ADR-20261217-0631), so the gap stays
-//!   open there in what that lint exempts (the crates `xtask` and `agent_token`, `#[cfg(test)]`
-//!   items, and what core's and std's built-in derives and `format_args!` write), in crates that
-//!   dylint does not run on, such as `apps/taskui`, and in what that lint's known gaps list.
+//!   (ADR-20261204-1111), so the gap is open in those, and in code that a macro generates, which
+//!   tidy does not see (ADR-20261223-0701).
 //! - A type that holds itself only in some instantiation, as `struct Node<F: Family> { next:
 //!   F::Next }` does as `Node<Boxed>` when `Boxed`'s `Next` is `Option<Box<Node<Boxed>>>`, is
 //!   reported only where that instance names no generic parameter and a struct or enum of this
@@ -229,8 +226,8 @@ use rustc_middle::mir::{Operand, TerminatorKind};
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 use rustc_middle::ty::print::{FmtPrinter, Printer};
 use rustc_middle::ty::{
-    ClosureKind, EarlyBinder, GenericArgs, GenericArgsRef, Instance, InstanceKind, Ty, TyCtxt,
-    TyKind, TypeckResults, TypingEnv,
+    ClosureKind, EarlyBinder, GenericArg, GenericArgs, GenericArgsRef, Instance, InstanceKind, Ty,
+    TyCtxt, TyKind, TypeckResults, TypingEnv,
 };
 use rustc_span::def_id::{DefId, LocalDefId};
 use rustc_span::sym;
@@ -615,7 +612,7 @@ fn depth_cap(tcx: TyCtxt<'_>, item: LocalDefId) -> Option<DepthCap> {
     let docs: Vec<_> = tcx
         .hir_attrs(tcx.local_def_id_to_hir_id(item))
         .iter()
-        .filter_map(|attribute| attribute.doc_str())
+        .filter_map(rustc_hir::Attribute::doc_str)
         .collect();
     let line = docs
         .iter()
@@ -769,7 +766,7 @@ fn body_drops<'tcx>(
         // The closure's own parameters only stand for its kind, signature and captures,
         // which its type spells out.
         assert!(
-            value.walk().filter_map(|part| part.as_type()).all(|part| match part.kind() {
+            value.walk().filter_map(GenericArg::as_type).all(|part| match part.kind() {
                 TyKind::Param(parameter) => {
                     usize::try_from(parameter.index).is_ok_and(|index| index < root_parameters)
                 }

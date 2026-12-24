@@ -10,6 +10,16 @@
 //!   variable's profiles in that output of each, at the first of their times. A relative path is
 //!   taken from the directory the app was started in, and holds no spaces;
 //! - `time <position>`: moves the time slider to that position, from 0;
+//! - `scalars <quantity> <step|time> <file>`: reads that scalars file, such as
+//!   `<run>/<name>.jsonl`, and plots the quantity, `drift` (of the totals), `time_step` or
+//!   `activations`, against the step or the time. The path is as a run's;
+//! - `compare <output> <number> <variable> <run> [<other run>]`: shows the difference of the
+//!   variable, in the output time of that number, from the other run at the same time, or without
+//!   one from the run's exact solution, with its norms. The paths are as a run's;
+//! - `convergence <output> <number> <variable> <run>...`: shows the errors of the runs, which are
+//!   of one problem at two resolutions or more, against their cell counts, with the fitted orders.
+//!   Each run is compared with its exact solution, at the time of the first run's output of that
+//!   number. The paths are as a run's;
 //! - `export <file>`: writes the current scene as SVG. The path holds no spaces, and a relative one
 //!   is taken from the output directory of `viewer run`, or from the directory that `viewer open`
 //!   was started in.
@@ -18,16 +28,23 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use viewer_core::scalars::{Against, Quantity};
 use viewer_core::scene::MeasureText;
 
 use crate::app::{Action, State, ViewKind};
 use crate::headless::WindowSize;
+use crate::views::compare::Comparison;
+use crate::views::convergence::Study;
 use crate::views::profile::Overlay;
+use crate::views::scalars::ScalarsChoice;
 use crate::{export, snapshot};
 
 /// The actions' forms, for the message that refuses another.
 const FORMS: &str = "view <name>, resize <width> <height>, \
-                     profile <output> <variable> <run>..., time <position>, export <file>";
+                     profile <output> <variable> <run>..., time <position>, \
+                     scalars <quantity> <step|time> <file>, \
+                     compare <output> <number> <variable> <run> [<other run>], \
+                     convergence <output> <number> <variable> <run>..., export <file>";
 
 /// One action of a script, done.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,9 +112,37 @@ fn action(words: &[&str]) -> Result<Action> {
                 .parse()
                 .with_context(|| format!("{position:?} is not a position of the slider"))?,
         )),
+        ["scalars", quantity, against, file] => Ok(Action::Scalars(ScalarsChoice {
+            file: (*file).into(),
+            quantity: Quantity::from_name(quantity)?,
+            against: Against::from_name(against)?,
+        })),
+        ["compare", output, number, variable, run, other @ ..] if other.len() <= 1 => {
+            Ok(Action::Compare(Comparison {
+                output: (*output).into(),
+                number: output_number(number)?,
+                variable: (*variable).into(),
+                run: (*run).into(),
+                other: other.first().map(|&directory| directory.into()),
+            }))
+        }
+        ["convergence", output, number, variable, runs @ ..] if !runs.is_empty() => {
+            Ok(Action::Convergence(Study {
+                output: (*output).into(),
+                number: output_number(number)?,
+                variable: (*variable).into(),
+                runs: runs.iter().map(|&run| run.into()).collect(),
+            }))
+        }
         ["export", file] => Ok(Action::Export(PathBuf::from(file))),
         _ => bail!("unknown action {:?}; the actions are: {FORMS}", words.join(" ")),
     }
+}
+
+/// The number of an output time that `word` writes.
+fn output_number(word: &str) -> Result<u32> {
+    assert!(!word.is_empty(), "a line's words are not empty");
+    word.parse().with_context(|| format!("{word:?} is not an output time's number"))
 }
 
 /// The length that `word` writes, a whole number of pixels, at least one.
@@ -146,7 +191,10 @@ mod tests {
     use crate::app::testing::Monospace;
     use crate::app::{Action, State, ViewKind};
     use crate::headless::WindowSize;
+    use crate::views::compare::Comparison;
+    use crate::views::convergence::testing::{study, write_pulses};
     use crate::views::profile::testing::Scratch;
+    use crate::views::scalars::testing::ScalarsFile;
 
     // Goal: a script's lines become its actions in their order, comments and empty lines
     // skipped, and running them applies each to the state that the one before left, so that
@@ -182,7 +230,10 @@ mod tests {
     #[test]
     fn an_unknown_action_names_the_known_ones() {
         let forms = "view <name>, resize <width> <height>, \
-                     profile <output> <variable> <run>..., time <position>, export <file>";
+                     profile <output> <variable> <run>..., time <position>, \
+                     scalars <quantity> <step|time> <file>, \
+                     compare <output> <number> <variable> <run> [<other run>], \
+                     convergence <output> <number> <variable> <run>..., export <file>";
         let refusal = |script: &str| format!("{:#}", parse(script).expect_err(script));
         assert_eq!(
             refusal("view test\n\nzoom 2"),
@@ -193,7 +244,8 @@ mod tests {
             assert!(refusal(script).ends_with(forms), "{script}: {}", refusal(script));
         }
         assert!(
-            refusal("view nothing").ends_with("the views are: profile, test"),
+            refusal("view nothing")
+                .ends_with("the views are: profile, test, scalars, compare, convergence"),
             "an unknown view"
         );
         for script in ["resize 0 10", "resize 10 0", "resize -1 10", "resize 10 65536"] {
@@ -229,6 +281,95 @@ mod tests {
             let error = run(State::initial(), &alone, Path::new("unused"), &Monospace)
                 .expect_err("no run is open");
             assert!(format!("{error:#}").contains("no run is open"), "{script}: {error:#}");
+        }
+    }
+
+    // Goal: a script opens a scalars file, and the text shows its series; a form with a word
+    // missing or a name that is none is refused, and so are the view without an open file and a
+    // file that is missing.
+    #[test]
+    fn a_script_opens_a_scalars_file() {
+        let file = ScalarsFile::new("script-scalars", &["mass"]);
+        let choice = file.drift();
+        let actions = parse(&format!("scalars drift time {}", choice.file)).expect("an action");
+        assert_eq!(actions, [Action::Scalars(choice)], "as written");
+        let steps = run(State::initial(), &actions, Path::new("unused"), &Monospace)
+            .expect("the script runs");
+        let text = &steps[0].text;
+        assert!(text.starts_with("view scalars in a window 640x480\n"), "{text}");
+        assert!(text.contains("text \"mass\""), "its legend entry: {text}");
+        for script in ["scalars", "scalars drift time", "scalars mass time f", "scalars drift x f"]
+        {
+            assert!(parse(script).is_err(), "{script} is refused");
+        }
+        for (script, reason) in [
+            ("view scalars", "no scalars file is open"),
+            ("scalars drift time missing.jsonl", "read missing.jsonl"),
+        ] {
+            let alone = parse(script).expect("an action");
+            let error = run(State::initial(), &alone, Path::new("unused"), &Monospace)
+                .expect_err("nothing to show");
+            assert!(format!("{error:#}").contains(reason), "{script}: {error:#}");
+        }
+    }
+
+    // Goal: a script compares a run with another or with its exact solution, and the text shows the
+    // norms; a form with a word missing or too many, or a number that is none, is refused, and a
+    // comparison that cannot be made ends the script with the reason.
+    #[test]
+    fn a_script_compares_two_runs() {
+        let scratch = Scratch::new("script-compare");
+        scratch.write("one", (3, 0.5), &[4.0, 1.0, 2.0, -3.0]);
+        scratch.write("two", (0, 0.5), &[1.0, 5.0, 2.0, -3.0]);
+        let alone = format!("compare field 3 u {}", scratch.run("one"));
+        let text = format!("{alone} {}", scratch.run("two"));
+        let comparison = Comparison {
+            output: "field".into(),
+            number: 3,
+            variable: "u".into(),
+            run: scratch.run("one"),
+            other: Some(scratch.run("two")),
+        };
+        let actions = parse(&text).expect("an action");
+        assert_eq!(actions, [Action::Compare(comparison.clone())], "as written");
+        let steps = run(State::initial(), &actions, Path::new("unused"), &Monospace)
+            .expect("the script runs");
+        let shown = &steps[0].text;
+        assert!(shown.starts_with("view compare in a window 640x480\n"), "{shown}");
+        assert!(shown.contains("L1 = 1.750e0, L2 = 2.500e0, L∞ = 4.000e0"), "{shown}");
+        let exact = parse(&alone).expect("an action");
+        assert_eq!(exact, [Action::Compare(Comparison { other: None, ..comparison })], "exact");
+        let error = run(State::initial(), &exact, Path::new("unused"), &Monospace)
+            .expect_err("no producer covers the run");
+        assert!(format!("{error:#}").contains("no exact solution"), "{error:#}");
+        for script in ["compare", "compare field 3 u", "compare field x u a", "compare f 0 u a b c"]
+        {
+            assert!(parse(script).is_err(), "{script} is refused");
+        }
+    }
+
+    // Goal: a script names the runs of a convergence, and the text shows the fitted orders; a form
+    // with a word missing or a number that is none is refused, and one run alone ends the script
+    // with the reason.
+    #[test]
+    fn a_script_shows_a_convergence() {
+        let scratch = Scratch::new("script-convergence");
+        write_pulses(&scratch, &[8, 16]);
+        let text = format!("convergence field 0 u {} {}", scratch.run("8"), scratch.run("16"));
+        let study = study(&scratch, &["8", "16"]);
+        let actions = parse(&text).expect("an action");
+        assert_eq!(actions, [Action::Convergence(study)], "as written");
+        let steps = run(State::initial(), &actions, Path::new("unused"), &Monospace)
+            .expect("the script runs");
+        let shown = &steps[0].text;
+        assert!(shown.starts_with("view convergence in a window 640x480\n"), "{shown}");
+        assert!(shown.contains("L∞, order 1.000"), "{shown}");
+        let alone = parse(&format!("convergence field 0 u {}", scratch.run("8"))).expect("one");
+        let error = run(State::initial(), &alone, Path::new("unused"), &Monospace)
+            .expect_err("one resolution has no order");
+        assert!(format!("{error:#}").contains("at least 2 resolutions"), "{error:#}");
+        for script in ["convergence", "convergence field 0 u", "convergence field x u a b"] {
+            assert!(parse(script).is_err(), "{script} is refused");
         }
     }
 

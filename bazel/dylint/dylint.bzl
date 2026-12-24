@@ -1,8 +1,8 @@
 """A dylint aspect, modelled on rules_rust's clippy aspect.
 
-It runs the dylint driver (rustc with the lint libraries loaded) on every Rust target, with the
-same arguments rules_rust gives rustc. The driver links against the compiler, so the whole build
-must use the nightly that built it: `--config=dylint` selects the nightly channel. Unlike
+It runs the dylint driver (rustc with the lint libraries loaded) on every Rust target of the
+build, with the same arguments rules_rust gives rustc. The driver links against the compiler, so
+the whole build must use the nightly that built it: `--config=dylint` selects the nightly channel. Unlike
 `cargo dylint`, no fingerprint is needed: the lint library is an input of every check, so an edit
 to the lints reruns them all.
 """

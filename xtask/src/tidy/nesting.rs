@@ -73,21 +73,6 @@ pub(crate) fn parse_spanned(text: &str) -> syn::Result<syn::File> {
     syn::parse_str::<syn::File>(text)
 }
 
-/// Parses `tokens` as the items of a file, unless they nest deeper than [`NESTING_MAX`], as
-/// [`parse_file`] does for a file's text: tidy reads a macro's tokens so. The tokens must come
-/// from lexed text, or be rebuilt from such tokens with their delimiters: the bound on the walk
-/// counts on each group printing its two delimiters, which a `Delimiter::None` group does not.
-///
-/// # Errors
-///
-/// Tokens that nest too deep, or that do not parse as items.
-pub(crate) fn parse_tokens(tokens: TokenStream) -> syn::Result<syn::File> {
-    // Printed, each token takes at least the byte that the text it was lexed from did, and a
-    // doc comment more, so the printed text bounds the walk as the text would.
-    bounded(tokens.clone(), &tokens.to_string())?;
-    syn::parse2::<syn::File>(tokens)
-}
-
 /// Refuses `stream`, the tokens of `text`, if it nests deeper than [`NESTING_MAX`]: then the
 /// error names the depth of the first innermost run that is too deep, at its start.
 fn bounded(stream: TokenStream, text: &str) -> syn::Result<()> {
@@ -599,18 +584,16 @@ mod tests {
         assert!(refused(&original), "a chain of 10 000 calls in a macro is refused");
     }
 
-    // Goal: the spanned parse and the parse of tokens refuse what `parse_file` refuses, with
-    // the depth named, and parse what it parses; the spanned parse reads a text with a byte
-    // order mark and counts its spans from the start of the text, the mark included.
+    // Goal: the spanned parse refuses what `parse_file` refuses, with the depth named, and
+    // parses what it parses; it reads a text with a byte order mark and counts its spans from
+    // the start of the text, the mark included.
     #[test]
-    fn spanned_and_token_parses_share_the_bound() {
+    fn the_spanned_parse_shares_the_bound() {
         let over = format!("type T = {}u8{};\n", "V<".repeat(600), ">".repeat(600));
         let deep = |refusal: Option<syn::Error>| {
             refusal.is_some_and(|error| error.to_string().contains("levels deep"))
         };
         assert!(deep(super::parse_spanned(&over).err()), "the spanned parse refuses it");
-        let deep_tokens: proc_macro2::TokenStream = over.parse().expect("the type lexes");
-        assert!(deep(super::parse_tokens(deep_tokens).err()), "the parse of tokens refuses it");
         let file = super::parse_spanned("\u{feff}fn main() {}").expect("a marked text parses");
         let Some(syn::Item::Fn(main)) = file.items.first() else {
             panic!("the text holds a function");
@@ -621,14 +604,10 @@ mod tests {
             super::parse_spanned("//!").is_ok(),
             "an inner doc comment, whose walk the length bounds"
         );
-        let fitting: proc_macro2::TokenStream = "fn a() {}\nfn b() {}".parse().expect("items");
-        let items = super::parse_tokens(fitting).map(|parsed| parsed.items.len());
-        assert_eq!(items.ok(), Some(2), "tokens that fit are read as items");
     }
 
-    // Goal: each parse holds the depth limit itself: `parse_file`, the spanned parse and the
-    // parse of tokens each read a file that nests exactly [`NESTING_MAX`] levels, and refuse it
-    // one level deeper.
+    // Goal: each parse holds the depth limit itself: `parse_file` and the spanned parse each
+    // read a file that nests exactly [`NESTING_MAX`] levels, and refuse it one level deeper.
     #[test]
     fn every_parse_reads_the_limit_and_refuses_one_level_more() {
         let negations = |levels: usize| format!("const C: bool = {}true;\n", "! ".repeat(levels));
@@ -639,7 +618,6 @@ mod tests {
             .expect("a count of negations nests exactly to the limit");
         let over = format!("const C: bool = ! {}", limit.trim_start_matches("const C: bool = "));
         assert_eq!(depth(&over), NESTING_MAX + 1, "one negation more is one level more");
-        let tokens = |text: &str| -> proc_macro2::TokenStream { text.parse().expect("it lexes") };
         let deep = |refusal: Option<syn::Error>| {
             refusal.is_some_and(|error| error.to_string().contains("levels deep"))
         };
@@ -647,7 +625,5 @@ mod tests {
         assert!(deep(parse_file(&over).err()), "parse_file refuses one level more");
         assert!(super::parse_spanned(&limit).is_ok(), "the spanned parse reads the limit");
         assert!(deep(super::parse_spanned(&over).err()), "and refuses one level more");
-        assert!(super::parse_tokens(tokens(&limit)).is_ok(), "the parse of tokens reads the limit");
-        assert!(deep(super::parse_tokens(tokens(&over)).err()), "and refuses one level more");
     }
 }

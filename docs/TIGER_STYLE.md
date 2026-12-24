@@ -11,17 +11,20 @@ TigerStyle's reasoning. Where nami deviates or adds a rule, it says so and says 
 This file is the long-form reference. `AGENTS.md` carries only the one-line rules. The decisions
 behind them are in `docs/design/` (ADRs).
 
-**How rules are enforced.** Each rule ends with tags naming the mechanisms that enforce it.
-Tidy checks every tag (rule `doc-tag`): a tag must name a rule or a lint that exists and is
-switched on, so a tag can claim only what the tooling does today. `cargo xtask rules` prints what
+**What the rules cover.** `crates/` and `apps/` follow all of this file. The tools (`xtask`,
+`agent-token`, `task-model` and `lints`) follow it in spirit, and their checks are a baseline:
+formatting, compiler warnings, a short lint table in their own manifests, and the rules of
+`cargo xtask tidy` that apply everywhere (ADR-20261223-0701).
+
+**How rules are enforced.** Each rule ends with tags naming the mechanisms that enforce it. A test
+holds the `clippy` and `rustc` tags to the workspace lint table. No check compares the others with
+the tooling, so a PR that adds or removes a check updates them here. `cargo xtask rules` prints what
 is behind the tags.
 
 A rule here states the rule, its reason and its tags, with an example where one helps. What a
 mechanism sees and misses, its exemptions and its known gaps, is in what `cargo xtask rules`
-prints, generated from each rule's registry row, each built test's or CI job's row and each
-lint's doc comment. Tightening a check
-then leaves this file alone. Tidy rejects rule prose that names a checking tool (rule
-`doc-tool-name`).
+prints, generated from each rule's registry row and each lint's doc comment. Tightening a check
+then leaves this file alone.
 
 | Tag | Mechanism |
 |---|---|
@@ -190,7 +193,7 @@ multiply the bug-finding power of fuzzing and seeded simulation.
 
 - **Assert all function arguments and return values, preconditions, postconditions and
   invariants.** A function must not operate blindly on data it has not checked. Assertion density
-  must average at least two per function. `[tidy:assertion-density]` `[tidy:unasserted-function]`
+  must average at least two per function. `[tidy:assertion-density]`
 - **Every assertion has a message** that states the expectation: `"density must be positive"`, not
   `"bad"`. `[clippy:missing_assert_message]`
 - **Use `assert_eq!` for equality.** It prints both values on failure. `[review]`
@@ -262,7 +265,7 @@ multiply the bug-finding power of fuzzing and seeded simulation.
   - `kernels` is `no_std` without `alloc` outside its tests, so `Vec`, `Box` and `String` do not
     exist in its library, and `extern crate alloc`, an `alloc::` path or `extern crate std`, which
     would bring them back, is rejected (ADR-0003, Enforcement). `[compiler]`
-    `[tidy:alloc-free-crate]` `[tidy:extern-crate-std]`
+    `[tidy:alloc-free-crate]`
   - Elsewhere, `Solver::init()` sizes every field, ghost layer, scratch row and output buffer
     once. `[review]`
   - The time loop allocates nothing. `[review]`
@@ -279,9 +282,9 @@ multiply the bug-finding power of fuzzing and seeded simulation.
 - **Never shadow a name, not even to refine the same quantity.** Name each stage of a value
   instead: `line`, then `trimmed`; `text`, then `parsed`. (ADR-0033)
   `[clippy:shadow_unrelated]` `[clippy:shadow_same]` `[clippy:shadow_reuse]`
-- **Functions are at most 70 lines.** There is a sharp discontinuity between a function that fits
-  on a screen and one you have to scroll.
-  `[tidy:function-length]` `[clippy:too_many_lines]`
+- **A function's body has at most 60 lines of code.** Blank lines and comments do not count. There
+  is a sharp discontinuity between a function that fits on a screen and one you have to scroll.
+  `[clippy:too_many_lines]`
   When splitting a function:
   - Aim for the inverse of an hourglass: few parameters, a simple return type, and a lot of meaty
     logic between the braces.
@@ -443,7 +446,7 @@ finite-volume codes, and especially in agent-written ones.
   `reference/thresholds.toml`. `f64::EPSILON` is not a tolerance: it is the spacing at 1.0, not
   at your value. `[tidy:magic-tolerance]` `[planned:thresholds-file]` `[review]`
 - **Do not compare floats with `==`** except against exact sentinels or in bitwise determinism
-  tests, and say which one it is. `[clippy:float_cmp]` `[tidy:float-eq-in-eq-fn]`
+  tests, and say which one it is. `[clippy:float_cmp]` `[review]`
 - **Guard every division by a quantity that can vanish** (density, pressure, wave-speed
   differences) with an assertion that it is positive or non-zero, placed before the division.
   `[review]`
@@ -533,19 +536,19 @@ finite-volume codes, and especially in agent-written ones.
   their parameters' names to the code (ADR-20261202-2241). A trait implementation's parameter
   may keep the name the trait chose, such as `buf` in `io::Write::write`; the code's own names
   follow this rule (ADR-20261204-1501). Scripts use long flags (`--force`, not `-f`).
-  `[clippy:min_ident_chars]` `[tidy:abbreviation]` `[review]`
+  `[clippy:min_ident_chars]` `[clippy:disallowed_names]` `[review]`
 - **Put units and qualifiers last,** ordered by descending significance:
   - `wave_speed_max`, `dt_max`, `density_floor`, `time_end_s`, `cells_interior_count`;
   - not `max_wave_speed`.
 
-  Related names then line up and group together. `[tidy:qualifier-last]` `[review]`
+  Related names then line up and group together. `[review]`
 - **Give related names the same length where possible,** so that related expressions line up.
   Use suffix pairs such as `rho_l`/`rho_r`, and prefer `source`/`target` over `src`/`dest`.
   `[review]`
 - **Prefix helpers with their caller's name** to show the call history: `fill_ghosts()` and
   `fill_ghosts_reflecting()`. `[review]`
 - **Callbacks and closures go last** in a parameter list, because they are also invoked last.
-  `[tidy:callbacks-last]` `[review]`
+  `[review]`
 - **Order items for the top-down reader:**
   - Module docs, then the main public items, then their helpers.
   - Inside a type: fields first, then associated types and constants, then methods.
@@ -631,20 +634,13 @@ finite-volume codes, and especially in agent-written ones.
 
 - **Run `cargo xtask fmt`.** Indentation is 4 spaces, the formatter's default. `[fmt]`
 - **Lines are at most 100 columns, without exception.** That is two copies of the code side by side
-  on one screen. `[tidy:line-length]`
-- **Functions are at most 70 lines.** `[tidy:function-length]`
+  on one screen. `[fmt]`
+- **A function's body has at most 60 lines of code,** without blank lines and comments.
+  `[clippy:too_many_lines]`
 
-**The examples are code.** Every code block in this file is Rust, and is held to the gate of a nami
-source file by `xtask/tests/style_guide_examples.rs`. A `rust` block is formatted, compiles with
-`std` and no warning under the workspace lint table, passes the source rules as a file of a nami
-crate outside `kernels`, and averages two assertions per non-trivial function. It has no
-`#[expect]`, no `#[cfg]` but `#[cfg(test)]`, no `#[rustfmt::skip]`, no `#[path]`, no `macro_rules!`,
-no `include!`, `include_str!` or `include_bytes!`, and no code block in a doc comment. A copy of
-real code is marked `rust excerpt=<path>`, with the path of a compiled file under `crates/`, and
-must equal lines of that file instead. Open each block with three backticks at the start of its own
-line, indented as far as the list item it belongs to, and write plain Markdown, with no tabs, no raw
-HTML, code spans on one line and no line indented past its list item's text, so that no code can
-hide.
+**The examples are code.** Every code block in this file is Rust that would pass the gate as a file
+of a nami crate. A copy of real code is marked `rust excerpt=<path>`, with the path of a compiled
+file under `crates/`. `[review]`
 
 ### Dependencies
 
@@ -674,15 +670,12 @@ hide.
   `env!("CARGO_BIN_EXE_xtask")`. The one exception is `env!("OUT_DIR")`, for data that a build
   script writes for the same build and that `include_str!` or `include_bytes!` reads; code is
   never included, generated or not. `[tidy:compile-time-path]`
-- **The tree holds only what it needs.** Every file has a kind that the repository holds, only
-  the scripts that are run directly are executable, and no file is over 256 KiB but those
-  listed, so that no stray binary, build output or data dump slips in. `[tidy:file-kind]`
-  `[tidy:executable]` `[tidy:file-size]`
+- **The tree holds only what it needs:** no stray binary, build output or data dump. Only the
+  scripts that are run directly are executable. `[tidy:executable]` `[review]`
 - **Text is plain.** No tab, no carriage return, no trailing whitespace, and a newline at the
-  end, so that a diff shows only real changes. `[tidy:text-bytes]`
+  end, so that a diff shows only real changes. `[fmt]` `[review]`
 - **Every Rust file is compiled.** A `.rs` file lies in a package and is a crate root that Cargo
-  finds or is declared with `mod`, but for the cases that a test compiles itself and the sources
-  that Bazel compiles. Rust ignores any other file without a word, so its tests never
+  finds or is declared with `mod`. Rust ignores any other file without a word, so its tests never
   run (ADR-20261202-1021). `[tidy:orphan-module]`
 
 > "The right tool for the job is often the tool you are already using — adding new tools has a

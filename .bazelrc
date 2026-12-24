@@ -64,7 +64,8 @@ build:rustfmt --output_groups=+rustfmt_checks
 build:check --config=clippy
 build:check --config=rustfmt
 
-# --config=dylint: the dylint library on every target. The driver links against the nightly
+# --config=dylint: the dylint library on the targets that the command names. bazel/check.sh names
+# those of crates/ and apps/ but taskui's and viewer's. The driver links against the nightly
 # compiler, so the whole build switches to the nightly.
 build:dylint --@rules_rust//rust/toolchain/channel=nightly
 build:dylint --aspects=//bazel/dylint:dylint.bzl%dylint_aspect

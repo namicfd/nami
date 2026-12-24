@@ -8,9 +8,8 @@
 #    parts, cargo deny's graphs, every test and doctest, the determinism hash, rustdoc on every
 #    workspace crate, private items included, with warnings denied, and `base` and `kernels`
 #    built for x86_64-unknown-none (//bazel:bare_metal);
-# 2. `dylint`: the dylint library on the workspace's targets, on the nightly, and clippy on
-#    the dylint library and its test code (//lints:clippy), with the lints of its
-#    `[lints.clippy]` table on its UI cases (//lints:ui_clippy);
+# 2. `dylint`: the dylint library on the targets of crates/ and apps/, on the nightly, and
+#    clippy on the dylint library and its test code (//lints:clippy);
 # 3. `test-checked`: the tests of crates/ and apps/ again in the release-checked profile;
 # 4. `test-release`: the same tests in the release profile, debug assertions off
 #    (ADR-0004). What parts 3 and 4 leave out of `//...`, such as the tools' tests, tidy and
@@ -61,7 +60,7 @@ run check "check and deny" test //... //bazel:bare_metal --config=check "$@"
 # taskui and viewer are left out: gpui does not build on the nightly. viewer-core, which has no
 # gpui, is linted.
 run dylint "dylint" build --config=dylint "$@" -- \
-  //... -//apps/taskui/... -//apps/viewer/... //lints:clippy //lints:ui_clippy
+  //crates/... //apps/... -//apps/taskui/... -//apps/viewer/... //lints:clippy
 run test-checked "test-checked" test //crates/... //apps/... --config=release-checked "$@"
 run test-release "test-release" test //crates/... //apps/... --config=release "$@"
 

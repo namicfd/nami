@@ -1,8 +1,8 @@
 //! A small JSON parser for the files that the tooling reads, such as `tasks.json` (ADR-0011).
 //!
-//! It is iterative, with an explicit stack bounded by `DEPTH_MAX`, because the no-recursion rule
-//! (ADR-0006) covers the tooling too. Objects keep their keys in order and reject duplicate keys.
-//! Numbers are kept as their source text; nothing here needs arithmetic on them.
+//! It is iterative, with an explicit stack bounded by `DEPTH_MAX`, so that no input can
+//! overflow the thread's stack, however deep it nests. Objects keep their keys in order and reject
+//! duplicate keys. Numbers are kept as their source text; nothing here needs arithmetic on them.
 
 use std::fmt::Write as _;
 use std::str;

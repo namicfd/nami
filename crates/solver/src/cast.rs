@@ -462,4 +462,27 @@ mod tests {
         assert_eq!(cell_position(12, cells), [0, 0, 1], "the second layer");
         assert_eq!(cell_position(23, cells), [3, 2, 1], "the last");
     }
+
+    // Goal: a cast to `f32` holds a buffer for the interior cells of one variable, and a cast to
+    // `f64` none, since it gathers in the caller's; a precision of no type is refused with the
+    // error that names the types, not a panic.
+    #[test]
+    fn a_cast_gathers_in_a_buffer_of_its_own_only_for_f32() {
+        const SCHEMA: &[Key] = &[KEY_OUTPUTS];
+        let buffered = |precision: &str| {
+            let text = format!(
+                "[output.small]\nkind = \"cast\"\ntime_interval = 0.5\n\
+                 variables = \"energy\"\nprecision = \"{precision}\"\n"
+            );
+            let input = Input { file: "cast.toml", text: &text, overrides: &[] };
+            let config = Config::parse(input, SCHEMA).expect("the output parses");
+            let [OutputTable { name, kind }] = config.outputs() else { panic!("one output") };
+            let request = Request { output: name, kind, config: &config, state: &state() };
+            Cast::init(request).map(|(cast, _)| cast.cells.len())
+        };
+        assert_eq!(buffered("f32"), Ok(24), "a value per interior cell");
+        assert_eq!(buffered("f64"), Ok(0), "no buffer");
+        let refused = precision_read("small", "f16").expect_err("not a type of a cast");
+        assert_eq!(buffered("f16"), Err(refused), "the refusal is passed on");
+    }
 }

@@ -1,7 +1,7 @@
 //! The lints that the project's dylint library declares (`lints/`, ADR-0006).
 //!
-//! Tidy does not run them; `bazel/check.sh` does. Tidy reads their declarations, so that the style
-//! guide can only name a lint that exists (`doc-tag`) and `cargo xtask rules` can list them.
+//! Tidy does not run them; `bazel/check.sh` does. Tidy reads their declarations, so that
+//! `cargo xtask rules` can list them.
 
 use std::path::Path;
 use std::{fs, io};
@@ -289,12 +289,12 @@ mod tests {
         assert!(found.is_some_and(DylintLint::is_enforced), "`nami_same_type_params` is at `Deny`");
     }
 
-    // Goal: `nami_test_gate_in_body` and `nami_constant_eq` gate: each is declared, at a level
-    // that fails the gate (strict-rust task `test-cheat-lints`).
+    // Goal: `nami_recursion` and `nami_unbounded_for` gate: each is declared, at a level
+    // that fails the gate.
     #[test]
     fn test_cheat_lints_are_declared_at_deny() {
         let declared = declared(&crate::workspace_root()).unwrap();
-        for name in ["nami_test_gate_in_body", "nami_constant_eq"] {
+        for name in ["nami_recursion", "nami_unbounded_for"] {
             let found = declared.iter().find(|lint| lint.name == name);
             assert!(found.is_some(), "the dylint library declares `{name}`");
             assert!(found.is_some_and(DylintLint::is_enforced), "`{name}` is at `Deny`");

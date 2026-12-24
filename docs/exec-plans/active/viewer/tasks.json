@@ -31,7 +31,7 @@
       ],
       "acceptance": [
         "xtask::pull_request::tests::real_codeowners_protects_the_documented_paths",
-        "xtask::dylint::tests::the_lints_skip_only_taskui_and_viewer",
+        "xtask::dylint::tests::the_lints_skip_only_the_tools_taskui_and_viewer",
         "xtask::crate_graph::no_app_depends_on_solver",
         "xtask::crate_graph::an_app_that_reaches_solver_is_found",
         "xtask::workflows::deny_excludes_exactly_the_apps",
@@ -86,7 +86,7 @@
         "viewer::paint::tests::a_painted_raster_draws_each_value_at_its_place",
         "viewer::snapshot::tests::a_raster_is_described_by_its_size_and_place"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "viewer-headless",
@@ -178,7 +178,7 @@
         "viewer_core::scalars::tests::a_malformed_line_names_its_number",
         "viewer::views::scalars::tests::the_scalars_view_plots_one_series_per_total"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "run-model",
@@ -266,7 +266,7 @@
         "viewer_core::producer::tests::a_shift_past_one_period_is_reduced_before_the_call",
         "viewer_core::producer::tests::a_negative_speed_matches_references_averages"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "compare-view",
@@ -289,7 +289,7 @@
         "viewer_core::compare::tests::the_norms_sum_the_block_partials_in_tree_order",
         "viewer::views::compare::tests::the_compare_view_shows_the_difference_and_its_norms"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "convergence-view",
@@ -300,6 +300,7 @@
       "owner_paths": [
         "apps/viewer-core/src/convergence.rs",
         "apps/viewer-core/src/axes.rs",
+        "apps/viewer-core/src/scene.rs",
         "apps/viewer/src",
         "apps/viewer/tests",
         "crates/kernels/src/math.rs"
@@ -313,7 +314,7 @@
         "viewer_core::axes::tests::a_logarithmic_axis_ticks_at_powers_of_ten",
         "viewer::views::convergence::tests::the_convergence_view_plots_error_against_n_on_log_axes"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "space-time-view",

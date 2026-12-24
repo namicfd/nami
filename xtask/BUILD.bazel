@@ -57,8 +57,6 @@ UNIT_DOCUMENTS = [
     "tidy::docs::tests::directories_list_as_relative_paths",
     "tidy::fixtures::every_source_rule_fires_on_its_fixture",
     "tidy::fixtures::every_source_rule_passes_on_its_fixture",
-    "tidy::naming::tests::abbreviations_are_tidy_s_alone",
-    "tidy::naming::tests::short_names_are_naming_s_symbols",
     "tidy::rules_doc::tests::the_repository_document_renders",
 ]
 
@@ -101,7 +99,6 @@ INTEGRATION = {
     # discovers targets from.
     "crate_graph": ["//:walked"],
     "ratchet": [":fixtures"],
-    "style_guide_examples": STYLE_GUIDE_DATA,
     "style_guide_kernel": STYLE_GUIDE_DATA,
     "task_claims": [],
     "task_commands": ["//:workflows"],

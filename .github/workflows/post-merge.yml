@@ -164,7 +164,7 @@ jobs:
   # ratchet no longer passes them as additive, which is a regression. A live file no longer
   # holds one of their anchors exactly once: the test names the anchor, to fix in
   # `xtask/src/ratchet/canonical.rs`. Or a rule that sorts between theirs and the anchor after
-  # them, such as a lint between `nami_empty_match` and `nami_float_reduction`, lands their
+  # them, such as a lint between `nami_empty_loop` and `nami_float_reduction`, lands their
   # insertion out of order: move that anchor in `canonical.rs` to the new neighbour.
   ratchet-canonical:
     name: ratchet (canonical diffs)

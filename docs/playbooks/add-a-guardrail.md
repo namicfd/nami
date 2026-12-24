@@ -7,6 +7,11 @@ If the guardrail is not needed for your task, do not build it now. File an issue
 (`cargo xtask issue file --kind guardrail-gap`, see `docs/exec-plans/README.md`, Issues) and
 carry on. Another session claims the issue and builds the check (ADR-0021).
 
+A guardrail is for the product, `crates/` and `apps/`. The tools (`xtask`, `agent-token`,
+`task-model` and `lints`) have a baseline only (ADR-20261223-0701): give a new tidy rule about code
+style `is_product(path)` as its first condition, and add no lint to their tables without a
+reason that the product's checks do not cover.
+
 ## 1. Pick the rung
 
 Use the first rung that can catch the problem.
@@ -15,7 +20,7 @@ Use the first rung that can catch the problem.
 |---|---|---|
 | Can a type make the mistake impossible to write? | A type, or the compiler | the code itself |
 | Is it "never call this function, never use this type or macro", for a path that clippy can resolve? | clippy ban | `clippy.toml` |
-| Does clippy already have a lint for it? | clippy lint | `[workspace.lints.clippy]` in `Cargo.toml` |
+| Does clippy already have a lint for it? | clippy lint | `[workspace.lints.clippy]` in `Cargo.toml`, which `crates/` and `apps/` inherit |
 | Is it "this path, this macro or this name only in that file or directory"? | tidy ban | `PATH_BANS`, `MACRO_BANS` or `NAME_BANS` in `xtask/src/tidy/registry.rs` |
 | Is it about the shape of the source: length, attributes, literals, signatures, file names? | tidy rule | `xtask/src/tidy/` |
 | Does it need types, trait resolution or the call graph? | dylint lint | `lints/src/` |
@@ -105,8 +110,8 @@ and lists it (section 7, A deliberate loosening).
    it and its pass in `register_lints`, with a `register_lints(&[NAME]);` statement of its own.
    The dylint build does not deny warnings, so a `Warn` lint gates nothing. Put each new line at its
    place by name: the lint's item in the module doc's list, the `mod` line, the lint's block
-   (declaration, pass and `impl`) and its two registration lines. Tidy's `lint-library-order`
-   checks it, and rustfmt sorts the `mod` lines. Two pull requests that add lints whose names
+   (declaration, pass and `impl`) and its two registration lines. rustfmt sorts the `mod`
+   lines; the rest is yours. Two pull requests that add lints whose names
    sort into different places then edit different lines. Two names that sort between the same
    neighbours still conflict: the second pull request resolves that by hand.
 2. Add `lints/ui/<name>.rs` with the cases that must fire and the ones that must not, and its
@@ -125,21 +130,19 @@ replacement, not only the offence.
 
 ## 5. Make the documents agree
 
-Tidy fails until all of these are done, but the tag: no check asks for a tag yet, so a rule may
-merge untagged, and `cargo xtask rules` lists it. Until #77 moves the tags out of the style guide, a
-rule whose tag you add there makes the PR wait for the owner, since the style guide is core.
+No check asks for a tag, so a rule may merge untagged, and `cargo xtask rules` lists it. A rule
+whose tag you add makes the PR wait for the owner, since the style guide is core.
 
 - Tag the rule in `docs/TIGER_STYLE.md`: `[tidy:<id>]`, `[clippy:<lint>]`, `[rustc:<lint>]` or
   `[dylint:<lint>]`. If the rule is new, add its paragraph there: the rule, its reason and an
-  example, never what the check sees. Tidy's `doc-tool-name` rejects rule prose that names a tool.
+  example, never what the check sees.
 - Write what the check sees and misses, its exemptions and its known gaps, in the `detail` of the
   rule's row in the registry, or in the `### What it does` section of the lint's doc comment.
   Tightening a rule later then changes only these, not the style guide.
 - Read the result in `cargo xtask rules`. Nothing is committed for it (ADR-20261201-1517).
 - If the mechanism was planned: delete its row from `PLANNED` in the registry, and replace its
-  `[planned:<id>]` tags. Leave `passes` in `tasks.json` alone. A test or CI job has no rule row
-  or lint doc comment to say what it sees and misses, so add a row with the same id to `BUILT`
-  in the registry, and write that in the row's `detail`.
+  `[planned:<id>]` tags. Leave `passes` in `tasks.json` alone. A test or CI job says what it
+  sees and misses in its own module doc.
 - If it came from an issue: write `Fixes #<n>` in the PR description, so that the merge closes it.
 
 ## 6. Check that it does not fire on correct code
@@ -197,9 +200,8 @@ review or an approval is missing (`review pending`), and the merge queue enforce
   copying that makes the PR an edit. No test may depend on the source text or line numbers of
   the file it tests: the class refuses a new test that names `include_str!`, `file!`, `env!` or
   `fs`, and one that pins its file through an existing helper is left to review.
-  **Tags:** until #77 (rule tags out of the style guide) lands, a new rule whose tag goes
-  in `docs/TIGER_STYLE.md` (step 5), which is core, waits for the owner. A rule may also merge
-  untagged: `cargo xtask rules` lists it.
+  **Tags:** a new rule whose tag goes in `docs/TIGER_STYLE.md` (step 5), which is core, waits
+  for the owner. A rule may also merge untagged: `cargo xtask rules` lists it.
 - **Edit:** any change to an existing function, constant, `impl`, test, fixture or UI case; a new
   constant or static; a new `PLANNED` row; a `use` added to an existing file; a new top-level
   `macro_rules!` or inline module; a new lint below `Deny`; a manifest or build file in a rule

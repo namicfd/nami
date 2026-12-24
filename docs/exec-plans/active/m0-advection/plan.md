@@ -21,6 +21,10 @@ M0 is **thin on methods and complete in structure:**
 Read `docs/ARCHITECTURE.md` first. It gives the whole design, and this plan only cuts it into
 tasks.
 
+Every task of this plan is finished, and a section says what its pull request built.
+ADR-20261223-0701 has since removed tidy's `abbreviation` rule and the test
+`xtask/tests/style_guide_examples.rs`, which two sections name.
+
 ## Problem
 
 ū is the cell average of u. The problem is

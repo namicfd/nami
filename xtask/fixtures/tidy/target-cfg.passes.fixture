@@ -7,24 +7,3 @@ const CHECKED: bool = cfg!(feature = "checked");
 /// The cells of a block in a test build.
 #[cfg(test)]
 const TEST_CELLS: u32 = 16;
-
-/// The cells of a block, as a doctest checks them under a condition that names no platform:
-///
-/// ```
-/// # #[cfg(not(feature = "checked"))]
-/// assert_eq!(64_u32, 64_u32);
-/// ```
-///
-/// A fence that rustdoc does not compile may name a platform:
-///
-/// ```text
-/// #[cfg(target_arch = "x86_64")]
-/// ```
-const CELLS: u32 = 64;
-
-/// A comment in a fence's tags holds no tags, so this block is text:
-///
-/// ```text ( rust )
-/// #[cfg(unix)]
-/// ```
-const TEXT_CELLS: u32 = 64;

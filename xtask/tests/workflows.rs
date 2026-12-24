@@ -597,9 +597,9 @@ fn gate_job() -> Job {
 // every pull request and merge group, in one step to the letter ([`GATE_STEP`]), and nothing can
 // skip that step or hide its failure (ADR-20261222-2121). The script runs its four parts, each on
 // a line to the letter: the check part on `//...`, with the format check, clippy, tidy, cargo
-// deny, the determinism hash and every test and doctest; the dylint lints; and all of `crates/`
-// and `apps/` in the two release profiles (ADR-20261222-1807). A part that fails makes the script
-// fail.
+// deny, the determinism hash and every test and doctest; the dylint lints on `crates/` and
+// `apps/` (ADR-20261223-0701); and all of the two in both release profiles
+// (ADR-20261222-1807). A part that fails makes the script fail.
 #[test]
 fn ci_gate_runs_check_full() {
     let gate = gate_job();
@@ -616,8 +616,11 @@ fn ci_gate_runs_check_full() {
     ];
     assert_eq!(parts, expected, "bazel/check-full.sh runs its four parts");
     let linted =
-        "\n  //... -//apps/taskui/... -//apps/viewer/... //lints:clippy //lints:ui_clippy\n";
-    assert!(script.contains(linted), "the dylint part leaves out only the apps with gpui");
+        "\n  //crates/... //apps/... -//apps/taskui/... -//apps/viewer/... //lints:clippy\n";
+    assert!(
+        script.contains(linted),
+        "of the product, the dylint part leaves out only the apps with gpui"
+    );
     let failing = "\nif [[ ${#failed[@]} -gt 0 ]]; then\n  echo \"check-full: failed: \
                    ${failed[*]}\" >&2\n  exit 1\nfi\n";
     assert!(script.contains(failing), "a failed part fails the script");

@@ -38,12 +38,21 @@ git -C <checkout> worktree remove --force <scratch>
 
 ## What the machines already check
 
-Do not report anything that rustfmt, clippy, tidy, dylint or cargo-deny would already flag:
+In `crates/` and `apps/`, do not report anything that rustfmt, clippy, tidy, dylint or cargo-deny would already flag:
 - formatting, line length and function length;
 - missing assertion messages, `as` casts and direct indexing;
 - recursion, `loop`, `while` and banned methods;
 - `#[allow]`, `Default` and `Vec` fields in nami crates;
 - runtime dependencies.
+
+dylint does not run on `apps/taskui` and `apps/viewer`, so what only its lints check, such as recursion, is yours to find there.
+
+The tools (`xtask/`, `task-model/` and `lints/`) have a baseline only (ADR-20261223-0701). In them the machines flag formatting and line length, compiler warnings, clippy's pedantic group (function length included), `unwrap()`, `todo!`, `dbg!`, `#[allow]`, the bans of `clippy.toml`, the tidy rules that read every file, and dependencies. **No machine flags these in a tool:**
+- recursion, and a `loop` or `while` without a bound;
+- direct indexing, and an `as` cast that the pedantic group's cast lints let pass;
+- an assertion without a message.
+
+Report one there when it can go wrong, such as a recursion or a loop as deep or as long as its input, or an index that the input can push out of range. Do not report it as style: the tools follow the style guide in spirit.
 
 If the PR does pass those checks, the checks are not where the risk is.
 

@@ -17,15 +17,14 @@ pub mod runs;
 pub mod task;
 pub mod test_integrity;
 pub mod tidy;
-pub mod ui_clippy;
 
 /// The JSON parser, which `task_model` holds so that taskui shares it without linking xtask.
 pub use task_model::json;
 
 /// The way-out sentence (ADR-0033, point 8; ADR-20261222-2121, point 6).
 ///
-/// The failures that the stop hook, tidy, `cargo xtask test-integrity`, the determinism check and
-/// `cargo xtask ui-clippy` report end with it. AGENTS.md, When a check fails, states it too.
+/// The failures that the stop hook, tidy, `cargo xtask test-integrity` and the determinism check
+/// report end with it. AGENTS.md, When a check fails, states it too.
 pub const WAY_OUT: &str = "If the check, the test or the reference is wrong, do not work around \
                            it: stop, and file it with `cargo xtask issue file --kind bug`.";
 

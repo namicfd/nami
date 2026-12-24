@@ -6,16 +6,20 @@
 //! renders headlessly only on the main thread: a test runs on a worker thread there, so the
 //! tests that render are compiled only off macOS, and the binary renders instead.
 
+use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 
-use anyhow::Context as _;
+use anyhow::{Context as _, anyhow};
 use gpui::{
-    AnyWindowHandle, AppContext as _, HeadlessAppContext, Pixels, PlatformTextSystem, Size, px,
-    size,
+    AnyWindowHandle, AppContext as _, HeadlessAppContext, Pixels, PlatformTextSystem, Size,
+    WindowHandle, px, size,
 };
 use image::RgbaImage;
 
+use crate::app::View;
 use crate::board::Board;
+use crate::chart::Chart;
+use crate::scene::{Highlights, Scene};
 use crate::view::BoardView;
 
 /// The font that the Linux text system falls back to when a style names none it has.
@@ -34,6 +38,13 @@ pub struct WindowSize {
     pub height: u16,
 }
 
+impl WindowSize {
+    /// The size as gpui has it.
+    fn bounds(self) -> Size<Pixels> {
+        size(px(f32::from(self.width)), px(f32::from(self.height)))
+    }
+}
+
 /// A rendered board: the image, in device pixels, and the window's scale factor.
 #[derive(Debug)]
 pub struct Shot {
@@ -41,6 +52,65 @@ pub struct Shot {
     pub image: RgbaImage,
     /// Device pixels per logical pixel.
     pub scale: f32,
+}
+
+/// A headless window that stays open while it shows one scene after another, as a script needs.
+pub struct SceneWindow {
+    /// The app that the window belongs to.
+    headless: HeadlessAppContext,
+    /// The window.
+    handle: WindowHandle<BoardView>,
+    /// Its size in logical pixels.
+    size: WindowSize,
+    /// True if a whole card of the scene lies in it, so that a picture of one colour is a failure.
+    card: bool,
+}
+
+impl Debug for SceneWindow {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SceneWindow").field("size", &self.size).finish_non_exhaustive()
+    }
+}
+
+impl SceneWindow {
+    /// Opens a window of `window`'s size that shows `scene`.
+    ///
+    /// On macOS, call it on the main thread only.
+    ///
+    /// # Errors
+    ///
+    /// When gpui cannot open the window.
+    pub fn open(scene: Scene, window: WindowSize) -> anyhow::Result<Self> {
+        let mut headless = app();
+        let card = scene.shows_a_whole_card(window);
+        let (handle, _) = open(&mut headless, BoardView::showing(scene), window)?;
+        Ok(Self { headless, handle, size: window, card })
+    }
+
+    /// Shows `scene` instead of the one before.
+    ///
+    /// # Errors
+    ///
+    /// When the window is gone.
+    pub fn show(&mut self, scene: Scene) -> anyhow::Result<()> {
+        self.card = scene.shows_a_whole_card(self.size);
+        let update =
+            self.handle.update(&mut self.headless, |view, _, context| view.show(scene, context));
+        update.context("show the scene")
+    }
+
+    /// What the window shows.
+    ///
+    /// # Errors
+    ///
+    /// When gpui has no headless renderer for this platform or cannot capture the frame, or the
+    /// frame is one colour although a whole card lies in the window. A view moved off the board is
+    /// one colour, and no error.
+    pub fn shot(&mut self) -> anyhow::Result<Shot> {
+        let bounds = self.size.bounds();
+        let shot = capture(&mut self.headless, self.handle.into(), bounds)?;
+        if self.card { refuse_blank(shot).map_err(|reason| anyhow!(reason)) } else { Ok(shot) }
+    }
 }
 
 /// Renders `board` in a headless window of `window`'s size.
@@ -55,7 +125,8 @@ pub fn render(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
     draw(&mut app(), board, window)
 }
 
-/// `shot`, unless it is one colour, so that nothing was drawn: the binary writes no such shot.
+/// `shot`, unless it is one colour, so that nothing was drawn. The binary writes no such shot of
+/// the fixed board, nor of a scene with a whole card in the window ([`SceneWindow::shot`]).
 ///
 /// # Errors
 ///
@@ -77,6 +148,12 @@ fn app() -> HeadlessAppContext {
     )
 }
 
+/// The app of [`app`], for the other modules' tests that render.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn headless_app() -> HeadlessAppContext {
+    app()
+}
+
 /// Draws `board` with `headless` in a window of `window`'s size.
 ///
 /// # Errors
@@ -87,13 +164,32 @@ fn draw(
     board: &Board,
     window: WindowSize,
 ) -> anyhow::Result<Shot> {
+    let scene = Scene::new(
+        &Chart::of_columns(board.clone()),
+        &View::initial(),
+        Highlights::default(),
+        window,
+    );
+    let (handle, bounds) = open(headless, BoardView::showing(scene), window)?;
+    capture(headless, handle.into(), bounds)
+}
+
+/// Opens a window of `window`'s size that shows `view`, and returns it with its logical size.
+///
+/// # Errors
+///
+/// When gpui cannot open the window.
+fn open(
+    headless: &mut HeadlessAppContext,
+    view: BoardView,
+    window: WindowSize,
+) -> anyhow::Result<(WindowHandle<BoardView>, Size<Pixels>)> {
     assert!(window.width > 0, "a window is not empty: {window:?}");
     assert!(window.height > 0, "a window is not empty: {window:?}");
-    let view = BoardView::new(board.clone());
-    let bounds = size(px(f32::from(window.width)), px(f32::from(window.height)));
+    let bounds = window.bounds();
     let handle =
         headless.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?;
-    capture(headless, handle.into(), bounds)
+    Ok((handle, bounds))
 }
 
 /// The frame of `window`, which `headless` opened with the logical size `bounds`.
@@ -151,17 +247,23 @@ mod tests {
     use std::sync::Arc;
 
     #[cfg(not(target_os = "macos"))]
-    use gpui::{AppContext as _, Bounds, HeadlessAppContext, point, px, size};
+    use gpui::{
+        AppContext as _, Bounds, HeadlessAppContext, InputEvent as _, MouseButton, MouseDownEvent,
+        MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, ScrollDelta, ScrollEvent,
+        WindowHandle, point, px, size,
+    };
     use image::{Rgba, RgbaImage};
 
     use super::{Shot, WINDOW, is_one_colour, refuse_blank};
     #[cfg(not(target_os = "macos"))]
-    use super::{app, capture, draw, render, text_system};
+    use super::{app, capture, draw, open, render, text_system};
     use crate::board;
     #[cfg(not(target_os = "macos"))]
     use crate::board::{Board, Rect};
     #[cfg(not(target_os = "macos"))]
     use crate::view::BoardView;
+    #[cfg(not(target_os = "macos"))]
+    use crate::{app as state, headless::SceneWindow};
 
     /// What a render needs on Linux, for the message when it fails.
     #[cfg(not(target_os = "macos"))]
@@ -169,8 +271,8 @@ mod tests {
                            lavapipe: mesa-vulkan-drivers and libvulkan1) and DejaVu Sans \
                            (fonts-dejavu-core)";
 
-    // Goal: an image is one colour exactly when no pixel differs from the first, so the
-    // binary refuses a blank render, and an empty image counts as blank.
+    // Goal: an image is one colour exactly when no pixel differs from the first, so that
+    // `refuse_blank` finds a blank render, and an empty image counts as blank.
     #[test]
     fn one_colour_means_nothing_was_drawn() {
         let mut image = RgbaImage::from_pixel(3, 2, Rgba([13, 16, 23, 255]));
@@ -180,9 +282,9 @@ mod tests {
         assert!(is_one_colour(&RgbaImage::new(0, 0)), "an empty image");
     }
 
-    // Goal: the binary writes only a shot in which something was drawn: a shot of two colours
-    // passes unchanged, and one of one colour is refused with the reason that the binary
-    // prints. It renders nothing, so it runs on macOS too.
+    // Goal: where a card should be seen, the binary writes only a shot in which something was
+    // drawn: a shot of two colours passes unchanged, and one of one colour is refused with the
+    // reason that the binary prints. It renders nothing, so it runs on macOS too.
     #[test]
     fn a_shot_of_one_colour_is_refused() {
         let mut image = RgbaImage::from_pixel(3, 2, Rgba([13, 16, 23, 255]));
@@ -195,9 +297,9 @@ mod tests {
         assert!(drawn.scale.total_cmp(&2.0).is_eq(), "with its scale factor");
     }
 
-    // Goal: the board the binary draws has three lanes, each with a heading and a card, cards
-    // in all four states, and every label inside the binary's window. It renders nothing, so
-    // it runs on macOS too, where the tests that render are not compiled.
+    // Goal: the board that `taskui <png>` draws has three lanes, each with a heading and a card,
+    // cards in all four states, and every label inside that command's window. It renders nothing,
+    // so it runs on macOS too, where the tests that render are not compiled.
     #[test]
     fn the_fixed_board_has_three_lanes() {
         let fixed = board::fixed();
@@ -288,6 +390,38 @@ mod tests {
         assert_eq!(error.to_string(), "open a window", "{error:#}");
     }
 
+    // Goal: a window that shows one scene after another draws each as a new window would, so that
+    // a script's render after a step shows that step's state. Method: select a card, which
+    // changes the picture, zoom, and go back, and compare each frame with a new window's.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_window_shows_each_scene_in_turn() {
+        let small = super::WindowSize { width: 600, height: 240 };
+        let start = state::testing::state();
+        let selected = start.after(&state::Action::Select("a-held".to_owned())).expect("a task");
+        let zoomed = selected.after(&state::Action::Zoom(150)).expect("a zoom");
+        let mut window = SceneWindow::open(start.scene(small), small).expect(RENDERS);
+        let mut frames = vec![window.shot().expect(RENDERS).image];
+        for next in [&selected, &zoomed, &start] {
+            window.show(next.scene(small)).expect("the window is open");
+            let frame = window.shot().expect(RENDERS).image;
+            let mut fresh = SceneWindow::open(next.scene(small), small).expect(RENDERS);
+            let other = fresh.shot().expect(RENDERS).image;
+            assert_eq!(differing(&frame, &other), 0, "as a new window: {next:?}");
+            let before = &frames[frames.len() - 1];
+            assert!(differing(&frame, before) > 0, "the picture changed: {next:?}");
+            frames.push(frame);
+        }
+        assert_eq!(differing(&frames[0], &frames[3]), 0, "back at the first scene");
+    }
+
+    /// How many pixels differ between two images of one size.
+    #[cfg(not(target_os = "macos"))]
+    fn differing(first: &RgbaImage, second: &RgbaImage) -> usize {
+        assert_eq!(first.dimensions(), second.dimensions(), "the same window");
+        first.pixels().zip(second.pixels()).filter(|(one, other)| one != other).count()
+    }
+
     /// How many pixels inside `area` differ between two shots of the same window.
     #[cfg(not(target_os = "macos"))]
     fn changed_pixels(first: &Shot, second: &Shot, area: Rect) -> usize {
@@ -309,5 +443,93 @@ mod tests {
                 first.image.get_pixel(column, row) != second.image.get_pixel(column, row)
             })
             .count()
+    }
+
+    /// Hands `event` to `window`, as the desktop does.
+    #[cfg(not(target_os = "macos"))]
+    fn send(
+        headless: &mut HeadlessAppContext,
+        window: WindowHandle<BoardView>,
+        event: PlatformInput,
+    ) {
+        let sent = headless
+            .update_window(window.into(), |_, target, app| target.dispatch_event(event, app));
+        assert!(sent.is_ok(), "the window is open");
+    }
+
+    // Goal: the mouse drives a window: a click selects the card under it, a drag moves the board, a
+    // wheel turn and a pinch zoom around the cursor, and a click on the background deselects.
+    // Method: hand gpui the events that a desktop sends, with a frame drawn between them, and read
+    // the view's state after each.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_mouse_drives_the_window() {
+        let mut headless = app();
+        let size = state::WINDOW;
+        let view = BoardView::interactive(state::testing::state());
+        let (handle, bounds) = open(&mut headless, view, size).expect(RENDERS);
+        let position = point(px(100.0), px(120.0));
+        let away = point(px(130.0), px(110.0));
+        let button = MouseButton::Left;
+        let down = MouseDownEvent { button, position, ..MouseDownEvent::default() };
+        let click = MouseUpEvent { button, position, ..MouseUpEvent::default() };
+        let drag = MouseMoveEvent {
+            position: away,
+            pressed_button: Some(button),
+            ..MouseMoveEvent::default()
+        };
+        let release = MouseUpEvent { position: away, ..click.clone() };
+        let wheel = ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0.0, 2.0)),
+            ..ScrollEvent::default()
+        };
+        let pinch = PinchEvent { position, delta: -0.28, ..PinchEvent::default() };
+        let empty = point(px(700.0), px(600.0));
+        let mut views = Vec::new();
+        for events in [
+            vec![down.clone().to_platform_input(), click.clone().to_platform_input()],
+            vec![
+                down.clone().to_platform_input(),
+                drag.to_platform_input(),
+                release.to_platform_input(),
+            ],
+            vec![wheel.to_platform_input()],
+            vec![pinch.to_platform_input()],
+            vec![
+                MouseDownEvent { position: empty, ..down }.to_platform_input(),
+                MouseUpEvent { position: empty, ..click }.to_platform_input(),
+            ],
+        ] {
+            let _: Shot = capture(&mut headless, handle.into(), bounds).expect(RENDERS);
+            for event in events {
+                send(&mut headless, handle, event);
+            }
+            let shown = handle.update(&mut headless, |board, _, _| board.state().cloned());
+            views.push(shown.expect("the window is open").expect("a state").view().clone());
+        }
+        let selected: Vec<bool> = views.iter().map(|shown| shown.selected.is_some()).collect();
+        assert_eq!(selected, [true, true, true, true, false], "selected until the last click");
+        assert_eq!(views[0].selected.as_deref(), Some("a-held"), "the card under the click");
+        assert_eq!(views[1].pan, state::Pan { left: 30, top: -10 }, "the drag's way");
+        let zooms: Vec<u16> = views.iter().map(|shown| shown.zoom).collect();
+        assert_eq!(zooms, [100, 100, 120, 100, 100], "in by five steps and out by five");
+        let first = &views[2].pan;
+        assert_eq!((first.left, first.top), (16, -36), "around the cursor");
+    }
+
+    // Goal: the two themes draw one board in other colours.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_themes_have_their_backgrounds() {
+        let dark = state::testing::state();
+        let light = dark.after(&state::Action::SetTheme(state::Theme::Light)).expect("a theme");
+        for (shown, expected) in
+            [(dark, [0x0D, 0x10, 0x17, 0xFF]), (light, [0xEC, 0xEF, 0xF4, 0xFF])]
+        {
+            let mut window = SceneWindow::open(shown.scene(WINDOW), WINDOW).expect(RENDERS);
+            let picture = window.shot().expect(RENDERS).image;
+            assert_eq!(picture.get_pixel(2, 2).0, expected, "{:?}", shown.view().theme);
+        }
     }
 }

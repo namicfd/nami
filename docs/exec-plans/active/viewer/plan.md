@@ -144,8 +144,8 @@ the code owner. **No task is `changes-results`:** none changes the solver, and
   workflow that is not a required check runs the other tests and a render through the app's
   binary (ADR-20261217-0004, Enforcement, point 7).
 - **Every new view and request names its test** in its task section (Enforcement).
-- TigerStyle applies in full: assertions, functions of at most 70 lines, `u32` newtypes from
-  `base` where the core indexes cells. Floats are `f64` in the core; a value read as `f32` is
+- TigerStyle applies in full: assertions, functions of at most 60 lines of code, `u32` newtypes
+  from `base` where the core indexes cells. Floats are `f64` in the core; a value read as `f32` is
   labelled as such in the answer.
 
 ## Tasks
@@ -530,7 +530,8 @@ from `kernels::math`, which has `sqrt`, `min` and `max` but no logarithm today: 
 `log` wrapper over `libm::log` there, with its test. Fewer than two resolutions, runs of different
 problems, and a run whose error is exactly 0 (whose logarithm the wrapper's domain assertion
 refuses) are refused, each naming the run or the count. It adds logarithmic axes to `axes`, ticked
-at powers of ten.
+at powers of ten. Before this task `scene`'s `lay_out` built only linear axes, so the task owns
+`scene.rs` too: a plot's `AxisSettings` name each axis's scale, and linear plots come out as before.
 
 ### space-time-view
 

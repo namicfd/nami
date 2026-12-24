@@ -1,34 +1,28 @@
 //! The dylint library of nami: rules that need the compiler's types and name resolution (ADR-0006).
 //!
-//! - `nami_constant_eq`: no hand-written comparison whose result cannot depend on what it compares
-//!   (ADR-0033).
 //! - `nami_float_reduction`: no naive float sums outside test code (ADR-0005).
-//! - `nami_generated_indirection`: no `dyn` or function pointer type that a macro writes
-//!   (ADR-20261204-1111).
 //! - `nami_recursion`: no function may reach itself through calls (ADR-0006).
 //! - `nami_same_type_params`: no two adjacent parameters of the same scalar type, newtype or struct
-//!   of scalars (TIGER_STYLE.md, Naming).
-//! - `nami_test_gate_in_body`: no `test` predicate inside a function body or a `const` or `static`
-//!   that is not test code (ADR-0033).
-//! - `nami_unbounded_for`: no `for` over an iterator that never ends (TIGER_STYLE.md, Put a limit
+//!   of scalars (`TIGER_STYLE.md`, Naming).
+//! - `nami_unbounded_for`: no `for` over an iterator that never ends (`TIGER_STYLE.md`, Put a limit
 //!   on everything).
 //! - `nami_underscore_must_use`: no `#[must_use]` value bound to an `_name` and dropped
-//!   (TIGER_STYLE.md, Errors).
+//!   (`TIGER_STYLE.md`, Errors).
 //!
-//! What every lint misses: code that the gate does not compile. A gate's dylint step builds every
-//! workspace member but `taskui`, which the lints' nightly cannot build, for the host it runs on
-//! and with no feature but, on the cargo path, a crate's default ones. So its lints never see
-//! `taskui`, nor an item under a `cfg` that this build does not set. An item under
-//! `#[cfg(target_os = "macos")]` is not seen by the Linux gate of a pull request, only by the
-//! macOS gate after merge, and an item for a target that no gate builds is never seen. Tidy's
-//! `cargo-feature` refuses features, since no gate builds every feature.
+//! What every lint misses: the repository's own tools, which the gate does not lint
+//! (ADR-20261223-0701), and code that the gate does not compile. A gate's dylint step builds every
+//! member under `crates/` and `apps/` but `taskui` and `viewer`, which the lints' nightly cannot
+//! build, for the host it runs on and with no feature but, on the cargo path, a crate's default
+//! ones. So its lints never see `taskui`, nor an item under a `cfg` that this build does not set.
+//! An item under `#[cfg(target_os = "macos")]` is not seen by the Linux gate of a pull request,
+//! only by the macOS gate after merge, and an item for a target that no gate builds is never seen.
+//! Tidy's `cargo-feature` refuses features, since no gate builds every feature.
 //!
 //! This crate is tooling. It walks compiler data structures with the compiler's own (recursive)
 //! visitors; the no-recursion rule it enforces applies to nami's crates.
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
-extern crate rustc_ast;
 extern crate rustc_data_structures;
 extern crate rustc_hir;
 extern crate rustc_lint;
@@ -36,12 +30,9 @@ extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
 
-mod constant_eq;
 mod float_reduction;
-mod generated_indirection;
 mod recursion;
 mod same_type_params;
-mod test_gate_in_body;
 mod unbounded_for;
 mod underscore_must_use;
 
@@ -50,42 +41,6 @@ use rustc_lint::{LateContext, LateLintPass, LintStore};
 use rustc_session::Session;
 
 dylint_linting::dylint_library!();
-
-dylint_linting::declare_lint! {
-    /// ### What it does
-    ///
-    /// Reports a method of a hand-written `impl` of `PartialEq`, `PartialOrd` or `Ord` whose
-    /// body reads none of its parameters, `self` included, such as
-    /// `fn eq(&self, other: &Self) -> bool { true }`; whose operands have one type and whose
-    /// body leaves one of them unread, as in the typo `self.0 == self.0`; or whose every way
-    /// out, the tail and each `return`, is the same constant, as in `{ let _ = other; true }`.
-    /// An `impl` that a derive writes is not reported; one that a `macro_rules!` of the crate
-    /// writes is. Not seen, and for review: a body that reads both operands and still returns a
-    /// constant in another form (`{ self.ready || true }`), one that reads one operand of two of
-    /// different types, and comparisons outside these traits.
-    ///
-    /// ### Why is this bad?
-    ///
-    /// The comparison gives the same answer for every pair of values, or, when it leaves one
-    /// operand unread, breaks the trait's symmetry or antisymmetry. Either way a test that
-    /// compares the values, such as `assert_eq!`, proves nothing (ADR-0033). Compare the
-    /// fields, or derive the trait.
-    pub NAMI_CONSTANT_EQ,
-    Deny,
-    "comparison `impl` whose result cannot depend on what it compares (ADR-0033)"
-}
-
-dylint_linting::declare_lint_pass!(NamiConstantEq => [NAMI_CONSTANT_EQ]);
-
-impl<'tcx> LateLintPass<'tcx> for NamiConstantEq {
-    fn check_impl_item(
-        &mut self,
-        context: &LateContext<'tcx>,
-        item: &'tcx rustc_hir::ImplItem<'tcx>,
-    ) {
-        constant_eq::check_impl_item(context, NAMI_CONSTANT_EQ, item);
-    }
-}
 
 dylint_linting::declare_lint! {
     /// ### What it does
@@ -115,43 +70,6 @@ dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION])
 impl<'tcx> LateLintPass<'tcx> for NamiFloatReduction {
     fn check_expr(&mut self, context: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
         float_reduction::check_expr(context, NAMI_FLOAT_REDUCTION, expression);
-    }
-}
-
-dylint_linting::declare_lint! {
-    /// ### What it does
-    ///
-    /// Reports a `dyn` type or a function pointer type (`fn(u32) -> u32`) that a macro's
-    /// expansion writes into the crate: a derive, an attribute macro, a `macro_rules!` or another
-    /// crate's macro. The report points at the outermost macro call written in the crate's
-    /// source, and names the innermost macro, the one that wrote the type. A type written in the
-    /// crate's own source, also as a macro's argument, is not reported: tidy's
-    /// `kernel-indirection` reads it. Exempt: the crates `xtask` and `agent_token`, items under
-    /// `#[cfg(test)]`, and what core's and std's built-in derives and `format_args!` write,
-    /// such as the `&[&dyn Debug]` of `#[derive(Debug)]`. Not seen: a type that a compiler
-    /// desugaring writes rather than a macro, a type that a proc macro writes with the spans of
-    /// its input, and a function pointer that inference alone introduces.
-    ///
-    /// ### Why is this bad?
-    ///
-    /// A call through `dyn Trait` or a stored function pointer can close a cycle that
-    /// `nami_recursion` does not see, so such types are banned outside `xtask/`
-    /// (ADR-20261204-1111), and a macro that writes one gets past the ban on the source. Make
-    /// the call resolve statically, through a generic parameter (`impl Fn`, `F: Fn`) or an enum.
-    pub NAMI_GENERATED_INDIRECTION,
-    Deny,
-    "`dyn` or function pointer type written by a macro (ADR-20261204-1111)"
-}
-
-dylint_linting::declare_lint_pass!(NamiGeneratedIndirection => [NAMI_GENERATED_INDIRECTION]);
-
-impl<'tcx> LateLintPass<'tcx> for NamiGeneratedIndirection {
-    fn check_ty(
-        &mut self,
-        context: &LateContext<'tcx>,
-        written_type: &'tcx rustc_hir::Ty<'tcx, rustc_hir::AmbigArg>,
-    ) {
-        generated_indirection::check_ty(context, NAMI_GENERATED_INDIRECTION, written_type);
     }
 }
 
@@ -218,7 +136,7 @@ dylint_linting::declare_lint! {
     ///
     /// A caller can swap two such arguments and the compiler says nothing. Give them distinct
     /// types, or pass one struct whose fields name them at the call site: the same struct
-    /// passed twice can be swapped just the same (TIGER_STYLE.md, Naming, "Make arguments
+    /// passed twice can be swapped just the same (`TIGER_STYLE.md`, Naming, "Make arguments
     /// impossible to mix up").
     pub NAMI_SAME_TYPE_PARAMS,
     Deny,
@@ -252,124 +170,6 @@ impl<'tcx> LateLintPass<'tcx> for NamiSameTypeParams {
 dylint_linting::declare_lint! {
     /// ### What it does
     ///
-    /// Reports, inside a function body or a `const`'s or `static`'s initialiser that is not
-    /// test code, an attribute `cfg` whose
-    /// predicate names `test` (`#[cfg(test)]`, `#[cfg(not(test))]`) on a statement, an
-    /// expression, an item, a match arm or a field; a `cfg_attr` that names `test` and applies
-    /// a `cfg` (`#[cfg_attr(test, cfg(any()))]`); and a call `cfg!(..)` whose predicate names
-    /// `test`. A `cfg!` or a `#[cfg(..)]` that names `test` inside the tokens of another
-    /// macro's call (`assert!(!cfg!(test))`) is reported too. Test code is a `#[test]` function,
-    /// and anything under a `cfg` whose predicate implies `test` (`test`, `all(test, unix)`),
-    /// but not under one that also builds outside tests (`any(test, unix)`). It reads the code
-    /// before macro expansion, where `cfg` has removed nothing yet. Not seen, and for review: a
-    /// `test` predicate outside such a body or on a parameter, a `cfg_attr` that applies no
-    /// `cfg`, or that applies one inside another macro's tokens, a `cfg!` that a `macro_rules!`
-    /// body writes, and code that a macro expands to. A `cfg` predicate too large to read is
-    /// reported as such wherever it is, and a macro call or a `cfg_attr` too large to read
-    /// where the lint reads it.
-    /// A module in a file of its own below an inline test module is linted as code that ships.
-    ///
-    /// ### Why is this bad?
-    ///
-    /// Code that behaves differently under test lets a test pass on code that does not ship
-    /// (ADR-0033). Move what differs into a parameter that the test passes, or into test code.
-    pub NAMI_TEST_GATE_IN_BODY,
-    Deny,
-    "`test` predicate inside a function or a `const` or `static` that is not test code \
-     (ADR-0033)"
-}
-
-/// The pass of `nami_test_gate_in_body`, with the scopes that the walk is inside.
-#[derive(Default)]
-struct NamiTestGateInBody {
-    /// The bodies (function bodies, `const` and `static` initialisers) and test code that the
-    /// walk is inside.
-    scopes: test_gate_in_body::Scopes,
-}
-
-impl rustc_lint::LintPass for NamiTestGateInBody {
-    fn name(&self) -> &'static str {
-        "NamiTestGateInBody"
-    }
-
-    fn get_lints(&self) -> rustc_lint::LintVec {
-        vec![NAMI_TEST_GATE_IN_BODY]
-    }
-}
-
-impl rustc_lint::EarlyLintPass for NamiTestGateInBody {
-    fn check_attributes(
-        &mut self,
-        context: &rustc_lint::EarlyContext<'_>,
-        attributes: &[rustc_ast::Attribute],
-    ) {
-        self.scopes.enter_attributes(context, NAMI_TEST_GATE_IN_BODY, attributes);
-    }
-
-    fn check_attributes_post(
-        &mut self,
-        _context: &rustc_lint::EarlyContext<'_>,
-        _attributes: &[rustc_ast::Attribute],
-    ) {
-        self.scopes.leave_attributes();
-    }
-
-    fn check_attribute(
-        &mut self,
-        context: &rustc_lint::EarlyContext<'_>,
-        attribute: &rustc_ast::Attribute,
-    ) {
-        self.scopes.check_attribute(context, NAMI_TEST_GATE_IN_BODY, attribute);
-    }
-
-    fn check_item(&mut self, _context: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
-        self.scopes.enter_item(item);
-    }
-
-    fn check_item_post(&mut self, _context: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
-        self.scopes.leave_item(item);
-    }
-
-    fn check_impl_item(
-        &mut self,
-        _context: &rustc_lint::EarlyContext<'_>,
-        item: &rustc_ast::AssocItem,
-    ) {
-        self.scopes.enter_associated(item);
-    }
-
-    fn check_impl_item_post(
-        &mut self,
-        _context: &rustc_lint::EarlyContext<'_>,
-        item: &rustc_ast::AssocItem,
-    ) {
-        self.scopes.leave_associated(item);
-    }
-
-    fn check_trait_item(
-        &mut self,
-        _context: &rustc_lint::EarlyContext<'_>,
-        item: &rustc_ast::AssocItem,
-    ) {
-        self.scopes.enter_associated(item);
-    }
-
-    fn check_trait_item_post(
-        &mut self,
-        _context: &rustc_lint::EarlyContext<'_>,
-        item: &rustc_ast::AssocItem,
-    ) {
-        self.scopes.leave_associated(item);
-    }
-
-    fn check_mac(&mut self, context: &rustc_lint::EarlyContext<'_>, call: &rustc_ast::MacCall) {
-        self.scopes.check_macro_call(context, NAMI_TEST_GATE_IN_BODY, call);
-    }
-}
-
-dylint_linting::declare_lint! {
-    /// ### What it does
-    ///
     /// Reports a `for` loop whose iterator, by its type, never ends: it starts from `start..`,
     /// `repeat`, `repeat_with`, `from_fn`, `successors` or `cycle`, and no `take` and no `zip`
     /// with a bounded side follows. The type is read through any other adaptor of
@@ -384,7 +184,7 @@ dylint_linting::declare_lint! {
     /// ### Why is this bad?
     ///
     /// A loop without a fixed upper bound can run forever on bad input. Every loop names its
-    /// limit, and asserts after the loop that it ended for the expected reason (TIGER_STYLE.md,
+    /// limit, and asserts after the loop that it ended for the expected reason (`TIGER_STYLE.md`,
     /// Put a limit on everything).
     pub NAMI_UNBOUNDED_FOR,
     Deny,
@@ -415,7 +215,7 @@ dylint_linting::declare_lint! {
     /// ### Why is this bad?
     ///
     /// A leading underscore marks a binding as unused, so the value goes unread, as with
-    /// `let _ = ...`, which clippy reports, and an error goes unhandled (TIGER_STYLE.md,
+    /// `let _ = ...`, which clippy reports, and an error goes unhandled (`TIGER_STYLE.md`,
     /// Errors). Give it a plain name and handle it: propagate it with `?`, `match` on it, or
     /// return it. A later read of the `_name` is not this lint's concern: clippy's
     /// `used_underscore_binding` reports it, a pedantic lint that `Cargo.toml` sets to `warn`
@@ -442,25 +242,18 @@ impl<'tcx> LateLintPass<'tcx> for NamiUnderscoreMustUse {
 /// called: a lint that reads one through `dylint_linting::config` gets an error until it is.
 ///
 /// Each lint has its own `register_lints` call, followed by its pass, sorted by name like the
-/// lints' blocks above (tidy's `lint-library-order`). So a new lint adds its lines at its own
+/// lints' blocks above. So a new lint adds its lines at its own
 /// place in each list, and two pull requests that add lints whose names sort into different
 /// places edit different lines. Two names that sort between the same neighbours still insert at
 /// the same place, and the second pull request resolves that conflict by hand.
 #[unsafe(no_mangle)]
 pub fn register_lints(_session: &Session, lint_store: &mut LintStore) {
-    lint_store.register_lints(&[NAMI_CONSTANT_EQ]);
-    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiConstantEq)));
     lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));
-    lint_store.register_lints(&[NAMI_GENERATED_INDIRECTION]);
-    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiGeneratedIndirection)));
     lint_store.register_lints(&[NAMI_RECURSION]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiRecursion)));
     lint_store.register_lints(&[NAMI_SAME_TYPE_PARAMS]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiSameTypeParams)));
-    lint_store.register_lints(&[NAMI_TEST_GATE_IN_BODY]);
-    lint_store
-        .register_pre_expansion_lint_pass(Box::new(|| Box::new(NamiTestGateInBody::default())));
     lint_store.register_lints(&[NAMI_UNBOUNDED_FOR]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUnboundedFor)));
     lint_store.register_lints(&[NAMI_UNDERSCORE_MUST_USE]);

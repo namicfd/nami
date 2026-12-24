@@ -216,10 +216,10 @@ sh_binary(
     data = ["//xtask:xtask"],
 )
 
-# `[workspace.lints]` from Cargo.toml, as rustc and clippy flags. Every crate opts in with
-# `[lints] workspace = true`, so one extraction serves them all.
+# `[workspace.lints]` from Cargo.toml, as rustc and clippy flags. Every crate under `crates/` and
+# `apps/` opts in with `[lints] workspace = true`, so one extraction serves them all.
 extract_cargo_lints(
     name = "workspace_lints",
-    manifest = "//xtask:Cargo.toml",
+    manifest = "//crates/base:Cargo.toml",
     workspace = "//:Cargo.toml",
 )

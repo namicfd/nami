@@ -3,10 +3,10 @@
 //!
 //! [`parse`] checks a whole JSON text and returns it without insignificant whitespace, and, for
 //! an object, its members. It keeps the text of every value as written, so the permissions go to
-//! GitHub as given. It is iterative, with an explicit stack bounded by `DEPTH_MAX`, because the
-//! no-recursion rule (ADR-0006) covers the tooling too. It is not xtask's `json` module: this
-//! crate depends on nothing in xtask, so that a broken edit of xtask never locks the agents out
-//! of GitHub (ADR-20261206-1451).
+//! GitHub as given. It is iterative, with an explicit stack bounded by `DEPTH_MAX`, so that no
+//! input can overflow the thread's stack, however deep it nests. It is not xtask's `json` module:
+//! this crate depends on nothing in xtask, so that a broken edit of xtask never locks the agents
+//! out of GitHub (ADR-20261206-1451).
 //!
 //! It is public for the crate's tests, which read `.claude/settings.json` with it.
 

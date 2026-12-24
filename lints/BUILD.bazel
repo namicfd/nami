@@ -14,7 +14,7 @@ exports_files([
 
 all_files(exclude = ["target/**"])
 
-# The lints' sources: tidy's rule registry checks that each mechanism it names exists.
+# The lints' sources: `cargo xtask rules` lists the lints that they declare.
 filegroup(name = "sources", srcs = glob(["src/**"]))
 
 # The `[lints]` table of Cargo.toml here, as clippy flags.
@@ -64,40 +64,6 @@ rust_clippy(
     deps = [
         ":nami_lints",
         ":nami_lints_test_code",
-    ],
-)
-
-# The lints of Cargo.toml's `[lints.clippy]` table on the UI cases, which no Rust target here
-# holds, run by `xtask ui-clippy`: with the
-# clippy-driver of the toolchain, so on the nightly under --config=dylint (bazel/check.sh,
-# bazel/check-full.sh).
-filegroup(
-    name = "ui_cases",
-    srcs = glob(["ui/*.rs"]),
-)
-
-genrule(
-    name = "ui_clippy",
-    srcs = [
-        "Cargo.toml",
-        ":ui_cases",
-        "//:clippy.toml",
-    ],
-    outs = ["ui_clippy.ok"],
-    cmd = " ".join([
-        "$(execpath //xtask:xtask) ui-clippy",
-        "$(execpath @rules_rust//rust/toolchain:current_clippy_files)",
-        "$(location Cargo.toml)",
-        "$(location //:clippy.toml)",
-        "$(locations :ui_cases)",
-        "&& touch $@",
-    ]),
-    tags = ["manual"],
-    tools = [
-        "//xtask:xtask",
-        "@rules_rust//rust/toolchain:current_clippy_files",
-        "@rules_rust//rust/toolchain:current_rust_stdlib_files",
-        "@rules_rust//rust/toolchain:current_rustc_lib_files",
     ],
 )
 

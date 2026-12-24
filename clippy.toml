@@ -1,7 +1,8 @@
 # Clippy configuration (ADR-0006, amended by ADR-0013). Code-owned (ADR-0008).
 # Every ban carries a reason that names the replacement, because the reason is the error message.
 
-# Backstop for tidy's 70 physical lines; clippy counts code lines only.
+# The limit on a function's length (TIGER_STYLE.md, Scope and size), in lines of code: clippy
+# counts neither comments nor blank lines (ADR-20261223-0701).
 too-many-lines-threshold = 60
 excessive-nesting-threshold = 4
 
@@ -22,11 +23,20 @@ absolute-paths-max-segments = 2
 # Names (ADR-0033, point 3): no name shorter than three characters but the single-letter
 # equation symbols that `TIGER_STYLE.md`, Naming, lists. `f` is allowed as the flux symbol.
 # `min_ident_chars` spares a trait implementation's parameter that keeps the trait's name (`n`
-# in `Iterator::nth`). The abbreviations that Naming forbids are tidy's `abbreviation` alone,
-# not `disallowed-names`: clippy's lint cannot spare a name that a trait chose, such as `buf` in
-# `io::Write::write`, which an implementation may keep (ADR-20261204-1501, point 3).
+# in `Iterator::nth`).
 min-ident-chars-threshold = 2
 allowed-idents-below-min-chars = ["u", "p", "e", "c", "q", "f"]
+
+# The abbreviations that `TIGER_STYLE.md`, Naming, forbids, as whole names of local bindings and
+# parameters outside `#[test]` functions and `#[cfg(test)]` modules, which is all that the lint
+# reads (ADR-20261223-0701).
+# Not `buf`, `ptr` and `dst`: `io::Write`, `GlobalAlloc` and rand's traits choose them, and an
+# implementation keeps the trait's parameter names. The names of fields, functions, constants,
+# types, variants and modules, and a part of a longer name (`cell_idx`), are left to review.
+# `..` keeps clippy's own defaults.
+disallowed-names = [
+  "..", "tmp", "temp", "val", "idx", "ctx", "cfg", "src", "cnt", "res", "ret", "data", "info",
+]
 
 # Acronyms are written as words (HllcSolver), also on public items (TIGER_STYLE.md, Naming).
 upper-case-acronyms-aggressive = true

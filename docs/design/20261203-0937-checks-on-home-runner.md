@@ -14,6 +14,8 @@
   checks keep fitting GitHub's runners.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: point 8 and Consequences, the queue's 60
   minutes; no workflow enqueues a pull request
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, the test of the runners has no
+  code owner (ADR-20261222-1353)
 
 ## Context
 
@@ -128,8 +130,9 @@ approved it (point 4). The maintainer decided to run the checks at home on these
   `macos-latest`. A job that moves home, or a guard that is dropped, fails it. It stops such a
   change from merging, not from running: a same-repository pull request runs its own workflow
   files once, so the gatekeeper's list of workflows and events is the control at run time.
-- **CODEOWNERS on `.github/`** (ADR-0015): every change to a workflow, the setup action or the
-  test waits for the code owner.
+- **CODEOWNERS on `.github/`** (ADR-0015): every change to a workflow or the setup action waits
+  for the code owner. The test has no owner: a change to it waits for the reviewer app's approval
+  (ADR-20261222-1353).
 - **The variable** (points 1 and 8): only the maintainer can set or delete repository
   variables. With it unset, no check asks for the runner.
 - **GitHub's fork approval** (point 4): the repository's setting makes every external

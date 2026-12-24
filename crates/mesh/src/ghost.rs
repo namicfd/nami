@@ -160,6 +160,7 @@ impl Copier {
         let row_length = layout.shape().row_length();
         assert!(row_length.value() > 0, "a row holds at least one cell");
         let Extents { row, along_y, along_z } = layout.shape().extents();
+        // #[gamma::skip(collection.reverse_array, reason = "`BlockLayout::new` ensures it")]
         for extent in [row, along_y, along_z] {
             assert!(extent.interior >= extent.ghosts, "each ghost layer copies interior cells");
         }
@@ -587,5 +588,24 @@ mod tests {
             assert_eq!(same, 1, "each face is listed once: {open:?}");
             assert_open([3, 4, 5], open);
         }
+    }
+
+    // Goal: copies along x whose sources run past the end of the row are refused before the loop
+    // over the rows, which would name the ghost cell and not the row. Method: rows of 5 interior
+    // cells and 2 ghost cells on each side, and copies from position 8, the row's last, on.
+    #[test]
+    #[should_panic(expected = "the cells they copy lie within the row")]
+    fn sources_past_the_end_of_the_row_are_rejected() {
+        let layout = layout([5, 1, 1]);
+        let mut values = vec![0.0; layout.values().to_usize()];
+        let mut block = BlockMut::new(layout, geometry(), &mut values);
+        let copies = super::GhostCopies {
+            target: CellIndex::new(0),
+            source: CellIndex::new(8),
+            source_step: 1,
+            ghosts: CellCount::new(GHOSTS),
+        };
+        super::Copier::new(layout).fill_cells(block.state_mut(), copies);
+        unreachable!("fill_cells must panic, not fill {block:?}");
     }
 }

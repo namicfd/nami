@@ -2,7 +2,6 @@
 
 - Date: 2026-11-28
 - Deciders: maintainer
-- Amends: ADR-0014 (point 3: a second `#[expect]`)
 - Summary: A new ADR's ID is the UTC minute it was started, `ADR-YYYYMMDD-HHMM`, and
   `cargo xtask adr new` writes it; 0000 to 0043 keep their numbers. Every `ADR-` reference
   resolves, the clash check fails a same-minute clash, and `cargo xtask adr index` generates the
@@ -11,6 +10,9 @@
   (ADR-20261201-1517), ADRs live in two directories (ADR-20261129-0742) and only `Superseded by` is
   a status (ADR-20261129-1613): the Summary, points 1 to 7, Enforcement and Consequences; Amends no
   longer names ADR-0000, which says so itself
+- Changed: 2026-12-23, #1197, ruled by the maintainer: point 8, Enforcement and the
+  alternatives, the expect budget is not 2; Amends no longer names ADR-0014, whose point 3 allows
+  the `#[expect]`s of other lints
 
 ## Context
 
@@ -77,8 +79,8 @@ ADR merged, so that the change lands in one go.
 8. **`adr new` reads the clock,** which clippy bans in the workspace (`std::time::SystemTime::now`,
    ADR-0005), because nami's results must not depend on it. An ADR's ID is the one value in
    xtask that is the time, so the one function that reads it carries an
-   `#[expect(clippy::disallowed_methods, reason = "...")]`, and the `#[expect]` budget goes from
-   1 to 2. This amends ADR-0014, point 3, which made the allocator's `#[expect]` the only one.
+   `#[expect(clippy::disallowed_methods, reason = "...")]`, which takes one
+   place in the `#[expect]` budget (ADR-0006).
 
 ## Enforcement
 
@@ -99,8 +101,8 @@ ADR merged, so that the change lands in one go.
 - **The `adr clashes` job** in `.github/workflows/queue.yml` runs `queue clashes`
   on every PR and fails the one that moves. It is not a required check: it runs on pull requests
   only, not in the merge queue, where tidy's `adr-number` fails the clash instead.
-- **Clippy and tidy's `expect-budget`** hold the clock read to the one function, and the budget
-  to 2.
+- **Clippy and tidy's `expect-budget`** hold the clock read to the one function, whose
+  `#[expect]` takes one place in the budget.
 - CODEOWNERS on `docs/design/` (ADR-0008).
 
 ## Consequences
@@ -145,9 +147,9 @@ ADR merged, so that the change lands in one go.
 - **Renumber the existing ADRs.** Rejected: about 950 references for no gain.
 - **Keep the index by hand, with one row per PR.** Rejected: appended rows conflict, and the
   amendments in the status column went stale.
-- **Read the time from `date -u` in a subprocess,** to keep the `#[expect]` budget at 1.
+- **Read the time from `date -u` in a subprocess,** to spend no place in the `#[expect]` budget.
   Rejected: it reads the clock that the ban is about by another route, which AGENTS.md calls
-  working around a rule. If the maintainer prefers it to a second `#[expect]`, it is a ten-line
+  working around a rule. If the maintainer prefers it to the `#[expect]`, it is a ten-line
   change in `xtask/src/adr.rs`.
 
 ## Evidence

@@ -6,7 +6,7 @@
 //!
 //! - `post-edit`: formats an edited Rust file with the rustfmt of the pinned nightly, as `cargo
 //!   xtask fmt` does ([`crate::fmt`]), and runs on the edited file every tidy rule that needs only
-//!   that file: Rust sources, manifests, ADRs and the style guide.
+//!   that file: Rust sources, manifests and ADRs among them.
 //! - `stop`: runs the gate, `bazel/check.sh`, before an agent or subagent may finish, unless the
 //!   working state is the unchanged base or has already passed.
 //! - `session-start`: exports the session's ID as `NAMI_SESSION_ID`, which a claim records, puts

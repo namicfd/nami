@@ -41,13 +41,13 @@ The configs are in `.bazelrc`.
 | The stop gate: formatting, clippy, rustdoc, tidy, cargo deny, every test and doctest, the determinism hash, the bare-metal build, dylint | `bazel/check.sh` |
 | The whole gate, CI's: the stop gate, and the tests of `crates/` and `apps/` in both release profiles | `bazel/check-full.sh` |
 | Formatting | `bazel test //:fmt_check`; `cargo xtask fmt` formats |
-| Clippy | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy //lints:ui_clippy` |
+| Clippy | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy` |
 | Rustdoc | `bazel build //...`, which builds the `_rustdoc` targets |
 | Tidy | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | Tests | `bazel test //...` |
 | Tests, release-checked | `bazel test //crates/... //apps/... --config=release-checked` |
 | Tests, release | `bazel test //crates/... //apps/... --config=release` |
-| dylint | `bazel build --config=dylint -- //... -//apps/taskui/... -//apps/viewer/...` |
+| dylint | `bazel build --config=dylint -- //crates/... //apps/... -//apps/taskui/... -//apps/viewer/...` |
 | cargo deny | `bazel test //:deny_workspace //:deny_apps` |
 | The bare-metal build | `bazel build //bazel:bare_metal` |
 | The determinism hash | `bazel test //:determinism`; `bazel run //:determinism_write` writes the file |
@@ -118,8 +118,9 @@ resolved fails before the merge, not only on macOS. A doc test's runner gives it
 sets a doc test's `TEST_TMPDIR` to the same link. The
 compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `--test_tag_filters` leaves out, so `bazel test` never runs one on its own; doc tests' are
-`manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
-rustfmt and dylint aspects check the test code.
+`manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy and
+rustfmt aspects check the test code, and the dylint aspect that of the packages it is run on
+(dylint, below).
 
 taskui's and viewer's tests render with wgpu, which on Linux needs a Vulkan driver and fonts;
 both apps' tests get Mesa's software driver, lavapipe, the
@@ -135,9 +136,13 @@ its `fonts.conf`, fontdb would read the host's fonts. With `VK_DRIVER_FILES` uns
 would read `VK_ICD_FILENAMES`, which names the same manifest, and with both unset, any host
 driver whose manifest lies in `/etc/vulkan/icd.d`; with the manifest missing, it finds no driver
 at all. Under strace, a taskui test process opens nothing from the host but glibc (`libc.so.6`,
-`libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits below. On macOS the
+`libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits below. This does not
+cover the programs that a test starts: the one that refreshes from a bare repository runs the
+base's `/bin/sh` and the pinned git. On macOS the
 GUI apps' tests get none of it: the tests that render are compiled only off macOS, where they
-would render with Metal. The apps' doc tests get none of it either. A doc test's runner, which
+would render with Metal. On both systems, taskui's tests also get the pinned git of xtask's
+tests, by the path in `NAMI_TEST_GIT` and not on their `PATH`, for the test that refreshes from
+a bare repository. The apps' doc tests get none of it. A doc test's runner, which
 rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs` writes, starts rustdoc's
 process wrapper with `env -`, which clears the environment. It passes through only Bazel's
 `TEST_*` and `RUNFILES_*` variables, `TEST_TMPDIR` as `crate_test.sh` set it, and it adds
@@ -147,10 +152,8 @@ doc example. Neither app has a doc example, and `taskui_has_no_doc_example` and
 `viewer_has_no_doc_example` (`xtask/tests/bazel_hermetic.rs`) keep it so: each fails on what
 rustdoc could run as one (a fenced or indented code block in a line doc comment, a block doc
 comment, or an attribute that sets `doc`, also inside `cfg_attr` and split over lines), which
-would render with the host's driver and fonts. For taskui, the tidy rule `taskui-doc-example`
-also refuses the lines that a doc marker starts (`///` or `//!` with a code block, `/**`, `/*!`,
-`#[doc` or `#![doc`), and leaves the rest, such as a `cfg_attr` or a doc attribute after code on
-the same line, to the test. This is a known limit (ADR-20261207-0215, Consequences):
+would render with the host's driver and fonts. This is a known limit (ADR-20261207-0215,
+Consequences):
 `rust_doc_test` takes no `env`, and its runner cannot be replaced without patching rules_rust.
 One route is untried: compiling the pinned paths into an app's library (`rustc_env` with
 `compile_data`), for the app to set in its own environment at run time.
@@ -424,12 +427,14 @@ Starlark file, script or workflow without an edit of `xtask/BUILD.bazel`.
 
 ## dylint
 
-`--config=dylint` runs `lints/` on every target through an aspect
-(`bazel/dylint/dylint.bzl`, rules_rust's clippy aspect with the dylint driver in clippy's
-place). The whole build switches to nightly-2026-08-20 with rustc-dev, because the driver is
-that nightly's rustc. The library is an input of every check, so a lint change reruns all of
-them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018). taskui and viewer are
-left out (`-//apps/taskui/... -//apps/viewer/...`), since gpui does not build on the nightly;
+`--config=dylint` runs `lints/` through an aspect on the targets that the command names. The gate
+names `//crates/...` and `//apps/...` only: the tools have a baseline without these lints
+(ADR-20261223-0701). The aspect (`bazel/dylint/dylint.bzl`) is rules_rust's clippy aspect with
+the dylint driver in clippy's place. The whole build switches to nightly-2026-08-20 with
+rustc-dev, because the driver is that nightly's rustc. The library is an input of every check, so
+a lint change reruns all of them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018).
+taskui and viewer are left out (`-//apps/taskui/... -//apps/viewer/...`), since gpui does not
+build on the nightly;
 viewer-core, which has no gpui, is linted.
 
 `--config=dylint` also passes `-Dwarnings` to clippy, so that `//lints:clippy`, which

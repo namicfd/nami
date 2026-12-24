@@ -9,6 +9,8 @@
   `examples/<dir>/main.rs` and every other layout it does not model.
 - Changed: 2026-12-23, #1122, ruled by the maintainer: the alternative of an edit in place, which
   ADR-20261222-1352 has since allowed
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `bazel/cargo_package.bzl` has
+  no code owner (ADR-20261222-1353)
 
 ## Context
 
@@ -39,9 +41,9 @@ and `examples/<name>.rs` (ADR-20261206-1902)".
 
 ## Enforcement
 
-- Points 1 and 2: `bazel/cargo_package.bzl`, protected by `.github/CODEOWNERS`. Its
-  `UNMODELLED` list holds `examples/*/main.rs` in place of `examples/**`, and `example_names`
-  finds the examples that it builds.
+- Points 1 and 2: `bazel/cargo_package.bzl`, which has no code owner: the reviewer app reviews a
+  change to it (ADR-20261222-1353). Its `UNMODELLED` list holds `examples/*/main.rs` in place of
+  `examples/**`, and `example_names` finds the examples that it builds.
 - tidy's `build-file-form` is unchanged: a package's `BUILD.bazel` is still one `cargo_package`
   call with the same arguments, so it gains no way to switch a test off.
 - tidy's `cargo-target-table` is unchanged: an `[[example]]` table, which the macro does not

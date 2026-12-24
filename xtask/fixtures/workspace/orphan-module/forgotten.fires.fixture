@@ -2,14 +2,14 @@
 0
 ==> docs/design/README.md <==
 # Policy decisions
-==> xtask/Cargo.toml <==
+==> apps/demo/Cargo.toml <==
 [package]
-name = "xtask"
-==> xtask/src/main.rs <==
+name = "demo"
+==> apps/demo/src/main.rs <==
 mod reached;
 
 fn main() {}
-==> xtask/src/reached.rs <==
+==> apps/demo/src/reached.rs <==
 //! A module that `main.rs` declares.
-==> xtask/src/forgotten.rs <==
+==> apps/demo/src/forgotten.rs <==
 //! A module that no `mod` item declares, so Rust never compiles it.

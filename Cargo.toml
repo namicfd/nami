@@ -35,7 +35,8 @@ debug-assertions = true
 [profile.dev.package."*"]
 opt-level = 2
 
-# Lint table (ADR-0006, amended by ADR-0013). Every crate opts in with `[lints] workspace = true`.
+# Lint table of the product (ADR-0006, amended by ADR-0013): each crate under `crates/` and `apps/`
+# opts in with `[lints] workspace = true`. The tools have a baseline of their own (ADR-20261223-0701).
 # Warnings are denied in the gate through `-D warnings`, never in source.
 [workspace.lints.rust]
 # `deny`, not `forbid`, so that the allocation guard can carry the one allowed `#[expect]`.
@@ -135,8 +136,9 @@ let_underscore_untyped = "warn"
 renamed_function_params = "warn"
 
 # Names (ADR-0033, point 3): no name shorter than three characters but the equation symbols,
-# which `clippy.toml` lists. Tidy's `abbreviation` forbids the abbreviations (ADR-20261204-1501).
+# which `clippy.toml` lists. Its `disallowed-names` lists the abbreviations (ADR-20261223-0701).
 min_ident_chars = "warn"
+disallowed_names = "warn"
 
 # Integer division (ADR-0033, point 2): no `/` or `%` on integers. `div_ceil`, `div_euclid`,
 # `rem_euclid` or `base`'s `div_exact` say which rounding the code means.

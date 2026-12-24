@@ -27,11 +27,12 @@
   `just check dylint`), ADR-20261205-1211 (points 1 and 3, and Enforcement: a checkout without
   `MODULE.bazel` has no gate and fails), ADR-20261217-0827 (points 1 to 3, Enforcement and
   Consequences, the `bare metal` job), ADR-0003 (Enforcement, CI's `bare-metal` job and `just
-  bare-metal`), ADR-20261129-1827 (point 7, how the acceptance tests run), ADR-0009 (the gate's
-  commands, `just check`), ADR-0019 (the stop gate's command), ADR-0033 (points 6 and 8, `just
-  fmt`, `just fmt-check` and `just check`), ADR-20261222-1807 (point 2, the `just` recipes;
-  Enforcement, `ci_gate_recipes.rs`, for whose test `ci_gate_runs_check_full` in
-  `xtask/tests/workflows.rs` now stands)
+  bare-metal`), ADR-20261129-1827 (point 7, how the acceptance tests run), ADR-0006 (the table of
+  tools, the warnings policy and Enforcement: the gate's commands, `just check` and `just
+  check-full`), ADR-0009 (the gate's commands, `just check`), ADR-0019 (the stop gate's command),
+  ADR-0033 (points 6 and 8, `just fmt`, `just fmt-check` and `just check`), ADR-20261222-1807
+  (point 2, the `just` recipes; Enforcement, `ci_gate_recipes.rs`, for whose test
+  `ci_gate_runs_check_full` in `xtask/tests/workflows.rs` now stands)
 - Summary: CI's gate is one job, `gate`, which runs `bazel/check-full.sh` for every pull request and
   merge group, forks included, and then check-pr, which runs a task's acceptance tests through
   Bazel. The determinism hash is the Bazel test `//:determinism`. The cargo gate jobs, the job
@@ -113,9 +114,8 @@ ratchet and the nightly's cargo-gamma on cargo for now.
     the same-seed rerun now happens only when an input changes.
   - An acceptance test has Bazel's limit, not 120 s.
   - A format, clippy, rustdoc or test failure no longer ends with the sentence of ADR-0033,
-    point 8, as it did under `just`. Under `bazel/check.sh` these failures never did, except
-    clippy's on the lints' UI cases, which still does; the stop hook, which runs that script,
-    still ends with it (point 6).
+    point 8, as it did under `just`. Under `bazel/check.sh` these failures do not; the stop hook,
+    which runs that script, still ends with it (point 6).
   - Tidy's `cross-ref` no longer reports a citation, below `docs/`, of the three deleted commands
     and the three deleted files named at the end of this section.
 - **`.config/nextest.toml` has no gate that reads it.** It stays as it is, by the ruling, for whoever
@@ -137,11 +137,11 @@ ratchet and the nightly's cargo-gamma on cargo for now.
 - **A crate's, an app's and a tool's tests keep a `TMPDIR` that is a symbolic link,** as
   `cargo xtask test` gave them and their doctests: `bazel/crate_test.sh` gives it now
   (ADR-20261217-0423).
-- **Other ADRs and the active plans still name a recipe or a job of the cargo path in passing,**
-  such as ADR-0006's `just check`. Where one says `gate (bazel)`, the job is now `gate`. Those
-  names are of their time: `bazel/README.md`, Commands, lists the command of each check. Tidy's
-  `cross-ref` lets every file below `docs/`, runbooks and playbooks included, go on naming the
-  deleted commands `deny`, `test` and `way-out` of `cargo xtask`, and the deleted files
+- **Other ADRs and the active plans still name the `justfile`, a recipe or a job of the cargo path
+  in passing,** such as ADR-20261215-1734's `just check`. Where one says `gate (bazel)`, the job is
+  now `gate`. Those names are of their time: `bazel/README.md`, Commands, lists the command of each
+  check. Tidy's `cross-ref` lets every file below `docs/`, runbooks and playbooks included, go on
+  naming the deleted commands `deny`, `test` and `way-out` of `cargo xtask`, and the deleted files
   `bazel/measure.sh`, `xtask/src/deny.rs` and `xtask/tests/ci_gate_recipes.rs`
   (`xtask/src/tidy/docs.rs`): the older ADRs cite them.
 - **The runner image** no longer needs `just`, cargo-nextest or cargo-deny for any job.

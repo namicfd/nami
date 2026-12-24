@@ -4,7 +4,7 @@ the hermetic environment of bazel/hermetic.sh."""
 load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")
 load("@rules_rust//rust:defs.bzl", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load(":cargo_package.bzl", "HERMETIC", "LINTS", "RUN_BY_WRAPPER", "by_host")
+load(":cargo_package.bzl", "HERMETIC", "RUN_BY_WRAPPER", "by_host")
 
 # Every xtask test finds the root by these two manifests.
 ROOT_MARKERS = ["//:Cargo.toml", "//xtask:Cargo.toml"]
@@ -97,10 +97,10 @@ def xtask_test_binary(name, srcs = None, crate = None, deps = []):
         deps = dev_deps if crate else (
             ["//xtask:xtask_lib"] + all_crate_deps(normal = True) + dev_deps
         ),
-        lint_config = LINTS,
+        lint_config = "//xtask:cargo_lints",
         # Run only through an xtask_test: .bazelrc's `--test_tag_filters` keeps `bazel test`
-        # from running it on its own. Not `manual`: `//...` still builds it, so the clippy and
-        # dylint aspects check the test code.
+        # from running it on its own. Not `manual`: `//...` still builds it, so the clippy
+        # aspect checks the test code.
         tags = [RUN_BY_WRAPPER],
     )
 

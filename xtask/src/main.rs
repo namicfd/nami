@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use xtask::{
     adr, determinism, doctor, dylint, fmt, hook, issue, pull_request, ratchet, review, runs, task,
-    test_integrity, tidy, ui_clippy,
+    test_integrity, tidy,
 };
 
 fn main() -> ExitCode {
@@ -36,7 +36,6 @@ fn main() -> ExitCode {
         ["review", rest @ ..] => review::run(rest),
         ["runs", rest @ ..] => runs::run(rest),
         ["test-integrity", options @ ..] => test_integrity::run(options),
-        ["ui-clippy", options @ ..] => ui_clippy::run(options),
         _ => {
             eprintln!(
                 "usage: cargo xtask tidy [--file <path> | --part <sources|documents|references>"
@@ -56,8 +55,6 @@ fn main() -> ExitCode {
             eprintln!("       | issue <command> | review <command>");
             eprintln!("       | runs latest --head <sha> [--pr <n>] | runs latest --pr <n>");
             eprintln!("       | test-integrity --base <ref> [--root <dir>] [--pr <number>]");
-            eprintln!("       | ui-clippy <clippy-driver | --rustup> <Cargo.toml> <clippy.toml>");
-            eprintln!("         <case.rs>...");
             ExitCode::FAILURE
         }
     }

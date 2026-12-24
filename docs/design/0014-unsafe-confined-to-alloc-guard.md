@@ -3,7 +3,10 @@
 - Date: 2026-11-25
 - Deciders: maintainer
 - Amends: ADR-0004 (enforcement of "no unchecked hints")
-- Summary: `unsafe_code` is `deny`, not `forbid`; `unsafe` exists only in `crates/alloc-guard`, with the repository's single `#[expect]`.
+- Summary: `unsafe_code` is `deny`, not `forbid`; `unsafe` exists only in `crates/alloc-guard`, under the repository's only `#[expect(unsafe_code)]`.
+- Changed: 2026-12-23, #1197, ruled by the maintainer: the Summary, point 3 and Enforcement, the
+  `#[expect]` is the only one for `unsafe_code`, not the only one, and the budget is not 1;
+  Consequences, the guard crate's source has no code owner
 
 ## Context
 
@@ -15,20 +18,20 @@ ADR-0004 relied on `unsafe_code = "forbid"` to exclude `assert_unchecked`, `unre
 
 1. The workspace lint changes from `unsafe_code = "forbid"` to **`unsafe_code = "deny"`**, and `undocumented_unsafe_blocks = "deny"` is added, so every `unsafe` block or impl needs a `// SAFETY:` comment explaining why it is sound.
 2. `unsafe` is allowed in **exactly one crate**, `crates/alloc-guard`. It is a test-support crate that holds the counting allocator and nothing else. Its single `unsafe impl GlobalAlloc` carries one `#[expect(unsafe_code, reason = "...")]`.
-3. That `#[expect]` is the only one in the repository. The `#[expect]` budget (ADR-0006) is set to 1.
+3. That `#[expect]` is the only one for `unsafe_code` in the repository. It takes one place in the suppression budget (ADR-0006), which also counts the `#[expect]`s of other lints and the cargo-gamma directives (ADR-20261204-1926).
 4. `alloc-guard` is only ever a dev-dependency. No runtime code links it.
 
 ## Enforcement
 
 - **Clippy and rustc:** `unsafe_code = "deny"` and `undocumented_unsafe_blocks = "deny"` in `[workspace.lints]`.
 - **Tidy rule `unsafe`:** rejects `unsafe` blocks, `unsafe fn`, `unsafe impl` and `unsafe trait` outside `crates/alloc-guard`, with a fixture test.
-- **Tidy `#[expect]` budget:** fixed at 1 in `xtask/expect-budget.txt`. Only a human can raise it (code-owned).
+- **Tidy `expect-budget` and `expect-listed`:** `xtask/expect-budget.txt` holds the total of all suppressions and one row for each file and kind. Its only `unsafe_code` row allows one, in `crates/alloc-guard/src/lib.rs`. Only a human can add or raise such a row (ADR-20261217-1032, point 3), and the file is code-owned.
 - **Tidy runtime-dependency rule (ADR-0001):** keeps the crate out of `[dependencies]`.
 
 ## Consequences
 
 - ADR-0003's no-allocation proof can be implemented in about 60 lines with no new dependency.
-- The unchecked hints stay excluded. They need `unsafe`, which tidy now rejects outside the guard crate, so the guarantee moves from the compiler to tidy plus review of a single code-owned file.
+- The unchecked hints stay excluded. They need `unsafe`, which tidy now rejects outside the guard crate, so the guarantee moves from the compiler to tidy plus review of a single file, `crates/alloc-guard/src/lib.rs`. That file has no code owner (ADR-20261222-1353, point 1), so the reviewer app's review covers it.
 - Counts are kept per thread, so tests that run in parallel threads do not disturb each other.
 
 ## Alternatives considered

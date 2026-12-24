@@ -3,13 +3,18 @@
 - Date: 2026-12-17
 - Deciders: maintainer
 - Summary: Everything a run writes is a named output of one kind: `checkpoint`, a reduction such
-  as `cast`, or `scalars`. Each output time is a `.ndf` directory with a text index, the
-  resolved configuration, a block table and data files, one per node: no ghost cells, the
-  problem's definition included, unknown fields ignored unless `[requires]` names them.
+  as `cast`, or `scalars`. Each output time of a checkpoint or a reduction is a `.ndf` directory
+  with a text index, the resolved configuration, a block table and data files, one per node: no
+  ghost cells, the problem's definition included, unknown fields ignored unless `[requires]`
+  names them.
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Amends is gone, since ADR-0041 now says it;
   the Context and point 6, the wording that goes with that
 - Changed: 2026-12-23, #1134, ruled by the maintainer: point 1, ADR-20261222-2149 defines the
   interface of the outputs extension point
+- Changed: 2026-12-23, #1168, ruled by the maintainer: the Summary and Consequences, only an
+  output time of a checkpoint or a reduction is a directory
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement of points 3 and 5,
+  `xtask/src/determinism.rs` is not protected (ADR-20261222-1353)
 
 ## Context
 
@@ -133,7 +138,7 @@ The checks below are planned with the tasks of the `outputs` plan, which follows
   `crates/solver/determinism.txt` do not change: they cover interior cells only, and the bytes
   of the diagnostics file, which the `scalars` file keeps line for line.
   `cargo xtask determinism` reads the outputs it hashes, so its reader
-  (`xtask/src/determinism.rs`, protected) moves to the container, and to the `scalars` file, in
+  (`xtask/src/determinism.rs`) moves to the container, and to the `scalars` file, in
   the same change as the solver's writer. Old and new never run side by side
   (ADR-20261205-0442). The output that `ndf` commits for the numpy reader
   (ADR-20261217-0003) is a stored test expectation, so the task that adds it adds a line for
@@ -161,7 +166,8 @@ The checks below are planned with the tasks of the `outputs` plan, which follows
 - Every configuration changes: `output.directory`, `output.time_interval` and
   `diagnostics.step_interval` give way to `run.directory` and `[output.<name>]` tables, and a
   problem's constants that shape the solution become keys that every configuration spells out.
-- An output time is a directory, not a file. Copying one means copying a directory.
+- An output time of a checkpoint or a reduction is a directory, not a file. Copying one means
+  copying a directory.
 - At 128 nodes, 1,000 output times write 128,000 data files. Clusters with file quotas lower
   the data files per output (point 4).
 - New fields no longer break older tools. A change that must break them sets a `[requires]`

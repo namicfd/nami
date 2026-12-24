@@ -9,6 +9,10 @@
   `kernels::math` and `kernels::reduce`. Only apps with a GUI must render headlessly. dylint
   skips `viewer` by name, as it does `taskui`. Every app's stored test expectations are
   code-owned. A server binary speaks only over its stdin and stdout.
+- Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement of point 4, the skip list has no
+  code owner, and a policy ADR for a longer one does (ADR-20261222-1353), and the test that pins it
+- Changed: 2026-12-23, #1149, ruled by the maintainer: Enforcement of point 4, the name of the test,
+  and that the list also holds the tools (ADR-20261223-0701)
 
 ## Context
 
@@ -93,11 +97,12 @@ edit relink the GUI stack, which was about half of the cache traffic. Of the 382
   every app but `taskui` and `viewer` until `lints-nightly-port` (point 4).
 - Point 3: the code owner's review of a new app's `Cargo.toml`, as for point 5 of
   ADR-20261201-2115.
-- Point 4: the skip list in `cargo xtask dylint` names each skipped package. `xtask/` is
-  code-owned, so adding a name needs the code owner. `viewer-scaffold` adds `viewer` to it, and
-  rewrites `xtask::dylint::tests::the_lints_skip_only_taskui` (`xtask/src/dylint.rs`), which
-  pins the list to `taskui` and takes `viewer` as its example of a linted app. That rewrite needs
-  the `changes-tests` label (ADR-0033, point 7).
+- Point 4: the skip list in `cargo xtask dylint` names each skipped package. That list has no code
+  owner, but a name added to it loosens a check, so it needs a policy ADR (ADR-20261222-1353, point
+  2), which the code owner approves.
+  `xtask::dylint::tests::the_lints_skip_only_the_tools_taskui_and_viewer` (`xtask/src/dylint.rs`)
+  pins the list to the tools, `taskui` and `viewer`, and takes `viewer-core` as its example of a
+  linted app.
 - Point 5: `viewer-scaffold` adds the lines `/apps/viewer/tests/golden/ @cxkoda` and
   `/apps/viewer-core/tests/golden/ @cxkoda` to `.github/CODEOWNERS`, which is itself
   code-owned. A later app that stores expectations adds its own line in the PR that creates it;

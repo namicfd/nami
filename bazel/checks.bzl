@@ -5,7 +5,7 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":cargo_package.bzl", "HERMETIC", "by_host")
 load(":xtask.bzl", "PINNED_TOOLS", "ROOT_MARKERS", "hermetic_options")
 
-def checkout_test(name, data, args, size = "small"):
+def checkout_test(name, data, args, size = "medium"):
     """Runs `xtask <args>` in a copied tree that holds only `data`, with the pinned tools of
     bazel/hermetic.sh.
 
@@ -13,7 +13,8 @@ def checkout_test(name, data, args, size = "small"):
         name: the test's name.
         data: the files of the checkout the command reads, the root markers included.
         args: the xtask command and its arguments.
-        size: Bazel's test size.
+        size: Bazel's test size. `medium` stops a test after 300 s; `small` stops it after 60 s,
+            which tidy's sources part can exceed on a loaded macOS runner.
     """
     sh_test(
         name = name,

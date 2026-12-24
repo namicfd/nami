@@ -76,6 +76,7 @@ impl fmt::Display for DirectoryName<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { number, suffix } = *self;
         assert!(number <= NUMBER_MAX, "an output time's number has six digits: {number}");
+        // #[gamma::skip(collection.reverse_array, reason = "contains ignores the order")]
         let known = [PARTIAL_SUFFIX, OLD_SUFFIX, ""].contains(&suffix);
         assert!(known, "a directory's suffix is `.partial`, `.old` or none: {suffix:?}");
         write!(f, "{number:06}{EXTENSION}{suffix}")
@@ -90,7 +91,12 @@ impl fmt::Display for RecordFileName {
         assert!((1..=RECORD_FILES_MAX).contains(&count), "an output has 1 to 100000 files");
         assert!(file < count, "record file {file} is one of the output's {count}");
         let largest = count - 1;
-        let digits = largest.checked_ilog10().map_or(1, |power| power + 1);
+        // #[gamma::skip(fallback.map_or_to_default, reason = "max takes 3")]
+        let digits = largest.checked_ilog10().map_or(
+            // #[gamma::skip(literal.int_decrement, literal.int_increment, reason = "max takes 3")]
+            1,
+            |power| power + 1,
+        );
         let width = usize::try_from(digits.max(RECORD_FILE_DIGITS_MIN)).expect("a u32 fits");
         write!(f, "{RECORD_FILE_PREFIX}{file:0width$}")
     }
@@ -105,6 +111,7 @@ pub fn finished_number(name: &str) -> Option<u32> {
     if digits.len() != six || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "six ASCII digits parse as a u32")]
     let number: u32 = digits.parse().ok()?;
     assert!(number <= NUMBER_MAX, "six digits make at most 999999: {number}");
     let written = DirectoryName { number, suffix: "" }.to_string();
@@ -169,5 +176,17 @@ mod tests {
         }
         let directory = DirectoryName { number: 42, suffix: PARTIAL_SUFFIX };
         assert_eq!(directory.to_string(), "000042.ndf.partial");
+    }
+
+    // Goal: an output's name is a lowercase letter, then lowercase letters, digits and `_`, and
+    // nothing else.
+    #[test]
+    fn an_output_name_is_a_letter_then_letters_digits_and_underscores() {
+        for name in ["a", "restart", "b2", "a_b", "z_9_"] {
+            assert!(output_name_holds(name), "{name:?} is an output's name");
+        }
+        for name in ["", "2b", "_a", "aB", "Ab", "a-b", "a.b", "a b", "a\0", "é", "aé"] {
+            assert!(!output_name_holds(name), "{name:?} is no output's name");
+        }
     }
 }

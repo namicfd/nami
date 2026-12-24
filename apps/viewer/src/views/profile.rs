@@ -18,15 +18,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use viewer_core::axes::Scale;
 use viewer_core::request::{self, ProfileRequest};
 use viewer_core::run::{Run, RunTime};
 use viewer_core::scene::{AxisSettings, Cells, Colour, Curve, Font, Plot, Series, Size};
 
 use crate::app::{FONT_FAMILY, FONT_SIZE, INTERVALS};
 
-/// The runs' colours, in their order: Okabe and Ito's, which colour-blind readers can tell apart,
-/// without their yellow, which is faint on white.
-const COLOURS: [Colour; 7] = [
+/// The colours of a view's series, such as the runs here, in their order: Okabe and Ito's, which
+/// colour-blind readers can tell apart, without their yellow, which is faint on white.
+pub(crate) const COLOURS: [Colour; 7] = [
     Colour { red: 0, green: 114, blue: 178 },
     Colour { red: 213, green: 94, blue: 0 },
     Colour { red: 0, green: 158, blue: 115 },
@@ -215,8 +216,12 @@ impl Profiles {
         Ok(Plot {
             size,
             font: Font { family: FONT_FAMILY.to_owned(), size: FONT_SIZE },
-            horizontal: AxisSettings { label: axis.name().to_owned(), intervals: INTERVALS },
-            vertical: AxisSettings { label, intervals: INTERVALS },
+            horizontal: AxisSettings {
+                label: axis.name().to_owned(),
+                intervals: INTERVALS,
+                scale: Scale::Linear,
+            },
+            vertical: AxisSettings { label, intervals: INTERVALS, scale: Scale::Linear },
             series: series.into(),
         })
     }
@@ -305,7 +310,7 @@ fn refuse_twice(directories: &[Box<str>]) -> Result<()> {
 
 /// The name of each of the runs in `directories` in the legend: the directory's own name, or
 /// every path as it is written if two of those are the same.
-fn legend_names(directories: &[Box<str>]) -> Box<[Box<str>]> {
+pub(crate) fn legend_names(directories: &[Box<str>]) -> Box<[Box<str>]> {
     let short: Box<[Box<str>]> = directories
         .iter()
         .map(|directory| {

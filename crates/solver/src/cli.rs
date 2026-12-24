@@ -478,6 +478,8 @@ fn recorded_refused(
 ) -> CommandError {
     assert!(schema_holds_scheme_keys(schema), "the binary chooses by the scheme keys");
     assert!(input.overrides.is_empty(), "the recorded configuration is read without a --set");
+    // Any compiled scheme does, as its components are text, which the keys take:
+    // #[gamma::skip(iter.first_to_last, reason = "every scheme's components parse")]
     let scheme = *schemes.first().expect("a binary compiles a combination");
     let supplied = Part::ALL.map(|part| {
         let key = part.key();
@@ -607,6 +609,7 @@ fn scheme_chosen<'config>(
     }
     assert_eq!(chosen.len(), Part::ALL.len(), "every key chose its component");
     assert_eq!(fitting.len(), 1, "a binary compiles each scheme once");
+    // #[gamma::skip(iter.first_to_last, reason = "one scheme is left, as asserted")]
     let scheme = *fitting.first().expect("one scheme fits");
     let named = |part: Part| part.component_of(scheme) == config.text(part.key().name);
     assert!(Part::ALL.into_iter().all(named), "{scheme} has the configuration's components");
@@ -1143,6 +1146,7 @@ pub fn schema_holds_cli_keys(schema: &[Key]) -> bool {
     let distinct =
         CLI_KEYS.iter().all(|key| SOLVER_KEYS.iter().all(|solver| solver.name != key.name));
     assert!(distinct, "the command line reads keys of its own, not the solver's");
+    // #[gamma::skip(iter.all_to_any, reason = "CLI_KEYS holds one key")]
     CLI_KEYS.iter().all(|key| {
         let alike = |listed: &Key| discriminant(&listed.kind) == discriminant(&key.kind);
         schema.iter().any(|listed| listed.name == key.name && alike(listed))
@@ -1625,7 +1629,12 @@ where
         outputs.checkpoints.iter().map(|table| output::initialise(request(&table.name))).collect();
     let reductions: Result<Box<[_]>, String> =
         outputs.reductions.iter().map(|table| output::initialise(request(&table.name))).collect();
-    let fields = FieldOutputs { checkpoints: checkpoints?, reductions: reductions? };
+    // `output::Checkpoint::init` always succeeds, so the checkpoints hold no error:
+    let fields = FieldOutputs {
+        // #[gamma::skip(try.propagate_to_unwrap, reason = "a checkpoint's init refuses nothing")]
+        checkpoints: checkpoints?,
+        reductions: reductions?,
+    };
     let count = fields.checkpoints.len() + fields.reductions.len();
     assert_eq!(count, outputs.timed().count(), "every output that writes fields is initialised");
     Ok(fields)
@@ -1660,6 +1669,13 @@ impl Timer {
         assert!(number <= NUMBER_MAX, "init leaves the end time a number: {number}");
         Some(number)
     }
+}
+
+/// An upper bound on the passes of the loop in [`Run::complete`] before its last one, for a run
+/// with `outputs` checkpoint outputs and reductions: each of these passes writes an output numbered
+/// below [`NUMBER_MAX`].
+fn passes_max(outputs: u64) -> u64 {
+    outputs * u64::from(NUMBER_MAX)
 }
 
 /// Checks `schedule`, whose interval is the value of `key`, for a run that ends at `end`: the
@@ -1765,6 +1781,8 @@ impl Schedule {
         assert!(holds(last), "the condition holds of the end time");
         // A pass once `low` meets `high` keeps them, as `holds` holds of `high`'s time:
         // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "it keeps them")]
+        // The numbers up to `NUMBER_MAX` need 20 halvings, so one pass fewer than 32 is enough:
+        // #[gamma::skip(literal.int_increment, expr.decrement, reason = "20 passes are enough")]
         let halvings = 0..u32::BITS;
         for _ in halvings {
             // Once `low` meets `high`, a pass keeps them, so the break only saves passes:
@@ -1773,6 +1791,8 @@ impl Schedule {
             if low == high {
                 break;
             }
+            // A split at a third finds the same number, in 32 passes at most:
+            // #[gamma::skip(literal.int_increment, reason = "thirds end within 32 passes too")]
             let middle = low + (high - low).div_euclid(2);
             if holds(time_of(middle)) {
                 high = middle;
@@ -1837,6 +1857,7 @@ fn state_gather<P: Problem>(
     let position = usize::try_from(block.value()).expect("a u32 fits in usize");
     let (_, contents) = solver.blocks().nth(position).expect("the block is one of the solver's");
     assert!(variable.value() < contents.layout().variables().value(), "one of its variables");
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     interior_gather(&contents, VariableIndex::new(variable.value()), cells);
     assert!(!cells.is_empty(), "a block has interior cells");
 }
@@ -1997,9 +2018,13 @@ where
         let end = self.solver.end_time();
         assert!(self.solver.time() < end, "a run starts before its end time");
         // Each pass but the last writes a checkpoint or a reduction before the end time, whose
-        // number is below NUMBER_MAX, as init checked.
+        // number is below NUMBER_MAX, as init checked. The last pass returns, so a larger bound
+        // changes nothing:
+        // #[gamma::skip(expr.increment, reason = "a larger bound is never reached")]
         let outputs = u64::try_from(self.timers().count()).expect("a count fits in u64");
-        for _ in 0..=outputs * u64::from(NUMBER_MAX) {
+        // #[gamma::skip(expr.increment, reason = "a larger bound is never reached")]
+        let passes = 0..=passes_max(outputs);
+        for _ in passes {
             let target = self.target();
             self.advance_to(target)?;
             self.fields_write()?;
@@ -2030,6 +2055,7 @@ where
         for Timer { schedule, next } in self.timers() {
             let time = schedule.output_time(next, end);
             assert!(time >= self.solver.time(), "no output lies behind the time reached");
+            // #[gamma::skip(relational.lt_to_le, reason = "a tie keeps a time of equal value")]
             target = if time < target { time } else { target };
         }
         assert!(target <= end, "a run stops at its end time at the latest");
@@ -2071,6 +2097,7 @@ where
         assert!(time <= end, "a run stops at its end time at the latest: {time}");
         assert_eq!(moment.steps == 0, time <= 0.0, "a step takes time: {moment:?}");
         let gather = |block: BlockNumber, variable: VariableNumber, cells: &mut [f64]| {
+            // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
             state_gather(solver, block, variable, cells);
         };
         for CheckpointOutput { timer, writer } in checkpoints {
@@ -2426,9 +2453,10 @@ mod tests {
     use ndf::names::NUMBER_MAX;
 
     use super::{
-        CheckpointTable, Command, CommandReason, KEY_OUTPUTS, Part, SCHEME_KEYS, Schedule, Times,
-        arguments_after_program, arguments_parse, blocks_text, checkpoint_number, ended_between,
-        interior_span, key_changed, outputs_read, same_output, schema_holds_cli_keys,
+        BEFORE_SCHEME_KEYS, CheckpointTable, Command, CommandReason, KEY_OUTPUTS, Part,
+        SCHEME_KEYS, Schedule, Times, Uncompiled, arguments_after_program, arguments_parse,
+        blocks_text, checkpoint_number, ended_between, interior_span, key_changed, outputs_read,
+        passes_max, recorded_refused, same_output, schedule_checked, schema_holds_cli_keys,
         schema_holds_scheme_keys, schema_lacks_scheme_keys, scheme_chosen,
     };
     use crate::config::{Config, Input, Key, Kind};
@@ -2773,6 +2801,15 @@ mod tests {
         assert!(error.message.contains("no checkpoint output `small`"), "{}", error.message);
     }
 
+    // Goal: the bound of a run's loop grows by the 999999 numbers below `NUMBER_MAX` with each
+    // output. Only a run with two or more outputs and more than about a million stops would tell
+    // this bound from the sum of the two numbers, which is too slow for a test.
+    #[test]
+    fn the_pass_bound_is_a_multiple_of_the_outputs() {
+        let bounds = [0, 1, 2, 3].map(passes_max);
+        assert_eq!(bounds, [0, 999_999, 1_999_998, 2_999_997], "999999 passes for each output");
+    }
+
     // Goal: the search finds the first output in the largest schedule that init accepts, whose
     // end time's number is 999999, and an output whose multiple rounds to just below the end
     // time counts as the end time's.
@@ -2954,5 +2991,89 @@ mod tests {
             let retyped = Key { kind: Kind::Integer, ..listed };
             assert!(!schema_lacks_scheme_keys(&[retyped]), "{} retyped", listed.name);
         }
+    }
+
+    // Goal: a schema holds the command line's key only under its name: another key of its kind
+    // is not it.
+    #[test]
+    fn a_schema_holds_the_cli_keys_only_with_their_names() {
+        let renamed = SCHEMA
+            .map(|key| if key == KEY_OUTPUTS { Key { name: "output.other", ..key } } else { key });
+        assert!(!schema_holds_cli_keys(&renamed), "the outputs have another name");
+    }
+
+    // Goal: a recorded configuration that a restart refuses is said to be from before the
+    // `scheme` keys only when nothing but those keys is missing: when another key is missing
+    // too, or a `scheme` key has a value of the wrong type, the parser's own error stands.
+    #[test]
+    fn a_recorded_configuration_is_from_before_the_keys_only_without_them_alone() {
+        const RECORDED: &[Key] = &[KEY_END, SCHEME_KEYS[0], SCHEME_KEYS[1], SCHEME_KEYS[2]];
+        let compiled = [scheme(["donor cell", "LLF", "forward Euler"])];
+        let refusal = |text: &str| {
+            let input = Input { file: "c.ndf", text, overrides: &[] };
+            let error = Config::parse(input, RECORDED).expect_err("the text is refused");
+            let parsed = error.message.clone();
+            let refused = recorded_refused(input, RECORDED, &compiled, error);
+            assert_eq!(refused.reason, CommandReason::Configuration, "{text}");
+            (parsed, refused.message)
+        };
+        let (_, before) = refusal("[time]\nend = 1.0\n");
+        assert_eq!(*before, *format!("c.ndf: {BEFORE_SCHEME_KEYS}"), "only the keys are missing");
+        let others = [
+            ("[time]\n", "c.ndf:1: `time.end` "),
+            (
+                "[time]\nend = 1.0\n[scheme]\nreconstruction = 5\nriemann_solver = \"LLF\"\n\
+                 integrator = \"forward Euler\"\n",
+                "c.ndf:4: `scheme.reconstruction` is an integer, but must be a string: ",
+            ),
+        ];
+        for (text, start) in others {
+            let (parsed, message) = refusal(text);
+            assert_eq!(message, parsed, "the parser's error stands");
+            assert!(message.starts_with(start), "{message}");
+        }
+    }
+
+    // Goal: a choice that is not compiled names a key of the scheme: another key is a
+    // programmer error.
+    #[test]
+    #[should_panic(expected = "a key of the scheme is not compiled")]
+    fn an_uncompiled_choice_of_another_key_panics() {
+        let (with, allowed) = (String::new(), "\"1.0\"".to_owned());
+        let other = Uncompiled { key: KEY_END.name, value: "2.0", with, allowed };
+        let shown = other.to_run();
+        unreachable!("another key must panic, not give {shown}");
+    }
+
+    // Goal: the time interval of a reduction is refused as a checkpoint's is, with the key, the
+    // value and the fix.
+    #[test]
+    fn a_reduction_with_a_refused_interval_is_refused() {
+        let text = config_text("1.0", "0.5", "1")
+            + "\n[output.small]\nkind = \"cast\"\ntime_interval = 0.0\nvariables = \"u\"\n\
+               precision = \"f32\"\n";
+        let input = Input { file: "c.ndf", text: &text, overrides: &[] };
+        let config = Config::parse(input, &SCHEMA).expect("the configuration parses");
+        let refused = outputs_read(&config, 1.0).expect_err("the interval is not positive");
+        assert_eq!(
+            refused,
+            "output.small.time_interval = 0 is not positive; set the simulation time between \
+             outputs, above 0"
+        );
+    }
+
+    // Goal: at the bound of the output numbers, a schedule whose output 999999 lies one float
+    // before the end time is accepted, as that output is the end time's; and an interval that
+    // fits 999999 times reaches the end time, where one that ends one float before does not.
+    #[test]
+    fn the_largest_schedule_ends_at_the_end_time() {
+        let most = f64::from(NUMBER_MAX);
+        let tenths = Schedule { time_interval: 0.1 };
+        let end = (most * 0.1).next_up();
+        let checked = schedule_checked("output.restart.time_interval", tenths, end);
+        let interval = checked.map(|schedule| schedule.time_interval.to_bits());
+        assert_eq!(interval, Ok(0.1_f64.to_bits()), "output 999999 is folded into the end's");
+        assert!(!tenths.reaches(end), "999999 × 0.1 is one float before the end time");
+        assert!(Schedule { time_interval: 1.0 }.reaches(most), "999999 × 1 is the end time");
     }
 }

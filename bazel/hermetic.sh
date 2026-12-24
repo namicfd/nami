@@ -144,7 +144,7 @@ hermetic_link_programs() {
 # copied: the test sees exactly its inputs, which is what makes its cached result trustworthy.
 # A declared file whose link points nowhere fails, naming it, instead of being left out. The
 # test's own executable (Bazel's TEST_BINARY) is left out too: it is in the runfiles but no file
-# of the repository, and tidy's `file-kind` and `executable` would report it in the copy. A run
+# of the repository, and tidy's `executable` would report it in the copy. A run
 # outside Bazel, such as xtask's test of the wrappers, may not set TEST_BINARY.
 hermetic_copy() {
   local checkout="$1" relative own="${TEST_BINARY:-}"

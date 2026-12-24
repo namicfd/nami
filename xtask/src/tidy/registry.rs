@@ -13,9 +13,7 @@
 //!
 //! [`PLANNED`] lists the mechanisms that the documents promise and nobody has built. The style
 //! guide tags a rule `[planned:<id>]` instead of claiming a check that does not exist, and each
-//! entry has a task, so the backlog is visible and cannot be forgotten. [`BUILT`] lists the
-//! built mechanisms that are neither tidy rules nor dylint lints, tests and CI jobs, with what
-//! each sees and misses, so that a planned row that is built has a place to go.
+//! entry has a task, so the backlog is visible. Review holds that; no check does.
 //!
 //! The tables are plain Rust constants, so that adding a rule needs no parser and the compiler
 //! checks the rows. `cargo xtask rules` prints the rules document from them.
@@ -57,84 +55,6 @@ pub struct Rule {
 /// literals, so that the ratchet can read them from a pull request's source without running
 /// it (ADR-0022).
 pub const RULES: &[Rule] = &[
-    Rule {
-        identifier: "abbreviation",
-        kind: RuleKind::Source,
-        summary: "No segment of a name that the code declares is an abbreviation that \
-                  `TIGER_STYLE.md`, Naming, forbids: `tmp`, `temp`, `val`, `idx`, `buf`, \
-                  `ctx`, `cfg`, `src`, `dst`, `cnt`, `res`, `ret`, `data`, `info`, `ptr`.",
-        detail: "Splits a name at `_`, at a lower-case letter followed by an upper-case one and \
-                 between letters and digits, so `buf_len`, `BufReader` and `idx2` are reported; \
-                 a segment that is one of the words with an `s` added (`vals`) is too. \
-                 Reads bindings, parameters, fields, functions, constants, statics, types, \
-                 traits, variants, modules, generic parameters and `use` renames, in every \
-                 crate and in tests, `lints/ui/` included. Names the code only uses, such as \
-                 `cfg_attr` or an \
-                 imported `BufReader`, are not its to choose and are not read, nor are the \
-                 names of an `impl Trait for Type` block's methods, constants and types, which \
-                 the trait dictates (ADR-20261202-2241). Its methods' parameters are read, \
-                 except a name that a trait outside the tree dictates and that this rule would \
-                 report: `ptr` in `std::alloc::GlobalAlloc` (or `core::`), `dst` in \
-                 `rand_core::TryRng` (or `rsa::rand_core::`) and `buf` in `std::io::Write`. Such a \
-                 name is spared only where the `impl` writes the trait's full path, or names it \
-                 by a name that a `use` of exactly that path in the `impl`'s own module (not a \
-                 parent or sibling, nor a block) brings in, renamed or not, where that module \
-                 holds no glob `use` and the file declares no item of that name; a trait \
-                 reached through `crate::`, `super::`, `self::`, a module or a glob dictates \
-                 nothing. A trait in the tree has its own \
-                 parameters read, and a parameter that a trait declares as `_` or `_name` is the \
-                 code's to name. A \
-                 pattern name that \
-                 starts with an upper-case letter is taken for a constant or variant, not a \
-                 binding. Reads the bindings of a `matches!` pattern and its guard. Reads \
-                 another macro call's tokens as items, comma-separated expressions or \
-                 statements, else each group after a `=>`, as in a `macro_rules!` rule's body, \
-                 where `$name` reads as `name`, a `$name` that the same arm's matcher declares \
-                 `:vis` goes, and `$( .. )*` reads as what it repeats, once; such a body that \
-                 parses as none of these is read as named fields, match arms or parameters, \
-                 and tokens that parse as none of these either are not read. An arm, of a \
-                 `macro_rules!` or of another call read by its arms, whose matcher takes \
-                 100,000 steps or more to read, or whose body takes more than 100,000, about \
-                 one per token, is reported as too large to read, and so is a call, by its bare \
-                 name, of a `macro_rules!` macro defined before it in the file whose tokens, or \
-                 the body of the arm they match, take 100,000 steps or more to read flat. A \
-                 name that a call passes to \
-                 a `macro_rules!` macro defined before it in the file, for its body to declare \
-                 (`make_fn!(tmp)` with `fn $name() {}`), is read as a declaration: the call is \
-                 matched against the arms, and an identifier that a fragment holds alone and \
-                 binds to a `$name` counts where the body declares a name with it, after `fn`, \
-                 `let`, `struct`, `enum`, `union`, `trait`, `type` or `mod`, after `const` or \
-                 `static` with a `:` after the name (not in `*const $t` or `&'static $t`), \
-                 between `for` and `in`, or as a field (a struct's, a union's or a variant's), \
-                 a parameter, a variant, a closure's parameter, the whole pattern of an \
-                 arm in a `match`'s braces (`$name =>`, but not a name that starts with an \
-                 upper-case letter, which the arm matches as a constant), a type generic \
-                 parameter (`fn f<$t>`, `impl<$t>`) or a `use` rename (`use a as $n`). A \
-                 `pat` fragment that holds more tokens (`mut tmp`) binds the names of its \
-                 pattern, at a site where a pattern binds names. It is read at no other \
-                 site: not inside a larger pattern (`let ($name, b)`), not before the last \
-                 alternative of an or-pattern, and not as a lifetime generic \
-                 parameter, since a `lifetime` fragment binds no name; nor when another \
-                 fragment holds more tokens. A call of a macro defined \
-                 elsewhere, or called through a path, \
-                 passes no names, and neither does a call that tidy's reading of the arms \
-                 does not match: an arm with a nested \
-                 repetition, a fragment such as `ty` that a group or another fragment \
-                 follows in the matcher, or an `expr` that holds the next literal of the \
-                 matcher in a turbofish or a closure's parameters (a `ty`, `path` or `pat` \
-                 reads past it inside `<` .. `>`), or a repetition of literal tokens before \
-                 the same literal (`$(a)* a`), since a repetition gives no repeat back. For a \
-                 macro whose body declares a name with a `$name`, such a call is reported, \
-                 unless it is inside a `macro_rules!` body, which is read rewritten, \
-                 and so are `#[macro_export]` on the macro, a `use` of it, and a module in \
-                 another file after it, which let it be called from another file or through \
-                 a path; so is `#[macro_use]` on a module in another file. An \
-                 acronym in \
-                 capitals before an \
-                 abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
-                 in type names, and so does a name in capitals without `_` (`TMPDIR`).",
-        reference: "TIGER_STYLE.md, Naming",
-    },
     Rule {
         identifier: "adr-changed",
         kind: RuleKind::Source,
@@ -258,29 +178,30 @@ pub const RULES: &[Rule] = &[
     Rule {
         identifier: "assertion-shape",
         kind: RuleKind::Source,
-        summary: "No `assert!` or `debug_assert!` has a condition `a == b`, `a != b` or \
-                  `a && b`: write `assert_eq!`, `assert_ne!` or one assertion per condition, \
-                  or their `debug_` forms.",
-        detail: "Parses the condition of every `assert!` and `debug_assert!`, whatever its \
-                 path, and reads the operator at its top, so `assert!(!(a && b))` and a \
-                 disjunction of comparisons are not reported. A comparison with a float literal \
-                 on either side, such as `assert!(x == 0.0)` or `assert!(x != -1.0)`, is not \
-                 reported: it is left to `clippy::float_cmp`, which allows 0.0 and infinities \
-                 as sentinels. The rule sees no types, so it does report `==` or `!=` between \
-                 two float values that are not literals, and its message \
-                 says to compare floats within a named tolerance, because `float_cmp` does not \
-                 look inside `assert_eq!`. Exempt: const contexts (constants, statics, \
+        summary: "In `crates/` and `apps/`, no `assert!` or `debug_assert!` has a condition \
+                  `a == b`, `a != b` or `a && b`: write `assert_eq!`, `assert_ne!` or one \
+                  assertion per condition, or their `debug_` forms.",
+        detail: "Clippy's `manual_assert_eq` is silent when the assertion has a message, which \
+                 every nami assertion has. Parses the condition of every `assert!` and \
+                 `debug_assert!`, whatever its path, and reads the operator at its top, so \
+                 `assert!(!(a && b))` and a disjunction of comparisons are not reported. A \
+                 comparison with a float literal on either side, such as `assert!(x == 0.0)` or \
+                 `assert!(x != -1.0)`, is not reported: it is left to `clippy::float_cmp`, which \
+                 allows 0.0 and infinities as sentinels. The rule sees no types, so it does \
+                 report `==` or `!=` between two float values that are not literals, and its \
+                 message says to compare floats within a named tolerance, because `float_cmp` \
+                 does not look inside `assert_eq!`. Exempt: const contexts (constants, statics, \
                  `const fn` bodies and `const` blocks), where `assert_eq!` cannot run, and \
                  `lints/ui/`, whose files are compiler test input. It also reads an assertion \
                  inside another macro's tokens, such as a `macro_rules!` body or a closure in \
                  another `assert!`'s condition, where a metavariable `$a` reads as `a` and a \
                  repetition with a separator, at any depth, reads as written out twice: \
-                 `assert!($($c)&&+)` is a conjunction, but not when a logical or joins it to \
-                 the rest of the condition, and `assert!($x == [$($e),*])` an equality. Not \
-                 read: a condition that does not parse as an expression, such as a repetition \
-                 whose operator an `=` joins, `$($c)*==1`, a condition bound to a name first, \
-                 as in `let both = a && b; assert!(both)`, and an assertion inside a macro's \
-                 tokens spelt as a raw identifier, `r#assert!`.",
+                 `assert!($($c)&&+)` is a conjunction, but not when a logical or joins it to the \
+                 rest of the condition, and `assert!($x == [$($e),*])` an equality. Not read: a \
+                 condition that does not parse as an expression, such as a repetition whose \
+                 operator an `=` joins, `$($c)*==1`, a condition bound to a name first, as in \
+                 `let both = a && b; assert!(both)`, and an assertion inside a macro's tokens \
+                 spelt as a raw identifier, `r#assert!`.",
         reference: "TIGER_STYLE.md, Assertions",
     },
     Rule {
@@ -337,87 +258,6 @@ pub const RULES: &[Rule] = &[
                  decode escapes. Not seen: `.bazelignore`, `.bazelrc` and the `bazel/` macros, \
                  which are left to review.",
         reference: "ADR-20261204-1031",
-    },
-    Rule {
-        identifier: "callbacks-last",
-        kind: RuleKind::Source,
-        summary: "A parameter that is a callback comes after every parameter that is not.",
-        detail: "A callback is a parameter whose type is a function pointer, an `impl` or `dyn` \
-                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its `impl` \
-                 block or of its trait that one of those bounds inline or in a `where` clause, \
-                 behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`, and through the \
-                 type aliases that the file declares outside function bodies, seven wrappers, \
-                 aliases and type arguments deep at most. A path to an alias is read as Rust \
-                 reads it, from the function's module or the alias's, through `self` and `super`, \
-                 so an alias of another module applies only through a path; a `use` is not \
-                 followed, since another under another `cfg` may lead elsewhere. A type parameter \
-                 shadows an alias or a module of its name, so a path that starts at one names no \
-                 alias: the function's, in a parameter's type, and the alias's own, in an alias's \
-                 type, which names no parameter of the function. An alias's type parameter stands \
-                 for the type argument that the path to the alias binds to it, read where that \
-                 path is written, so `Hold<fn()>` with `type Hold<T> = Box<T>;` is a callback, \
-                 or for its default if the path leaves it out, read where the alias is written \
-                 (`Hold<u32>` with `type Hold<T, U = fn()> = Box<U>;`). The path's type and \
-                 const arguments take the alias's type and const parameters in order, as in \
-                 Rust, so a const argument written as a path takes its const parameter's place; \
-                 a path with more arguments than the alias has parameters, or fewer than it has \
-                 without a default, binds none. An alias is read only where nothing else can \
-                 take its name, as far as the file shows. Outside function bodies and its test \
-                 modules, those whose attributes are exactly `#[cfg(test)]` and doc comments, the \
-                 file holds no glob `use`, no `mod` item with an attribute other than a doc \
-                 comment, and no `use` of the alias's name or of a module's on its path, with a \
-                 leading `::` or without. There, the alias is the file's only alias of its name, \
-                 declared once, with no `cfg` or `cfg_attr`; no other item is at its path; and no \
-                 macro is invoked as an item, and no attribute other than the compiler's or derive \
-                 other than the standard library's is, in its module or in one around it. No alias \
-                 is read in a test module or through a path into one, either. No alias is read \
-                 either for a `crate::` path, which the file may not be the root of, or in a \
-                 function inside a block, such as a function body or a constant's, or in a macro's \
-                 tokens. Anywhere else, the parameter is read as without aliases. Reads free \
-                 functions, inherent methods and a trait's own methods, in every crate and in \
-                 tests, `lints/ui/` included, but not the methods of an `impl Trait for Type` \
-                 block, whose trait chose the order. Reports the first callback that a later \
-                 parameter that is not a callback follows; several callbacks at the end are fine. \
-                 Does not see a callback inside another type (`Vec<fn()>`), or behind a trait \
-                 other than the three. Known limits, each of which reads the parameter as without \
-                 aliases, so it misses only a callback that an alias hides: a type alias declared \
-                 in another file, or imported from one, is not resolved, because the rule reads \
-                 one file; nor is an alias that is not read above. The workspace rule \
-                 `callbacks-last-imported` reads the first through the crate's aliases, and a \
-                 `crate::` path and a `use` that the first leads to, as far as its row says.",
-        reference: "TIGER_STYLE.md, Naming",
-    },
-    Rule {
-        identifier: "callbacks-last-imported",
-        kind: RuleKind::Workspace,
-        summary: "`callbacks-last`, with a parameter's type also read through the type aliases \
-                  that other files of its crate declare.",
-        detail: "Reports a parameter list that `callbacks-last` passes and that breaks it once a \
-                 parameter's type is read, after the file's own aliases, through an alias of \
-                 the crate, as `callbacks-last` reads one in every other respect. The crates \
-                 are those of `orphan-module`'s roots, among the files of the source walk; a \
-                 file is read only where the `mod` chains from the roots reach it exactly once, \
-                 through `mod` items whose attributes are all doc comments, inline or not, so a \
-                 file behind a `cfg`, a `#[cfg(test)] mod tests;` or a `#[path]` is not read, \
-                 and nor is one that two roots reach. An alias of the crate is a file's alias \
-                 that `callbacks-last` would read where it is declared, at the path of its \
-                 file's module and its own path inside the file, unless two are at that path. \
-                 A path in a parameter's type, outside a block and a macro's tokens, names it \
-                 when it starts with `crate`, `self` or `super`, read from the crate's root or \
-                 the function's module; when it starts at a name that a `use` of the \
-                 function's module brings in, read from where that `use` leads, if it is the \
-                 module's only `use` of the name, has no `cfg` or `cfg_attr` and no leading \
-                 `::`, and the module holds no glob `use`; or when it has two segments or more \
-                 and starts at a module that the function's module declares. Only in a file \
-                 with no glob `use` and no `mod` item with an attribute other than a doc \
-                 comment, outside its test modules, those whose attributes are exactly \
-                 `#[cfg(test)]` and doc comments, and in a function outside those, in no \
-                 module where a macro may declare an item. Known limits, each of which misses \
-                 only a callback that an alias hides: the alias's own type is read through no \
-                 further alias, so an alias of an alias in another file is not seen; a `use` \
-                 that leads to another `use`, such as a re-export, is not followed; and a file \
-                 that the rule does not read above is read as `callbacks-last` reads it.",
-        reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
         identifier: "cargo-config-override",
@@ -556,58 +396,20 @@ pub const RULES: &[Rule] = &[
     Rule {
         identifier: "comment-history",
         kind: RuleKind::Source,
-        summary: "No Rust comment names an issue or pull request number (`#<n>`) or a review \
-                  round (`round <n>`): comments describe the code as it is.",
+        summary: "No Rust comment names an issue or pull request number (`#<n>`): comments \
+                  describe the code as it is.",
         detail: "It reads every `//`, `///` and `//!` comment, not block comments, and matches \
-                 each block of one kind on consecutive lines as one text, so a reference that \
-                 is wrapped over two lines is found. Code is not read: in a doc comment, the \
-                 lines of each ``` or ~~~ fenced block that a fence closes, found as rustdoc \
-                 finds them (`tokens::fenced_code_lines`): in block quotes, list items and \
-                 footnote definitions too, but not inside an HTML block, and not a fence \
-                 indented as code (a fence that nothing closes, or that the end of its list \
-                 item or quote leaves open, is plain text, and `//` comments have no fences); \
-                 and each code span, \
-                 which opens at a run of backticks and closes at the next run of the same \
-                 length in its paragraph, as in Markdown; a backtick that \
-                 nothing closes is plain text, so a number after it is reported. \
+                 each block of one kind on consecutive lines as one text. Code is not read: in \
+                 a doc comment, the lines between two ``` lines (a block with an odd number of \
+                 them has no fence), and in any comment each code span, which opens at a run of \
+                 backticks and closes at the next run of the same length in its paragraph; a \
+                 backtick that nothing closes is plain text, so a number after it is reported. \
                  `lints/ui/` is exempt, because its files are compiler test input, and so is a \
                  fixture's virtual-path line. Not reported, and left to review: history \
-                 without a number, such as \"used to\" or \"review of the head\", whose words \
-                 also describe the review code itself; a number written without `#`, such as \
-                 \"PR 51\", which tests use for their own data; a number inside a span that a \
-                 stray backtick opens and a later one closes, or that a backslash-escaped \
-                 backtick opens. Reported though it may be meant as prose or code: a number in \
-                 an indented code block, and \"round 2 places\"; write \"round to 2 places\".",
-        reference: "TIGER_STYLE.md, Comments, docs and commits",
-    },
-    Rule {
-        identifier: "comment-sentence",
-        kind: RuleKind::Source,
-        summary: "A Rust comment on a line of its own is a sentence: its block starts with a \
-                  capital letter or a code span and ends with `.`, `:`, `?` or a code block.",
-        detail: "Reads every `//`, `///` and `//!` comment that no code precedes on its line, \
-                 and takes each run of one kind on consecutive lines as one block, as \
-                 `comment-history` does. Lines with no prose at either end are skipped: blank \
-                 ones, rulers such as `// -----`, one character three times or more, and \
-                 cargo-gamma's markers, `// #[gamma::skip(reason = ..)]`, which it reads from \
-                 a comment (ADR-20261204-1926): a line that starts with `#[gamma::` and ends \
-                 with `]`. Any other `// #[..]` line is read. It \
-                 checks only the block's first and last characters, so a sentence inside it \
-                 may start in lower case or end without a stop. A block may also start with a \
-                 numeral, an intra-doc link to code such as ``[`check`]``, or, in a doc \
-                 comment, a Markdown heading, and a sentence in parentheses may end the block \
-                 as `.)`. A block ends with a code block when its last line closes a fenced \
-                 block of a doc comment, found as `comment-history` finds them. A lower-case \
-                 name such as `gh` or `cargo-mutants` cannot start a block: write \
-                 `The gh program ..` or put it in a code span. \
-                 Exempt: \
-                 end-of-line comments, which can be phrases, `lints/ui/`, whose files are \
-                 compiler test input, and two headers on a file's first line: a fixture's \
-                 `// path: ..` line, and the random name, `// r` and eight lower-case hexadecimal \
-                 digits, that the ratchet puts in its place. Any other first line is read. Both \
-                 forms are matched by their text, so a source file whose first line is one of \
-                 them is exempt there too. Not \
-                 read: block comments (`/* .. */`).",
+                 without `#<n>`, such as \"used to\", \"PR 51\" or \"round 14\" of a review, and \
+                 a number inside a span that a stray backtick opens and a later one closes, or \
+                 that a backslash-escaped backtick opens. Reported though it may be meant as \
+                 code: a number in an indented code block or a ~~~ fence.",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
@@ -717,105 +519,6 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
-        identifier: "doc-attribute-value",
-        kind: RuleKind::Source,
-        summary: "A doc attribute's value is a string literal: `#[doc = \"..\"]` or a doc \
-                  comment, not `#[doc = include_str!(..)]` or `#[doc = concat!(..)]`.",
-        detail: "Every Rust file that tidy walks. rustdoc compiles the doctests of the text a \
-                 doc attribute's value expands to, but `tokens::doctests`, which \
-                 `float-literal-form` and `target-cfg` read, takes that text only from a string \
-                 literal (#847), so the rule reports every other value: a macro call, a \
-                 metavariable such as `$text` in a macro body, or any other token. It reads \
-                 each attribute group after `#` or `#!` that starts `doc =`, outer or inner, \
-                 and each attribute inside a `cfg_attr`, nested ones included, whatever the \
-                 condition, in every token sequence of the file, macro bodies included. It \
-                 reads each comma-separated element of a macro call's arguments too, \
-                 `name!(..)`, `name![..]` or `name! {..}`, so a doc attribute that a macro \
-                 builds from a `$m:meta` fragment, `#[$m]`, is reported where its caller \
-                 writes `doc = ..`; not in the arguments of the standard format macros, such \
-                 as `format!`, `println!`, `panic!` and `assert_eq!`, where `doc = ..` is a \
-                 named format argument (`text::FORMAT_MACROS`). A raw string is a string \
-                 literal. `#[doc(..)]`, such as `#[doc(hidden)]`, holds no text and is not \
-                 read. Not seen: a `doc = ..` that \
-                 a macro assembles from smaller fragments, such as `#[$name = $value]`, and \
-                 one that a function-like macro's caller writes other than as one element of \
-                 its arguments.",
-        reference: "ADR-0033",
-    },
-    Rule {
-        identifier: "doc-tag",
-        kind: RuleKind::Source,
-        summary: "Every mechanism tag in `docs/TIGER_STYLE.md` has a known form and names a tidy \
-                  rule, a lint that is switched on, or a planned mechanism that exists.",
-        detail: "Reads the tags in backticks from the first `## ` heading on, outside fenced code \
-                 blocks, and reports every fence line that readers may take differently, and every \
-                 line that starts an HTML block, as `doc-tool-name` does, because such a line \
-                 decides which tags are read. A foreign \
-                 gate (`--policy`) skips the `[tidy:<name>]` and `[planned:<name>]` tags, whose \
-                 names this binary's registry decides, and checks the others against the tree's \
-                 own lint tables and `lints/` declarations.",
-        reference: "TIGER_STYLE.md, How rules are enforced",
-    },
-    Rule {
-        identifier: "doc-tool-name",
-        kind: RuleKind::Source,
-        summary: "The rules of `docs/TIGER_STYLE.md` do not name a checking tool in their prose: \
-                  the tag names the mechanism, and what it sees and misses is in the registry and \
-                  in this document.",
-        detail: "Read from the first `## ` heading on, outside fenced code blocks, line by line \
-                 and ignoring case. A code block closes as in CommonMark, at a bare fence of its \
-                 opening fence's character (backtick or tilde) that is at least as long. From the \
-                 top of the guide, the legend included, every fence-like line (three or more \
-                 backticks or tildes) is reported unless it is a plain three-backtick fence, alone \
-                 on its line after fewer than four columns of spaces or tabs, that opens a block, \
-                 with an info string or none, or a bare one that closes it: a tilde or longer \
-                 fence, a fence-like line inside a block, a line that starts like a fence but is \
-                 inline code, a fence indented four or more columns, a fence after a list or \
-                 block-quote marker on its line, such as `- ` or `> ` before three backticks, a \
-                 fence after a whitespace character other than a space or a tab, a line inside a \
-                 block that holds more than spaces and tabs and is indented less than its opening \
-                 fence, which in a list item ends the block, and a fence whose block never closes. \
-                 So is every line outside a code block that starts an HTML block (`<` and then a \
-                 letter, `/`, `!` or `?`, after any list or block-quote markers), other than an \
-                 HTML comment that closes on its line (the line holds `-->`), because CommonMark \
-                 reads the lines after it as raw HTML, fences included. On a guide with none of \
-                 these, CommonMark, at the top level or in a list item, and a reader that toggles \
-                 at every line that starts with three backticks agree on which lines are fenced \
-                 code, so no rule line is read as code without a report. Indented code, which has \
-                 no fence, is read as rule lines and checked as prose. It reports the words \
-                 `tidy`, `clippy`, `dylint`, `rustfmt`, `rustc`, `lints`, `nextest`, `miri`, \
-                 `cargo-deny` and `cargo-mutants`, and the phrases `cargo deny`, `cargo mutants` \
-                 and `the lint`, as whole words in the prose outside code spans. A dash ends a \
-                 word, so `clippy-clean` is reported. A code span counts when one of its commands \
-                 runs that tool. Commands end at `;`, `&`, pipes and parentheses outside quotes, \
-                 and quotes around a word are dropped. A command runs the tool when the tool's \
-                 name comes first, alone or followed by arguments, after any `VAR=value` words, \
-                 the wrappers `command`, `env`, `exec`, `nice`, `sudo`, `time`, `timeout \
-                 <duration>` and `rustup run <toolchain>` with their options, and a runner \
-                 (`just`, `cargo` or `cargo xtask`) with the options that precede the tool \
-                 (`+nightly`, `--locked`, `--color always`), such as `cargo xtask tidy` or `cd x \
-                 && env -u A just dylint`; so a tag, `clippy.toml` and `clippy::float_cmp` are not \
-                 reported. A word after an option is read both as its value and as the command. \
-                 `rustup`'s options may come before `run`, as in `rustup -v run stable`. When a \
-                 quote never closes, words end at whitespace and at those characters wherever they \
-                 are, and quotes around a word are still dropped, so `'tidy` is reported. `just` \
-                 alone is left out because it is an everyday English word. A rule line with an odd \
-                 number of backticks is reported too, because a code span that runs across lines \
-                 would swap code and prose. Known false positives, which have to be reworded: tidy \
-                 as an English adjective, lints as a verb, and a span such as `cargo --locked \
-                 build tidy`, where `build` could be the value of `--locked`, and a fence indented \
-                 four or more columns inside a list item, which CommonMark reads as a fence, and a \
-                 line that starts with `<` and a letter but no HTML block, such as a paragraph \
-                 line that starts with `<span>` or an incomplete tag, which CommonMark reads as \
-                 text. Not seen: a phrase broken across two lines; other wrappers, such as \
-                 `xargs`; a quote inside a word, as in `cargo cl\"ip\"py`; a command substitution \
-                 inside double quotes; a command passed as one quoted argument, as in `env -S \
-                 \"cargo clippy\"`; and prose that describes a check without naming its tool, such \
-                 as a list of the syntax a rule reports. A foreign gate (`--policy`) runs this \
-                 rule too, because it reads only the style guide's text.",
-        reference: "TIGER_STYLE.md, How rules are enforced",
-    },
-    Rule {
         identifier: "document-suppression",
         kind: RuleKind::Workspace,
         summary: "No document holds a suppression, an `expect(...)` lint suppression or a \
@@ -899,102 +602,6 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0006, ADR-20261204-1926, ADR-20261217-1032",
     },
     Rule {
-        identifier: "extern-crate-std",
-        kind: RuleKind::Source,
-        summary: "No `extern crate std` in `crates/kernels` or `crates/base`, which are \
-                  `no_std`.",
-        detail: "On the host a `#![no_std]` crate still builds `extern crate std;`, and then \
-                 `std::vec::Vec` allocates in the library; only the bare-metal build \
-                 (`//bazel:bare_metal`) rejects it there. Reads every `extern crate` item of a \
-                 file under either crate, in nested modules and test code too, and reports \
-                 a crate name of `std` or `r#std`, so `extern crate std as other;` and \
-                 `extern crate r#std;` are reported. A `std::` path is not: test builds link \
-                 `std` without the declaration, and the library cannot name `std` without it. \
-                 It misses a declaration that a macro writes out, which only a macro's \
-                 expansion shows. `alloc-free-crate` covers `alloc` in the same crates.",
-        reference: "ADR-0003",
-    },
-    Rule {
-        identifier: "file-kind",
-        kind: RuleKind::Workspace,
-        summary: "Every file of the tree has an extension or a name that \
-                  `xtask/src/tidy/workspace.rs` lists.",
-        detail: "Reads the path of every file of the tree walk (`executable` says which). \
-                 Allowed: the extensions `.bazel`, `.bzl`, `.fixture`, `.frozen`, `.json`, \
-                 `.lock`, `.md`, `.rs`, `.sh`, `.stderr`, `.toml`, `.txt` and `.yml`; the names \
-                 `.bazelignore`, `.bazeliskrc`, `.bazelrc`, `.bazelversion`, `.gitignore`, \
-                 `.gitkeep`, `CODEOWNERS`, `LICENSE` and `justfile`; and Bazel's two \
-                 `bazel/build_info_*.env` files, the `.snapshot` files in \
-                 `xtask/fixtures/tidy/`, and four kinds of binary file, each at any depth below \
-                 its directory: the `.png` files in `docs/branding/` and in an app's \
-                 `apps/<name>/tests/golden/` that start with the PNG signature, and, in \
-                 `crates/ndf/tests/fixtures/`, the files named `blocks` that start with \
-                 `NDFBLOCK` and the files named `data-` and exactly three digits, whatever they \
-                 hold. `.git-blame-ignore-revs` is not allowed (ADR-20261202-0710).",
-        reference: "TIGER_STYLE.md, Tooling",
-    },
-    Rule {
-        identifier: "file-size",
-        kind: RuleKind::Workspace,
-        summary: "No file of the tree is larger than 256 KiB, but those that `LARGE_FILES` in \
-                  `xtask/src/tidy.rs` lists.",
-        detail: "Reads the size of every file of the tree walk (`executable` says which). \
-                 Listed: `MODULE.bazel.lock` and `docs/branding/wordmark-dark.png`. Its code is \
-                 core, in `xtask/src/tidy.rs`, since a workspace case over 256 KiB would put a \
-                 large file in the repository.",
-        reference: "TIGER_STYLE.md, Tooling",
-    },
-    Rule {
-        identifier: "float-eq-in-eq-fn",
-        kind: RuleKind::Source,
-        summary: "In nami crates outside tests, no `==` or `!=` with a float operand in a function \
-                  whose name contains `eq` or is `ne` or `is_nan`, where clippy's `float_cmp` is \
-                  silent.",
-        detail: "Without types, a float operand is a float literal, an `f32`/`f64` constant such \
-                 as `f64::NAN`, a cast to `f32`/`f64`, or a parameter, `let` or closure parameter \
-                 declared `f32`/`f64` or an array or slice of them (or a reference to one), \
-                 indexed or not, until a `let`, closure, `match` arm or `for` rebinds the name. \
-                 Stricter than clippy on purpose: an exact `== 0.0` is reported too. Not seen: \
-                 fields, `Option<f64>`, untyped locals, call results, macro arguments. A float \
-                 parameter rebound by `if let` or `while let` is a false positive.",
-        reference: "ADR-0006",
-    },
-    Rule {
-        identifier: "float-literal-form",
-        kind: RuleKind::Source,
-        summary: "A float literal with an exponent has a fractional mantissa: `1.0e-12`, not \
-                  `1e-12`.",
-        detail: "Every Rust file that tidy walks. The rule reads every token of the file, macro \
-                 bodies included, and reports a decimal float literal with an exponent and no \
-                 digit after a decimal point before it, such as `1e-12` or `1_000E3`. It reads \
-                 the code of each doctest too, hidden lines included (`tokens::doctests`): each \
-                 code block of a doc comment, the doc attributes in a `cfg_attr` included, that \
-                 rustdoc compiles. The comment is unindented as rustdoc does it, and its blocks \
-                 are found as `CommonMark` finds them, in block quotes, list items and footnote \
-                 definitions too. An indented block is compiled; a fenced one by its tags, read \
-                 as rustdoc's `TagIterator` reads them, without comments `(..)` and attribute \
-                 blocks `{..}`, and by the rule of its `LangString::parse` on the stable \
-                 toolchain (`tokens::compiles_block`). Not seen there, although rustdoc compiles \
-                 it (#847): a doc attribute whose value is not a string literal, such as \
-                 `include_str!(..)`, which `doc-attribute-value` reports instead, but for the \
-                 cases its detail lists as not seen. Read, \
-                 although rustdoc does not compile it: a doc attribute in a `cfg_attr` whose \
-                 condition fails in doctests, such as `not(doctest)`, and a code block inside \
-                 an HTML block, which is read as a paragraph. \
-                 `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which the \
-                 compiler rejects. The plan's second half, no suffix where an annotation already \
-                 fixes the type, was dropped: it needs types in general, for a function \
-                 argument, a field or an operand, and ADR-0033, point 10, does not ask for it.",
-        reference: "ADR-0033",
-    },
-    Rule {
-        identifier: "function-length",
-        kind: RuleKind::Source,
-        summary: "Functions are at most 70 physical lines, closures included.",
-        detail: "",
-        reference: "TIGER_STYLE.md, Scope and size",
-    },
-    Rule {
         identifier: "gamma-reason",
         kind: RuleKind::Source,
         summary: "Each cargo-gamma directive carries a reason, `reason = \"...\"`.",
@@ -1024,79 +631,6 @@ pub const RULES: &[Rule] = &[
                  `env::vars()` by a prefix. Not read either: a doctest, whose code is the text \
                  of a doc comment.",
         reference: "ADR-20261204-1926",
-    },
-    Rule {
-        identifier: "host-program",
-        kind: RuleKind::Source,
-        summary: "No string literal names a program by its path, outside the base of \
-                  `bazel/hermetic.sh`: a crate test under Bazel has an empty `PATH`, which does \
-                  not stop `/usr/bin/git`.",
-        detail: "Reads every string and byte string literal of every Rust file that tidy walks, \
-                 test code included. Reported: a literal that is, as a whole, an absolute path \
-                 into a directory named `bin` or `sbin`, whatever characters its segments hold \
-                 but whitespace, if none is empty \
-                 (`/usr/bin/git`, `/opt/homebrew/opt/python@3.12/bin/python3`); and in a \
-                 script, the command words of each line given by an absolute path. A script is \
-                 a literal that starts with `#!`, follows a literal `\"-c\"` \
-                 (`.args([\"-c\", ..])`), or is the first argument of `write_all` \
-                 (`stdin.write_all(b\"..\")`). Its command words are a `#!` line's \
-                 interpreter (`#!/usr/bin/python3`), and each line's command after any \
-                 `NAME=value` words and an `exec`, without quotes around it \
-                 (`GIT_TRACE=1 /usr/bin/git`, `exec \"/usr/bin/git\"`), with the command that \
-                 an `env` runs (`/usr/bin/env /usr/bin/git`). Allowed: the base programs that \
-                 `HERMETIC_BASE` lists for both systems, in `/bin`, `/usr/bin` or their `sbin` \
-                 (`/bin/sh`, `/usr/bin/env`); `/opt/homebrew/bin/bash` is reported. A literal \
-                 that only mentions such a path among other text (`run: /usr/bin/just check`), \
-                 or a relative path, names no program, so the Rust text `#![..]`, whose `#!` is \
-                 followed by no absolute path, names none; nor does a command word with an \
-                 empty segment or a character other than letters, digits and `._+-@` in a \
-                 segment, so the Rust text `#!//`, `#!//c` and `#!/**/[..]` names none. Known \
-                 limits: a path built at run time, such as `format!(\"{prefix}/git\")` or \
-                 `Path::new(\"/usr/bin\").join(\"git\")`, is not seen, nor a whole literal that \
-                 is a path to a program outside a `bin` or `sbin` directory (`/usr/libexec/x`; \
-                 in a script, the command words are read wherever their directory is), nor in \
-                 a script a command after another on its line (`cd a && /usr/bin/git`, \
-                 `$(/usr/bin/git)`), a command word joined to other characters \
-                 (`/usr/bin/git;`) or a command after an `env` option with an argument \
-                 (`env -u HOME /usr/bin/git`), nor a script handed to a shell through a \
-                 variable or a function (`shell(script)` that runs `sh -c`). A checked-in \
-                 shell file that a test runs is read by `shell-host-program`. The base list is \
-                 a copy of the list that `HERMETIC_BASE` in `bazel/hermetic.sh` gives for \
-                 both systems, and a test in `xtask/tests/bazel_hermetic.rs` fails when the two \
-                 differ.",
-        reference: "ADR-20261207-0215",
-    },
-    Rule {
-        identifier: "ignore-reason",
-        kind: RuleKind::Source,
-        summary: "`#[ignore]` carries a reason.",
-        detail: "",
-        reference: "ADR-0006",
-    },
-    Rule {
-        identifier: "kernel-float-alias",
-        kind: RuleKind::Source,
-        summary: "In `crates/kernels` outside tests, a type alias of `f64`, or of a slice or an \
-                  array of `f64`, is named only in its own file, where `kernel-shape` reads it: \
-                  it or an inline module around it is private, and the file has no out-of-line \
-                  `mod` and no `pub use`.",
-        detail: "`kernel-shape` reads one file, so it reads an output's type only through the \
-                 aliases of that file; an alias that another file names would hide an output \
-                 from it, also as the element of `&mut [Value]` there. An alias of `f64` stands \
-                 for `f64` or another alias of `f64`, through references and parentheses, so \
-                 `&'static mut f64` counts too. An alias of float storage is a slice or \
-                 an array, nested, through references, parentheses and the file's other \
-                 aliases, of `f64`, of an alias of `f64` or of one of its own type parameters, \
-                 which may stand for `f64`. Aliases \
-                 are read by the last segment of their path, so another alias of the same name \
-                 in the file counts too. An alias is reported when it and every inline module \
-                 around it have a visibility written out, `pub(self)` included, or when the \
-                 file has an out-of-line `mod` (under `#[cfg(test)]` too, as its file is checked \
-                 as code), whose file can name the alias through `super::`, or a `use` with a \
-                 visibility written out, which can re-export it. Aliases inside blocks and in \
-                 test modules, and files under `tests/`, are not read. Known limits: an alias \
-                 that a macro declares, and an associated type, are not seen.",
-        reference: "TIGER_STYLE.md, Numerical code",
     },
     Rule {
         identifier: "kernel-indirection",
@@ -1171,68 +705,6 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Numerical code",
     },
     Rule {
-        identifier: "kill-program",
-        kind: RuleKind::Source,
-        summary: "No Rust source names the `kill` program in a string, so none runs it: a \
-                  process group is killed with `rustix::process::kill_process_group`, which \
-                  the hermetic Bazel build need not pin.",
-        detail: "Reads every string and byte string literal of every Rust file that tidy walks, \
-                 test code and macro bodies included. Reported: a literal, plain or raw, whose \
-                 value is exactly `kill`, wherever it stands, since a literal that names the \
-                 program reaches `Command` however it is passed: directly \
-                 (`Command::new(\"kill\")`), wrapped (`OsStr::new(\"kill\")`, \
-                 `format!(\"kill\")`), through a helper that runs the program it is given, in \
-                 this file or another (`run(\"kill\", ..)`), through a constant \
-                 (`const KILL: &str = \"kill\";`), under an alias of `Command` \
-                 (`Cmd::new(\"kill\")`), or as an argument of another program \
-                 (`Command::new(\"env\").arg(\"kill\")`). A path to `kill` \
-                 (`Command::new(\"/bin/kill\")`) is not read here: `host-program` reports one \
-                 into a `bin` or `sbin` directory. Doc attributes are read too, so a doc \
-                 comment whose whole text is `kill`, which the lexer writes as \
-                 `#[doc = \"kill\"]` (`///kill`), is reported; `/// kill` is not. Not read: a \
-                 literal that holds `kill` among other text. So the shell's built-in \
-                 `kill` in a script, which runs no program and is how a test stops a stand-in \
-                 for a hung tool (`sh -c \"kill -STOP $$\"`), passes. That does not make the \
-                 built-in fine for a process group: ADR-20261206-1448 rejects \
-                 `sh -c 'kill -KILL -<pgid>'` too, and that form, like a script that runs the \
-                 program (`sh -c \"exec kill 1\"`), is left to review. Known limits, each a \
-                 deliberate act: a name built from parts, as the code compiles or as it runs \
-                 (`concat!(\"ki\", \"ll\")`, `[\"ki\", \"ll\"].concat()`), which is also how \
-                 this rule's own source spells it.",
-        reference: "ADR-20261206-1448",
-    },
-    Rule {
-        identifier: "line-length",
-        kind: RuleKind::Source,
-        summary: "Lines in Rust sources are at most 100 columns.",
-        detail: "rustfmt cannot wrap long string literals or comments, so tidy checks the limit.",
-        reference: "TIGER_STYLE.md, Style by the numbers",
-    },
-    Rule {
-        identifier: "lint-library-order",
-        kind: RuleKind::Source,
-        summary: "In the lint library, each list that a new lint adds to is sorted by name, so \
-                  that two pull requests that add lints whose names sort into different places \
-                  edit different lines.",
-        detail: "Applies to the Rust files below `lints/src/`. The lists are the lints that \
-                 `lib.rs`'s inner doc comment lists, as items that start with `- ` and the \
-                 lint's name in backticks, the lint declarations \
-                 (`declare_lint!`, `declare_tool_lint!`, by the name after `pub`), the \
-                 `declare_lint_pass!` items, the `impl`s of `LateLintPass` and `EarlyLintPass` \
-                 (by type), and, in a top-level function `register_lints`, the lints that its \
-                 `register_lints(&[..])` statements name, in order across statements, and the \
-                 passes that its `register_late_lint_pass` and `register_early_lint_pass` \
-                 statements register (the last path of one segment in the argument). Names \
-                 compare in lower case without underscores, so `NAMI_FLOAT_REDUCTION`, \
-                 `NamiFloatReduction` and `nami_float_reduction` sort alike; two names equal \
-                 that way are reported as a repeat. A `register_lints` call that names more than \
-                 one lint is reported too. The `mod` lines are left to rustfmt, which sorts \
-                 them. Not seen: items inside a module or behind a macro, registrations \
-                 nested in a block or a condition, and a pass registered through a path of \
-                 more than one segment, such as `Box::new(Pass::default())`.",
-        reference: "ADR-0022",
-    },
-    Rule {
         identifier: "magic-tolerance",
         kind: RuleKind::Source,
         summary: "In nami crates outside tests, a float literal in (0, 1e-6] appears only in the \
@@ -1243,9 +715,8 @@ pub const RULES: &[Rule] = &[
     Rule {
         identifier: "orphan-module",
         kind: RuleKind::Workspace,
-        summary: "Every `.rs` file lies in a Cargo package and is a crate root that Cargo \
-                  finds, or is reached from one through `mod` items, or is a compiled case or \
-                  one of Bazel's two sources.",
+        summary: "Every `.rs` file below `crates/` and `apps/` lies in a Cargo package and is a \
+                  crate root that Cargo finds, or is reached from one through `mod` items.",
         detail: "A package is a directory of the tree walk whose `Cargo.toml` has a `[package]` \
                  table, read as the manifest rules read a header (spaces, quotes, a trailing \
                  comment); the walk is `executable`'s. The roots are `build.rs`, `src/lib.rs`, \
@@ -1255,11 +726,8 @@ pub const RULES: &[Rule] = &[
                  inline modules too. A crate root and a `mod.rs` own their directory, any other \
                  `a.rs` owns `a/`. Not followed: `#[path]`, which ADR-20261202-1021 forbids, so \
                  the file it names is reported; a `mod` inside a function or written by a \
-                 macro; a root that a manifest names with `path`. Spared: the UI cases in \
-                 `lints/ui/`, which their test compiles one by one; the clippy fixtures in \
-                 `xtask/fixtures/clippy/`, which their test compiles as the modules of a crate \
-                 of its own; and Bazel's two sources in `bazel/dylint/`. Any other `.rs` file \
-                 outside a package is reported.",
+                 macro; a root that a manifest names with `path`. The tools' files are not read \
+                 (ADR-20261223-0701).",
         reference: "ADR-20261202-1021",
     },
     Rule {
@@ -1292,34 +760,6 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0011",
     },
     Rule {
-        identifier: "planned-task",
-        kind: RuleKind::Workspace,
-        summary: "Every planned mechanism has a task with the same id in a `tasks.json` under \
-                  `docs/exec-plans/active/`.",
-        detail: "",
-        reference: "ADR-0018",
-    },
-    Rule {
-        identifier: "qualifier-last",
-        kind: RuleKind::Source,
-        summary: "In nami crates, no binding, parameter, field, function or constant name starts \
-                  with a qualifier: `max_`, `min_`, `num_`, `n_`, `total_`, `count_`, \
-                  `first_`, `last_`, or the full spellings `maximum_`, `minimum_`, \
-                  `number_of_`.",
-        detail: "Compares in lower case and after leading underscores, so `MAX_STEPS` and \
-                 `_max_dt` are reported too. The message gives the \
-                 name with the qualifier last (`wave_speed_max`; `num_`, `n_` and \
-                 `number_of_` become `_count`, and `maximum_` and `minimum_` become `_max` \
-                 and `_min`). Exempt: a `#[test]` function's own name, which is a sentence. A \
-                 trait's names are not exempt: ADR-20261202-2241 lets only its short and \
-                 abbreviated names win. Does not read types, which a qualifier does not start, \
-                 nor `apps/`, which is outside the nami crates. Reads the names declared in a \
-                 macro call as `abbreviation` does, a name that a call passes to a \
-                 `macro_rules!` macro defined before it in the file for its body to declare \
-                 included.",
-        reference: "TIGER_STYLE.md, Naming",
-    },
-    Rule {
         identifier: "rules-doc",
         kind: RuleKind::Workspace,
         summary: "Nothing is committed at `docs/RULES.md`: `cargo xtask rules` prints the rules \
@@ -1350,33 +790,6 @@ pub const RULES: &[Rule] = &[
                  one line inside an inline table, `\"\"\"..\"\"\"`, that holds a lone quote is \
                  misread, with the keys after it.",
         reference: "ADR-0001",
-    },
-    Rule {
-        identifier: "shell-host-program",
-        kind: RuleKind::Source,
-        summary: "No checked-in shell file names a program by its path, outside the base of \
-                  `bazel/hermetic.sh`: a crate test that runs it under Bazel has an empty \
-                  `PATH`, which does not stop `/usr/bin/git`.",
-        detail: "Reads every file that tidy walks, other than a Rust file, that is named `*.sh` \
-                 or `*.bash`, or whose text starts with `#!`, those below `bazel/` included, \
-                 since xtask's tests run its wrappers (`xtask/tests/bazel_hermetic.rs`). A link \
-                 that points nowhere, a FIFO or a socket is not read. Reported: the command \
-                 words of each line given by an absolute path, as `host-program` reads a script \
-                 literal: the `#!` line's interpreter (`#!/usr/bin/python3`), and each line's \
-                 command after any `NAME=value` words and an `exec`, without quotes around it \
-                 (`GIT_TRACE=1 /usr/bin/git`, `exec \"/usr/bin/git\"`), with the command that \
-                 an `env` runs (`/usr/bin/env /usr/bin/git`), if its segments are not empty \
-                 and hold only letters, digits and `._+-@`. Allowed: the base programs that \
-                 `HERMETIC_BASE` lists for both systems, in `/bin`, `/usr/bin` or their `sbin` \
-                 (`/bin/sh`, `/usr/bin/env`). A comment line names none, since its command word \
-                 is `#`. Known limits, the same as `host-program`'s in a script: a command \
-                 after another on its line (`cd a && /usr/bin/git`, `$(/usr/bin/git)`), a \
-                 command word joined to other characters (`/usr/bin/git;`), a command after an \
-                 `env` option with an argument (`env -u HOME /usr/bin/git`), and a path built \
-                 at run time (`\"$prefix/git\"`) are not seen. Nor is a shell file in a \
-                 directory that the walk skips, such as `xtask/fixtures/`, where a test's own \
-                 checked-in script would go unread.",
-        reference: "ADR-20261207-0215",
     },
     Rule {
         identifier: "snapshot-draft",
@@ -1413,15 +826,14 @@ pub const RULES: &[Rule] = &[
                  amends it. A name that starts with `target_`, or is `unix` or `windows`, is \
                  reported anywhere inside the parentheses of a `cfg(..)` or `cfg_attr(..)` that \
                  starts a token sequence or follows a comma, as in an attribute, of a `cfg!(..)`, \
-                 and in the condition of each arm of a `cfg_select!`, macro bodies and the code \
-                 of doctests included, as `float-literal-form` reads them. A function named \
+                 and in the condition of each arm of a `cfg_select!`, macro bodies included. A \
+                 function named \
                  `cfg` called with an argument named so is a false positive. Not seen: a \
                  manifest's `[target.'cfg(..)']` tables, a build script's `CARGO_CFG_TARGET_*` \
                  variables, branches at run time on `std::env::consts` or \
                  `is_*_feature_detected!`, a function compiled with `#[target_feature(enable = \
-                 ..)]`, calls into `core::arch` or `std::arch`, and the code in doc comments \
-                 that `float-literal-form` does not see either, which `doc-attribute-value` \
-                 reports instead, but for the cases its detail lists as not seen.",
+                 ..)]`, calls into `core::arch` or `std::arch`, and the code in doc \
+                 comments.",
         reference: "ADR-20261206-0045",
     },
     Rule {
@@ -1448,66 +860,19 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0011",
     },
     Rule {
-        identifier: "taskui-doc-example",
-        kind: RuleKind::Source,
-        summary: "No doc comment below `apps/taskui/src` holds a code block, whatever its \
-                  tags, and taskui writes its docs as `///` and `//!` lines: an example is a \
-                  unit test.",
-        detail: "Under Bazel, taskui's unit tests get `TASKUI_TEST_ENV` \
-                 (`bazel/cargo_package.bzl`): the pinned lavapipe driver and fonts. rules_rust's \
-                 doc-test runner starts rustdoc with `env -`, which clears the environment: it \
-                 passes on only `TEST_*` and `RUNFILES_*` of the caller's, and adds fixed values \
-                 of its own and, when `TEST_TMPDIR` is set, `TMPDIR`, `TMP` and `TEMP` set to \
-                 it. So a taskui doc example that renders would load the host's Vulkan driver \
-                 and fonts, and pass where the host has them. The rule reports each line, in a \
-                 file below `apps/taskui/src`, that starts a block doc comment (`/**` or \
-                 `/*!`, also the plain comments `/***` and \
-                 `/**/`) or a doc attribute (`#[doc` or `#![doc`), whose text it does not read, \
-                 and each `///` or `//!` line that holds a code fence (```` ``` ```` or `~~~`, \
-                 anywhere in the line, whatever the tags, so `text` and `ignore` too) or is \
-                 indented by four spaces or a tab past the one space after its marker, which \
-                 Markdown reads as code. It reads lines, not tokens, so a line inside a string \
-                 that looks like one is reported too. The test `taskui_has_no_doc_example` \
-                 (`xtask/tests/bazel_hermetic.rs`) refuses the same lines, and also any code \
-                 line with the word `doc` before `=`, `(` or the line's end, as in a \
-                 `cfg_attr`, which this rule leaves to it; the rule reports in the edit hook, \
-                 on the edited file, before the test runs.",
-        reference: "ADR-20261207-0215",
-    },
-    Rule {
         identifier: "test-goal",
         kind: RuleKind::Source,
-        summary: "Every test starts with a comment that states its goal.",
+        summary: "In `crates/` and `apps/`, every test starts with a comment that states its \
+                  goal.",
         detail: "",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
-        identifier: "text-bytes",
-        kind: RuleKind::Workspace,
-        summary: "No text file holds a tab, a carriage return or trailing whitespace, and each \
-                  one that is not empty ends in a newline.",
-        detail: "Reads the bytes of every file of the tree walk (`executable` says which), \
-                 so that a byte that is not UTF-8 hides nothing, but the binary files that \
-                 `file-kind` allows (PNGs in `docs/branding/` and the apps' `tests/golden/`, \
-                 `blocks` and `data-NNN` files in `crates/ndf/tests/fixtures/`; `file-kind` says \
-                 under which conditions) and the two planted cases in \
-                 `xtask/fixtures/workspace/text-bytes/`. Each line that holds a tab, a carriage \
-                 return or trailing whitespace (an ASCII whitespace byte, or Unicode whitespace) \
-                 is reported on its own line, and a missing final newline at line 0.",
-        reference: "TIGER_STYLE.md, Tooling",
-    },
-    Rule {
-        identifier: "unasserted-function",
-        kind: RuleKind::Source,
-        summary: "A function in a nami crate longer than 10 lines contains an assertion.",
-        detail: "",
-        reference: "ADR-0004",
-    },
-    Rule {
         identifier: "unbounded-loop",
         kind: RuleKind::Source,
-        summary: "No `loop`, no `while`, and no `for` over a range without an end or an endless \
-                  `core::iter` source: every loop has a fixed upper bound.",
+        summary: "In `crates/` and `apps/`, no `loop`, no `while`, and no `for` over a range \
+                  without an end or an endless `core::iter` source: every loop has a fixed \
+                  upper bound.",
         detail: "Every `loop` and `while` is reported. A `for` is reported when its iterable, \
                  under parentheses, references and any adaptor, starts from a range without an \
                  end (`start..`), from `cycle()` (also as `Iterator::cycle`), or from `repeat`, \
@@ -1584,22 +949,6 @@ pub const RULES: &[Rule] = &[
                   `Box<[T]>`.",
         detail: "",
         reference: "ADR-0003",
-    },
-    Rule {
-        identifier: "workflow-event",
-        kind: RuleKind::Source,
-        summary: "Every event under the top-level `on:` of a workflow in `.github/workflows/` is \
-                  one that can trigger a GitHub Actions workflow. GitHub rejects a file that \
-                  names any other, and the workflow never runs.",
-        detail: "Reads `.yml` and `.yaml` files directly in `.github/workflows/`, without a YAML \
-                 parser: `on: <event>`, a one-line `[a, b]` list, or a block of `event:` keys or \
-                 `- event` items at the indentation of the first, which may be column 0 for \
-                 items. Any other shape, such as one event on the line below `on:` or an \
-                 indented line below a one-line `on:`, a missing or empty `on:` and a second \
-                 `on:` are reported. The events are those of GitHub's \"Events that trigger \
-                 workflows\", read on 2026-11-29. Activity types (`types:`) and filters are not \
-                 checked.",
-        reference: "ADR-0020",
     },
     Rule {
         identifier: "workflow-key-job",
@@ -1875,8 +1224,6 @@ const fn planned(
 
 /// Mechanisms that are promised but not built. Keep the rows sorted by id. When one is built,
 /// delete its row, retag the style guide and move its task to `docs/exec-plans/completed/`.
-///
-/// A built test or CI job also gets a row in [`BUILT`], which says what it sees and misses.
 pub const PLANNED: &[Planned] = &[
     planned(
         "floor-activation-count",
@@ -1926,153 +1273,6 @@ pub const PLANNED: &[Planned] = &[
     ),
 ];
 
-/// A built mechanism that is neither a tidy rule nor a dylint lint: a test or a CI job.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Built {
-    /// Identifier, the same as the `PLANNED` row and the task that built it, if there were any.
-    pub identifier: &'static str,
-    /// The mechanism: `test` or `ci`.
-    pub mechanism: &'static str,
-    /// What the mechanism checks, and where it lives.
-    pub description: &'static str,
-    /// What the mechanism sees and what it misses: its exact reach and its known gaps.
-    pub detail: &'static str,
-    /// Where the reason is written down: an ADR, a `TIGER_STYLE.md` section or a document.
-    pub reference: &'static str,
-}
-
-/// The built tests and CI jobs, with what each sees and misses. Keep the rows sorted by id.
-/// When a planned test or CI job is built, its row moves here from [`PLANNED`].
-pub const BUILT: &[Built] = &[
-    Built {
-        identifier: "alloc-after-init",
-        mechanism: "test",
-        description: "`crates/solver/tests/no_alloc_after_init.rs` installs \
-                      `alloc_guard::CountingAllocator` as its binary's global allocator, runs \
-                      `Solver::init`, and fails when `Solver::advance_to` allocates on the way \
-                      to its time, inside `assert_no_allocations`.",
-        detail: "It sees every allocation, zeroed allocation and reallocation on the test's \
-                 thread in about 18 steps of M0's combination (advection, donor cell, LLF, \
-                 forward Euler) on a 1D block of 32 cells along x, then y, then z, and fails if \
-                 the counting allocator is not installed. The unit test \
-                 `steps_after_init_do_not_allocate` in `crates/solver/src/time_loop.rs` guards \
-                 one such run along y too. It misses: every other combination, until \
-                 `m0b-no-alloc` runs each entry of `COMBINATIONS`; blocks of more than one \
-                 active axis, or more than one block; `Solver::restore`, output and \
-                 diagnostics, which this test does not guard; the error paths of a step, which \
-                 the run does not take and which format their message, so allocate; frees, which \
-                 the guard does not check; and allocations on any thread but the caller's.",
-        reference: "ADR-0003",
-    },
-    Built {
-        identifier: "clippy-fixtures",
-        mechanism: "test",
-        description: "`xtask/tests/clippy_fixtures.rs` plants a violation in \
-                      `xtask/fixtures/clippy/` for every lint that the workspace lint tables \
-                      switch on and every path that `clippy.toml` bans, runs clippy on them under \
-                      the root's lint tables and `clippy.toml`, and fails when one does not fire.",
-        detail: "It sees the lints that `[workspace.lints.rust]` and `[workspace.lints.clippy]` \
-                 set to `warn`, `deny` or `forbid`, each of which needs a fixture, while a fixture \
-                 for any other lint fails; the `[clippy:..]` and `[rustc:..]` tags of the style \
-                 guide, each of which must name such a lint; and every entry of \
-                 `disallowed-macros`, `disallowed-methods` and `disallowed-types`, which must be \
-                 reported by its path. The lints of ADR-0033, point 2, that the lint tables switch \
-                 on so far are also listed by name in the test, so dropping one of them fails \
-                 even with its fixture deleted; the ones still to be switched on are not listed. \
-                 It misses: a group, such as `pedantic`, is proven by one planted member, not \
-                 lint by lint; each lint is proven on one planted form, not on every form it \
-                 should catch; the level is not checked, since clippy runs with \
-                 `--cap-lints=warn` and `-D warnings` in the gate is what makes a `warn` \
-                 gate; a lint left at its default level, or set in a crate's own source, such as \
-                 `#![warn(..)]` in `lints/src/lib.rs`, is not planted; the settings of \
-                 `clippy.toml` other than the ban lists, such as the thresholds, the \
-                 `allow-*-in-tests` switches and `doc-valid-idents`, are not read: a threshold is \
-                 held only as far as its fixture lies past it, and a loosened switch or list goes \
-                 unseen.",
-        reference: "ADR-0006",
-    },
-    Built {
-        identifier: "determinism-hash",
-        mechanism: "ci",
-        description: "The Bazel test `//:determinism` (`xtask/src/determinism.rs`) runs the \
-                      canonical problem set, configurations of the examples `advection` and \
-                      `burgers`, \
-                      twice, hashes the \
-                      interior cells of every output in global order and the diagnostics file \
-                      with FNV-1a 64, and fails when the rerun's hashes differ or when they \
-                      differ from `crates/solver/determinism.txt`. `ci`'s gate runs it on Linux \
-                      (`x86_64`), and the macOS gate (`aarch64`) after merging; `ci`'s job \
-                      `results label` labels a pull request that changes \
-                      or removes a hash line that `main`'s file has, or changes the line that \
-                      declares `RESULTS_VERSION`, `changes-results` (ADR-20261217-1026). \
-                      `cargo xtask determinism --results-version <base>`, in `ci`'s job \
-                      `gate`, on a pull request and in the merge queue, fails a pull \
-                      request or merge group that changes or removes a hash line \
-                      that its base's file has unless `RESULTS_VERSION` is the base's plus one \
-                      (ADR-20261217-0324).",
-        detail: "It sees every bit of every interior value of every output of the set, the \
-                 outputs' number and the domain's shape, whatever the cut into blocks and the \
-                 ghost values, and every byte of the diagnostics: each step's time and time step \
-                 and the conservation totals. It misses: code that the set does not run, such as \
-                 another problem, scheme or equation system, until a problem that runs it joins \
-                 the set; what a checkpoint's index holds beyond the layout of its data, such as \
-                 its time, its step and the build; its `configuration.toml`; a change of \
-                 more than one byte with a chance of 2^-64; a difference that only another \
-                 profile, target CPU or platform than the gate's shows fails the post-merge \
-                 workflow, not the pull request, and only for the builds which that workflow \
-                 compares (`xtask/src/determinism.rs`, The matrix); before the merge, the gates \
-                 compare the profiles on the kernels' probe \
-                 (`crates/kernels/tests/determinism.rs`), not on this set. The label: a new \
-                 problem's line or an edited comment alone does not add it, so a new problem's \
-                 first hash is reviewed by no human through the label (ADR-20261217-1026); a pull \
-                 request whose label is removed by hand is still held by the reviewer app when it \
-                 changes an existing hash line or `RESULTS_VERSION` (ADR-20261216-1622); a \
-                 fork's pull request is not labelled. The increment: it reads the two files' \
-                 text and runs nothing, so it trusts the hash check above for the tree's \
-                 hashes; it sees only the existing hash lines, so bits that move on a path no \
-                 canonical problem runs keep `RESULTS_VERSION` (ADR-20261217-0324, \
-                 Consequences); it does not fail an increment that no changed line calls for; \
-                 a push to `main` is not checked, as the merge queue checked its commit. \
-                 Nothing posts the before and after convergence numbers that ADR-0008 asks of \
-                 a pull request that changes the hashes.",
-        reference: "ADR-0005",
-    },
-    Built {
-        identifier: "doc-example-sync",
-        mechanism: "test",
-        description: "`xtask/tests/style_guide_examples.rs` holds every code block of \
-                      `docs/TIGER_STYLE.md` to the gate of a nami source file: a `rust` block \
-                      must be formatted, compile with no clippy diagnostic under the workspace \
-                      lint tables, pass tidy's source rules and average two assertions per \
-                      non-trivial function; a `rust excerpt=<path>` block must equal consecutive \
-                      lines of a compiled source file under `crates/`.",
-        detail: "It rejects any other info string, another language among them, and any Markdown \
-                 outside the subset on which it and `CommonMark` agree, so that no code hides \
-                 from it. It rejects the attributes `expect`, `cfg` other than a whole \
-                 `cfg(test)`, `rustfmt`, `rustfmt_skip`, `path` and `concat`, the macros \
-                 `macro_rules!`, `include!`, `include_str!` and `include_bytes!`, and code blocks \
-                 in doc comments. Planted canaries prove that the output of clippy and rustfmt \
-                 is read. It misses: test functions are not counted for the assertion density; \
-                 no example is run, so its tests and runtime assertions are compiled and linted, \
-                 never executed; an excerpt is not compiled on its own, only its file is, and an \
-                 excerpt of an item under a `cfg` is not compiled when its file is; a copy of \
-                 real code that is not marked as an excerpt is checked as an example, not against \
-                 its source; the rules for `crates/kernels` alone do not apply, and the scratch \
-                 crate links `std`; the dylint lints do not run on the scratch crate.",
-        reference: "ADR-0013",
-    },
-];
-
-/// The tidy rules that compare the tree's documents with this binary's own registry.
-///
-/// A tree from another revision, whose registry differs, fails them by construction, so they
-/// are skipped when tidy judges such a tree (`cargo xtask tidy --root <dir> --policy <dir>`).
-/// A new rule that reads this registry, such as one that checks names against [`RULES`] or
-/// [`PLANNED`], must be listed here, or the foreign gate fails every tree that changes the
-/// registry. `doc-tag` is not listed: it reads the registry only for `[tidy:<name>]` and
-/// `[planned:<name>]` tags, and a foreign gate skips those tags but checks the others.
-pub const REGISTRY_BOUND_RULES: [&str; 1] = ["planned-task"];
-
 /// True if `relative` is one of the `allowed` files or lies inside one of the directories.
 #[must_use]
 pub fn is_allowed(allowed: &[&str], relative: &Path) -> bool {
@@ -2114,8 +1314,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        BUILT, BanScope, MACRO_BANS, NAME_BANS, PATH_BANS, PLANNED, REGISTRY_BOUND_RULES, RULES,
-        RuleKind, is_allowed, is_planned, is_registered, rule_ids, rule_ids_of,
+        BanScope, MACRO_BANS, NAME_BANS, PATH_BANS, PLANNED, RULES, RuleKind, is_allowed,
+        is_planned, is_registered, rule_ids, rule_ids_of,
     };
     use crate::tidy::Scope;
 
@@ -2253,62 +1453,14 @@ mod tests {
                 .any(|prefix| planned.reference.starts_with(prefix));
             assert!(cites, "reference of `{}` must be an ADR or a section", planned.identifier);
         }
-        assert!(!is_planned("line-length"), "a built rule is not planned");
+        assert!(!is_planned("debt-marker"), "a built rule is not planned");
         assert!(!is_planned(""), "the empty id is not planned");
-    }
-
-    // Goal: built tests and CI jobs are sorted and complete, each detail with an `It misses:`, and
-    // each is neither planned nor a tidy rule: a planned row that is built moves here.
-    #[test]
-    fn built_rows_are_complete() {
-        let ids: Vec<&str> = BUILT.iter().map(|built| built.identifier).collect();
-        assert!(is_sorted_and_unique(&ids), "BUILT must be sorted by id, without duplicates");
-        assert!(ids.contains(&"clippy-fixtures"), "the built clippy fixtures have a row");
-        for built in BUILT {
-            assert!(
-                is_dashed(built.identifier),
-                "id `{}` must be lowercase-dashed",
-                built.identifier
-            );
-            assert!(
-                !is_planned(built.identifier),
-                "`{}` is both planned and built",
-                built.identifier
-            );
-            assert!(
-                !is_registered(built.identifier),
-                "`{}` is a tidy rule, not a test",
-                built.identifier
-            );
-            let is_test_or_job = ["test", "ci"].contains(&built.mechanism);
-            assert!(is_test_or_job, "mechanism of `{}` must be `test` or `ci`", built.identifier);
-            assert!(built.description.ends_with('.'), "`{}` needs a sentence", built.identifier);
-            let says_misses = built.detail.contains("It misses: ") && built.detail.ends_with('.');
-            assert!(says_misses, "detail of `{}` must say `It misses: ...`", built.identifier);
-            let cites = ["ADR-", "TIGER_STYLE.md, ", "docs/"]
-                .iter()
-                .any(|prefix| built.reference.starts_with(prefix));
-            assert!(
-                cites,
-                "reference of `{}` must be an ADR, a section or a document",
-                built.identifier
-            );
-        }
-    }
-
-    // Goal: the rules skipped by a foreign gate exist, so the list cannot go stale silently.
-    #[test]
-    fn registry_bound_rules_are_registered() {
-        for rule_id in REGISTRY_BOUND_RULES {
-            assert!(is_registered(rule_id), "`{rule_id}` must be a registered rule");
-        }
-        assert!(REGISTRY_BOUND_RULES.is_sorted(), "keep the list sorted");
     }
 
     // Goal: lookups see exactly the registered ids, and bans count as source rules.
     #[test]
     fn lookups_follow_the_tables() {
-        assert!(is_registered("line-length"), "a coded rule is found");
+        assert!(is_registered("debt-marker"), "a coded rule is found");
         assert!(is_registered("direct-libm"), "a path ban is found");
         assert!(is_registered("debug-assert-placement"), "a macro ban is found");
         assert!(!is_registered("no-such-rule"), "an unknown id is rejected");

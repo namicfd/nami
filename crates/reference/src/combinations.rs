@@ -748,7 +748,7 @@ mod tests {
             assert!(limit > 0.0, "{combination} steps forward at ν = {limit}");
             assert!(limit <= 1.0, "{combination}: no row claims beyond ν = 1");
             let runs = match row.properties.system {
-                System::Advection => COURANT_NUMBER,
+                System::Advection | System::Euler => COURANT_NUMBER,
                 System::Burgers => BURGERS_COURANT_NUMBER,
             };
             assert!(runs < limit, "{combination}: the runs' ν = {runs} is below {limit}");

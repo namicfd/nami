@@ -18,12 +18,32 @@ dylint_linting = "=6.4.0"
 [dev-dependencies]
 dylint_testing = "=6.4.0"
 
-# Names and signatures (ADR-0033, points 2 and 3), as in the root workspace's lint table:
-# `clippy.toml` at the root sets the threshold and the allowed names. Warnings are denied in
-# `//lints:clippy` through `-D warnings`.
+# The baseline for the repository's own tools (ADR-20261223-0701), the same table in `xtask`,
+# `agent-token`, `task-model` and `lints`: cargo cannot inherit a part of the workspace's table.
+# The full table, `[workspace.lints]`, holds for `crates/` and `apps/`. Warnings are denied in
+# the gate through `-D warnings`. The bans are `clippy.toml`'s.
 [lints.clippy]
-min_ident_chars = "warn"
-renamed_function_params = "warn"
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+todo = "deny"
+dbg_macro = "deny"
+# Suppressions are `#[expect(lint, reason = "...")]`, which `xtask/expect-budget.txt` counts.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+disallowed_macros = "deny"
+# Off, as for the product: noise.
+missing_panics_doc = "allow"
+similar_names = "allow"
+many_single_char_names = "allow"
+# Off: `clippy.toml` sets their thresholds for the product.
+fn_params_excessive_bools = "allow"
+too_many_arguments = "allow"
+# Off in this package only: dylint finds `register_lints` by its name and Rust ABI, and the
+# recursion lint tells "another type" from "holds nothing" by an `Option` in an `Option`.
+no_mangle_with_rust_abi = "allow"
+option_option = "allow"
 
 [package.metadata.rust-analyzer]
 rustc_private = true

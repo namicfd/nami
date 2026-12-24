@@ -68,7 +68,7 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
   for a new session, and say so if that session's start reports that the hook could not
   export one.
 - **After every edit,** a `.rs` file is formatted, and the edited file is checked against the tidy
-  rules that need only that file. Manifests, ADRs and `TIGER_STYLE.md` are checked too. Fix what is reported straight away.
+  rules that need only that file. Manifests and ADRs are checked too. Fix what is reported straight away.
 - **Before you stop,** `bazel/check.sh` runs, unless your tree equals `main` or the last tree
   that passed. Results that Bazel cached, from any earlier run, count (ADR-20261204-1031).
   Without the pinned bazelisk it fails and says how to install it (ADR-20261205-1211). A failure sends you back to work, up to three times in a row. After that
@@ -90,7 +90,7 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
 | `docs/design/` | Policy ADRs: every rule, its reason and how it is enforced. |
 | `docs/decisions/` | Technical ADRs: numerics, data layout, architecture and interfaces, decided within the rules. |
 | `docs/operations/` | Runbooks: how GitHub and the `nami-agent` bot are set up, and how to set them up again. |
-| `docs/TIGER_STYLE.md` | The full style guide. Each rule ends with a tag that names its check; tidy verifies the tags. |
+| `docs/TIGER_STYLE.md` | The full style guide. Each rule ends with a tag that names its check. |
 | `docs/playbooks/` | Steps for recurring jobs, such as adding a guardrail. |
 | `docs/exec-plans/` | Plans and `tasks.json` task lists (ADR-0011). |
 | `docs/research/` | Background research. |
@@ -149,7 +149,12 @@ non-negotiables or the rules in "When a check fails": those hold in full.
 ## Non-negotiables
 
 Each rule is checked mechanically or in review; the tags in `docs/TIGER_STYLE.md` say which. The
-reference says where the reason is written down.
+reference says where the reason is written down. The checks hold `crates/` to all of them, and
+`apps/` to the workspace lints, the tidy rules that read apps and, but for `taskui` and `viewer`,
+the dylint lints, whose nightly cannot build those two. The tools
+(`xtask`, `agent-token`, `task-model`, `lints`) have a baseline: formatting, compiler warnings, a
+short clippy table in their own manifests, and the tidy rules that apply everywhere
+(ADR-20261223-0701).
 
 1. **No recursion.** Loops are `for` over bounded ranges or iterators. Iterative methods name their
    iteration limit and assert convergence. (ADR-0006)
@@ -162,7 +167,8 @@ reference says where the reason is written down.
 5. **Assert arguments, results and invariants.** Average at least 2 assertions per function, every
    assertion with a message. `debug_assert!` is only for per-cell checks inside `kernels`.
    (ADR-0004)
-6. **Functions are at most 70 lines; lines are at most 100 columns.** (ADR-0006)
+6. **A function's body has at most 60 lines of code,** without blank lines and comments. **Lines
+   are at most 100 columns.** (ADR-0006, ADR-20261223-0701)
 7. **Results are bitwise deterministic:**
    - math functions only through `kernels::math`;
    - no `algebraic_*`;

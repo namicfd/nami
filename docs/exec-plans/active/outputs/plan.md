@@ -161,6 +161,8 @@ owner. List them in the PR.
 
 ### test-binaries
 
+This task is finished, and ADR-20261223-0701 has since removed both of its rules.
+
 tidy's `file-kind` and `text-bytes` (`xtask/src/tidy/workspace.rs`) refuse the binary files
 two tasks commit: `ndf-container`'s fixture files `blocks` and `data-NNN` under
 `crates/ndf/tests/fixtures/`, and `profile-view`'s golden PNGs under `apps/*/tests/golden/`.

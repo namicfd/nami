@@ -81,7 +81,7 @@ The project has failed if:
 - **Fast interconnects (§ 5).** With `std` alone, nami reaches other nodes only over TCP, whose
   latency is about ten times higher than RDMA's. The binding crate for InfiniBand amends
   ADR-0001 (it links a system library) and ADR-0014 (a second crate with `unsafe`, a second
-  `#[expect]`, and the first `unsafe` in runtime code). § 5 writes
+  `#[expect(unsafe_code)]`, and the first `unsafe` in runtime code). § 5 writes
   that ADR, and also decides how the layer works over TCP and shared memory on the workstation.
 - **Determinism costs speed.** ADR-0005 estimates 5–15% per step, and nami pays it against the
   performance target. In return, nami can offer results that are bitwise the same for any
@@ -546,10 +546,11 @@ crate).
   - reductions of the state, cheaper and written more often: `cast` first, then slices and
     projections;
   - `scalars` (§ 6.3).
-- **nami's own container, `.ndf`.** Each output time is a directory, `<run>/<name>/NNNNNN.ndf/`,
-  holding a text index, the resolved configuration, a block table and raw little-endian data
-  files, one per node (ADR-20261217-0003). Every writer writes its blocks at offsets computed
-  in advance, with `pwrite`, which gives parallel I/O without MPI-IO. There are no ghost cells.
+- **nami's own container, `.ndf`.** Each output time of a checkpoint or a reduction is a
+  directory, `<run>/<name>/NNNNNN.ndf/`, holding a text index, the resolved configuration, a
+  block table and raw little-endian data files, one per node (ADR-20261217-0003). Every writer
+  writes its blocks at offsets computed in advance, with `pwrite`, which gives parallel I/O
+  without MPI-IO. There are no ghost cells.
 - **The index records the problem's definition,** the mesh and every variable's name and
   centring. Readers ignore unknown content unless `[requires]` names it.
 - **Checkpoints keep exact bits.** A restart may use any number of threads and ranks.

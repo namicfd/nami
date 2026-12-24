@@ -132,3 +132,18 @@ impl fmt::Display for Error {
 }
 
 impl error::Error for Error {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Goal: an error prints as its message, and a problem on no particular line names the file
+    // without one.
+    #[test]
+    fn an_error_prints_its_file_its_problem_and_its_fix() {
+        let problem = Problem::damaged("the table is cut short".to_owned());
+        let error = Error::from_problem(Path::new("restart/000000.ndf/blocks"), &problem);
+        let expected = "restart/000000.ndf/blocks: the table is cut short: write the output again";
+        assert_eq!(error.to_string(), expected);
+    }
+}

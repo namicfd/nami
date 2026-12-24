@@ -435,6 +435,7 @@ fn value_write(text: &mut String, value: &Value) {
         }
         Value::Text(_) | Value::Integer(_) | Value::Boolean(_) => write!(text, "{value}"),
     };
+    // #[gamma::skip(stmt.delete_call, reason = "writing to a String cannot fail")]
     written.expect("writing to a String cannot fail");
     assert!(text.len() > before, "a value takes text");
 }
@@ -445,6 +446,7 @@ fn line_write(text: &mut String, key: &str, value: &Value) {
     assert!(text.is_empty() || text.ends_with('\n'), "a line starts where the last one ended");
     text.push_str(key);
     text.push_str(" = ");
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     value_write(text, value);
     text.push('\n');
 }
@@ -466,13 +468,17 @@ fn integer_value(integer: u64) -> Value {
 }
 
 /// Writes `parameters` as lines, asserting that each is a dotted key that no other line of
-/// `reserved` uses.
+/// `reserved` uses, and that none lies below another, which the parser would refuse.
 fn parameters_write(text: &mut String, parameters: &[Parameter], reserved: &[&str]) {
     for parameter in parameters {
         let first = parameter.name.split('.').next().expect("a split yields a segment");
         assert!(!reserved.contains(&first), "`{}` is a key of its section", parameter.name);
         let named = parameters.iter().filter(|other| other.name == parameter.name).count();
         assert_eq!(named, 1, "the parameter `{}` is named once", parameter.name);
+        let table = toml::Table(&parameter.name);
+        let outer = parameters.iter().any(|other| table.holds(&other.name));
+        assert!(!outer, "the parameter `{}` has a value and is no table", parameter.name);
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         line_write(text, &parameter.name, &parameter.value);
     }
 }
@@ -492,28 +498,43 @@ pub fn text_around_moment(
     assert!(toml::bare_key_holds(&output.kind), "an output's kind is a bare key");
     let mut head = String::new();
     head.push_str("[format]\n");
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(&mut head, "name", &text_value(FORMAT_NAME));
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(&mut head, "major", &integer_value(MAJOR.into()));
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(&mut head, "minor", &integer_value(MINOR.into()));
     head.push_str("\n[output]\n");
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(&mut head, "name", &text_value(&output.name));
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(&mut head, "kind", &text_value(&output.kind));
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     parameters_write(&mut head, &output.parameters, &OUTPUT_KEYS);
     let mut tail = String::new();
     tail.push_str("\n[problem]\n");
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(&mut tail, "name", &text_value(&problem.name));
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(&mut tail, "system", &text_value(&problem.system));
     if !problem.parameters.is_empty() {
         tail.push_str("\n[problem.parameters]\n");
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         parameters_write(&mut tail, &problem.parameters, &[]);
     }
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     mesh_write(&mut tail, mesh);
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     variables_write(&mut tail, variables);
     tail.push_str("\n[blocks]\n");
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(&mut tail, "count", &integer_value(table.count.into()));
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(&mut tail, "record_bytes", &integer_value(table.record_bytes.into()));
     tail.push_str("\n[files]\n");
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(&mut tail, "count", &integer_value(file_count.into()));
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     build_write(&mut tail, build);
     assert!(head.ends_with('\n'), "the head ends a line");
     assert!(tail.ends_with('\n'), "the tail ends a line");
@@ -525,18 +546,22 @@ fn mesh_write(text: &mut String, mesh: &Mesh) {
     let Mesh { coordinates, lower, upper, cells, block_cells, levels } = mesh;
     assert!(*levels >= 1, "a mesh has a level");
     text.push_str("\n[mesh]\n");
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(text, "coordinates", &text_value(coordinates.name()));
     for (key, bounds) in [("lower", lower), ("upper", upper)] {
         for (axis, bound) in AXES.into_iter().zip(bounds) {
+            // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
             line_write(text, &format!("{key}.{}", axis.name()), &Value::Float(*bound));
         }
     }
     for (key, counts) in [("cells", cells), ("block_cells", block_cells)] {
         for (axis, &count) in AXES.into_iter().zip(counts) {
             assert!(count > 0, "a mesh has cells along {}", axis.name());
+            // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
             line_write(text, &format!("{key}.{}", axis.name()), &integer_value(count.into()));
         }
     }
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(text, "levels", &integer_value((*levels).into()));
 }
 
@@ -545,15 +570,21 @@ fn variables_write(text: &mut String, variables: &[Variable]) {
     assert!(!variables.is_empty(), "an output holds a variable");
     let count = u32::try_from(variables.len()).ok().filter(|&count| count <= VARIABLES_MAX);
     assert!(count.is_some(), "an output holds at most {VARIABLES_MAX} variables");
-    for (position, variable) in (0..VARIABLES_MAX).zip(variables) {
+    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "variables end first")]
+    let positions = 0..VARIABLES_MAX;
+    for (position, variable) in positions.zip(variables) {
         assert!(toml::bare_key_holds(&variable.name), "a variable's name is a bare key");
         let named = variables.iter().filter(|other| other.name == variable.name).count();
         assert_eq!(named, 1, "the variable `{}` is named once", variable.name);
         writeln!(text, "\n[variable.{}]", variable.name).expect("writing to a String cannot fail");
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         line_write(text, "position", &integer_value(position.into()));
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         line_write(text, "centring", &text_value(variable.centring.name()));
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         line_write(text, "type", &text_value(variable.value_type.name()));
         if let Some(axis) = variable.component {
+            // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
             line_write(text, "component", &text_value(axis.name()));
         }
     }
@@ -563,9 +594,11 @@ fn variables_write(text: &mut String, variables: &[Variable]) {
 fn build_write(text: &mut String, build: &BuildFields) {
     assert!(text.ends_with('\n'), "the section starts on a line of its own");
     text.push_str("\n[build]\n");
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     line_write(text, "results_version", &integer_value(build.results_version.into()));
     for (key, value) in build_texts(build) {
         assert!(!value.contains('\n'), "a build field is one line: {key}");
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         line_write(text, key, &text_value(value));
     }
 }
@@ -761,6 +794,7 @@ fn parameters_read(document: &Document, prefix: &str, reserved: &[&str]) -> Box<
 fn mesh_read(keys: Keys<'_>) -> Result<Mesh, Problem> {
     let coordinates =
         keys.choice("mesh.coordinates", &[Coordinates::Cartesian], Coordinates::name)?;
+    // #[gamma::skip(literal.float_to_one, literal.int_increment, reason = "the loop sets all")]
     let mut mesh = Mesh {
         coordinates,
         lower: [0.0; 3],
@@ -814,7 +848,9 @@ fn variables_read(document: &Document) -> Result<Box<[Variable]>, Problem> {
         placed.push(variable_read(keys, name)?);
     }
     placed.sort_by_key(|(position, _)| *position);
-    for ((position, variable), expected) in placed.iter().zip(0..count) {
+    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "placed ends first")]
+    let numbers = 0..count;
+    for ((position, variable), expected) in placed.iter().zip(numbers) {
         if *position != expected {
             let last = count - 1;
             let text = format!(
@@ -861,6 +897,7 @@ fn build_read(keys: Keys<'_>) -> Result<BuildFields, Problem> {
         combination: text("combination")?,
         different_build: text("different_build")?,
     };
+    // #[gamma::skip(iter.all_to_any, reason = "build_texts asserts it of each string")]
     let held = build_texts(&build).iter().all(|(_, value)| toml::text_holds(value));
     assert!(held, "the subset holds the strings it read");
     Ok(build)
@@ -930,6 +967,7 @@ impl<'document> Keys<'document> {
     /// The integer of `name`, which must fit in `u32`.
     fn u32(self, name: &str) -> Result<u32, Problem> {
         let unsigned = self.unsigned(name)?;
+        // #[gamma::skip(try.propagate_to_unwrap, reason = "unsigned has found the entry")]
         let entry = self.entry(name)?;
         let narrow = u32::try_from(unsigned)
             .map_err(|_| Self::mistyped(entry, "an integer that fits in 32 bits"))?;
@@ -942,6 +980,7 @@ impl<'document> Keys<'document> {
     fn count(self, name: &str) -> Result<u32, Problem> {
         let count = self.u32(name)?;
         if count == 0 {
+            // #[gamma::skip(try.propagate_to_unwrap, reason = "u32 has found the entry")]
             let entry = self.entry(name)?;
             return Err(Self::mistyped(entry, "a count of at least 1"));
         }
@@ -989,6 +1028,7 @@ impl<'document> Keys<'document> {
     fn time(self) -> Result<f64, Problem> {
         let time = self.float("output.time")?;
         if time < 0.0 {
+            // #[gamma::skip(try.propagate_to_unwrap, reason = "float has found the entry")]
             let entry = self.entry("output.time")?;
             return Err(Self::mistyped(entry, "a float that is not negative"));
         }

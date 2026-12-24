@@ -89,10 +89,6 @@ const RENAME_KEY: &str = "package";
 /// starts with one never acts as a header, so the manifest rules report it.
 const BYTE_ORDER_MARK: char = '\u{feff}';
 
-/// Lint levels that fail the gate. A warning counts, because the gate denies warnings
-/// (ADR-0006).
-const ENFORCED_LEVELS: [&str; 3] = ["warn", "deny", "forbid"];
-
 /// What a `[header]` says about the lines that follow it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Section {
@@ -843,58 +839,6 @@ fn config_overridden(relative: &Path, key: &str) -> String {
     )
 }
 
-/// The lints that the table `[<table>]` of a manifest switches on: those set to `warn`, `deny`
-/// or `forbid`, as a plain string or as `{ level = "..." }`. A lint set to `allow` is not listed.
-pub(crate) fn enforced_lints(manifest: &str, table: &[&str]) -> Vec<String> {
-    let mut lints = Vec::new();
-    let mut in_table = false;
-    let lines = manifest.lines().map(str::trim).zip(continuation_lines(manifest));
-    for (line, continues) in lines {
-        if continues {
-            // A line inside a value, such as a multi-line string, is neither a header nor a
-            // setting.
-        } else if line.starts_with('[') {
-            in_table = header_segments(line) == table;
-        } else if in_table
-            && !line.starts_with('#')
-            && let Some((key, value)) = line.split_once('=')
-        {
-            let segments = key_segments(key);
-            let level = match segments.get(1).map(String::as_str) {
-                None => lint_level(value),
-                Some("level") => quoted(value),
-                Some(_) => None,
-            };
-            if let Some(name) = segments.first()
-                && level.is_some_and(|setting| ENFORCED_LEVELS.contains(&setting))
-            {
-                lints.push(name.clone());
-            }
-        } else {
-            // A line outside the table, a comment, or a line with no `=` sets no lint.
-        }
-    }
-    lints
-}
-
-/// The level in the value of a lint: `"deny"` or `{ level = "deny", priority = -1 }`.
-fn lint_level(value: &str) -> Option<&str> {
-    if !value.trim_start().starts_with('{') {
-        return quoted(value);
-    }
-    let mut settings = value.split(['{', ',', '}']).filter_map(|piece| piece.split_once('='));
-    settings.find(|(key, _)| key.trim() == "level").and_then(|(_, level)| quoted(level))
-}
-
-/// The content of the double-quoted string that `value` starts with.
-fn quoted(value: &str) -> Option<&str> {
-    let mut parts = value.split('"');
-    let before = parts.next()?;
-    let content = parts.next()?;
-    let _after = parts.next()?;
-    before.trim().is_empty().then_some(content)
-}
-
 /// Reports what is wrong with one `name = ...` line of a dependency table.
 fn report_table_line(
     line: &str,
@@ -1582,9 +1526,9 @@ mod tests {
 
     use super::{
         Section, app_crates, check_build_file, check_manifest, check_target_tables,
-        check_workspace_manifest, enforced_lints, header_segments, inline_key_paths,
-        inline_table_keys, is_package_build_file, is_package_manifest, key_segments, package_name,
-        section_of, workspace_crates,
+        check_workspace_manifest, header_segments, inline_key_paths, inline_table_keys,
+        is_package_build_file, is_package_manifest, key_segments, package_name, section_of,
+        workspace_crates,
     };
     use crate::tidy::scratch::Scratch;
 
@@ -2116,24 +2060,6 @@ mod tests {
         assert_eq!(inline_table_keys(" \"1\""), Vec::<String>::new());
     }
 
-    // Goal: a lint counts as switched on when its level is warn, deny or forbid, in the plain,
-    // inline-table and dotted forms. `allow`, other tables and comments do not count.
-    #[test]
-    fn enforced_lints_are_read_from_one_table() {
-        let manifest = "[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n\
-                        [workspace.lints.clippy]\n# a_comment = \"deny\"\n\
-                        pedantic = { level = \"warn\", priority = -1 }\n\
-                        unwrap_used = \"deny\" # no unwrap\nfloat_cmp = \"forbid\"\n\
-                        similar_names = \"allow\"\nquiet = { level = \"allow\" }\n\
-                        dotted.level = \"warn\"\ndotted.priority = 1\nbare = deny\n\
-                        unlevelled = { priority = \"warn\" }\n\n[lints]\nworkspace = true\n";
-        let clippy = enforced_lints(manifest, &["workspace", "lints", "clippy"]);
-        assert_eq!(clippy, ["pedantic", "unwrap_used", "float_cmp", "dotted"]);
-        assert_eq!(enforced_lints(manifest, &["workspace", "lints", "rust"]), ["unsafe_code"]);
-        assert_eq!(enforced_lints(manifest, &["workspace", "lints"]), Vec::<String>::new());
-        assert_eq!(enforced_lints(manifest, &["lints"]), Vec::<String>::new());
-    }
-
     // Goal: a line that starts with a byte order mark is reported by every manifest and cargo
     // configuration rule, on line 1 as anywhere else. It never acts as a header, so it ends
     // neither the root table nor a dependency entry, and a later override or rename is still
@@ -2211,24 +2137,16 @@ mod tests {
                 [5]
             );
             assert_eq!(config(&format!("note = {value}\npaths = [\"../libm\"]\n")), [4]);
-            let manifest =
-                format!("[workspace.lints.clippy]\nnote = {value}\npedantic = \"deny\"\n");
-            assert_eq!(enforced_lints(&manifest, &["workspace", "lints", "clippy"]), ["pedantic"]);
         }
         // Inside a dependency table such a line is still reported, as a line that is not
         // `name = ...`.
         assert_eq!(lines("[dependencies]\nlibm = { features = [\n[\"x\"]\n] }\n"), [3, 4]);
         // A header-like line that cargo reads as string content applies no table, so it is not a
-        // header and is not reported. A setting in a string is no lint either.
+        // header and is not reported.
         let in_string = |inner: &str| format!("note = \"\"\"\n{inner}\n\"\"\"\n");
         assert_eq!(workspace(&in_string("[patch.crates-io]")), []);
         assert_eq!(config(&in_string("[source.v]")), NONE);
         assert_eq!(lines(&format!("[dependencies.libm]\n{}", in_string("[dependencies.x]"))), NONE);
-        let clippy = format!("[workspace.lints.clippy]\n{}", in_string("pedantic = \"deny\""));
-        assert_eq!(
-            enforced_lints(&clippy, &["workspace", "lints", "clippy"]),
-            Vec::<String>::new()
-        );
         // A real header after the value has ended is still a header.
         assert_eq!(workspace(&format!("note = \"\"\"\n\"\"\"\n[workspace]\n{patch_key}")), []);
         assert_eq!(config("note = [\n]\n[patch.crates-io]\n"), [3]);

@@ -1,11 +1,10 @@
-//! The assertion counts behind `assertion-density` (ADR-0004), and the count of assertions in
-//! one body that `unasserted-function` uses.
+//! The assertion counts behind `assertion-density` (ADR-0004).
 //!
 //! This is trusted core, not a rule path (ADR-0022, ADR-20261204-0428). `assertion-density`
 //! has a workspace case, but one case cannot prove that every change to its threshold, its
 //! cut-off or its counting only tightens. The density walk is its own
 //! visitor, so that the source rules in `rust_source.rs` cannot change which functions it
-//! counts. A test in `tidy.rs` keeps the two walks' test-code exemptions in step.
+//! counts.
 
 use proc_macro2::Span;
 use syn::visit::{self, Visit};

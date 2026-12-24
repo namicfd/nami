@@ -4,9 +4,6 @@ use std::path::Path;
 
 use super::Violation;
 
-/// Maximum line length in Rust sources (`TIGER_STYLE.md`, Style by the numbers).
-const LINE_COLUMNS_MAX: usize = 100;
-
 /// Debt markers that must not reach `main`. Built with `concat!` so this file passes its own check.
 const DEBT_MARKERS: [&str; 3] = [concat!("TO", "DO"), concat!("FIX", "ME"), concat!("X", "XX")];
 
@@ -19,16 +16,13 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
     for (line_index, line) in lines.iter().enumerate() {
         let line_number = to_line_number(line_index);
-        if line.chars().count() > LINE_COLUMNS_MAX {
-            let message = "line is longer than 100 columns; wrap it (TIGER_STYLE.md)";
-            violations.push(Violation::new(path, line_number, "line-length", message));
-        }
         if DEBT_MARKERS.iter().any(|marker| line.contains(marker)) {
             let message = "debt marker in source; finish the work, or record it as a task in \
                            docs/exec-plans/ (TIGER_STYLE.md, Zero technical debt)";
             violations.push(Violation::new(path, line_number, "debt-marker", message));
         }
-        if line.trim() == TEST_ATTRIBUTE && !has_goal_comment(&lines, line_index) {
+        let is_test = super::is_product(path) && line.trim() == TEST_ATTRIBUTE;
+        if is_test && !has_goal_comment(&lines, line_index) {
             let message = "test without a goal comment; start it with `// Goal: ...` saying \
                            what it checks and how (TIGER_STYLE.md, Comments, docs and \
                            commits)";
@@ -36,278 +30,6 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
         }
     }
     violations.extend(comment_history(path, text));
-    violations.extend(comment_sentences(path, text));
-    violations.extend(doc_attribute_values(path, text));
-    violations.extend(taskui_doc_examples(path, text));
-    violations
-}
-
-/// Reports each line of a file below `apps/taskui/src` that may hold a doc example
-/// ([`may_hold_taskui_doc_example`]). Under Bazel, the doc-test runner of `rules_rust` starts
-/// rustdoc with `env -`, so a taskui doc example gets none of `TASKUI_TEST_ENV`
-/// (`bazel/cargo_package.bzl`): one that renders would load the host's Vulkan driver and fonts
-/// instead of the pinned ones. The test `taskui_has_no_doc_example` refuses the same lines, and
-/// also a code line with the word `doc` before `=`, `(` or the line's end, as in a `cfg_attr`,
-/// which this rule leaves to it.
-#[must_use]
-fn taskui_doc_examples(path: &Path, text: &str) -> Vec<Violation> {
-    let mut violations = Vec::new();
-    if !path.starts_with("apps/taskui/src") {
-        return violations;
-    }
-    for (index, line) in text.lines().enumerate() {
-        if may_hold_taskui_doc_example(line) {
-            let message = "taskui's doc comments hold no code block, whatever its tags, and no \
-                           block doc comment or doc attribute: under Bazel, the doc-test runner \
-                           clears the environment, so a doc example that renders would load \
-                           the host's Vulkan driver and fonts, not the pinned ones \
-                           (ADR-20261207-0215); drop the code block, or turn it into prose or a \
-                           unit test in a `#[cfg(test)]` module, and write `///` or `//!` lines"
-                .to_owned();
-            let line_number = to_line_number(index);
-            violations.push(Violation::new(path, line_number, "taskui-doc-example", message));
-        }
-    }
-    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
-    violations
-}
-
-/// True if `line` may start or hold a doc example ([`taskui_doc_examples`]): a block doc
-/// comment, `/**` or `/*!`, or a doc attribute, `#[doc` or `#![doc`, whose text the rule does
-/// not read; or a `///` or `//!` line with a code fence, ```` ``` ```` or `~~~`, anywhere in it,
-/// or indented by four spaces or a tab past the one space after its marker, which Markdown reads
-/// as code.
-fn may_hold_taskui_doc_example(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    let opens = ["/**", "/*!", "#[doc", "#![doc"];
-    if opens.iter().any(|open| trimmed.starts_with(open)) {
-        return true;
-    }
-    let Some(text) = trimmed.strip_prefix("///").or_else(|| trimmed.strip_prefix("//!")) else {
-        return false;
-    };
-    let body = text.strip_prefix(' ').unwrap_or(text);
-    let indented = body.starts_with("    ") || body.starts_with('\t');
-    let found = indented || body.contains("```") || body.contains("~~~");
-    assert!(!found || !text.is_empty(), "an empty doc line holds no example");
-    found
-}
-
-/// Reports each doc attribute whose value is not one string literal, such as
-/// `#[doc = include_str!("../README.md")]`, `#[doc = concat!(..)]` or `#[doc = $text]` in a
-/// macro body, outer or inner, inside a `cfg_attr` too, at any depth, and each `doc = ..` that
-/// is one element of the arguments of any macro call but a format macro's, because a macro may
-/// wrap `#[..]` round such an element ([`non_literal_docs`], [`FORMAT_MACROS`]).
-/// rustdoc compiles the doctests of the text that such a value expands to, but
-/// [`super::tokens::doctests`] reads the text of a doc attribute only from a string literal, so
-/// `float-literal-form` and `target-cfg` would miss that code. Text that does not tokenise
-/// yields nothing: the `parse` rule reports it.
-#[must_use]
-fn doc_attribute_values(path: &Path, text: &str) -> Vec<Violation> {
-    let mut violations = Vec::new();
-    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
-        return violations;
-    };
-    for line_number in non_literal_docs(&super::tokens::sequences(stream)) {
-        let line = u32::try_from(line_number).expect("source files have fewer than 2^32 lines");
-        let message = "this doc attribute's value is not a string literal, so tidy cannot read \
-                       the doctests that rustdoc compiles from it, and `float-literal-form` and \
-                       `target-cfg` would miss them (ADR-0033, ADR-20261206-0045); write the \
-                       text as a doc comment or a string literal, `#[doc = \"..\"]`"
-            .to_owned();
-        violations.push(Violation::new(path, line, "doc-attribute-value", message));
-    }
-    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
-    violations
-}
-
-/// The line of the `doc` of each doc attribute among the token sequences `all`, the attribute
-/// groups after a `#` or a `#!`, the elements of the arguments of a macro call that is not to a
-/// format macro and the attributes
-/// inside a `cfg_attr` of either, nested ones included, whose value is anything but one string
-/// literal; sorted ([`doc_attribute_values`], [`attribute_candidates`]).
-fn non_literal_docs(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<usize> {
-    let is_punct = super::tokens::is_punct;
-    let mut pending = attribute_candidates(all);
-    let attributes_max: u32 = 4_000_000;
-    let mut found = Vec::new();
-    for _ in 0..attributes_max {
-        let Some(stream) = pending.pop() else {
-            found.sort_unstable();
-            assert!(found.iter().all(|line| *line > 0), "lines count from 1");
-            return found;
-        };
-        let trees: Vec<proc_macro2::TokenTree> = stream.into_iter().collect();
-        match trees.as_slice() {
-            [proc_macro2::TokenTree::Ident(name), equals, value @ ..]
-                if name == "doc" && is_punct(equals, '=') =>
-            {
-                let literal = matches!(value, [proc_macro2::TokenTree::Literal(literal)]
-                    if matches!(syn::Lit::new(literal.clone()), syn::Lit::Str(_)));
-                if !literal {
-                    found.push(name.span().start().line);
-                }
-            }
-            [proc_macro2::TokenTree::Ident(name), proc_macro2::TokenTree::Group(arguments)]
-                if name == "cfg_attr"
-                    && arguments.delimiter() == proc_macro2::Delimiter::Parenthesis =>
-            {
-                let inside: Vec<proc_macro2::TokenTree> = arguments.stream().into_iter().collect();
-                // The condition comes first; each attribute after it is read in a later round.
-                for attribute in inside.split(|tree| is_punct(tree, ',')).skip(1) {
-                    pending.push(attribute.iter().cloned().collect());
-                }
-            }
-            _ => {}
-        }
-    }
-    panic!("{attributes_max} or more attributes in one file");
-}
-
-/// The streams among the token sequences `all` that may be a doc attribute: each attribute
-/// group after a `#` or a `#!`, and each comma-separated element of the arguments of a macro
-/// call, `name!(..)`, `name![..]` or `name! {..}`, unless `name` is one of [`FORMAT_MACROS`]. A
-/// macro may wrap `#[..]` round an element it takes as a `$m:meta` fragment, so its caller
-/// writes `doc = ..` without the `#` ([`non_literal_docs`]).
-fn attribute_candidates(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<proc_macro2::TokenStream> {
-    let is_punct = super::tokens::is_punct;
-    let mut found: Vec<proc_macro2::TokenStream> = Vec::new();
-    for sequence in all {
-        let (mut earlier, mut previous): (
-            Option<&proc_macro2::TokenTree>,
-            Option<&proc_macro2::TokenTree>,
-        ) = (None, None);
-        for tree in sequence {
-            let proc_macro2::TokenTree::Group(group) = tree else {
-                earlier = previous.replace(tree);
-                continue;
-            };
-            let after_hash = previous.is_some_and(|before| is_punct(before, '#'));
-            let after_bang = previous.is_some_and(|before| is_punct(before, '!'));
-            let after_name = earlier.is_some_and(|before| {
-                matches!(before, proc_macro2::TokenTree::Ident(name)
-                    if !FORMAT_MACROS.iter().any(|format| name == format))
-            });
-            let inner = after_bang && earlier.is_some_and(|before| is_punct(before, '#'));
-            if group.delimiter() == proc_macro2::Delimiter::Bracket && (after_hash || inner) {
-                found.push(group.stream());
-            } else if after_bang && after_name {
-                found.extend(argument_elements(group));
-            } else {
-                // Any other group is no attribute; `sequences` reads its tokens on their own.
-            }
-            earlier = previous.replace(tree);
-        }
-    }
-    // A span without a line would put every report on line 0.
-    let located = found.iter().all(|candidate| {
-        candidate.clone().into_iter().next().is_none_or(|first| first.span().start().line > 0)
-    });
-    assert!(located, "spans carry lines: proc-macro2's `span-locations` is on");
-    found
-}
-
-/// The standard macros whose arguments end in a format string and its arguments, where
-/// `name = value` is a named argument, `format!("{doc}", doc = path.display())`, and never an
-/// attribute ([`attribute_candidates`]).
-const FORMAT_MACROS: [&str; 18] = [
-    "todo",
-    "format",
-    "format_args",
-    "write",
-    "writeln",
-    "print",
-    "println",
-    "eprint",
-    "eprintln",
-    "panic",
-    "unreachable",
-    "assert",
-    "assert_eq",
-    "assert_ne",
-    "debug_assert",
-    "debug_assert_eq",
-    "debug_assert_ne",
-    "unimplemented",
-];
-
-/// The comma-separated elements of the macro arguments `group`, each as a stream of its own
-/// ([`attribute_candidates`]).
-fn argument_elements(group: &proc_macro2::Group) -> Vec<proc_macro2::TokenStream> {
-    let is_comma = |tree: &proc_macro2::TokenTree| super::tokens::is_punct(tree, ',');
-    let inside: Vec<proc_macro2::TokenTree> = group.stream().into_iter().collect();
-    let elements: Vec<proc_macro2::TokenStream> =
-        inside.split(is_comma).map(|element| element.iter().cloned().collect()).collect();
-    let commas = inside.iter().filter(|tree| is_comma(tree)).count();
-    assert_eq!(elements.len(), commas + 1, "one element more than the commas");
-    // Each element, rebuilt as a stream, keeps all its tokens: none is lost or regrouped.
-    let kept: usize = elements.iter().map(|element| element.clone().into_iter().count()).sum();
-    assert_eq!(kept + commas, inside.len(), "the elements and the commas are the arguments");
-    elements
-}
-
-/// The id of the rule that a comment on a line of its own is a sentence.
-const COMMENT_SENTENCE: &str = "comment-sentence";
-
-/// The characters that end a comment block: a full stop, a colon before what follows, or a
-/// question mark.
-const SENTENCE_ENDS: [char; 3] = ['.', ':', '?'];
-
-/// Reports every comment block on lines of its own that does not start as a sentence, on its
-/// first line, and every one that does not end with `.`, `:`, `?` or a fenced code block, on
-/// its last line. A sentence starts as [`starts_sentence`] says, and one in parentheses may end
-/// the block as `.)`.
-///
-/// A block is a run of `//`, `///` or `//!` comments of one kind on consecutive lines, as in
-/// `comment-history`, but a comment after code on its line is no part of one: an end-of-line
-/// comment can be a phrase. Lines with no prose at either end of a block are skipped: blank
-/// ones, rulers such as `// -----`, one character three times or more, and cargo-gamma's
-/// markers, such as `// #[gamma::skip(reason = ..)]`, which it reads from a comment: a line
-/// that starts with [`GAMMA_MARKER`] and ends with `]` (ADR-20261204-1926). The compiler test
-/// input in `lints/ui/` is exempt, as in
-/// `comment-history`, and so is a header on a file's first line, as [`is_header`] says.
-fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
-    if path.starts_with(COMMENT_HISTORY_EXEMPT) {
-        return Vec::new();
-    }
-    let comments: Vec<LineComment<'_>> = line_comments(text)
-        .into_iter()
-        .filter(|comment| !comment.trailing && !is_header(comment))
-        .collect();
-    let blocks = comment_blocks(&comments);
-    let mut violations = Vec::new();
-    for &block in &blocks {
-        let fenced = fenced_lines(block);
-        let mut lines = block.iter().zip(&fenced).filter(|&(comment, &is_code)| {
-            let content = comment.content.trim();
-            let is_ruler = content.chars().count() >= 3
-                && content.chars().all(|next| content.starts_with(next));
-            let is_directive = comment.marker == "//"
-                && content.starts_with(GAMMA_MARKER)
-                && content.ends_with(']');
-            !content.is_empty() && (is_code || !is_ruler && !is_directive)
-        });
-        let Some((opening, _)) = lines.next() else {
-            continue;
-        };
-        let (closing, &closes_code) = lines.next_back().unwrap_or((opening, &false));
-        if !starts_sentence(opening) {
-            let message = "a comment on a line of its own starts with a capital letter, a \
-                           numeral, a code span or an intra-doc link to code, or in a doc \
-                           comment a heading: it is a sentence (TIGER_STYLE.md, Comments, docs \
-                           and commits)";
-            violations.push(Violation::new(path, opening.line, COMMENT_SENTENCE, message));
-        }
-        // A sentence in parentheses ends inside them: `(.. says why.)`.
-        let end = closing.content.trim_end().trim_end_matches(')');
-        if !closes_code && !end.ends_with(SENTENCE_ENDS) {
-            let message = "a comment on a line of its own ends with `.`, `:` before what \
-                           follows, `?` or a code block: it is a sentence (TIGER_STYLE.md, \
-                           Comments, docs and commits)";
-            violations.push(Violation::new(path, closing.line, COMMENT_SENTENCE, message));
-        }
-    }
-    assert!(violations.len() <= blocks.len() * 2, "at most two reports per comment block");
     violations
 }
 
@@ -323,9 +45,6 @@ pub(crate) fn comment_passages(text: &str) -> Vec<Vec<(u32, &str)>> {
     assert!(passages.iter().all(|passage| !passage.is_empty()), "a block holds a comment");
     passages
 }
-
-/// The start of cargo-gamma's markers, which it reads from `//` comments (ADR-20261204-1926).
-const GAMMA_MARKER: &str = "#[gamma::";
 
 /// What follows `#[` and any spaces in a comment that cargo-gamma reads as a directive.
 const GAMMA_DIRECTIVE_STARTS: [&str; 3] = ["gamma::", "gamma(", "gamma]"];
@@ -364,36 +83,6 @@ pub(crate) fn gamma_comments(text: &str) -> Vec<(u32, &str)> {
     found
 }
 
-/// The prefix of the random name that the ratchet puts in place of a fixture's `// path:` line,
-/// before its eight hexadecimal digits (`xtask/src/ratchet/plant.rs`, `Rng::stem`).
-const DISGUISED_PATH_PREFIX: &str = "r";
-
-/// True if `comment` is a header on the first line of a file, which is no prose: a fixture's
-/// `// path: ..` line, or the random name such as `// r1a2b3c4d` that the ratchet puts in its
-/// place (ADR-0022). Any other first line is read.
-fn is_header(comment: &LineComment<'_>) -> bool {
-    if comment.line != 1 || comment.marker != "//" {
-        return false;
-    }
-    let content = comment.content.trim();
-    let digits = content.strip_prefix(DISGUISED_PATH_PREFIX).unwrap_or_default();
-    let is_disguised = digits.len() == 8
-        && digits.bytes().all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit));
-    let is_path = super::fixture_virtual_path(&format!("//{}", comment.content)).is_some();
-    is_disguised || is_path
-}
-
-/// True if `comment` can start a sentence: with a capital letter, a numeral, a code span, an
-/// intra-doc link to code such as ``[`check`]``, or, in a doc comment, a Markdown heading.
-fn starts_sentence(comment: &LineComment<'_>) -> bool {
-    let start = comment.content.trim_start();
-    assert!(!start.is_empty(), "blank lines are skipped before a block's ends are read");
-    let is_heading = comment.marker != "//" && start.starts_with('#');
-    start.starts_with(|next: char| next.is_uppercase() || next.is_ascii_digit() || next == '`')
-        || start.starts_with("[`")
-        || is_heading
-}
-
 /// The id of the rule that comments hold no history.
 const COMMENT_HISTORY: &str = "comment-history";
 
@@ -401,16 +90,13 @@ const COMMENT_HISTORY: &str = "comment-history";
 const COMMENT_HISTORY_EXEMPT: &str = "lints/ui";
 
 /// Reports every line of a comment block whose prose names an issue or pull request number
-/// (`#<digits>`) or a review round (`round <n>`, `rounds <n>`).
+/// (`#<digits>`).
 ///
 /// A block is a run of `//`, `///` or `//!` comments of one kind on consecutive lines, so a
-/// reference that rustfmt wrapped over two lines is still found. Its prose is its text without
-/// code: in a doc comment, the lines of a fenced code block that a matching fence closes
-/// (`fenced_lines`), and each code span, read as Markdown reads them within each paragraph of
-/// the block (`without_code_spans`). Unlike Markdown, a fence that nothing closes is plain text,
-/// and a `//` comment, which is not rendered, has no fences: either would hide the lines below
-/// it. So `#1` in backticks, such as a
-/// positional argument, is code and not history. A first line that names a fixture's virtual path
+/// code span that rustfmt wrapped over two lines is still one. Its prose is its text without code:
+/// in a doc comment, the lines from a line that starts with three backticks to the next such
+/// line, and each code span of a paragraph (`without_code_spans`). So `#1` in backticks, such as
+/// a positional argument, is code and not history. A first line that names a fixture's virtual path
 /// is no comment of the file, and is skipped.
 fn comment_history(path: &Path, text: &str) -> Vec<Violation> {
     if path.starts_with(COMMENT_HISTORY_EXEMPT) {
@@ -429,7 +115,7 @@ fn comment_history(path: &Path, text: &str) -> Vec<Violation> {
     lines.dedup();
     let line_count = u32::try_from(text.lines().count()).expect("fewer than 2^32 lines");
     assert!(lines.iter().all(|&line| line >= 1 && line <= line_count), "lines are in the file");
-    let message = "history in a comment: an issue or pull request number, or a review round; \
+    let message = "history in a comment: an issue or pull request number; \
                    drop the reference and keep the reason. History goes in the commit message, \
                    a reason that outlives the change cites an ADR, and open work is a task \
                    (TIGER_STYLE.md, Comments, docs and commits)";
@@ -621,10 +307,19 @@ fn block_prose(block: &[LineComment<'_>]) -> (String, Vec<(usize, u32)>) {
     let mut prose = String::new();
     let mut paragraph = String::new();
     let mut starts = Vec::new();
-    let fenced = fenced_lines(block);
-    for (comment, &is_code) in block.iter().zip(&fenced) {
+    // As in Markdown, a run of three backticks with another backtick after it opens no fence.
+    let opens = |comment: &LineComment<'_>| {
+        let tags = comment.content.trim().strip_prefix("```");
+        comment.marker != "//" && tags.is_some_and(|rest| !rest.contains('`'))
+    };
+    // An odd fence closes nothing: then every fence line is plain text, and hides nothing.
+    let paired = block.iter().filter(|comment| opens(comment)).count() % 2 == 0;
+    let mut in_fence = false;
+    for comment in block {
         let content = comment.content.trim();
-        if is_code || content.is_empty() {
+        let is_fence = paired && opens(comment);
+        in_fence ^= is_fence;
+        if in_fence || is_fence || content.is_empty() {
             // A fenced block or a blank line ends the paragraph: a code span never crosses it.
             prose.push_str(&without_code_spans(&paragraph));
             paragraph.clear();
@@ -640,33 +335,6 @@ fn block_prose(block: &[LineComment<'_>]) -> (String, Vec<(usize, u32)>) {
     let inside = starts.iter().all(|&(_, line)| (first..=last).contains(&line));
     assert!(inside, "each line of prose is a line of the block");
     (prose, starts)
-}
-
-/// For each line of a doc comment `block`, whether it belongs to a fenced code block, its two
-/// fence lines included, as rustdoc reads the block's Markdown (`tokens::fenced_code_lines`): a
-/// fence in a block quote, a list item or a footnote definition counts too, and one in an HTML
-/// block does not: its lines are raw HTML, which is prose here. A fence closes at a
-/// line of the same character, at least as long, with nothing after it. A fence that nothing
-/// closes is plain text, as an unpaired backtick is, so it hides no line after it. A `//`
-/// comment is no Markdown, so none of its lines is fenced.
-fn fenced_lines(block: &[LineComment<'_>]) -> Vec<bool> {
-    if block.first().is_none_or(|comment| comment.marker == "//") {
-        return vec![false; block.len()];
-    }
-    let file_line = |comment: &LineComment<'_>| {
-        usize::try_from(comment.line).expect("a line number fits in usize")
-    };
-    let comment: Vec<(usize, String)> =
-        block.iter().map(|line| (file_line(line), line.content.to_owned())).collect();
-    let blocks = super::tokens::fenced_code_lines(&comment);
-    let fenced: Vec<bool> = block
-        .iter()
-        .map(|line| blocks.iter().any(|lines| lines.contains(&file_line(line))))
-        .collect();
-    let fence_lines = blocks.iter().map(|lines| lines.end() - lines.start() + 1).sum::<usize>();
-    let count = fenced.iter().filter(|&&is_code| is_code).count();
-    assert_eq!(count, fence_lines, "each fenced line is a line of the block, fenced once");
-    fenced
 }
 
 /// `prose` with every code span, its backticks included, turned into one space per byte, so
@@ -703,42 +371,19 @@ fn without_code_spans(prose: &str) -> String {
     String::from_utf8(bytes).expect("blanking whole characters keeps the text UTF-8")
 }
 
-/// The byte offsets in `prose` where history starts: `#` before a digit, or the word `round`
-/// or `rounds`, in any case, before white space and a digit.
+/// The byte offsets in `prose` where history starts: `#` before a digit.
 fn history_offsets(prose: &str) -> Vec<usize> {
     let mut offsets = Vec::new();
     for (offset, character) in prose.char_indices() {
-        let rest = &prose[offset..];
-        let after = &rest[character.len_utf8()..];
+        let after = &prose[offset + character.len_utf8()..];
         let is_number = character == '#' && after.starts_with(|next: char| next.is_ascii_digit());
-        let starts_word = !prose[..offset].ends_with(char::is_alphanumeric);
-        if is_number || (starts_word && starts_with_round(rest)) {
+        if is_number {
             offsets.push(offset);
         }
     }
     let mut pairs = offsets.array_windows::<2>();
     assert!(pairs.all(|[earlier, later]| earlier < later), "offsets are found in order, each once");
     offsets
-}
-
-/// True if `text` starts with `round` or `rounds`, in any case, then white space and a digit:
-/// `round 14` or `Rounds 3`, but not `round-trip` or `rounded`.
-fn starts_with_round(text: &str) -> bool {
-    let Some(tail) = text.get(..5).filter(|head| head.eq_ignore_ascii_case("round")).map(|_| {
-        let tail = &text[5..];
-        tail.strip_prefix(|letter: char| letter.eq_ignore_ascii_case(&'s')).unwrap_or(tail)
-    }) else {
-        return false;
-    };
-    let number = tail.trim_start();
-    let spaced = number.len() < tail.len();
-    let digits = number.len() - number.trim_start_matches(|next: char| next.is_ascii_digit()).len();
-    // A decimal such as `2.5` is a value that rounds, not a review round.
-    let after = &number[digits..];
-    let is_decimal =
-        after.starts_with('.') && after[1..].starts_with(|next: char| next.is_ascii_digit());
-    assert!(digits <= number.len(), "the digits are a prefix of the number");
-    spaced && digits > 0 && !is_decimal
 }
 
 /// True if the first line above the test's attributes is a comment.
@@ -752,48 +397,6 @@ fn has_goal_comment(lines: &[&str], test_line_index: usize) -> bool {
 fn to_line_number(line_index: usize) -> u32 {
     u32::try_from(line_index + 1).expect("source files have fewer than 2^32 lines")
 }
-
-/// The id of the rule that every workflow trigger is an event that can trigger a workflow.
-const WORKFLOW_EVENT: &str = "workflow-event";
-
-/// Every event that can trigger a workflow, sorted: the sections of GitHub's "Events that
-/// trigger workflows" (docs.github.com, read on 2026-11-29). A webhook event that is missing
-/// here, such as `pull_request_review_thread`, cannot trigger a workflow.
-const WORKFLOW_EVENTS: [&str; 33] = [
-    "branch_protection_rule",
-    "check_run",
-    "check_suite",
-    "create",
-    "delete",
-    "deployment",
-    "deployment_status",
-    "discussion",
-    "discussion_comment",
-    "fork",
-    "gollum",
-    "image_version",
-    "issue_comment",
-    "issues",
-    "label",
-    "merge_group",
-    "milestone",
-    "page_build",
-    "public",
-    "pull_request",
-    "pull_request_review",
-    "pull_request_review_comment",
-    "pull_request_target",
-    "push",
-    "registry_package",
-    "release",
-    "repository_dispatch",
-    "schedule",
-    "status",
-    "watch",
-    "workflow_call",
-    "workflow_dispatch",
-    "workflow_run",
-];
 
 /// The spellings of a workflow's top-level trigger key.
 const ON_KEYS: [&str; 3] = ["on", "\"on\"", "'on'"];
@@ -816,64 +419,7 @@ type Trigger<'text> = (usize, Result<&'text str, &'static str>);
 /// without it never runs, so its jobs are not checked.
 pub(crate) fn check_workflow(path: &Path, text: &str) -> Vec<Violation> {
     let lines: Vec<&str> = text.lines().collect();
-    let keys: Vec<(usize, &str)> = lines
-        .iter()
-        .enumerate()
-        .filter_map(|(index, line)| on_value(line).map(|value| (index, value)))
-        .collect();
-    let Some(&(first, value)) = keys.first() else {
-        let message = "the workflow has no top-level `on:`, so it never runs; name the events \
-                       that trigger it (ADR-0020, issue #140)";
-        return vec![Violation::new(path, 0, WORKFLOW_EVENT, message)];
-    };
-    let mut violations: Vec<Violation> = keys
-        .iter()
-        .skip(1)
-        .map(|&(index, _)| {
-            let message = "a second top-level `on:`, and GitHub rejects a duplicate key; merge \
-                           the triggers into the first (ADR-0020, issue #140)";
-            Violation::new(path, to_line_number(index), WORKFLOW_EVENT, message)
-        })
-        .collect();
-    violations.extend(check_key_jobs(path, &lines));
-    let triggers = if value.is_empty() {
-        block_triggers(&lines, first)
-    } else {
-        inline_triggers(&lines, first, value)
-    };
-    if triggers.is_empty() {
-        let message = "`on:` names no event, so the workflow never runs; name the events that \
-                       trigger it (ADR-0020, issue #140)";
-        violations.push(Violation::new(path, to_line_number(first), WORKFLOW_EVENT, message));
-    }
-    for (index, trigger) in triggers {
-        if let Some(message) = trigger_problem(trigger) {
-            violations.push(Violation::new(path, to_line_number(index), WORKFLOW_EVENT, message));
-        }
-    }
-    let line_count = to_line_number(lines.len().saturating_sub(1));
-    assert!(
-        violations.iter().all(|violation| violation.line <= line_count),
-        "every violation is on a line of the workflow"
-    );
-    violations
-}
-
-/// What is wrong with one trigger, or `None` for an event that can trigger a workflow.
-fn trigger_problem(trigger: Result<&str, &'static str>) -> Option<String> {
-    match trigger {
-        Ok(event) if WORKFLOW_EVENTS.binary_search(&event).is_ok() => None,
-        Ok(event) => Some(format!(
-            "`{event}` is not an event that can trigger a workflow, so GitHub rejects the whole \
-             file and the workflow never runs; use an event from GitHub's \"Events that trigger \
-             workflows\", or drop it (ADR-0020, issue #140)"
-        )),
-        Err(reason) => Some(format!(
-            "tidy cannot read this trigger ({reason}); write `on:` as one event, a one-line \
-             `[a, b]` list, or a block of `event:` keys or `- event` items at one indentation \
-             (ADR-0020, issue #140)"
-        )),
-    }
+    check_key_jobs(path, &lines)
 }
 
 /// The value of a top-level `on:` key on `line`, without its comment, or `None` if the line is
@@ -2502,122 +2048,11 @@ fn xtask_command<'word>(arguments: impl Iterator<Item = &'word str>) -> String {
     command.join(" ")
 }
 
-/// Reports each host program that `text`, a checked-in shell file, names by its path, at its
-/// line: the command words of each line that are paths to programs, as `host-program` reads a
-/// script literal (`tokens::command_words`, `tokens::is_program_path`), unless
-/// `tokens::is_base_path` holds. A crate test may run such a file
-/// (`Command::new("/bin/sh").arg("tests/helper.sh")`) under Bazel's empty `PATH`, which does
-/// not stop `/usr/bin/git` (ADR-20261207-0215). A shell file is one named `*.sh` or `*.bash`,
-/// or whose text starts with `#!`, whose interpreter is then a command word
-/// (`#!/usr/bin/python3`), wherever it is: xtask's tests run the wrappers of `bazel/` too. Any
-/// other file yields nothing.
-#[must_use]
-pub(super) fn shell_host_programs(path: &Path, text: &str) -> Vec<Violation> {
-    let is_named_shell =
-        path.extension().is_some_and(|extension| extension == "sh" || extension == "bash");
-    let mut violations = Vec::new();
-    if !(is_named_shell || text.starts_with("#!")) {
-        return violations;
-    }
-    for (index, line) in text.lines().enumerate() {
-        let read = if index == 0 { line.strip_prefix("#!").unwrap_or(line) } else { line };
-        let words = super::tokens::command_words(read).into_iter();
-        let named = words.filter(|word| super::tokens::is_program_path(word));
-        for program in named.filter(|word| !super::tokens::is_base_path(word)) {
-            let message = format!(
-                "`{program}` names a host program by its path in a shell file that a crate \
-                 test may run, under the empty `PATH` of Bazel, which does not stop it, so the \
-                 test would run the host's copy (ADR-20261207-0215); name a program of the base \
-                 of `bazel/hermetic.sh` in `/bin` or `/usr/bin`, such as `/bin/sh`, or a \
-                 stand-in that the test writes into its own directory"
-            );
-            let line_number = to_line_number(index);
-            violations.push(Violation::new(path, line_number, "shell-host-program", message));
-        }
-    }
-    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
-    violations
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use super::check;
-
-    /// The lines on which `doc-attribute-value` reports in the Rust source `text`.
-    fn doc_value_lines(text: &str) -> Vec<u32> {
-        let path = Path::new("xtask/src/a.rs");
-        let report = check(path, text);
-        let found = report.iter().filter(|found| found.rule == "doc-attribute-value");
-        let mut lines: Vec<u32> = found.map(|violation| violation.line).collect();
-        lines.sort_unstable();
-        lines
-    }
-
-    // Goal: a doc attribute whose value is a macro call, a metavariable or any other non-string
-    // value is reported on the line of its `doc`, outer or inner, in a `cfg_attr` at any depth
-    // and in a macro body; a doc comment, a string literal, a raw string and `#[doc(hidden)]`
-    // are not, and neither is a `doc = ..` outside an attribute.
-    #[test]
-    fn doc_attribute_value_rule_fires() {
-        let none: [u32; 0] = [];
-        let concat = "#[doc = concat!(\"```\\n\", \"let a = 1e-12;\\n\", \"```\")]\nfn f() {}\n";
-        assert_eq!(doc_value_lines(concat), [1], "a `concat!`");
-        assert_eq!(doc_value_lines("#![doc = include_str!(\"../README.md\")]\n"), [1], "inner");
-        let conditional = "#[cfg_attr(doc, inline, cfg_attr(test,\n    doc = concat!(\"a\")))]\n";
-        assert_eq!(doc_value_lines(&format!("{conditional}fn f() {{}}\n")), [2], "a `cfg_attr`");
-        let in_macro = "macro_rules! m {\n    ($text:expr) => {\n        #[doc = $text]\n\
-                        \x20       fn f() {}\n    };\n}\n";
-        assert_eq!(doc_value_lines(in_macro), [3], "a metavariable in a macro body");
-        let nested = "mod a {\n    #[doc = env!(\"A\")]\n    fn f() {}\n}\n";
-        assert_eq!(doc_value_lines(nested), [2], "in a module");
-        let other = "#[doc = b\"Text.\"]\n#[doc = 1]\n#[doc =]\nfn f() {}\n";
-        assert_eq!(doc_value_lines(other), [1, 2, 3], "a byte string, a number, no value");
-        let written = "//! Text.\n/// Text.\n/** Text. */\n#[doc = \"Text.\"]\n\
-                       #[doc = r\"Text.\"]\n#[cfg_attr(test, doc = \"Text.\")]\n\
-                       #[doc(hidden)]\nfn f() {}\n";
-        assert_eq!(doc_value_lines(written), none, "string literals and `doc(..)`");
-        let assignment = "fn f() {\n    doc = concat!(\"a\");\n    g(doc = h!());\n}\n";
-        assert_eq!(doc_value_lines(assignment), none, "no attribute");
-    }
-
-    // Goal: a `doc = ..` whose value is not one string literal is reported where a macro's caller
-    // writes it as an element of the macro's arguments, for a macro that wraps `#[..]` round a
-    // `$m:meta` fragment, with any delimiter and in a `cfg_attr` there; a string literal there,
-    // a `doc = ..` that does not start an element, one in a function call's arguments and a
-    // named argument of a format macro, also under a path, are not.
-    #[test]
-    fn doc_attribute_value_reads_macro_arguments() {
-        let none: [u32; 0] = [];
-        let definition =
-            "macro_rules! documented {\n    ($m:meta) => { #[$m] pub fn f() {} };\n}\n";
-        let call = "documented!(doc = concat!(\"```\\n\", \"let a = 1e-12;\\n\", \"```\"));\n";
-        assert_eq!(doc_value_lines(&format!("{definition}{call}")), [4], "a `$m:meta` fragment");
-        let elements = "m!(inline, doc = $text);\nm![\n    doc = env!(\"A\")];\nm! { doc = 1 }\n";
-        assert_eq!(doc_value_lines(elements), [1, 3, 4], "any element, any delimiter");
-        let conditional = "m!(cfg_attr(test, doc = include_str!(\"a.md\")));\n";
-        assert_eq!(doc_value_lines(conditional), [1], "a `cfg_attr` in the arguments");
-        let literal = "m!(doc = \"Text.\", doc = r\"Text.\");\nm!(a doc = concat!(\"b\"));\n";
-        assert_eq!(doc_value_lines(literal), none, "a string literal, not an element's start");
-        assert_eq!(doc_value_lines("fn f() {\n    g(doc = h!());\n}\n"), none, "a function call");
-        let formats = "fn f() {\n    let a = format!(\"{doc}\", doc = path.display());\n\
-                       \x20   std::println!(\"{doc}\", doc = 1);\n\
-                       \x20   assert_eq!(a, b, \"{doc}\", doc = c());\n\
-                       \x20   todo!(\"{doc}\", doc = d);\n}\n";
-        assert_eq!(doc_value_lines(formats), none, "a format macro's named argument");
-    }
-
-    fn rules(text: &str) -> Vec<&'static str> {
-        check(Path::new("fixture.rs"), text).iter().map(|violation| violation.rule).collect()
-    }
-
-    // Goal: lines over 100 columns are flagged, lines of exactly 100 are not.
-    #[test]
-    fn line_length_rule_fires() {
-        assert_eq!(rules(&"x".repeat(101)), ["line-length"]);
-        assert_eq!(rules(&"x".repeat(100)), Vec::<&str>::new());
-    }
 
     // Goal: debt markers are flagged with their line number.
     #[test]
@@ -2628,10 +2063,17 @@ mod tests {
         assert_eq!((violations[0].rule, violations[0].line), ("debt-marker", 2));
     }
 
-    // Goal: a test needs a comment above its attributes; other attributes may sit in between.
+    // Goal: a test in the product, `crates/` and `apps/`, needs a comment above its attributes;
+    // other attributes may sit in between. The tools' tests need none.
     #[test]
     fn test_goal_rule_fires() {
+        let rules = |text: &str| {
+            let violations = check(Path::new("crates/solver/src/example.rs"), text);
+            violations.iter().map(|violation| violation.rule).collect::<Vec<_>>()
+        };
         assert_eq!(rules("\n#[test]\nfn a() {}\n"), ["test-goal"]);
+        let tool = check(Path::new("xtask/src/example.rs"), "\n#[test]\nfn a() {}\n");
+        assert_eq!(tool.len(), 0, "a tool's test");
         assert_eq!(rules("// Goal: x.\n#[test]\n#[should_panic]\nfn a() {}\n"), Vec::<&str>::new());
         assert_eq!(rules("// Goal: x.\n#[cfg(miri)]\n#[test]\nfn a() {}\n"), Vec::<&str>::new());
     }
@@ -2648,18 +2090,14 @@ mod tests {
         history_lines_at("crates/solver/src/example.rs", text)
     }
 
-    // Goal: an issue number and a review round are reported in every kind of line comment, on
-    // the line where they start, also when rustfmt wrapped "round" and its number apart, and in
+    // Goal: an issue number is reported in every kind of line comment, on its own line, and in
     // a comment after code.
     #[test]
     fn comment_history_rule_fires() {
         assert_eq!(history_lines("// Ghost cells first (#57).\nfn a() {}\n"), [1]);
         assert_eq!(history_lines("fn a() {}\n/// See issue #3.\nfn b() {}\n"), [2]);
-        assert_eq!(history_lines("//! Read once (review of #57, round 14).\n"), [1]);
+        assert_eq!(history_lines("//! Read once (review of #57).\n"), [1]);
         assert_eq!(history_lines("// The bound (#98's review) holds.\n"), [1]);
-        assert_eq!(history_lines("/// Kept, as asked in\n/// round\n/// 14.\nfn a() {}\n"), [2]);
-        assert_eq!(history_lines("// Asked in Rounds 2 and 3.\n"), [1]);
-        assert_eq!(history_lines("// ROUNDS 2 and 3.\n"), [1]);
         assert_eq!(history_lines("fn a() {} // see #12\n"), [1]);
         assert_eq!(history_lines("// One.\n// Two, #5.\n// Three, #6.\n"), [2, 3]);
         let message = &check(Path::new("a.rs"), "// #1\n")[0].message;
@@ -2667,38 +2105,32 @@ mod tests {
     }
 
     // Goal: code is not prose: a number inside a code span of any backtick length, even one
-    // that spans two lines of a block, or inside a fenced block, passes; so do the words
-    // "round-trip" and "rounded", a `#` before a letter, and an unclosed backtick's text is
-    // read as prose.
+    // that spans two lines of a block, or inside a fenced block, passes; so does a `#` before a
+    // letter. An unclosed backtick's text is read as prose.
     #[test]
     fn comment_history_reads_only_prose() {
         let none = Vec::<u32>::new();
-        assert_eq!(history_lines("/// Pass `#1` as `round 2`.\nfn a() {}\n"), none);
+        assert_eq!(history_lines("/// Pass `#1` as `#2`.\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// Write ``a `#1` b`` here.\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// The span `a\n/// #1` ends here.\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ```\n/// f(#1);\n/// ```\nfn a() {}\n"), none);
-        assert_eq!(history_lines("// Values round-trip; sums are rounded to 2 places.\n"), none);
-        assert_eq!(history_lines("// The round of 2025 is over; see #[test] and #a.\n"), none);
+        assert_eq!(history_lines("// See #[test] and #a.\n"), none);
         assert_eq!(history_lines("/// An odd ` tick, then #4.\nfn a() {}\n"), [1]);
         assert_eq!(history_lines("/// ```\n/// f();\n/// ```\n/// Then #4.\nfn a() {}\n"), [4]);
-        assert_eq!(history_lines("/// ~~~\n/// f(#1);\n/// ~~~\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ````\n/// ```\n/// f(#1);\n/// ````\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ```x``` is code.\n/// Fixed in #12.\nfn a() {}\n"), [2]);
         assert_eq!(history_lines("/// ```a```\n/// f(#1);\n/// ```\nfn a() {}\n"), [2]);
-        assert_eq!(history_lines("/// ~~~ `a`\n/// f(#1);\n/// ~~~\nfn a() {}\n"), none);
-        assert_eq!(history_lines("/// ~~ a\n/// f(#1);\n/// ~~\nfn a() {}\n"), [2]);
-        assert_eq!(history_lines("// f64::round rounds 2.5 away from zero; Round 0.5 up.\n"), none);
     }
 
     // Goal: the lexer skips exactly each literal and block comment, no byte more or less, so a
     // comment right after one is found and none is found inside one. Each case tells the lexer
     // from one that resumes a byte or more early or late; some are token sequences that no
-    // compiler accepts, which the lexer reads all the same. An indented comment line joins the
-    // block above it, and `round` must be followed by white space.
+    // compiler accepts, which the lexer reads all the same. An indented comment line is read
+    // too.
     #[test]
     fn comment_history_lexer_resumes_exactly() {
         let none = Vec::<u32>::new();
-        assert_eq!(history_lines("    // In round\n    // 14.\n"), [1]);
+        assert_eq!(history_lines("    // In\n    // #14.\n"), [2]);
         assert_eq!(history_lines("fn a() {} /* x */ // #1\n"), [1]);
         assert_eq!(history_lines("const A: &str = r##\"##// #1\"##;\n"), none);
         assert_eq!(history_lines("const B: char = '\"'; // #1\n"), [1]);
@@ -2706,7 +2138,6 @@ mod tests {
         assert_eq!(history_lines("/* a */*/ // #1\n"), [1]);
         assert_eq!(history_lines("/* /*/ */ // #1 */\n"), none);
         assert_eq!(history_lines("fn a() {} /* x /* y */ z */ // #1\n"), [1]);
-        assert_eq!(history_lines("// round14 and rounds2.\n"), none);
         assert_eq!(history_lines("/*/ // #1 */\n"), none, "`/*` is read whole");
         assert_eq!(history_lines("/**/ // #1\n"), [1], "and no byte after it");
         assert_eq!(history_lines("/* x */// #1\n"), [1], "nor after `*/`");
@@ -2803,9 +2234,9 @@ mod tests {
         assert_eq!(history_lines("/* a /* // #1 */ // #2 */\nfn a() {}\n"), none);
         assert_eq!(history_lines("fn f<'a>(x: &'a str) {} // #1\n"), [1]);
         assert_eq!(history_lines("const S: &str = \"é\"; // #1 é\n"), [1]);
-        assert_eq!(history_lines("// round\n/// 14 is kept.\nfn a() {}\n"), none);
-        assert_eq!(history_lines("// In round\nfn a() {} // 14.\n"), none);
-        assert_eq!(history_lines("fn a() {} // In round\n// 14.\n"), [1]);
+        assert_eq!(history_lines("// An `a\n/// #1` b.\nfn a() {}\n"), [2]);
+        assert_eq!(history_lines("// An `a\nfn a() {} // #1` b.\n"), [2]);
+        assert_eq!(history_lines("fn a() {} // An `a\n// #1` b.\n"), none);
     }
 
     // Goal: compiler test input under `lints/ui/` is exempt, and so is a fixture's virtual-path
@@ -2818,223 +2249,6 @@ mod tests {
         );
         let fixture = "// path: crates/solver/src/x#1.rs\n// Issue #2.\n";
         assert_eq!(history_lines(fixture), [2]);
-    }
-
-    /// The lines on which `comment-sentence` reports in the Rust source `text` at `path`.
-    fn sentence_lines_at(path: &str, text: &str) -> Vec<u32> {
-        let violations = check(Path::new(path), text);
-        let sentence = violations.iter().filter(|violation| violation.rule == "comment-sentence");
-        sentence.map(|violation| violation.line).collect()
-    }
-
-    /// The lines on which `comment-sentence` reports in the Rust source `text`.
-    fn sentence_lines(text: &str) -> Vec<u32> {
-        sentence_lines_at("crates/solver/src/a.rs", text)
-    }
-
-    // Goal: a comment block on lines of its own that starts in lower case is reported on its
-    // first line, and one that ends without `.`, `:`, `?` or a code block on its last line.
-    #[test]
-    fn comment_sentence_rule_fires() {
-        let none: [u32; 0] = [];
-        assert_eq!(sentence_lines("fn a() {}\n// fills the cells.\n"), [2]);
-        assert_eq!(sentence_lines("/// Fills the cells\nfn a() {}\n"), [1]);
-        assert_eq!(sentence_lines("//! fills\n//!\n//! the cells\n"), [1, 3], "both ends");
-        assert_eq!(sentence_lines("fn a() {\n    // é cells.\n}\n"), [2], "lower case");
-        assert_eq!(sentence_lines("\n// 71 lines.\n// ----\n//\nfn a() {}\n"), none, "a numeral");
-        assert_eq!(sentence_lines("fn a() {}\n// # Cells.\n"), [2], "a heading only in docs");
-        assert_eq!(sentence_lines("/// Fills.\n// the cells\nfn a() {}\n"), [2, 2], "two kinds");
-        assert_eq!(sentence_lines("/// ```\n/// a\n/// ```\n/// Then\nfn a() {}\n"), [4]);
-        assert_eq!(sentence_lines("/// Fills the cells.\n///\nfn a() {}\n"), none, "blank end");
-        assert_eq!(sentence_lines("/// `a` fills:\n/// - b\n/// - c?\nfn a() {}\n"), none);
-        assert_eq!(sentence_lines("/// [`a`] fills (b.)\nfn a() {}\n"), none);
-        assert_eq!(sentence_lines("/// # A\n///\n/// ```\n/// a\n/// ```\nfn a() {}\n"), none);
-        assert_eq!(sentence_lines("//\nfn a() {}\n"), none, "an empty comment");
-        assert_eq!(sentence_lines("fn a() {}\n// a\n"), [2, 2], "one letter is no ruler");
-        assert_eq!(sentence_lines("fn a() {}\n// Cells.\n// ==\n"), [3], "nor are two");
-        assert_eq!(sentence_lines("fn a() {}\n// →\n"), [2, 2], "characters are counted");
-        let directive = "fn a() {}\n// Glue.\n// #[gamma::skip(reason = \"x\")]\nfn b() {}\n";
-        assert_eq!(sentence_lines(directive), none, "a tool's attribute in a comment");
-        assert_eq!(sentence_lines("fn a() {}\n/// #[a]\nfn b() {}\n"), [2], "only in `//`");
-        let attribute = "fn a() {}\n// Glue\n// #[expect(dead_code)] stays\nfn b() {}\n";
-        assert_eq!(sentence_lines(attribute), [3], "only cargo-gamma's markers");
-        let prose = "fn a() {}\n// Glue.\n// #[gamma::skip] and then prose\nfn b() {}\n";
-        assert_eq!(sentence_lines(prose), [3], "a marker ends with its bracket");
-    }
-
-    // Goal: a fence after a list item's marker or a block quote's `>` opens a code block as one
-    // at the start of a line does, so a comment that ends with one ends with code, and the code
-    // is no prose; a fence that the end of its item or quote leaves open is plain text, and so
-    // is one in an HTML block, until the block ends.
-    #[test]
-    fn comment_sentence_reads_fences_in_lists_and_quotes() {
-        let none: [u32; 0] = [];
-        let item = "/// A condition in a list item:\n///\n/// - ```\n\
-                    ///   let on_unix = cfg!(unix);\n///   ```\nconst A: u32 = 1;\n";
-        assert_eq!(sentence_lines(item), none, "a list item");
-        let quote = "/// A quote:\n///\n/// > ```\n/// > let a = f()\n/// > ```\nfn a() {}\n";
-        assert_eq!(sentence_lines(quote), none, "a block quote");
-        let nested =
-            "/// Nested:\n///\n/// > 1. ~~~\n/// >    let a = f()\n/// >    ~~~\nfn a() {}\n";
-        assert_eq!(sentence_lines(nested), none, "an item in a quote");
-        let outdented = "/// Text:\n///\n/// - ```\n/// let a = f()\n/// ```\nfn a() {}\n";
-        // Its code line is prose, and the lone ``` below it is a ruler.
-        assert_eq!(sentence_lines(outdented), [4], "a line less indented closes the item");
-        let unclosed = "/// Text:\n///\n/// > ```\n/// > let a = f()\nfn a() {}\n";
-        assert_eq!(sentence_lines(unclosed), [4], "a fence that nothing closes");
-        assert_eq!(history_lines("/// A list:\n/// - ```\n///   f(#1);\n///   ```\n"), none);
-        assert_eq!(history_lines("/// A list:\n/// - ```\n///   f(#1);\n"), [3], "unclosed");
-        // An HTML block holds raw text up to its end, so a fence in it opens no code block. The
-        // fences are tildes, which open no code span in the prose.
-        let details = "/// <details>\n/// <summary>Sum</summary>\n/// > ~~~\n/// > f(#1);\n\
-                       /// > ~~~\n/// </details>\n";
-        assert_eq!(history_lines(details), [4], "an HTML block that a blank line ends");
-        let after_blank = details.replacen("</summary>\n", "</summary>\n///\n", 1);
-        assert_eq!(history_lines(&after_blank), none, "after the blank line that ends it");
-        let comment = "/// <!--\n/// - ~~~\n///   f(#1);\n///   ~~~\n/// -->\n";
-        assert_eq!(history_lines(comment), [3], "an HTML comment, which `-->` ends");
-        let html =
-            "/// Text:\n///\n/// <details>\n/// > ```\n/// > let a = f()\n/// > ```\nfn a() {}\n";
-        assert_eq!(sentence_lines(html), [6], "a fence in an HTML block ends no comment");
-    }
-
-    // Goal: the comment lexer counts a string's closing quote, and a raw string's closing `#`s,
-    // as code, so a comment after a multi-line string's closing quote trails code; it resumes
-    // right after a raw string's closing `#`s, so a `//` there starts a comment; and the comment
-    // lines below such a comment form a block of their own.
-    #[test]
-    fn comment_sentence_reads_a_comment_after_a_closing_quote_as_trailing() {
-        let none: [u32; 0] = [];
-        assert_eq!(sentence_lines("f(\"a\nb\" // a phrase\n);\n"), none, "after a string");
-        assert_eq!(sentence_lines("f(r\"a\nb\" // a phrase\n);\n"), none, "a raw one");
-        assert_eq!(sentence_lines("f(r#\"a\nb\"# // a phrase\n);\n"), none, "with a `#`");
-        assert_eq!(sentence_lines("f(r##\"a\nb\"## // a phrase\n);\n"), none, "with two");
-        assert_eq!(sentence_lines("f(r#\"a\nb\"#// a phrase\n);\n"), none, "right after it");
-        let below = "f(\"a\nb\" // Ends the call.\n// see above.\n);\n";
-        assert_eq!(sentence_lines(below), [3], "the block below starts on its own");
-        let after_quotes = [
-            "f(\"a\nb\" // c\n);\n",
-            "f(r\"a\nb\" // c\n);\n",
-            "f(r##\"a\nb\"## // c\n);\n",
-            "f(r#\"a\nb\"#// c\n);\n",
-        ];
-        for text in after_quotes {
-            let comments = super::line_comments(text);
-            let trailing: Vec<bool> = comments.iter().map(|comment| comment.trailing).collect();
-            assert_eq!(trailing, [true], "a comment after a closing quote trails code: {text:?}");
-        }
-    }
-
-    // Goal: end-of-line comments, `lints/ui/` and the two `//` headers on a file's first line,
-    // a fixture's virtual path and the ratchet's random name for it, are exempt, no other first
-    // line is, and an end-of-line comment joins no block below it.
-    #[test]
-    fn comment_sentence_exemptions_hold() {
-        let none: [u32; 0] = [];
-        assert_eq!(sentence_lines("fn a() {} // a phrase\n"), none);
-        assert_eq!(sentence_lines("fn a() {} // a phrase\n// Then a sentence.\n"), none);
-        assert_eq!(sentence_lines("fn a() {} // a phrase\n// then\n"), [2, 2], "both ends");
-        assert_eq!(sentence_lines_at("lints/ui/a.rs", "// a phrase\nfn a() {}\n"), none);
-        assert_eq!(sentence_lines("// path: crates/solver/src/b.rs\n// Fixture.\n"), none);
-        assert_eq!(sentence_lines("// r1a2b3c4d\n//! A fixture.\n"), none, "a disguised path");
-        assert_eq!(sentence_lines("// a note\n// then\n"), [1, 2], "another first line is read");
-        assert_eq!(sentence_lines("// r1a2b3c4dx\n"), [1, 1], "not the ratchet's name");
-        assert_eq!(sentence_lines("// r1A2B3C4D\n"), [1, 1], "its digits are lower case");
-        assert_eq!(sentence_lines("/// a doc\nfn a() {}\n"), [1, 1], "a doc comment is read");
-        assert_eq!(sentence_lines("fn a() {}\n// r1a2b3c4d\n"), [2, 2], "only on line 1");
-    }
-
-    /// The lines on which `workflow-event` reports in the workflow `text`.
-    fn workflow_lines(text: &str) -> Vec<u32> {
-        let violations = super::check_workflow(Path::new(".github/workflows/demo.yml"), text);
-        assert!(violations.iter().all(|violation| violation.rule == "workflow-event"));
-        violations.iter().map(|violation| violation.line).collect()
-    }
-
-    /// The one message that `workflow-event` reports in the workflow `text`.
-    fn workflow_message(text: &str) -> String {
-        let violations = super::check_workflow(Path::new(".github/workflows/demo.yml"), text);
-        assert_eq!(violations.len(), 1, "one violation in {text:?}");
-        violations[0].message.clone()
-    }
-
-    // Goal: the event table is sorted and has no duplicates, so the binary search finds every
-    // event in it.
-    #[test]
-    fn workflow_events_are_sorted_and_unique() {
-        let mut pairs = super::WORKFLOW_EVENTS.array_windows::<2>();
-        assert!(pairs.all(|[first, second]| first < second), "the events are sorted and unique");
-    }
-
-    // Goal: an unsupported event in a block of keys is reported on its own line,
-    // whatever its activity types and after a blank line, and the supported events around it
-    // are not.
-    #[test]
-    fn unsupported_block_event_is_reported() {
-        let text = "name: x\non:\n  # c\n  pull_request_review:\n    types: [submitted]\n  \
-                    pull_request_review_thread:\n    types: [resolved]\n\njobs:\n  a:\n";
-        assert_eq!(workflow_lines(text), [6]);
-        let blank = "on:\n  push:\n\n  pull_request_review_thread:\njobs:\n";
-        assert_eq!(workflow_lines(blank), [4], "a blank line does not end the block");
-        assert_eq!(workflow_lines("on:\n  push:\n  merge_group:\njobs:\n"), Vec::<u32>::new());
-    }
-
-    // Goal: the one-event and one-line-list forms, quoted keys and names, items at any
-    // indentation, compact sequences under a key, and comments are read; an unknown event in
-    // any of them is reported.
-    #[test]
-    fn every_supported_trigger_shape_is_read() {
-        let none = Vec::<u32>::new();
-        assert_eq!(workflow_lines("on: push # c\n"), none);
-        assert_eq!(workflow_lines("\"on\": [push, 'pull_request']\n"), none);
-        assert_eq!(workflow_lines("on:\n  - push # c\n  - \"schedule\"\n"), none);
-        assert_eq!(workflow_lines("on:\n- push\n# c\n- schedule\njobs:\n"), none);
-        assert_eq!(workflow_lines("on:\n  schedule:\n  - cron: '0 0 * * *'\n  push:\n"), none);
-        assert_eq!(workflow_lines("on: pull_request_review_thread\n"), [1]);
-        assert_eq!(workflow_lines("on: [push, pull_request_review_thread]\n"), [1]);
-        assert_eq!(workflow_lines("on:\n  - push\n  - pull_request_review_thread\n"), [3]);
-        assert_eq!(workflow_lines("on:\n- push\n- pull_request_review_thread\n"), [3]);
-    }
-
-    // Goal: a shape that tidy cannot read, a missing or empty `on:` and a duplicate `on:` are
-    // reported rather than passed.
-    #[test]
-    fn unreadable_triggers_are_reported() {
-        assert_eq!(workflow_lines("on: [push,\n  merge_group]\n"), [1, 2]);
-        assert_eq!(workflow_lines("on: {push: {}}\n"), [1]);
-        assert_eq!(workflow_lines("on:\n    push:\n  merge_group:\n"), [3]);
-        assert_eq!(workflow_lines("on:\n  - push\n  merge_group:\n"), [3]);
-        assert_eq!(workflow_lines("on:\n- push\n  pull_request_review_thread\n"), [3]);
-        assert_eq!(workflow_lines("on:\n  - push\n    - merge_group\n"), [3]);
-        assert_eq!(workflow_lines("on:\n  - push\n- pull_request_review_thread\n"), [3]);
-        assert_eq!(workflow_lines("on:\n  push:\n- merge_group\njobs:\n"), [3]);
-        assert_eq!(workflow_lines("on: [push, ]\n"), [1]);
-        assert_eq!(workflow_lines("on: push\n  pull_request_review_thread:\njobs:\n"), [2]);
-        assert_eq!(workflow_lines("on: push\n\n# c\n  merge_group\n"), [4]);
-        assert_eq!(workflow_lines("on:\n  push\n"), [2], "one event below `on:` is not read");
-        assert_eq!(workflow_lines("name: x\n"), [0]);
-        assert_eq!(workflow_lines("on:\njobs:\n"), [1]);
-        assert_eq!(workflow_lines("on: push\non: merge_group\n"), [2]);
-    }
-
-    // Goal: a name that is no event name gets the "cannot read" message, and a well-formed name
-    // that is no trigger gets the "not an event" message, so the reader is told the right fix.
-    #[test]
-    fn workflow_messages_name_the_fix() {
-        assert!(workflow_message("on:\n  Push:\n").starts_with("tidy cannot read"));
-        assert!(workflow_message("on: [push, \"\"]\n").starts_with("tidy cannot read"));
-        assert!(workflow_message("on: foo\n").starts_with("`foo` is not an event"));
-        assert!(workflow_message("on:\n  - foo_bar\n").starts_with("`foo_bar` is not an event"));
-        assert!(workflow_message("on:\n  - push\n  merge_group:\n").contains("key among"));
-        assert!(workflow_message("on:\n- push\n  merge_group\n").contains("indented below"));
-        assert!(workflow_message("on:\n  - push\n- merge_group\n").contains("indented less"));
-    }
-
-    // Goal: an indented `on:` key, such as a job's `on` input, is not the trigger key.
-    #[test]
-    fn only_the_top_level_on_key_counts() {
-        let text = "on: push\njobs:\n  a:\n    on: nonsense\n";
-        assert_eq!(workflow_lines(text), Vec::<u32>::new());
     }
 
     /// The lines on which `cargo-locked` reports in `text`, read as the justfile.
@@ -4055,25 +3269,5 @@ mod tests {
         assert_eq!(problems("# a > b < c"), Vec::<String>::new());
         assert_eq!(problems("  # a > b"), Vec::<String>::new(), "a comment after spaces");
         assert_eq!(problems("a # > b").len(), 1, "a comment after a command");
-    }
-
-    // A shell file is read line by line, as a script literal is: a command word that is a path
-    // outside the base is reported at its line, below `bazel/` too. A file that is neither named
-    // `*.sh` or `*.bash` nor starts with `#!` is not read. The texts here do not start with
-    // `#!`, so that `host-program` does not read them as scripts in this file; the walk test in
-    // `tidy.rs` reads a file that starts with `#!`.
-    #[test]
-    fn shell_files_name_host_programs() {
-        let text = "set -eu\n/opt/tool/run x\n# /opt/tool/run\n/bin/echo ok\n";
-        for path in ["xtask/tests/a.sh", "bazel/a.sh", "xtask/tests/a.bash"] {
-            let found = super::shell_host_programs(Path::new(path), text);
-            let lines: Vec<u32> = found.iter().map(|violation| violation.line).collect();
-            assert_eq!(lines, [2], "{path}: line 2, not the comment or the base");
-            assert!(found.iter().all(|violation| violation.rule == "shell-host-program"), "id");
-        }
-        let plain = super::shell_host_programs(Path::new("xtask/tests/a.txt"), text);
-        assert_eq!(plain, [], "a file that is no script is not read");
-        let base = "LC_ALL=C /usr/bin/env bash -c true\nexec \"/bin/sh\" -c true\n";
-        assert_eq!(super::shell_host_programs(Path::new("a.sh"), base), [], "the base");
     }
 }

@@ -15,15 +15,13 @@
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base, and both as
 //!   `TMPDIR` a symbolic link to a fresh, empty directory below `$TEST_TMPDIR` in place of the
 //!   caller's, and a doc test that link as its `TEST_TMPDIR` too;
-//! - tidy's `host-program` rule lets a test name by its path exactly the programs that
-//!   `HERMETIC_BASE` gives for both systems, read as text;
 //! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
 //!   the host's is detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
 //! - `cargo_package.bzl` gives the tests of the GUI apps, taskui and viewer, on Linux, the
 //!   environment that loads the pinned lavapipe driver and fonts, and no other package's tests get
-//!   it: read as text; their doc tests, which cannot get it, have nothing that rustdoc could run as
-//!   a doc example: no fenced or indented code block in a line doc comment, no block doc comment,
-//!   no attribute that sets `doc`;
+//!   it, and gives taskui's alone the path of the pinned git: read as text; their doc tests, which
+//!   cannot get it, have nothing that rustdoc could run as a doc example: no fenced or indented
+//!   code block in a line doc comment, no block doc comment, no attribute that sets `doc`;
 //! - no Bazel test reads the host's environment (ADR-20261207-0215): every `*.bzl`, `BUILD.bazel`
 //!   and `BUILD` file, every bazelrc (`.bazelrc` and `*.bazelrc`), the scripts in `bazel/` and
 //!   below `.github/`, the `justfile`, the workflows and the composite actions, read as text, hold
@@ -66,8 +64,6 @@ use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 #[cfg(target_os = "linux")]
 use std::{env, process};
-
-use xtask::tidy;
 
 /// The file that lists the base programs and builds the environment.
 #[cfg(target_os = "linux")]
@@ -573,8 +569,9 @@ fn a_needed_file_that_is_missing_fails_the_test() {
 // Goal: on Linux, the unit, binary unit and integration tests of the GUI apps, taskui and
 // viewer, and no other package's, get exactly the environment that loads the pinned lavapipe
 // driver and fonts (their doc tests cannot: rules_rust's runner clears the environment), every
-// path in it in the pinned tree or one that does not exist. It reads `bazel/cargo_package.bzl`
-// as text: under cargo, the tree itself does not exist.
+// path in it in the pinned tree or one that does not exist. taskui's, and not viewer's, also
+// get the pinned git, on Linux and macOS: its tree, and one variable that names it. It reads
+// `bazel/cargo_package.bzl` as text: under cargo, the trees themselves do not exist.
 #[test]
 fn the_gui_apps_tests_get_only_the_pinned_driver_and_fonts() {
     let source = read(&xtask::workspace_root().join(CARGO_PACKAGE));
@@ -614,6 +611,7 @@ fn the_gui_apps_tests_get_only_the_pinned_driver_and_fonts() {
         .filter(|line| line.contains("TASKUI_TEST_ENV") && !line.trim_start().starts_with('#'))
         .collect();
     assert_eq!(uses.len(), 2, "TASKUI_TEST_ENV is defined and used once: {uses:?}");
+    assert_only_taskui_gets_the_pinned_git(&source);
     assert_tests_get_the_pinned_tools(&source);
     let doc_test = "        wrapped_test(name + \"_doc_test\", \"base\")\n";
     assert_eq!(
@@ -1541,6 +1539,40 @@ fn calls(code: &str) -> Vec<(&str, &str, bool)> {
     found
 }
 
+/// Asserts that `_with_git` adds the variable `NAMI_TEST_GIT`, which names the MARKER file of the
+/// host's pinned git, to the tests' environment, that MARKER and its tree to their data, and
+/// nothing else, and that taskui's tests alone go through it.
+fn assert_only_taskui_gets_the_pinned_git(source: &str) {
+    let once = [
+        "\nTEST_GIT = \"NAMI_TEST_GIT\"\n",
+        "\nTEST_GIT_LINUX = \"@test_tools\"\n",
+        "\nTEST_GIT_MACOS = \"@test_tools_macos\"\n",
+        "\n    return _with_git(tools) if name == \"taskui\" else tools\n\n",
+    ];
+    for line in once {
+        assert_eq!(source.matches(line).count(), 1, "taskui alone gets the pinned git: {line}");
+    }
+    assert_eq!(source.matches("_with_git(").count(), 2, "`_with_git` is defined and called once");
+    let (_, after) = source.split_once("\ndef _with_git(tools):\n").expect("its definition");
+    let (function, _) = after.split_once("\ndef ").expect("a function follows it");
+    let (_, code) = function.rsplit_once("    \"\"\"\n").expect("it has a docstring");
+    let expected = r#"    marker = "$(rootpath {}//:MARKER)"
+    return struct(
+        env = tools.env | by_host(
+            {TEST_GIT: marker.format(TEST_GIT_LINUX)},
+            {TEST_GIT: marker.format(TEST_GIT_MACOS)},
+        ),
+        needs = tools.needs,
+        data = tools.data + by_host(
+            [TEST_GIT_LINUX + "//:MARKER", TEST_GIT_LINUX + "//:tree"],
+            [TEST_GIT_MACOS + "//:MARKER", TEST_GIT_MACOS + "//:tree"],
+        ),
+        toolchains = tools.toolchains,
+    )
+"#;
+    assert_eq!(code, expected, "`_with_git` adds the pinned git's path and tree, and no more");
+}
+
 /// Asserts that `cargo_package` hands `_pinned_test_tools`'s environment, `--needs`, data and
 /// toolchains to the wrappers of the unit tests, the binary's unit tests and the integration
 /// tests, and that `wrapped_test` passes `--needs` to `crate_test.sh`.
@@ -1847,19 +1879,10 @@ fn base_list() -> Vec<String> {
     programs
 }
 
-// Goal: the programs that tidy's `host-program` rule lets a test name by its path are exactly
-// those that `HERMETIC_BASE` gives for both systems, in its order, so a program dropped from the
-// base is no longer allowed by its path.
-#[test]
-fn host_program_allows_exactly_the_common_base() {
-    let common = hermetic_list("HERMETIC_BASE=(");
-    assert!(common.iter().any(|program| program == "bash"), "bash is in the common base");
-    assert_eq!(tidy::base_programs(), common.as_slice(), "host-program's BASE_PROGRAMS");
-}
-
 /// The words of the shell array in `bazel/hermetic.sh` that starts at the first `opening`, up to
 /// its `)`, over as many lines as it spans: one of `HERMETIC_BASE`'s lists of programs, such as
 /// the common list `HERMETIC_BASE=(`.
+#[cfg(target_os = "linux")]
 fn hermetic_list(opening: &str) -> Vec<String> {
     let script = read(&xtask::workspace_root().join("bazel/hermetic.sh"));
     let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));

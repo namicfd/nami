@@ -341,7 +341,7 @@ fn nami_tree(root: &Path) {
     let names = [
         "unbounded-loop.fires",
         "unbounded-loop.passes",
-        "line-length.fires",
+        "debt-marker.fires",
         "direct-libm.fires",
         "direct-libm.passes",
     ];
@@ -669,7 +669,9 @@ fn a_loosened_tidy_rule_fails() {
 fn an_edit_needs_the_reviewer_app_s_approval() {
     let case = Case::new("edit");
     let text = "xtask/src/tidy/text.rs";
-    write(&case.base(), text, &real(text));
+    // The frozen module, with the id of a rule that this binary's tidy has.
+    let module = real(text).replace("\"line-length\"", "\"debt-marker\"");
+    write(&case.base(), text, &module);
     for tree in [case.base(), case.head()] {
         for kind in ["fires", "passes"] {
             for rule_id in ["debt-marker", "test-goal"] {
@@ -680,7 +682,7 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     }
     let message = "expect(\"source files have fewer than 2^32 lines\")";
     let reworded = "expect(\"source files have far fewer than 2^32 lines\")";
-    write(&case.head(), text, &replaced(&real(text), message, reworded));
+    write(&case.head(), text, &replaced(&module, message, reworded));
     let checked = check(&case.base(), &case.head(), &case.tools(&HONEST, &REVIEWED));
     let commented = checked.unwrap();
     assert_eq!(commented.unproven.len(), 1, "{}", commented.summary());
@@ -1325,7 +1327,7 @@ fn an_additive_diff_needs_no_review_and_an_edit_the_app_s_approval() {
     let unset = check(&case.base(), &case.head(), &tools).unwrap();
     assert_eq!(unset.line(), "ratchet: pass (additive)", "{}", unset.summary());
     assert!(unset.notes.iter().any(|note| note.contains("No reviewer app is configured")));
-    let fixture = "xtask/fixtures/tidy/line-length.fires.fixture";
+    let fixture = "xtask/fixtures/tidy/debt-marker.fires.fixture";
     write(&case.head(), fixture, &format!("{}\n", real(fixture)));
     let edit = run(&FakeReviews { state: "APPROVED", ..own });
     assert!(edit.line().starts_with("ratchet: no verdict (edit), 1"), "{}", edit.summary());
@@ -2279,7 +2281,7 @@ const PASSING_MANIFESTS: [&str; 2] = ["cargo-config-override.passes", "dependenc
 const APP_MANIFEST: &str = "apps/demo/Cargo.toml";
 
 /// A seed that plants `cargo-config-override.passes` on [`APP_MANIFEST`]; the test asserts it.
-const PASSING_ON_APP_SEED: u64 = 3;
+const PASSING_ON_APP_SEED: u64 = 6;
 
 // Goal: a passing case planted on an app's manifest, with a text that names no package, which
 // makes `tidy --root` fail to read the tree, is never in the tree when `tidy --root` runs for
@@ -2332,10 +2334,10 @@ fn a_corpus_changed_in_the_head_job_gets_no_verdict() {
     let moved = judge(&case.base(), &case.head(), &away, &tools).expect_err("no run at home");
     assert!(moved.contains("at crates/solver/src/example.rs"), "{moved}");
     let mut thinned = honest.clone();
-    thinned.runs.retain(|run| !run.subject.ends_with("line-length.fires.fixture"));
+    thinned.runs.retain(|run| !run.subject.ends_with("debt-marker.fires.fixture"));
     let missing = judge(&case.base(), &case.head(), &thinned, &tools).expect_err("a missing run");
     assert!(
-        missing.contains("no `tidy` file run of xtask/fixtures/tidy/line-length.fires.fixture"),
+        missing.contains("no `tidy` file run of xtask/fixtures/tidy/debt-marker.fires.fixture"),
         "{missing}"
     );
     assert!(judge(&case.base(), &case.head(), &honest, &tools).is_ok());
@@ -2367,7 +2369,7 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
     write(&case.head(), "xtask/expect-budget.txt", "0\n\n");
     let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let honest = executable(&case.place.path("honest.sh"), &fake_xtask(NOTHING, "any", NOTHING));
-    let loosened = fake_xtask("error\\[line-length\\]", "any", NOTHING);
+    let loosened = fake_xtask("error\\[debt-marker\\]", "any", NOTHING);
     let loose = executable(&case.place.path("loose.sh"), &loosened);
     let base = case.base();
     let run = |directory: &Path, arguments: &[&str]| {

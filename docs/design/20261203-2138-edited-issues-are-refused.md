@@ -9,6 +9,8 @@
   ADR-20261222-1352 ended
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Amends is gone and point 1 stands on its own,
   since ADR-0021 now says it; Enforcement, the other reads check edits too (ADR-20261203-2250)
+- Changed: 2026-12-23, #1168, ruled by the maintainer: point 1, the decision record is
+  that of ADR-0021, point 7
 
 ## Context
 
@@ -26,8 +28,9 @@ PR #353 builds that check, and this ADR says what binds now.
    last changed by anyone but its author or a code owner is not believed: `cargo xtask issue show`
    and `task claim` refuse it and say why, and `task ready` leaves it out and names it on stderr. A
    comment that anyone but its author or a code owner last edited is left out of `issue show` like
-   an untrusted author's, and counted. For point 7's decision record, such a comment keeps its place
-   but not its text, so it is no record, and an older record of the bot never answers in its place.
+   an untrusted author's, and counted. For the decision record of ADR-0021, point 7, such a comment
+   keeps its place but not its text, so it is no record, and an older record of the bot never
+   answers in its place.
    An editor whom GitHub does not name (a deleted account), or whose two records of the last edit
    disagree, is nobody's and trusts nothing.
 2. **Fail closed.** When the edits cannot be read, the issue is not read: `issue show` and

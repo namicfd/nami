@@ -3,33 +3,37 @@
 //! This crate is code-owned: every change needs a human review (ADR-0008). A reference lands
 //! before the feature it tests, and is written by a different agent session from the one
 //! implementing that feature. The modules hold the references of milestone M0
-//! (`docs/exec-plans/active/m0-advection/plan.md`) and, for Burgers' equation, of M1
-//! (`docs/exec-plans/active/m1-burgers/plan.md`):
+//! (`docs/exec-plans/active/m0-advection/plan.md`), for Burgers' equation of M1
+//! (`docs/exec-plans/active/m1-burgers/plan.md`) and for the Euler equations of M2
+//! (`docs/exec-plans/active/m2-euler/plan.md`):
 //!
 //! - [`thresholds`]: every test tolerance, as a documented constant;
 //! - [`contract`]: one contract per equation system (ADR-0042): the [`contract::Scheme`] trait that
 //!   a scheme of linear advection implements and the [`contract::Problem`] that a check sets up for
-//!   it, Burgers' [`contract::BurgersScheme`] and [`contract::BurgersProblem`], and the
-//!   [`contract::Properties`] that a combination declares;
+//!   it, Burgers' [`contract::BurgersScheme`] and [`contract::BurgersProblem`], Euler's
+//!   [`contract::EulerScheme`] and [`contract::EulerProblem`], and the [`contract::Properties`]
+//!   that a combination declares;
 //! - [`combinations`]: the table of the combinations that the configuration can select, one row
 //!   each with its properties;
 //! - [`checks`]: the generic checks that the declared properties select, from the invariants and
 //!   the symmetry and determinism tiers of ADR-0007, which compare a scheme's runs with each other
-//!   and with the problem's data, each check that both systems share but the wave-speed bound
-//!   written once for both, and the boundary checks that the declared boundary types select, of
-//!   which translation invariance, which compares two runs, is written once for both too;
+//!   and with the problem's data, each check that several systems share written once for them, but
+//!   for advection's own wave-speed bound, and the boundary checks that the declared boundary types
+//!   select, of which translation invariance, which compares two runs, is written once too;
 //! - [`advection`]: the exact cell averages of linear advection, and its checks: moved correctly,
 //!   the observed order, the error ceiling and the periodic check compare with the exact averages;
 //! - [`burgers`]: the exact cell averages of inviscid Burgers' equation, a smooth profile and three
 //!   Riemann problems, and the checks against them of milestone M1
 //!   (`docs/exec-plans/active/m1-burgers/plan.md`): moved correctly, the shock position, the
-//!   transonic rarefaction, the observed order and the error ceiling.
+//!   transonic rarefaction, the observed order and the error ceiling;
+//! - [`euler`]: the exact solution of the Riemann problem of the Euler equations and its cell
+//!   averages for seven problems, five of them Toro's tests, and the checks against them of
+//!   milestone M2: moved correctly, the shock position and the outflow boundary.
 //!
-//! Exact Riemann solvers, manufactured solutions and reference data are planned to live here
-//! too. Every reference is to be anchored to something outside the agent swarm, such as
-//! published tables (Toro), generated source terms (from a planned generator,
-//! `tools/reference-gen/`, with `SymPy`), or independent reference data (`PyClaw`) with a
-//! provenance file.
+//! Manufactured solutions and reference data are planned to live here too. Every reference is to be
+//! anchored to something outside the agent swarm, such as published tables (Toro), generated source
+//! terms (from a planned generator, `tools/reference-gen/`, with `SymPy`), or independent reference
+//! data (`PyClaw`) with a provenance file.
 //!
 //! It depends on nothing but `base`, so that it shares no code with what it checks beyond `base`
 //! (`xtask/tests/crate_graph.rs` checks it).
@@ -46,4 +50,5 @@ pub mod burgers;
 pub mod checks;
 pub mod combinations;
 pub mod contract;
+pub mod euler;
 pub mod thresholds;

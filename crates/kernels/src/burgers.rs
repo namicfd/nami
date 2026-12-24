@@ -152,6 +152,9 @@ impl RiemannSolver<Burgers> for ExactBurgers {
             face.flux.value.is_finite(),
             "the exact flux must be finite; NaN is always a bug (ADR-0005)"
         );
+        // #[gamma::skip(stmt.delete_call, reason = "the exact flux always passes the check")]
+        // #[gamma::skip(call.replace_with_default, reason = "the exact flux always passes it")]
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         debug_assert_godunov(sides, face.flux.value);
         face
     }
@@ -179,8 +182,11 @@ fn exact_flagged(sides: Sides, parameters: BurgersParameters) -> CheckedFlux<Sca
 fn state_on_the_face(sides: Sides) -> f64 {
     let Sides { left, right, .. } = sides;
     let finite = left.is_finite() & right.is_finite();
+    // #[gamma::skip(relational.lt_to_le, reason = "equal states give the same flux on both sides")]
     let shock = right < left;
+    // #[gamma::skip(relational.gt_to_ge, reason = "at s = 0 both sides have the same flux")]
     let shock_moves_right = left + right > 0.0;
+    // #[gamma::skip(relational.ge_to_gt, relational.le_to_lt, reason = "a zero state has flux +0")]
     let state = if shock {
         if shock_moves_right { left } else { right }
     } else if left >= 0.0 {
@@ -580,5 +586,28 @@ mod tests {
             assert_eq!(face.value.to_bits(), state.value.to_bits(), "to face, {direction:?}");
             assert_eq!(global.value.to_bits(), state.value.to_bits(), "to global, {direction:?}");
         }
+    }
+
+    // Goal: equal states are a rarefaction, not a shock, so a flux above their physical flux,
+    // which a shock would allow, breaks consistency, F(u, u) = f(u), and makes the flag false.
+    // The physical flux itself makes it true.
+    #[test]
+    fn a_flux_above_that_of_equal_states_trips_the_row_backstop() {
+        for value in [-3.0, 0.0, 1.0] {
+            let equal = sides(Face { left: value, right: value });
+            assert!(godunov_checks(equal, physical(value)), "{value}: the flag must be true");
+            assert!(!godunov_checks(equal, physical(value) + 1.0), "{value}: it must be false");
+        }
+    }
+
+    // Goal: as `a_flux_above_that_of_equal_states_trips_the_row_backstop`, for the per-face
+    // check (checked builds), which names the rarefaction.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "at a rarefaction the exact flux must be at most both sides'")]
+    fn a_flux_above_that_of_equal_states_is_rejected() {
+        super::debug_assert_godunov(sides(Face { left: 1.0, right: 1.0 }), 2.0);
+        unreachable!("the check must panic on the flux 2 between two states of 1");
     }
 }
