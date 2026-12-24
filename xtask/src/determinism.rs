@@ -1,8 +1,8 @@
 //! `cargo xtask determinism`: the determinism hash of the canonical problem set (ADR-0005).
 //!
 //! The command runs each problem of [`PROBLEMS`] with the example problem binary that it names,
-//! `advection` or `burgers` (`crates/solver/examples/<name>.rs`), then runs the whole set a
-//! second time, and hashes the outputs of each run. nami has no random numbers: a problem's
+//! `advection`, `burgers` or `euler` (`crates/solver/examples/<name>.rs`), then runs the whole set
+//! a second time, and hashes the outputs of each run. nami has no random numbers: a problem's
 //! configuration is its seed, so the second run is the same-seed rerun, and it must give the
 //! same bits. It then compares the hashes with [`HASHES_FILE`], which the gate on Linux
 //! (`x86_64`) checked when the commit merged; on macOS (`aarch64`) the same comparison is the
@@ -119,8 +119,8 @@ pub struct Problem {
 }
 
 /// The canonical problem set: the example `advection` along each axis, with both profiles,
-/// speeds of either sign and several Courant numbers, and the example `burgers`, each with a
-/// few outputs.
+/// speeds of either sign and several Courant numbers, and the examples `burgers` and `euler`, each
+/// with a few outputs.
 ///
 /// The pulse with a negative speed runs along x as well as y, so that a change confined to
 /// the pulse profile or a negative speed along x changes a hash too.
@@ -133,13 +133,21 @@ pub struct Problem {
 /// M0b problems run six of advection's fourteen combinations, and with M0's, the set runs seven
 /// of them.
 ///
-/// The last three run Burgers' equation, each as one of the runs of `reference::burgers`: the
+/// The next three run Burgers' equation, each as one of the runs of `reference::burgers`: the
 /// smooth profile with LLF, whose speed changes with the state, and the transonic Riemann
 /// problem 2, from −1 to 1, once with the exact Riemann solver, which M1 adds, and once with
 /// HLLE, whose term b⁺b⁻ is zero in every advection problem. The solver's test file
 /// `crates/solver/tests/burgers_example.rs` holds copies of their configurations, and checks
 /// their last outputs against `reference`: change both together.
-pub const PROBLEMS: [Problem; 13] = [
+///
+/// The last four run the Euler equations, a system of five variables, whose state a `cos` or a
+/// logarithm of `libm` can change. Three have outflow boundaries: Sod's shock tube with HLLC, which
+/// M2 adds; Toro's test 2, which reaches a near vacuum, with HLLE; and Shu and Osher's problem,
+/// whose initial averages take a cosine, with HLLC and SSP-RK3. The fourth is the periodic shear
+/// wave with LLF, along y, so that the momenta are turned into the frame of the axis. The solver's
+/// test file `crates/solver/tests/euler_example.rs` holds copies of their configurations, as
+/// `burgers_example.rs` does of Burgers': change both together.
+pub const PROBLEMS: [Problem; 17] = [
     Problem {
         name: "advection-smooth-x",
         example: "advection",
@@ -334,6 +342,82 @@ pub const PROBLEMS: [Problem; 13] = [
                         integrator = \"forward Euler\"\n\
                         [burgers]\nprofile = \"riemann\"\noffset = 1.0\nbump = 0.5\n\
                         state_a = -1.0\nstate_b = 1.0\n",
+    },
+    Problem {
+        name: "euler-hllc-sod-x",
+        example: "euler",
+        configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"outflow\"\n\
+                        [time]\ncourant = 0.45\nend = 0.25\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.125\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM MC\"\nriemann_solver = \"HLLC\"\n\
+                        integrator = \"SSP-RK2\"\n\
+                        [euler]\ngamma = 1.4\nprofile = \"shock tube\"\njump = 0.5\n\
+                        left_density = 1.0\nleft_u = 0.0\nleft_v = 0.0\nleft_w = 0.0\n\
+                        left_pressure = 1.0\n\
+                        right_density = 0.125\nright_u = 0.0\nright_v = 0.0\nright_w = 0.0\n\
+                        right_pressure = 0.1\n\
+                        wave_density = 0.5\nwave_v = 0.25\nwave_w = -0.125\n",
+    },
+    Problem {
+        name: "euler-hlle-toro-two-x",
+        example: "euler",
+        configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"outflow\"\n\
+                        [time]\ncourant = 0.45\nend = 0.15\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.075\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"HLLE\"\n\
+                        integrator = \"forward Euler\"\n\
+                        [euler]\ngamma = 1.4\nprofile = \"shock tube\"\njump = 0.5\n\
+                        left_density = 1.0\nleft_u = -2.0\nleft_v = 0.0\nleft_w = 0.0\n\
+                        left_pressure = 0.4\n\
+                        right_density = 1.0\nright_u = 2.0\nright_v = 0.0\nright_w = 0.0\n\
+                        right_pressure = 0.4\n\
+                        wave_density = 0.5\nwave_v = 0.25\nwave_w = -0.125\n",
+    },
+    Problem {
+        name: "euler-shu-osher-x",
+        example: "euler",
+        configuration: "[mesh]\ncells_x = 200\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"outflow\"\n\
+                        [time]\ncourant = 0.45\nend = 0.18\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.045\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM MC\"\nriemann_solver = \"HLLC\"\n\
+                        integrator = \"SSP-RK3\"\n\
+                        [euler]\ngamma = 1.4\nprofile = \"shu-osher\"\njump = 0.5\n\
+                        left_density = 1.0\nleft_u = 0.0\nleft_v = 0.0\nleft_w = 0.0\n\
+                        left_pressure = 1.0\n\
+                        right_density = 0.125\nright_u = 0.0\nright_v = 0.0\nright_w = 0.0\n\
+                        right_pressure = 0.1\n\
+                        wave_density = 0.5\nwave_v = 0.25\nwave_w = -0.125\n",
+    },
+    Problem {
+        name: "euler-shear-y",
+        example: "euler",
+        configuration: "[mesh]\ncells_x = 1\ncells_y = 64\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
+                        [time]\ncourant = 0.45\nend = 0.25\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.125\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM van Leer\"\nriemann_solver = \"LLF\"\n\
+                        integrator = \"SSP-RK2\"\n\
+                        [euler]\ngamma = 1.4\nprofile = \"wave\"\njump = 0.5\n\
+                        left_density = 1.0\nleft_u = 0.0\nleft_v = 0.0\nleft_w = 0.0\n\
+                        left_pressure = 1.0\n\
+                        right_density = 0.125\nright_u = 0.0\nright_v = 0.0\nright_w = 0.0\n\
+                        right_pressure = 0.1\n\
+                        wave_density = 0.5\nwave_v = 0.25\nwave_w = -0.125\n",
     },
 ];
 
@@ -2200,6 +2284,61 @@ mod tests {
         }
         let burgers = PROBLEMS.iter().filter(|problem| problem.example == "burgers").count();
         assert_eq!(burgers, m1_problems.len(), "every problem of the example is listed above");
+    }
+
+    // Goal: the canonical set runs what M2 adds, so that the determinism hash covers it: the Euler
+    // system, HLLC in a problem named after it, and outflow boundaries, each in a problem that has
+    // the profile and the scheme of the M2 plan (`m2-example`); and the shear wave, whose
+    // transverse velocities are not zero, along an axis other than x. Method: read the
+    // configuration of each problem.
+    #[test]
+    fn the_canonical_set_covers_every_m2_component() {
+        let shock_tube = "profile = \"shock tube\"\n";
+        let m2_problems = [
+            ("euler-hllc-sod-", ["PLM MC", "HLLC", "SSP-RK2"], "outflow", shock_tube),
+            (
+                "euler-hlle-toro-two-",
+                ["donor cell", "HLLE", "forward Euler"],
+                "outflow",
+                shock_tube,
+            ),
+            (
+                "euler-shu-osher-",
+                ["PLM MC", "HLLC", "SSP-RK3"],
+                "outflow",
+                "profile = \"shu-osher\"\n",
+            ),
+            (
+                "euler-shear-",
+                ["PLM van Leer", "LLF", "SSP-RK2"],
+                "periodic",
+                "profile = \"wave\"\n",
+            ),
+        ];
+        for (prefix, scheme, boundary, profile) in m2_problems {
+            let named: Vec<&Problem> =
+                PROBLEMS.iter().filter(|problem| problem.name.starts_with(prefix)).collect();
+            let [problem] = named[..] else {
+                panic!("one problem is named `{prefix}...`, not {}", named.len());
+            };
+            assert_eq!(problem.example, "euler", "{} runs the Euler equations", problem.name);
+            assert_eq!(scheme_of(problem), scheme, "{}: its scheme", problem.name);
+            let line = format!("\nboundary = \"{boundary}\"\n");
+            assert!(problem.configuration.contains(&line), "{}: its boundaries", problem.name);
+            let table = problem.configuration.split_once("\n[euler]\n").map(|(_, table)| table);
+            let held = table.expect("a problem of the example sets its keys");
+            assert!(held.contains(profile), "{}: its profile: {held}", problem.name);
+        }
+        let euler = PROBLEMS.iter().filter(|problem| problem.example == "euler");
+        assert_eq!(
+            euler.count(),
+            m2_problems.len(),
+            "every problem of the example is listed above"
+        );
+        let shear = PROBLEMS.iter().find(|problem| problem.name.starts_with("euler-shear-"));
+        let turned = shear.expect("the shear wave is a canonical problem").configuration;
+        assert!(turned.contains("\ncells_y = 64\n"), "the shear wave runs along y");
+        assert!(turned.contains("\nwave_v = 0.25\nwave_w = -0.125\n"), "it has both velocities");
     }
 
     /// The scheme components that the rows of the systems beyond advection choose and no advection

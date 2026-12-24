@@ -16,3 +16,7 @@ advection-ssp-rk-three-smooth-z fnv1a64:e1a4b051aa80696b
 burgers-smooth-x fnv1a64:d323737989d96293
 burgers-exact-transonic-x fnv1a64:c64d99aed059ce42
 burgers-hlle-transonic-x fnv1a64:2e6784cfbd8f5642
+euler-hllc-sod-x fnv1a64:6795538a1f68cfbc
+euler-hlle-toro-two-x fnv1a64:f933ee2d4776afc7
+euler-shu-osher-x fnv1a64:24c260e5a6b73a76
+euler-shear-y fnv1a64:7277d9f320414798
