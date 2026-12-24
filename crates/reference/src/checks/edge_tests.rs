@@ -109,8 +109,8 @@ fn the_generic_checks_run_in_their_order() {
     assert_eq!(&*Check::generic(System::Euler, method), euler, "Euler's");
 }
 
-// Goal: a case whose second resolution is not finer than its first is refused (the plan's run
-// conditions). Method: a case at N = 64 and then 32; the assertion fires.
+// Goal: a case whose second resolution is not finer than its first is refused (the run
+// conditions of `Case::new`). Method: a case at N = 64 and then 32; the assertion fires.
 #[test]
 #[should_panic(expected = "the resolutions of step increase")]
 fn a_case_whose_resolutions_fall_is_refused() {
