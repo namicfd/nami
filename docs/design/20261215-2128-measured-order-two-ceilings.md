@@ -10,6 +10,8 @@
 - Changed: 2026-12-24, #1253, ruled by the maintainer: Enforcement names the three tests that
   re-measure the ceilings, one per equation system, where it named only advection's, and says
   which test anchors each system's control
+- Changed: 2026-12-24, #1259, ruled by the maintainer: Enforcement no longer counts the tests that
+  re-measure the ceilings, so a new equation system does not make it wrong
 
 ## Context
 
@@ -78,8 +80,8 @@ for minmod only, on N = 64, 128 and 256 for every order-2 row, with MC and van L
 
 - CODEOWNERS on `crates/reference/` (ADR-0008): a measured ceiling, its control and its test
   change only with the code owner's approval, like every threshold.
-- Three tests in `reference::thresholds::tests`, one per equation system, re-measure every
-  measured ceiling (rule 4): `measured_ceilings_match_their_controls` for advection,
+- Tests in `reference::thresholds::tests` re-measure every measured ceiling of each equation
+  system (rule 4), among them `measured_ceilings_match_their_controls` for advection,
   `the_burgers_measured_ceilings_match_their_controls` for Burgers and
   `the_euler_measured_ceilings_match_their_controls` for Euler.
   `reference::thresholds::tests::the_fromm_controls_match_their_leading_terms`
