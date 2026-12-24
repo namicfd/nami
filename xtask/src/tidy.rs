@@ -586,7 +586,8 @@ fn check_files(
     for relative in paths {
         let kind = FileKind::of_path(relative);
         let text = if kind == FileKind::Document {
-            // `cross-ref` reports a document that is not UTF-8, so this walk goes on past it.
+            // Only the headings are read, so bytes that are not UTF-8 do not matter here.
+            // `cross-ref` reports such a document, but for those in `docs/research/`.
             String::from_utf8_lossy(&fs::read(root.join(relative))?).into_owned()
         } else if kind.reads_text() {
             fs::read_to_string(root.join(relative))?
