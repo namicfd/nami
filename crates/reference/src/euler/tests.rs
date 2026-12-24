@@ -1057,7 +1057,7 @@ fn fails_the_order<S: EulerScheme>(wave: SmoothWave, formal_order: u8, method: M
 // each wave the no-op, of order 0, fails a first-order claim, and donor cell with HLLC, of order 1,
 // a second-order claim with minmod, van Leer and MC. And PLM with minmod, whose shortfall δ is the
 // larger, fails MC's claim on the entropy wave, which tells the two second-order ratios apart. The
-// controls pass their own claims (`every_smooth_control_passes_every_check_of_its_properties`).
+// controls pass their own claims (`every_euler_row_holds_on_its_control`).
 #[test]
 fn a_scheme_below_its_claimed_order_fails_the_order_check() {
     for wave in SmoothWave::ALL {
