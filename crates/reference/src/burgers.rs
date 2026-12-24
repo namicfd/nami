@@ -50,7 +50,7 @@ use core::fmt;
 use base::index::CellCount;
 use exact::{Shape, Smooth, States, Wave, Waves, exact_cell_averages};
 
-use crate::checks::contracts::Stepped;
+use crate::checks::contracts::{Stepped, Window, l1_distance_over};
 use crate::checks::invariants::sum_compensated;
 use crate::checks::{Case, Check, boundary_checks, run as run_to_end, select};
 use crate::contract::{
@@ -585,26 +585,6 @@ fn finite_and_sized(averages: &[f64], cells: CellCount) -> Result<(), String> {
     Ok(())
 }
 
-/// The L1 distance Σ |ūᵢ − v̄ᵢ| Δx over the cells of `window`, of two sets of finite averages
-/// on the same N cells, with a compensated sum.
-fn l1_distance_over(left: &[f64], right: &[f64], window: Window) -> f64 {
-    assert_eq!(left.len(), right.len(), "the averages must be on the same cells");
-    let cells = CellCount::from_usize(left.len()).value();
-    let Window { first, count } = window;
-    assert!(first < cells, "a window starts at one of the {cells} cells, not {first}");
-    assert!(count <= cells, "a window of {count} cells fits in {cells}");
-    let terms = left
-        .iter()
-        .zip(right)
-        .cycle()
-        .skip(CellCount::new(first).to_usize())
-        .take(CellCount::new(count).to_usize())
-        .map(|(left_average, right_average)| (left_average - right_average).abs());
-    let distance = sum_compensated(terms) / f64::from(cells);
-    assert!(distance >= 0.0, "an L1 distance is never negative, got {distance}");
-    distance
-}
-
 /// The L1 distance over all N cells.
 fn l1_distance(left: &[f64], right: &[f64]) -> f64 {
     assert_eq!(left.len(), right.len(), "the averages must be on the same cells");
@@ -638,16 +618,6 @@ fn waves_at_end(problem: RiemannProblem) -> Waves {
     assert_eq!(waves.time.to_bits(), END_TIME.to_bits(), "the waves at the end time");
     assert_eq!(waves.waves.len(), 3, "three waves meet [0, 1)");
     waves
-}
-
-/// A window of whole cells on the periodic line: `count` cells from cell `first` on, wrapping
-/// at N.
-#[derive(Clone, Copy, Debug)]
-struct Window {
-    /// The first cell, below N.
-    first: u32,
-    /// The number of cells, at most N.
-    count: u32,
 }
 
 /// An interval [`start`, `end`) of the line.

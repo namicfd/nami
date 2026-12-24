@@ -51,7 +51,8 @@ pub(super) fn determinism<C: Contract>(
 /// solves Burgers' equation when u(x, t) does, with the averages compared reflected and
 /// negated; for Euler the initial data reversed and only the normal momentum negated, since
 /// (ρ, −u, v, w, p)(1 − x, t) solves the Euler equations when (ρ, u, v, w, p)(x, t) does, with
-/// the averages compared alike.
+/// the averages compared alike; for shallow water as for Euler, the bed reversed with the depth,
+/// since (h, −u, v, b)(1 − x, t) solves its equations when (h, u, v, b)(x, t) does.
 pub(super) fn mirror_symmetry<C: Contract>(
     cases: &[Case<C::Initial>],
     shared: &mut Shared,
@@ -74,11 +75,12 @@ pub(super) fn mirror_symmetry<C: Contract>(
 
 /// The problem along y and along z gives the averages and steps of the problem along x, bitwise.
 /// Euler's velocity and momentum turn with the axes, by the cyclic permutation that takes x to
-/// the axis (ADR-0042, point 4), and the averages are turned back before the comparison.
+/// the axis (ADR-0042, point 4), and the averages are turned back before the comparison. Shallow
+/// water is turned to y alone ([`Contract::TURNS`]), since z is its vertical.
 ///
-/// Each of the three runs must also lie along its problem's axis, N cells along it and one along
+/// Each of the runs must also lie along its problem's axis, N cells along it and one along
 /// each other axis, as the scheme reports them: else a scheme that ignored the axis and always
-/// ran along x would pass, its three runs being one run.
+/// ran along x would pass, its runs being one run.
 pub(super) fn rotation<C: Contract>(
     cases: &[Case<C::Initial>],
     shared: &mut Shared,
@@ -87,7 +89,8 @@ pub(super) fn rotation<C: Contract>(
     each_run::<C, _>(cases, shared, |case, problem, place| {
         let along_x = finished::<C>(place, &problem, case, Check::Rotation)?;
         lies_along::<C>(along_x, &problem, &C::describe(&problem, case.label()))?;
-        for axis in [Axis::AlongY, Axis::AlongZ] {
+        assert!(C::TURNS.contains(&Axis::AlongY), "every system runs along y too");
+        for axis in C::TURNS.iter().copied() {
             let turned = C::turn_initial(C::initial(&problem), axis);
             let rotated = C::along(&problem, &turned, axis);
             assert_eq!(C::axis(&rotated), axis, "the run lies along the axis asked for");
@@ -229,8 +232,8 @@ pub(crate) enum Comparison {
     /// Cell i matches cell N − 1 − i: the other run is the mirror image.
     Reflected,
     /// Cell i matches the negation of cell N − 1 − i: the other run is the mirror image, and
-    /// the variable Burgers' ū or Euler's normal momentum, which it negates. The sign of a zero is
-    /// not compared: x − x is +0 whatever the sign of x, so a correct scheme's zero and its
+    /// the variable Burgers' ū or a system's normal momentum, which it negates. The sign of a zero
+    /// is not compared: x − x is +0 whatever the sign of x, so a correct scheme's zero and its
     /// mirror's are both +0, where negating one would give −0. Every other value is compared
     /// bit for bit.
     ReflectedNegated,

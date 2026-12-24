@@ -17,7 +17,8 @@
 //!   bound and entropy decay, read its [`Stride`]s. Its step count is the check's own count of the
 //!   steps it drove, which the step rule holds the scheme's to, so the margins that grow with the
 //!   steps do not trust the scheme's count;
-//! - `super::euler::SteppedEuler` wraps an `EulerScheme`, stepped the same way.
+//! - `super::euler::SteppedEuler` wraps an `EulerScheme`, and
+//!   `super::shallow_water::SteppedShallowWater` a `ShallowWaterScheme`, stepped the same way.
 
 use base::index::CellCount;
 
@@ -26,8 +27,8 @@ use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive_through};
 use super::symmetry::Comparison;
 use super::{Check, Failure, SPEEDS, describe};
 use crate::contract::{
-    Axis, Boundary, BurgersProblem, BurgersScheme, Courant, Initial, InitialAverages, Problem,
-    Scheme, System, largest_magnitude,
+    Axis, Boundary, BurgersProblem, BurgersScheme, Courant, Initial, InitialAverages, Method,
+    Problem, Scheme, System, largest_magnitude,
 };
 use crate::thresholds::{BURGERS_COURANT_NUMBER, COURANT_NUMBER};
 
@@ -45,10 +46,14 @@ pub(crate) struct Variable {
 pub(crate) struct Total {
     /// The scale of the round-off (`crate::thresholds::CONSERVATION_CONSTANT`,
     /// `crate::thresholds::CONSERVATION_CONSTANT_BURGERS`,
-    /// `crate::thresholds::CONSERVATION_CONSTANT_EULER`).
+    /// `crate::thresholds::CONSERVATION_CONSTANT_EULER`,
+    /// `crate::thresholds::CONSERVATION_CONSTANT_SHALLOW_WATER`).
     pub(crate) scale: f64,
-    /// What has flowed in through the faces at the ends of the axis: 0 on a periodic run.
-    pub(crate) inflow: f64,
+    /// What has flowed in through the faces at the ends of the axis: 0 on a periodic run. None
+    /// where the total changes by an amount that the check does not know, so that it holds the
+    /// total to nothing: shallow water's normal momentum over a bed that is not flat, which exerts
+    /// a force, and all its totals where the state at an outflow boundary is not constant.
+    pub(crate) inflow: Option<f64>,
 }
 
 /// What a check reads back of a scheme after a step, before it judges any of it finite.
@@ -71,6 +76,10 @@ pub(crate) trait Contract: Sized {
     /// The conserved variables, in the order in which the averages list them.
     const VARIABLES: &'static [Variable];
 
+    /// The axes that the rotation check turns a problem along x to: every other axis that the
+    /// system can run along.
+    const TURNS: &'static [Axis] = &[Axis::AlongY, Axis::AlongZ];
+
     /// The start of a run.
     type Initial: InitialAverages + 'static;
 
@@ -78,7 +87,8 @@ pub(crate) trait Contract: Sized {
     type Problem<'initial>: Copy;
 
     /// The runs along x from `initial`, at the Courant number of the system's reference runs:
-    /// [`COURANT_NUMBER`] for advection and Euler and [`BURGERS_COURANT_NUMBER`] for Burgers.
+    /// [`COURANT_NUMBER`] for advection, Euler and shallow water and [`BURGERS_COURANT_NUMBER`] for
+    /// Burgers.
     fn problems(initial: &Self::Initial) -> Box<[Self::Problem<'_>]>;
 
     /// The initial averages of the mirror image of `initial`, data along x, about x = ½.
@@ -142,8 +152,8 @@ pub(crate) trait Contract: Sized {
     /// # Errors
     ///
     /// A [`Check::Finite`] failure, naming `check` and the run `context`, if an average, or for a
-    /// stepped system the time or the wave-speed bound of a step, is not finite; for Euler, a
-    /// [`Check::Admissible`] one if a cell is not admissible.
+    /// stepped system the time or the wave-speed bound of a step, is not finite; for Euler and
+    /// shallow water, a [`Check::Admissible`] one if a cell is not admissible.
     fn advance_to(
         &mut self,
         time: f64,
@@ -216,6 +226,72 @@ pub(crate) fn named<C: Contract>(variable: &Variable, phrase: &str) -> String {
     } else {
         phrase.to_owned()
     }
+}
+
+/// The number of cells at each end of the axis, the lesser of the two, that hold the same averages
+/// as the end cell, bit for bit, in every one of the variables of `system` that `averages` lists:
+/// the far states.
+pub(super) fn far_cells_of(averages: &[f64], system: System) -> u32 {
+    let variables = CellCount::new(system.variables()).to_usize();
+    assert!(averages.len() >= variables, "a run has at least one cell");
+    assert!(averages.len().is_multiple_of(variables), "every variable has the same cells");
+    let far = averages
+        .chunks_exact(averages.len().div_euclid(variables))
+        .map(|row| {
+            let same = |own: &f64, end: Option<&f64>| {
+                end.is_some_and(|average| own.to_bits() == average.to_bits())
+            };
+            let low = row.iter().take_while(|average| same(average, row.first())).count();
+            let high = row.iter().rev().take_while(|average| same(average, row.last())).count();
+            CellCount::from_usize(if low < high { low } else { high }).value()
+        })
+        .min()
+        .expect("a system has at least one variable");
+    assert!(far >= 1, "the end cell holds its own averages");
+    far
+}
+
+/// The cells that data can cross in one step of `method`: per stage one for donor cell, whose face
+/// flux reads the cell on each side, and two for PLM, whose slopes read one cell more.
+pub(super) fn reach_per_step(method: Method) -> u32 {
+    let reach = match method {
+        Method::DonorCellForwardEuler => 1,
+        Method::Plm { .. } => 2,
+    };
+    let crossed = reach * u32::from(method.stages());
+    assert!(crossed >= 1, "a step reads the neighbouring cells");
+    assert!(crossed <= 6, "two cells in each of at most three stages");
+    crossed
+}
+
+/// A window of whole cells on the periodic line: `count` cells from cell `first` on, wrapping
+/// at N.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Window {
+    /// The first cell, below N.
+    pub(crate) first: u32,
+    /// The number of cells, at most N.
+    pub(crate) count: u32,
+}
+
+/// The L1 distance Σ |ūᵢ − v̄ᵢ| Δx over the cells of `window`, of two sets of finite averages of
+/// one variable on the same N cells, with a compensated sum.
+pub(crate) fn l1_distance_over(left: &[f64], right: &[f64], window: Window) -> f64 {
+    assert_eq!(left.len(), right.len(), "the averages must be on the same cells");
+    let cells = CellCount::from_usize(left.len()).value();
+    let Window { first, count } = window;
+    assert!(first < cells, "a window starts at one of the {cells} cells, not {first}");
+    assert!(count <= cells, "a window of {count} cells fits in {cells}");
+    let terms = left
+        .iter()
+        .zip(right)
+        .cycle()
+        .skip(CellCount::new(first).to_usize())
+        .take(CellCount::new(count).to_usize())
+        .map(|(left_average, right_average)| (left_average - right_average).abs());
+    let distance = sum_compensated(terms) / f64::from(cells);
+    assert!(distance >= 0.0, "an L1 distance is never negative, got {distance}");
+    distance
 }
 
 /// The first average of `averages` that is not finite, with its position, as a phrase for an
@@ -362,7 +438,7 @@ impl<S: Scheme> Contract for Advected<S> {
 
     fn totals(&self) -> Box<[Total]> {
         assert!(self.scale >= 0.0, "a sum of magnitudes is not negative");
-        Box::new([Total { scale: self.scale, inflow: 0.0 }])
+        Box::new([Total { scale: self.scale, inflow: Some(0.0) }])
     }
 }
 
@@ -535,6 +611,25 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
     fn totals(&self) -> Box<[Total]> {
         assert!(self.largest > 0.0, "a Burgers run starts from a state not at rest");
         let scale = f64::from(self.cells.value()) * self.largest;
-        Box::new([Total { scale, inflow: 0.0 }])
+        Box::new([Total { scale, inflow: Some(0.0) }])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Window, l1_distance_over};
+
+    // Goal: an L1 error over a window counts the window's cells and no other, so that the wave on a
+    // slope can leave out the cells near its boundaries (the M3 plan, Problems). Method: eight
+    // cells that all differ, by distinct powers of two, over the middle half and over a window
+    // that wraps: (4 + 8 + 16 + 32)/8 and (128 + 1)/8.
+    #[test]
+    fn a_windowed_l1_distance_counts_the_windows_cells_alone() {
+        let averages = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0];
+        let exact = [0.0; 8];
+        let middle = l1_distance_over(&averages, &exact, Window { first: 2, count: 4 });
+        assert_eq!(middle.to_bits(), 7.5_f64.to_bits(), "the middle half: {middle}");
+        let wrapped = l1_distance_over(&exact, &averages, Window { first: 7, count: 2 });
+        assert_eq!(wrapped.to_bits(), 16.125_f64.to_bits(), "the window wraps: {wrapped}");
     }
 }

@@ -22,10 +22,15 @@
 //! targets it, on a smooth profile and three Riemann problems, periodic and with outflow
 //! boundaries, at N = 32, 64 and 128. As for Burgers, that is no evidence that a scheme moves the
 //! solution correctly.
+//!
+//! The shallow water tests do the same for shallow water's contract, with Rusanov's scheme with
+//! hydrostatic reconstruction (`super::hydrostatic`), on smooth water over a hill, Riemann problems
+//! over a flat bed and water on a slope, and on the lakes of `super::lake`.
 
 use super::contracts::Stepped;
 use super::euler::SteppedEuler;
 use super::godunov::{self, Godunov};
+use super::hydrostatic::{self, HydrostaticRusanov};
 use super::plm::{Central, Fromm, Plm, Rk3};
 use super::rusanov::{self, Rusanov};
 use super::schemes::{
@@ -33,16 +38,19 @@ use super::schemes::{
     MirrorAsymmetric, NoOp, NonMonotone, Nondeterministic, ProducesNan, Shift, ShortStep, Sound,
     SpeedUnderestimated, Upwind,
 };
+use super::shallow_water::SteppedShallowWater;
 use super::{
     Case, Check, Report, boundary_checks, run, run_burgers_check, run_burgers_checks, run_check,
-    run_checks, run_euler_check, run_euler_checks, select,
+    run_checks, run_euler_check, run_euler_checks, run_shallow_water_check,
+    run_shallow_water_checks, select,
 };
 use crate::advection::{Profile, Shape, initial};
 use crate::burgers;
 use crate::combinations::TABLE;
 use crate::contract::{
     Axis, Boundary, BurgersProblem, Courant, EulerInitial, EulerProblem, EulerVariable, Initial,
-    Limiter, Method, Properties, SspRungeKutta, System, euler_row,
+    Limiter, Method, Properties, ShallowWaterInitial, ShallowWaterProblem, ShallowWaterVariable,
+    SspRungeKutta, System, euler_row, shallow_water_row,
 };
 use crate::thresholds::COURANT_NUMBER;
 
@@ -339,6 +347,7 @@ fn a_monotone_second_order_claim_is_refused() {
         formal_order: 2,
         monotone: true,
         tvd: true,
+        well_balanced: false,
         method: PLM_MC_SSP_RK3,
         boundaries: &[Boundary::Periodic],
     };
@@ -429,6 +438,7 @@ const MONOTONE_BURGERS: Properties = Properties {
     formal_order: 1,
     monotone: true,
     tvd: true,
+    well_balanced: false,
     method: M0_METHOD,
     boundaries: &[Boundary::Periodic],
 };
@@ -755,6 +765,7 @@ const DONOR_CELL_EULER: Properties = Properties {
     formal_order: 1,
     monotone: false,
     tvd: false,
+    well_balanced: false,
     method: M0_METHOD,
     boundaries: &[Boundary::Periodic],
 };
@@ -1025,6 +1036,410 @@ fn a_system_of_several_variables_claiming_monotone_is_refused() {
 #[should_panic(expected = "no check of an outflow boundary for Burgers")]
 fn a_declared_outflow_boundary_is_refused() {
     let declared = Properties { boundaries: &[Boundary::Outflow], ..MONOTONE_BURGERS };
+    let selected = boundary_checks(&declared);
+    assert!(selected.is_empty(), "unreachable: the boundary must be refused");
+}
+
+/// The properties of a donor-cell shallow water row on a periodic grid that keeps a lake at rest.
+const DONOR_CELL_SHALLOW: Properties = Properties {
+    system: System::ShallowWater,
+    formal_order: 1,
+    monotone: false,
+    tvd: false,
+    well_balanced: true,
+    method: M0_METHOD,
+    boundaries: &[Boundary::Periodic],
+};
+
+/// The lake at rest, with the donor cell's round-off.
+const LAKE: Check = Check::LakeAtRest { method: M0_METHOD };
+
+/// The g of the shallow water runs, that of the M3 plan's problems.
+const GRAVITY: f64 = 9.8;
+
+/// The variables h, u, v and b of one cell, along x.
+type Water = [f64; 4];
+
+/// The M3 plan's dam break, h = 1 | ½ over a flat bed that is not at 0, sheared and set moving.
+const SHEARED_DAM_BREAK: [Water; 2] = [[1.0, 0.25, 0.5, 0.25], [0.5, 0.0, -0.25, 0.25]];
+
+/// Two shocks, h = 1 and u = 3 running into h = ½ at rest, over a flat bed.
+const TWO_SHOCKS: [Water; 2] = [[1.0, 3.0, 0.25, 0.0], [0.5, 0.0, 0.5, 0.0]];
+
+/// Shallow water data with the variables `cells`, one per cell.
+fn shallow_initial(boundary: Boundary, cells: &[Water]) -> ShallowWaterInitial {
+    let conserved: Box<[Water]> = cells
+        .iter()
+        .map(|[depth, u, across, bed]| [*depth, depth * u, depth * across, *bed])
+        .collect();
+    let rows = [0, 1, 2, 3].map(|row| conserved.iter().map(|cell| cell[row]).collect());
+    let initial = ShallowWaterInitial::new(GRAVITY, boundary, rows);
+    assert_eq!(initial.cells().to_usize(), cells.len(), "one average per cell");
+    initial
+}
+
+/// The smooth shallow water data at `cells` cells, periodic: with p the advection runs' smooth
+/// profile, 0 ≤ p ≤ 1, a depth and both velocities that vary with it, over the bed p/4 moved by a
+/// quarter of the grid, which is not symmetric about x = ½.
+fn shallow_smooth(cells: u32) -> ShallowWaterInitial {
+    let profile = |rotation: u32| initial(Profile { shape: Shape::Smooth, rotation }, cells);
+    let (smooth, moved) = (profile(0), profile(cells.div_euclid(4)));
+    let water: Box<[Water]> = smooth
+        .averages()
+        .iter()
+        .zip(moved.averages())
+        .map(|(bump, hill)| [1.0 + 0.25 * bump, 0.25 + 0.5 * bump, 0.5 - 0.25 * bump, 0.25 * hill])
+        .collect();
+    assert!(water.iter().all(|[_, u, ..]| *u >= 0.25), "the water moves everywhere");
+    let initial = shallow_initial(Boundary::Periodic, &water);
+    let bed = initial.averages(ShallowWaterVariable::Bed);
+    assert!(!bed.iter().eq(bed.iter().rev()), "the bed is not its own mirror image");
+    initial
+}
+
+/// Water of one depth and velocity down a uniform slope, at `cells` cells with outflow boundaries.
+fn shallow_slope(cells: u32) -> ShallowWaterInitial {
+    let count = f64::from(cells);
+    let water: Box<[Water]> =
+        (0..cells).map(|cell| [1.0, 0.5, 0.25, 0.25 * (1.0 - f64::from(cell) / count)]).collect();
+    let initial = shallow_initial(Boundary::Outflow, &water);
+    assert!(!initial.is_flat(), "a slope is not flat");
+    initial
+}
+
+/// The Riemann data `states`, the first on [0, ½) and the second on [½, 1), at every resolution.
+fn shallow_jumps(boundary: Boundary, [left, right]: [Water; 2]) -> Box<[ShallowWaterInitial]> {
+    let jump = |cells: u32| -> ShallowWaterInitial {
+        assert!(cells.is_multiple_of(2), "x = ½ is a cell edge");
+        let water: Box<[Water]> =
+            (0..cells).map(|cell| if 2 * cell < cells { left } else { right }).collect();
+        shallow_initial(boundary, &water)
+    };
+    BURGERS_RESOLUTIONS.into_iter().map(jump).collect()
+}
+
+/// The periodic shallow water cases: the smooth data over a hill, and the dam break over a flat
+/// bed, whose jump at x = 0 is the reversed problem.
+fn shallow_periodic_cases() -> [Case<ShallowWaterInitial>; 2] {
+    let smooth: Box<[ShallowWaterInitial]> =
+        BURGERS_RESOLUTIONS.into_iter().map(shallow_smooth).collect();
+    let dam = shallow_jumps(Boundary::Periodic, SHEARED_DAM_BREAK);
+    let cases = [
+        Case::new("smooth", BURGERS_END_TIME, smooth),
+        Case::new("periodic dam break", BURGERS_END_TIME, dam),
+    ];
+    assert_ne!(cases[0].label(), cases[1].label(), "a label names one case");
+    cases
+}
+
+/// The shallow water cases with outflow boundaries over a flat bed.
+fn shallow_outflow_cases() -> [Case<ShallowWaterInitial>; 2] {
+    let jumps = |states: [Water; 2]| shallow_jumps(Boundary::Outflow, states);
+    let cases = [
+        Case::new("dam break", BURGERS_END_TIME, jumps(SHEARED_DAM_BREAK)),
+        Case::new("two shocks", BURGERS_END_TIME, jumps(TWO_SHOCKS)),
+    ];
+    assert_ne!(cases[0].label(), cases[1].label(), "a label names one case");
+    cases
+}
+
+/// Every shallow water case: the periodic ones, those with outflow and the slope.
+fn shallow_cases() -> Box<[Case<ShallowWaterInitial>]> {
+    let slope: Box<[ShallowWaterInitial]> =
+        BURGERS_RESOLUTIONS.into_iter().map(shallow_slope).collect();
+    let cases: Box<[Case<ShallowWaterInitial>]> = shallow_periodic_cases()
+        .into_iter()
+        .chain(shallow_outflow_cases())
+        .chain([Case::new("slope", BURGERS_END_TIME, slope)])
+        .collect();
+    assert_eq!(cases.len(), 5, "two periodic cases, two outflow ones and the slope");
+    cases
+}
+
+/// Runs the checks that a donor-cell shallow water row selects on Rusanov's scheme with
+/// hydrostatic reconstruction and defect `F`.
+fn shallow_report<F: hydrostatic::Flaw>(cases: &[Case<ShallowWaterInitial>]) -> Report {
+    run_shallow_water_checks::<HydrostaticRusanov<F>>(&select(&DONOR_CELL_SHALLOW), cases)
+}
+
+// Goal: the positive control, donor cell with Rusanov's flux, hydrostatic reconstruction, the
+// source and forward Euler at ν = 9/20, written independently of `kernels`, passes every generic
+// check that a well-balanced donor-cell row selects, the lake at rest among them, and the periodic
+// boundary's check, so none fails a correct scheme (the M3 plan, `m3-reference-contract`). Method:
+// run the selection on smooth water over a hill, a dam break, periodic and with outflow, two shocks
+// and water on a slope.
+#[test]
+fn hydrostatic_rusanov_passes_every_generic_check_of_its_properties() {
+    type Control = HydrostaticRusanov<hydrostatic::Sound>;
+    let selected = select(&DONOR_CELL_SHALLOW);
+    assert_eq!(selected, Check::generic(System::ShallowWater, M0_METHOD), "every generic check");
+    assert!(selected.contains(&Check::Admissible), "admissible states among them");
+    assert!(selected.contains(&LAKE), "and the lake at rest");
+    let passed = shallow_report::<hydrostatic::Sound>(&shallow_cases());
+    assert_failed(&passed, &[]);
+    let boundary = boundary_checks(&DONOR_CELL_SHALLOW);
+    assert_eq!(&*boundary, [Check::TranslationInvariance], "the periodic boundary's check");
+    let moved = run_shallow_water_checks::<Control>(&boundary, &shallow_cases());
+    assert_failed(&moved, &[]);
+}
+
+// Goal: a scheme that leaves the bed's source out fails the lake at rest (invariants tier,
+// well-balanced; ADR-0042, point 1). Method: the control without the source, which is otherwise a
+// conservative and symmetric scheme, fails the lake and nothing else, in the first step.
+#[test]
+fn a_scheme_without_the_bed_source_fails_the_lake_at_rest() {
+    let failed = shallow_report::<hydrostatic::NoSource>(&shallow_cases());
+    assert_failed(&failed, &[LAKE]);
+    let line = failed.failures()[0].to_string();
+    assert!(line.starts_with("ERROR lake-at-rest: lake over a bump, N = 32"), "the line: {line}");
+    assert!(line.contains("after step 1 "), "the first step: {line}");
+}
+
+// Goal: a consistent scheme that is not well balanced fails the lake at rest, which is what the
+// check is for. Method: Rusanov's scheme without the reconstruction and with the centred source −g
+// h̄ Δb, whose error at rest is one of truncation, fails the lake and nothing else.
+#[test]
+fn a_centred_bed_source_fails_the_lake_at_rest() {
+    let failed = shallow_report::<hydrostatic::CentredSource>(&shallow_cases());
+    assert_failed(&failed, &[LAKE]);
+    let line = failed.failures()[0].to_string();
+    assert!(line.contains("after step 1 "), "the first step: {line}");
+}
+
+// Goal: a scheme that takes the x velocity as the normal one along y fails rotation (symmetry tier;
+// ADR-0042, point 4). Method: the control that keeps the frame of x fails rotation and nothing
+// else, on cases whose two velocities differ.
+#[test]
+fn a_shallow_water_scheme_that_ignores_the_face_frame_fails_the_rotation_check() {
+    let failed = shallow_report::<hydrostatic::IgnoresFrame>(&shallow_cases());
+    assert_failed(&failed, &[Check::Rotation]);
+    let line = failed.failures()[0].to_string();
+    assert!(!line.contains("along z"), "z is the vertical: {line}");
+}
+
+/// A way to reflect shallow water data about x = ½, the first the right one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reflection {
+    /// The cells reversed and hu negated.
+    Mirrored,
+    /// The cells reversed, hu not negated.
+    VelocityKept,
+    /// The cells of h, hu and hv reversed and hu negated, the bed left where it is.
+    BedKept,
+}
+
+/// `initial` reflected as `reflection` says.
+fn shallow_reflected(initial: &ShallowWaterInitial, reflection: Reflection) -> ShallowWaterInitial {
+    let sign = if reflection == Reflection::VelocityKept { 1.0 } else { -1.0 };
+    let rows = ShallowWaterVariable::ALL.map(|variable| -> Box<[f64]> {
+        let row = initial.averages(variable);
+        if variable == ShallowWaterVariable::MomentumX {
+            row.iter().rev().map(|own| sign * own).collect()
+        } else if variable == ShallowWaterVariable::Bed && reflection == Reflection::BedKept {
+            row.into()
+        } else {
+            row.iter().rev().copied().collect()
+        }
+    });
+    let reflected = ShallowWaterInitial::new(initial.gravity(), initial.boundary(), rows);
+    assert_ne!(&reflected, initial, "the reflected data differ from the forward data");
+    reflected
+}
+
+/// Whether the run of the scheme with defect `F` from the smooth data at N = 32, reflected as
+/// `reflection` says, is its forward run reflected alike, bit for bit but for the sign of a zero,
+/// in h, hu and hv. The bed is not compared.
+fn shallow_reflects_bitwise<F: hydrostatic::Flaw>(reflection: Reflection) -> bool {
+    let start = shallow_smooth(32);
+    let ended = |from: &ShallowWaterInitial| {
+        let problem = ShallowWaterProblem::new(Axis::AlongX, Courant(COURANT_NUMBER), from);
+        let check = Check::MirrorSymmetry;
+        run::<SteppedShallowWater<HydrostaticRusanov<F>>>(&problem, 0.25, check, "moving water")
+            .expect("the runs are finite and admissible")
+    };
+    let (forward, reversed) = (ended(&start), ended(&shallow_reflected(&start, reflection)));
+    let sign = if reflection == Reflection::VelocityKept { 1.0 } else { -1.0 };
+    let signs = [
+        (ShallowWaterVariable::Depth, 1.0),
+        (ShallowWaterVariable::MomentumX, sign),
+        (ShallowWaterVariable::MomentumY, 1.0),
+    ];
+    signs.into_iter().all(|(variable, factor)| {
+        let own = shallow_water_row(&forward.averages, variable);
+        let other = shallow_water_row(&reversed.averages, variable);
+        own.iter().zip(other.iter().rev()).all(|(one, two)| (one - factor * two).abs() <= 0.0)
+    })
+}
+
+// Goal: a scheme that reflects without negating the normal velocity fails the mirror check, which
+// negates it (symmetry tier; the M3 plan, Checks). Method: the scheme with an antisymmetric flux
+// and no source runs the smooth data reversed, the velocity kept, to its forward run reversed, bit
+// for bit, so a check that did not negate would pass it. It fails the mirror check, and the lake,
+// whose depths it evens out. The control's run from the same data is not its forward run reversed,
+// but it is with the velocity negated.
+#[test]
+fn a_shallow_water_mirror_without_negating_the_velocity_fails() {
+    type Unnegating = hydrostatic::ReflectsWithoutNegating;
+    let reflects = shallow_reflects_bitwise::<Unnegating>(Reflection::VelocityKept);
+    assert!(reflects, "the antisymmetric flux's run of reversed data is its run reversed");
+    let failed = shallow_report::<Unnegating>(&shallow_periodic_cases());
+    assert_failed(&failed, &[Check::MirrorSymmetry, LAKE]);
+    let sound = shallow_reflects_bitwise::<hydrostatic::Sound>(Reflection::VelocityKept);
+    assert!(!sound, "a reversal without negation is not the control's mirror image");
+    let negated = shallow_reflects_bitwise::<hydrostatic::Sound>(Reflection::Mirrored);
+    assert!(negated, "with the velocity negated it is");
+}
+
+// Goal: a scheme that reflects only if the bed stays where it is fails the mirror check, which
+// reflects the bed with the water (symmetry tier; the M3 plan, Checks). Method: the scheme that
+// reads the bed of the left half in both halves runs the smooth data, reflected but for the bed, to
+// its forward run reflected, bit for bit, so a check that left the bed alone would pass it. It
+// fails the mirror check, and the lake over beds that are not symmetric. The control's run from the
+// same data is not its forward run reflected.
+#[test]
+fn a_shallow_water_mirror_without_reflecting_the_bed_fails() {
+    let reflects = shallow_reflects_bitwise::<hydrostatic::SymmetricBed>(Reflection::BedKept);
+    assert!(reflects, "the run over the bed left alone is the forward run reflected");
+    let failed = shallow_report::<hydrostatic::SymmetricBed>(&shallow_periodic_cases());
+    assert_failed(&failed, &[Check::MirrorSymmetry, LAKE]);
+    let sound = shallow_reflects_bitwise::<hydrostatic::Sound>(Reflection::BedKept);
+    assert!(!sound, "a reflection without the bed is not the control's mirror image");
+}
+
+// Goal: a wave-speed bound that leaves out the celerity √(gh) fails the bound (invariants tier, CFL
+// ≥ true maximum eigenvalue). Method: the control reporting max |ū|, and otherwise stepping
+// correctly, fails the wave-speed bound and nothing else, in its first step.
+#[test]
+fn a_shallow_water_bound_without_the_wave_celerity_fails_the_bound() {
+    let failed = shallow_report::<hydrostatic::SpeedWithoutCelerity>(&shallow_cases());
+    assert_failed(&failed, &[Check::WaveSpeedBound]);
+    let message = &failed.failures()[0].message;
+    assert!(message.contains("in step 1 "), "the first step fails: {message}");
+}
+
+// Goal: a step longer than ν Δx / max(|ū| + √(gh̄)) of the state it starts from fails the step rule
+// (the M3 plan, Checks). Method: the control at 2ν = 9/10, still stable, fails the step rule and
+// nothing else.
+#[test]
+fn a_shallow_water_step_longer_than_the_cfl_limit_fails_the_step_rule() {
+    let failed = shallow_report::<hydrostatic::LargeStep>(&shallow_cases());
+    assert_failed(&failed, &[Check::StepRule]);
+    let line = failed.failures()[0].to_string();
+    assert!(line.starts_with("ERROR step-rule: smooth, N = 32"), "the line: {line}");
+}
+
+// Goal: an update of h and u in place of h and hu, which gives a wrong shock, fails conservation of
+// momentum (invariants tier; FVM §13.1). Method: the control with Rusanov's flux for ½u² + gh; run
+// alone, the conservation check fails it as itself, in the momentum along x, on the dam break: over
+// the hill of the smooth case that total is not held.
+#[test]
+fn an_update_of_the_velocity_fails_conservation_of_momentum() {
+    type Velocity = HydrostaticRusanov<hydrostatic::VelocityUpdate>;
+    let failure = run_shallow_water_check::<Velocity>(CONSERVATION, &shallow_periodic_cases())
+        .expect_err("the velocity's form does not conserve hu");
+    assert_eq!(failure.check, CONSERVATION, "it fails conservation itself: {failure}");
+    let message = &failure.message;
+    assert!(message.starts_with("periodic dam break, N = 32"), "over the flat bed: {failure}");
+    assert!(message.contains("hu along x"), "in the normal momentum: {failure}");
+}
+
+// Goal: a scheme that moves the bed fails conservation, also when it keeps the bed's total, which
+// the comparison of totals passes. Method: the control that gives the bed Rusanov's diffusion fails
+// in a cell of the bed on the smooth case; over the flat beds it moves nothing and passes.
+#[test]
+fn a_shallow_water_scheme_that_moves_the_bed_fails_conservation() {
+    type Moving = HydrostaticRusanov<hydrostatic::DiffusesBed>;
+    let failure = run_shallow_water_check::<Moving>(CONSERVATION, &shallow_periodic_cases())
+        .expect_err("the bed moves");
+    assert_eq!(failure.check, CONSERVATION, "it fails conservation itself: {failure}");
+    assert!(failure.message.starts_with("smooth, N = 32"), "over the hill: {failure}");
+    assert!(failure.message.contains("the bed of cell "), "in one cell: {failure}");
+    let flat = run_shallow_water_check::<Moving>(CONSERVATION, &shallow_outflow_cases());
+    assert_eq!(flat, Ok(()), "a flat bed has nothing to diffuse");
+}
+
+// Goal: a scheme that drives a depth negative fails admissible states, whichever check runs it, so
+// that no check takes the root of a negative gh (invariants tier, positivity). Method: the control
+// that negates the first cell's depth after each step fails every check of the selection as
+// admissible, in its first step.
+#[test]
+fn a_negative_depth_fails_admissibility() {
+    let failed = shallow_report::<hydrostatic::NegativeDepth>(&shallow_cases());
+    assert_failed(&failed, &[Check::Admissible]);
+    let selected = select(&DONOR_CELL_SHALLOW);
+    assert_eq!(failed.failures().len(), selected.len(), "every check of the selection fails");
+    let line = failed.failures()[0].to_string();
+    assert!(line.starts_with("ERROR admissible: smooth, N = 32"), "the line: {line}");
+    assert!(line.contains("after step 1: the depth of cell 0 is -"), "the cell: {line}");
+}
+
+// Goal: a shallow water run that produces a NaN fails finite first, whichever check runs it, before
+// the state is judged admissible. Method: the control that writes a NaN fails every check of the
+// selection as finite first, naming the variable.
+#[test]
+fn a_shallow_water_nan_fails_finite_first() {
+    let failed = shallow_report::<hydrostatic::ProducesNan>(&shallow_cases());
+    assert_failed(&failed, &[Check::Finite]);
+    let message = &failed.failures()[0].message;
+    assert!(message.contains("in h, "), "the variable: {message}");
+}
+
+// Goal: on an outflow run over a flat bed the totals are held to what the far states' fluxes bring
+// in, as Euler's are, and over a slope they are held to nothing. Method: the antisymmetric flux, 0
+// between equal states, passes conservation on the periodic cases and fails it on the outflow ones;
+// the slope alone, with no total to hold, is refused.
+#[test]
+fn an_inconsistent_shallow_water_flux_fails_conservation_on_an_outflow_run() {
+    type Antisymmetric = HydrostaticRusanov<hydrostatic::ReflectsWithoutNegating>;
+    let periodic =
+        run_shallow_water_check::<Antisymmetric>(CONSERVATION, &shallow_periodic_cases());
+    assert_eq!(periodic, Ok(()), "the flux telescopes round the grid");
+    let failure = run_shallow_water_check::<Antisymmetric>(CONSERVATION, &shallow_outflow_cases())
+        .expect_err("nothing flows in where hu should");
+    assert_eq!(failure.check, CONSERVATION, "it fails conservation itself: {failure}");
+    assert!(failure.message.contains("inflow"), "the line names the inflow: {failure}");
+}
+
+// Goal: conservation is never passed on runs none of whose totals it can account for. Method: the
+// control on the slope alone; the assertion fires.
+#[test]
+#[should_panic(expected = "conservation needs a case whose totals it can account for")]
+fn conservation_on_a_slope_alone_is_refused() {
+    type Control = HydrostaticRusanov<hydrostatic::Sound>;
+    let slope: Box<[ShallowWaterInitial]> =
+        BURGERS_RESOLUTIONS.into_iter().map(shallow_slope).collect();
+    let cases = [Case::new("slope", BURGERS_END_TIME, slope)];
+    let judged = run_shallow_water_check::<Control>(CONSERVATION, &cases);
+    assert_eq!(judged, Ok(()), "unreachable: the case must be refused");
+}
+
+// Goal: the claim to be well balanced selects the lake's check and nothing else does, so that a row
+// without the claim is not failed for it. Method: the same row with and without the claim.
+#[test]
+fn a_well_balanced_claim_selects_the_lake_at_rest() {
+    let claimed = select(&DONOR_CELL_SHALLOW);
+    let unclaimed = select(&Properties { well_balanced: false, ..DONOR_CELL_SHALLOW });
+    assert!(!unclaimed.contains(&LAKE), "no claim, no check");
+    let others: Box<[Check]> = claimed.iter().copied().filter(|check| *check != LAKE).collect();
+    assert_eq!(unclaimed, others, "the lake is all that the claim adds");
+}
+
+// Goal: a row of a system without a bed that claims to be well balanced is refused, with an `ERROR`
+// line, not left without the check it claims. Method: the donor-cell Euler row with well_balanced
+// true; the assertion fires.
+#[test]
+#[should_panic(expected = "ERROR properties: Euler has no bed")]
+fn a_system_without_a_bed_claiming_well_balanced_is_refused() {
+    let selected = select(&Properties { well_balanced: true, ..DONOR_CELL_EULER });
+    assert!(selected.is_empty(), "unreachable: the claim must be refused");
+}
+
+// Goal: a shallow water row cannot declare an outflow boundary while no check of it exists. Method:
+// the donor-cell row with an outflow boundary; the selection panics.
+#[test]
+#[should_panic(expected = "no check of an outflow boundary for Shallow")]
+fn a_declared_shallow_water_outflow_boundary_is_refused() {
+    let declared = Properties { boundaries: &[Boundary::Outflow], ..DONOR_CELL_SHALLOW };
     let selected = boundary_checks(&declared);
     assert!(selected.is_empty(), "unreachable: the boundary must be refused");
 }
