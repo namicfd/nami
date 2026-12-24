@@ -176,6 +176,7 @@ impl Profile {
                 Shape::Riemann(States { left, right })
             }
         };
+        // #[gamma::skip(relational.lt_to_le, reason = "no profile is constant")]
         let varies = match shape {
             Shape::Smooth(smooth) => {
                 let (least, greatest) = smooth.range();
@@ -762,14 +763,20 @@ fn transonic(problem: RiemannProblem, averages: &[f64], exact: &[f64]) -> Result
     // past the fan's head keeps u_R. Cells outside the window are not read.
     let jump: Box<[f64]> = (0..cells)
         .map(|cell| {
+            // #[gamma::skip(literal.float_to_zero, reason = "it is compared only with cell edges")]
             let middle = (f64::from(cell) + 0.5) / f64::from(cells);
+            // #[gamma::skip(relational.lt_to_le, relational.ge_to_gt, reason = "no tie occurs")]
+            // #[gamma::skip(cond.always_false, reason = "no cell read lies left of the start")]
             let position = if middle < interval.start {
+                // #[gamma::skip(arith.add_to_mul, arith.add_to_sub, reason = "not read")]
+                // #[gamma::skip(literal.float_negate, literal.float_to_zero, reason = "not read")]
                 middle + 1.0
             } else if middle >= interval.start + 1.0 {
                 middle - 1.0
             } else {
                 middle
             };
+            // #[gamma::skip(relational.lt_to_le, reason = "no middle is an edge")]
             if position < wave.origin { wave.left } else { wave.right }
         })
         .collect();
@@ -837,11 +844,13 @@ pub(crate) fn smooth_errors<S: BurgersScheme>(
     formal_order: u8,
 ) -> Result<[(u32, f64); 3], String> {
     let resolutions = smooth_resolutions(formal_order);
+    // #[gamma::skip(literal.int_increment, literal.float_to_one, reason = "the loop sets all")]
     let mut errors = [(0, 0.0); 3];
     for (slot, cells) in errors.iter_mut().zip(resolutions) {
         let run = Run::new(Profile::Smooth(sign), cells);
         let averages = evolve::<S>(&run)?;
         let exact = run.exact();
+        // #[gamma::skip(try.propagate_to_unwrap, reason = "evolve has checked both")]
         finite_and_sized(&averages, run.cells())
             .map_err(|message| format!("{}: {message}", run.describe()))?;
         *slot = (cells, l1_distance(&averages, &exact));
@@ -904,6 +913,7 @@ pub(crate) fn measured_coefficient(
         (Limiter::MonotonizedCentral, Exact, Three) => ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK3,
     };
     assert!(coefficient > 0.0, "a measured ceiling is positive");
+    // #[gamma::skip(arith.mul_to_add, arith.mul_to_div, reason = "every ceiling is above both")]
     let fromm = ERROR_CEILING_FACTOR * BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3;
     assert!(coefficient > fromm, "a limiter errs more than Fromm's unlimited slope");
     coefficient
@@ -1003,3 +1013,6 @@ pub fn error_ceiling_on_averages(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod edge_tests;
