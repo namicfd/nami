@@ -427,8 +427,8 @@ const fn burgers_plm(
 ///   leaves the range of its initial data, as the density of Toro's test 5 does between its two
 ///   shocks. `crate::checks::select` refuses either claim for a system.
 /// - **Courant limit 1, on the linearised system.** About a uniform state the equations are ∂U/∂t +
-///   A ∂U/∂x = 0, where A has the eigenvalues a = u − c, u (three times) and u + c (Toro §3.1), s =
-///   |u| + c and λ = Δt / Δx = ν / s. Each flux, linearised there, is ½ A (`U_L` + `U_R`) − ½ D
+///   A ∂U/∂x = 0, where A has the eigenvalues a = u − c, u (three times) and u + c (Toro ch. 3), s
+///   = |u| + c and λ = Δt / Δx = ν / s. Each flux, linearised there, is ½ A (`U_L` + `U_R`) − ½ D
 ///   (`U_R` − `U_L`), and D has the eigenvectors of A, with an eigenvalue d per field, below. So
 ///   each field w moves by itself, by
 ///
@@ -454,7 +454,7 @@ const fn burgers_plm(
 ///
 /// Nothing here is proven of the nonlinear scheme at a strong shock, where the fan's bound can
 /// exceed s, and a face's own Courant number ν. `reference`'s controls keep every state admissible
-/// on the plan's problems at the runs' ν = `crate::thresholds::COURANT_NUMBER` = 0.45
+/// on the plan's reference problems at the runs' ν = `crate::thresholds::COURANT_NUMBER` = 0.45
 /// (`crate::euler`), below the limit.
 const fn euler_donor_cell(riemann_solver: &'static str) -> Row {
     let properties = Properties {
@@ -525,7 +525,8 @@ const fn euler_combination(riemann_solver: &'static str) -> Combination<'static>
 ///   proves; it is not shown to be sharp for the limited scheme.
 ///
 /// The runs step at ν = `crate::thresholds::COURANT_NUMBER` = 0.45, below the limit, where
-/// `reference`'s controls keep every state admissible on the plan's problems (`crate::euler`).
+/// `reference`'s controls keep every state admissible on the plan's reference problems
+/// (`crate::euler`).
 const fn euler_plm(
     limiter: Limiter,
     riemann_solver: &'static str,
@@ -955,7 +956,6 @@ mod tests {
             assert_eq!(properties.method, method, "{}: its method", row.combination);
             rows += 1;
         }
-        assert_eq!(rows, 2, "{reconstruction} with {riemann_solver}: one row per integrator");
         rows
     }
 

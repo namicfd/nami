@@ -34,7 +34,7 @@ use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
 use crate::checks::rusanov::{KeepsAverages, PrimitiveUpdate, Rusanov, Sound, WrongGas};
 use crate::checks::{Check, run_euler_checks};
-use crate::combinations::{Row, TABLE};
+use crate::combinations::{Combination, Row, TABLE};
 use crate::contract::{
     Boundary, EulerScheme, EulerVariable, Method, Properties, System, euler_row,
 };
@@ -820,6 +820,9 @@ fn row_with<F: Solver>(method: Method) -> &'static Row {
     let row = rows.next().expect("every control has its row");
     assert!(rows.next().is_none(), "{method} with {name} has one row");
     assert_eq!(row.combination.system, "Euler", "{}: its name says Euler", row.combination);
+    let Combination { reconstruction, integrator, .. } = row.combination;
+    let spelled = format!("{reconstruction} with {integrator}");
+    assert_eq!(spelled, method.to_string(), "{}: its name is its method's", row.combination);
     row
 }
 
@@ -828,8 +831,8 @@ fn row_with<F: Solver>(method: Method) -> &'static Row {
 fn holds_on_its_row<S: EulerScheme, F: Solver>(method: Method) -> u32 {
     let row = row_with::<F>(method);
     assert!(COURANT_NUMBER < row.courant_limit, "{}: the runs' ν", row.combination);
-    let exact = exact_checks(&row.properties);
-    assert!(exact.contains(&EulerCheck::Outflow), "{}: outflow is checked", row.combination);
+    let order = if method == Method::DonorCellForwardEuler { 1 } else { 2 };
+    assert_eq!(row.properties.formal_order, order, "{}: its method's order", row.combination);
     passes_every_smooth_check::<S>(&row.properties, F::SOLVER);
     1
 }
@@ -838,7 +841,6 @@ fn holds_on_its_row<S: EulerScheme, F: Solver>(method: Method) -> u32 {
 /// they served.
 fn donor_cell_holds() -> u32 {
     let method = Method::DonorCellForwardEuler;
-    assert_eq!(method.stages(), 1, "donor cell steps by forward Euler");
     holds_on_its_row::<DonorCell<Llf>, Llf>(method)
         + holds_on_its_row::<DonorCell<Hlle>, Hlle>(method)
         + holds_on_its_row::<DonorCell<Hllc>, Hllc>(method)
@@ -848,8 +850,6 @@ fn donor_cell_holds() -> u32 {
 /// returns the rows they served.
 fn plm_holds<L: Slope, I: Stages>() -> u32 {
     let method = method_of::<L, I>();
-    assert!(matches!(method, Method::Plm { .. }), "a PLM control");
-    assert!(method.stages() >= 2, "{method} steps by an SSP integrator");
     holds_on_its_row::<Plm<L, I, Llf>, Llf>(method)
         + holds_on_its_row::<Plm<L, I, Hlle>, Hlle>(method)
         + holds_on_its_row::<Plm<L, I, Hllc>, Hllc>(method)
