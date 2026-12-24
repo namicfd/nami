@@ -118,7 +118,7 @@
         "kernels::math::tests::pow_rejects_a_negative_base",
         "kernels::math::tests::cos_of_exact_cases_is_exact"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m2-euler",

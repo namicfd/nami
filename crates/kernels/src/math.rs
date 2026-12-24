@@ -63,9 +63,46 @@ pub fn max(first: f64, second: f64) -> f64 {
     if second > first { second } else { first }
 }
 
+/// The arguments of [`pow`], named so that a caller cannot swap them unnoticed.
+#[derive(Clone, Copy, Debug)]
+pub struct Power {
+    /// The number that is raised to a power: positive and finite.
+    pub base: f64,
+    /// The power it is raised to: finite, of either sign.
+    pub exponent: f64,
+}
+
+/// `base` to the power of `exponent`, for a positive, finite base and a finite exponent. The bits
+/// are those of `libm::pow` on every platform, whose result need not be the correctly rounded one.
+///
+/// A power too large for an `f64` fails here instead of returning an infinity. One too small
+/// rounds to a subnormal number or to `+0.0`, as IEEE arithmetic does.
+#[must_use]
+pub fn pow(Power { base, exponent }: Power) -> f64 {
+    assert!(base.is_finite(), "pow base must be finite, got {base}");
+    assert!(base > 0.0, "pow base must be positive, got {base}");
+    assert!(exponent.is_finite(), "pow exponent must be finite, got {exponent}");
+    let power = libm::pow(base, exponent);
+    assert!(power.is_finite(), "pow result must be finite, got {base} to the power {exponent}");
+    assert!(power >= 0.0, "pow result must be non-negative, got {power}");
+    power
+}
+
+/// Cosine of a finite angle in radians. The bits are those of `libm::cos` on every platform, whose
+/// result need not be the correctly rounded one.
+#[must_use]
+pub fn cos(angle: f64) -> f64 {
+    assert!(angle.is_finite(), "cos argument must be finite, got {angle}");
+    let cosine = libm::cos(angle);
+    assert!((-1.0..=1.0).contains(&cosine), "cos result must be in [-1, 1], got {cosine}");
+    cosine
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{log, max, min, sqrt};
+    use core::f64::consts::{FRAC_PI_2, PI};
+
+    use super::{Power, cos, log, max, min, pow, sqrt};
 
     // Goal: for two equal zeros, the result is the first argument, bit for bit, so that the sign
     // of a zero result does not depend on the platform (ADR-0033, point 5).
@@ -101,6 +138,106 @@ mod tests {
     fn min_rejects_infinity() {
         let smaller = min(f64::NEG_INFINITY, 1.0);
         unreachable!("min must panic, not return {smaller}");
+    }
+
+    // Goal: powers that an `f64` holds exactly come back exact. Method: compare the bits, first for
+    // the exponents that `libm::pow` returns early for (0, 1, -1, 2 and 0.5), then for cases that
+    // run its general algorithm: integer and fractional exponents, both ends of the range, and a
+    // power too small for an `f64`, which is `+0.0`.
+    #[test]
+    fn pow_of_exact_cases_is_exact() {
+        let early = [(3.7, 0.0, 1.0), (3.7, 1.0, 3.7), (8.0, -1.0, 0.125), (1.5, 2.0, 2.25)];
+        let root = [(2.25, 0.5, 1.5)];
+        let integer = [(2.0, 10.0, 1024.0), (3.0, 5.0, 243.0), (2.0, -3.0, 0.125)];
+        let fractional = [(4.0, 1.5, 8.0), (2.25, 1.5, 3.375), (16.0, -0.25, 0.5)];
+        let (smallest, large) = (f64::from_bits(1), f64::from_bits(0x7FE0_0000_0000_0000));
+        let ends = [(2.0, -1100.0, 0.0), (2.0, -1074.0, smallest), (2.0, 1023.0, large)];
+        let general = integer.into_iter().chain(fractional).chain(ends);
+        for (base, exponent, expected) in early.into_iter().chain(root).chain(general) {
+            let power = pow(Power { base, exponent });
+            assert_eq!(power.to_bits(), expected.to_bits(), "{base} to the power {exponent}");
+        }
+    }
+
+    // Goal: the wrapper returns `libm::pow`'s bits unchanged, also where the power is not exact.
+    // Method: compare the bits for bases on both sides of 1, and for exponents of the kind that
+    // the gamma law gives: -1/7 and 7 are the fan bounds' at a gamma of 7/5.
+    #[test]
+    fn pow_is_libms_pow_bitwise() {
+        for base in [f64::MIN_POSITIVE, 1.0e-3, 0.1, 0.9, 1.1, 10.0, 460.894, 1.0e40] {
+            for exponent in [-0.4, -1.0 / 7.0, 0.2, 5.0 / 7.0, 7.0] {
+                let power = pow(Power { base, exponent });
+                let expected = libm::pow(base, exponent);
+                assert_eq!(power.to_bits(), expected.to_bits(), "{base:e} to the {exponent}");
+            }
+        }
+    }
+
+    // Goal: the negative space is asserted. The exponent is an integer, for which `libm::pow`
+    // would return a finite number.
+    #[test]
+    #[should_panic(expected = "pow base must be positive")]
+    fn pow_rejects_a_negative_base() {
+        let power = pow(Power { base: -2.0, exponent: 3.0 });
+        unreachable!("pow must panic, not return {power}");
+    }
+
+    // Goal: a zero base is outside the domain too.
+    #[test]
+    #[should_panic(expected = "pow base must be positive")]
+    fn pow_rejects_a_zero_base() {
+        let power = pow(Power { base: 0.0, exponent: 2.0 });
+        unreachable!("pow must panic, not return {power}");
+    }
+
+    // Goal: an infinite base fails at the call. With this exponent `libm::pow` would return zero,
+    // which the checks on the result let through.
+    #[test]
+    #[should_panic(expected = "pow base must be finite")]
+    fn pow_rejects_an_infinite_base() {
+        let power = pow(Power { base: f64::INFINITY, exponent: -0.4 });
+        unreachable!("pow must panic, not return {power}");
+    }
+
+    // Goal: a NaN exponent fails at the call, even for the base 1, whose power `libm::pow` gives
+    // as 1 for every exponent.
+    #[test]
+    #[should_panic(expected = "pow exponent must be finite")]
+    fn pow_rejects_a_nan_exponent() {
+        let power = pow(Power { base: 1.0, exponent: f64::NAN });
+        unreachable!("pow must panic, not return {power}");
+    }
+
+    // Goal: a power that overflows fails at the call, instead of returning an infinity.
+    #[test]
+    #[should_panic(expected = "pow result must be finite")]
+    fn pow_rejects_overflow() {
+        let power = pow(Power { base: 2.0, exponent: 1024.0 });
+        unreachable!("pow must panic, not return {power}");
+    }
+
+    // Goal: the cosine is exact at zero, and is the `f64` nearest the true cosine at the `f64`s
+    // nearest pi and 2 pi, where that is -1 and 1. Method: compare the bits. At other angles, among
+    // them the `f64` nearest pi / 2, which is not a zero of the cosine, compare with `libm::cos`.
+    #[test]
+    fn cos_of_exact_cases_is_exact() {
+        let exact = [(0.0, 1.0), (-0.0, 1.0), (PI, -1.0), (-PI, -1.0), (2.0 * PI, 1.0)];
+        for (angle, expected) in exact {
+            assert_eq!(cos(angle).to_bits(), f64::to_bits(expected), "the cosine of {angle}");
+        }
+        for angle in [0.5, 1.0, FRAC_PI_2, 2.0, 4.0, 5.0, 25.0, 1.0e22, f64::MAX] {
+            assert_eq!(cos(angle).to_bits(), libm::cos(angle).to_bits(), "cosine of {angle:e}");
+        }
+        assert!(cos(1.0) > 0.0, "the cosine is positive below pi / 2");
+        assert!(cos(2.0) < 0.0, "the cosine is negative between pi / 2 and pi");
+    }
+
+    // Goal: an infinite angle, whose cosine is a NaN, is outside the domain.
+    #[test]
+    #[should_panic(expected = "cos argument must be finite")]
+    fn cos_rejects_infinity() {
+        let cosine = cos(f64::INFINITY);
+        unreachable!("cos must panic, not return {cosine}");
     }
 
     // Goal: exact squares give exact roots (IEEE sqrt is correctly rounded).
