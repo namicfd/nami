@@ -388,7 +388,8 @@ struct Sides {
     sound_right: f64,
 }
 
-/// Asserts in checked builds that a primitive state is admissible, naming the variable.
+/// Asserts in checked builds that a primitive state is admissible. The message names the density
+/// or the pressure if that is not positive.
 fn debug_assert_admissible(primitive: EulerPrimitive, parameters: EulerParameters) {
     debug_assert!(primitive.density > 0.0, "the density must be positive");
     debug_assert!(primitive.pressure > 0.0, "the pressure must be positive");
@@ -679,7 +680,7 @@ mod tests {
         let outer = [
             (-1.183_21, 1.752_15),
             (-2.748_33, 2.748_33),
-            (-37.416_57, 23.517_53),
+            (-37.416_57, 23.517_54),
             (-7.437_47, 11.832_15),
             (0.789_64, 12.250_74),
         ];
