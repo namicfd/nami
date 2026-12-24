@@ -20,6 +20,9 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result, ensure};
 use image::{Rgba, RgbaImage};
 use kernels::math;
+use ndf::index;
+use ndf::names::DirectoryName;
+use ndf::read::Output;
 use task_model::json;
 
 use crate::axes::{Axis, Extent, Tick};
@@ -78,7 +81,7 @@ pub struct SpaceTime {
     /// The request it answers.
     pub request: SpaceTimeRequest,
     /// The profile at each output time, at least one, in the order of their numbers. All have the
-    /// same axis and edges, and no time is before the one of the row before it.
+    /// same mesh along the same axis, and no time is before the one of the row before it.
     pub rows: Box<[Profile]>,
 }
 
@@ -111,13 +114,27 @@ struct Places {
     bar: Rect,
 }
 
+/// A mesh along a run's active axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Line {
+    /// The axis.
+    axis: index::Axis,
+    /// The cells along it.
+    cells: u32,
+    /// The domain's lower bound along it.
+    lower: f64,
+    /// The domain's upper bound along it.
+    upper: f64,
+}
+
 /// Answers `request`.
 ///
 /// # Errors
 ///
 /// When the run cannot be read or has no finished time of the output; when a time is before that
 /// of the output before it; when [`request::profile`] refuses a time, as it does for a run that is
-/// not 1D; or when the mesh along the axis changes from one time to another.
+/// not 1D; or when the mesh along the axis, its cells or its bounds, changes from one time to
+/// another, whatever the samples.
 pub fn space_time(request: &SpaceTimeRequest) -> Result<SpaceTime> {
     let SpaceTimeRequest { run, output, variable, samples } = request;
     let opened = Run::open(run)?;
@@ -139,7 +156,19 @@ pub fn space_time(request: &SpaceTimeRequest) -> Result<SpaceTime> {
         })
         .collect::<Result<Box<[Profile]>>>()
         .with_context(|| format!("no space-time diagram of {}", run.display()))?;
-    assert_eq!(rows.len(), listed.times.len(), "a row for each output time");
+    let numbers = rows.iter().map(|row| row.request.number);
+    assert!(numbers.eq(listed.times.iter().map(|time| time.number)), "a row for each output time");
+    let lines = rows.iter().map(line_of).collect::<Result<Box<[Line]>>>()?;
+    for ((row, line), next) in rows.iter().zip(&lines).zip(lines.iter().skip(1)) {
+        ensure!(
+            line == next,
+            "the mesh of {output:?} changes from output {} to the one after it: {}, then {}: a \
+             diagram needs one mesh",
+            row.request.number,
+            line.describe(),
+            next.describe()
+        );
+    }
     for (before, after) in rows.iter().zip(rows.iter().skip(1)) {
         let (number, next) = (before.request.number, after.request.number);
         let (time, later) = (before.moment.time, after.moment.time);
@@ -148,13 +177,34 @@ pub fn space_time(request: &SpaceTimeRequest) -> Result<SpaceTime> {
             "the times of {output:?} are not in order: output {next} at t = {later:?} follows \
              output {number} at t = {time:?}"
         );
-        ensure!(
-            before.axis == after.axis && before.edges == after.edges,
-            "the mesh of {output:?} changes from output {number} to output {next}: a diagram needs \
-             one mesh"
-        );
     }
     Ok(SpaceTime { request: request.clone(), rows })
+}
+
+/// The mesh of the output time of `row` along its axis. The row's own edges do not give the cells
+/// when it has fewer samples.
+fn line_of(row: &Profile) -> Result<Line> {
+    let ProfileRequest { run, output, number, .. } = &row.request;
+    let directory = DirectoryName { number: *number, suffix: "" }.to_string();
+    let [along_x, along_y, along_z] =
+        Output::open(&run.join(&**output).join(directory))?.index.description.mesh.cells;
+    let (Some(&lower), Some(&upper)) = (row.edges.first(), row.edges.last()) else {
+        unreachable!("a sample has two edges")
+    };
+    assert!(lower < upper, "a profile's domain has a width, got {lower} to {upper}");
+    // The other axes of a run that has a profile have one cell each.
+    let cells = along_x.max(along_y).max(along_z);
+    assert!(cells > 1, "a profile's axis has more than one cell, got {cells}");
+    Ok(Line { axis: row.axis, cells, lower, upper })
+}
+
+impl Line {
+    /// The line in words.
+    fn describe(self) -> String {
+        let Self { axis, cells, lower, upper } = self;
+        assert!(cells > 1, "an active axis has more than one cell, got {cells}");
+        format!("{cells} cells along {} from {lower:?} to {upper:?}", axis.name())
+    }
 }
 
 impl SpaceTime {
@@ -186,11 +236,11 @@ impl SpaceTime {
 
     /// The extent of every value of the diagram.
     fn extent(&self) -> Extent {
-        let mut values = self.rows.iter().flat_map(|row| row.values.iter().copied());
-        let first = values.next().expect("a row has a sample");
-        let extent = values.fold(Extent::single(first), Extent::including);
-        assert!(extent.low <= first, "the extent {extent:?} holds the first value");
-        assert!(extent.high >= first, "the extent {extent:?} holds the first value");
+        let values = || self.rows.iter().flat_map(|row| row.values.iter().copied());
+        let first = values().next().expect("a row has a sample");
+        let extent = values().fold(Extent::single(first), Extent::including);
+        let holds = |value: f64| extent.low <= value && value <= extent.high;
+        assert!(values().all(holds), "the extent {extent:?} holds every value");
         extent
     }
 
@@ -414,6 +464,9 @@ fn text(position: Point, anchor: Anchor, content: &str, font: &Font) -> Item {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use ndf::names::INDEX_FILE;
     use ndf::write::Values;
 
     use super::*;
@@ -534,7 +587,8 @@ mod tests {
     }
 
     // Goal: outputs that make no one diagram are refused with the reason: an output that the run
-    // does not have, times that go back, and a mesh that changes.
+    // does not have, times that go back, and a mesh that changes, in its cells or its bounds, also
+    // where one sample a row hides it.
     #[test]
     fn outputs_that_make_no_diagram_are_refused() {
         let run = scratch("outputs_that_make");
@@ -544,9 +598,21 @@ mod tests {
         write_time(&run, (1, 0.25), &[1.0, 2.0]);
         let back = refusal(&asked(&run));
         assert!(back.contains("output 1 at t = 0.25 follows output 0 at t = 0.5"), "{back}");
-        write_time(&run, (1, 0.75), &[1.0, 2.0, 3.0]);
-        let mesh = refusal(&asked(&run));
-        assert!(mesh.contains("changes from output 0 to output 1"), "{mesh}");
+        write_time(&run, (1, 0.75), &[1.0, 2.0, 3.0, 4.0]);
+        for samples in [1, u32::MAX] {
+            let mesh = refusal(&SpaceTimeRequest { samples, ..asked(&run) });
+            let cells = "2 cells along x from 0.0 to 1.0, then 4 cells along x from 0.0 to 1.0";
+            assert!(mesh.contains(cells), "{samples} samples: {mesh}");
+        }
+        write_time(&run, (1, 0.75), &[1.0, 2.0]);
+        assert!(space_time(&asked(&run)).is_ok(), "one mesh");
+        let index = run.0.join("field").join("000001.ndf").join(INDEX_FILE);
+        let text = fs::read_to_string(&index).expect("the index can be read");
+        assert_eq!(text.matches("\nupper.x = 1e0\n").count(), 1, "the bound is there once");
+        fs::write(&index, text.replace("\nupper.x = 1e0\n", "\nupper.x = 2e0\n"))
+            .expect("the index can be written");
+        let bounds = refusal(&SpaceTimeRequest { samples: 1, ..asked(&run) });
+        assert!(bounds.contains("then 2 cells along x from 0.0 to 2.0"), "{bounds}");
     }
 
     // Goal: the raster fills the frame over the domain, the ticks on the left stand at the middle
@@ -603,6 +669,28 @@ mod tests {
             let place = bar.area.top + height * bar.area.height;
             let offset = text.position.top - DIGIT_MIDDLE * 12.0 - place;
             assert!(offset.abs() <= 1.0e-9, "{text:?} stands at its colour");
+        }
+    }
+
+    // Goal: the raster covers the domain's place on the horizontal axis, not the whole frame, where
+    // the axis's ticks reach past the domain. Method: a domain from 0.1 to 0.9, whose ticks are 0,
+    // 0.5 and 1, so that its ends lie a tenth of the way in from the first and the last tick.
+    #[test]
+    fn a_domain_between_ticks_leaves_room_beside_the_raster() {
+        let run = scratch("a_domain_between");
+        write_time(&run, (0, 0.0), &[1.0, 2.0]);
+        let mut diagram = space_time(&asked(&run)).expect("a 1D run");
+        diagram.rows[0].edges = Box::new([0.1, 0.5, 0.9]);
+        let scene = lay_out(&diagram, &style(400.0), &Monospace).expect("it fits");
+        let labels = texts(&scene, Anchor::Middle);
+        let [first, middle, last, name] = labels[..] else { panic!("three ticks and a name") };
+        let contents = [first, middle, last, name].map(|text| &*text.content);
+        assert_eq!(contents, ["0.0", "0.5", "1.0", "x"], "the axis reaches past the domain");
+        let (from, until) = (first.position.left, last.position.left);
+        let area = rasters(&scene)[0].area;
+        for (edge, along) in [(area.left, 0.1), (area.right(), 0.9)] {
+            let expected = from + along * (until - from);
+            assert!((edge - expected).abs() <= 1.0e-9, "{area:?} has an edge at {along}");
         }
     }
 
