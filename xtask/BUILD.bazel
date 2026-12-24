@@ -57,6 +57,7 @@ UNIT_DOCUMENTS = [
     "tidy::docs::tests::directories_list_as_relative_paths",
     "tidy::fixtures::every_source_rule_fires_on_its_fixture",
     "tidy::fixtures::every_source_rule_passes_on_its_fixture",
+    "tidy::registry::tests::strict_rust_rules_are_tagged",
     "tidy::rules_doc::tests::the_repository_document_renders",
 ]
 
