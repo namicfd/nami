@@ -91,10 +91,12 @@ pub const ERROR_RATIO_RESIDUAL_TOLERANCE: f64 = 1280.0 * f64::EPSILON;
 /// The factor on the first-order error ceiling: the L1 error at time t is at most this times
 /// t D ‖u₀″‖₁.
 ///
-/// It has two more uses. It is the margin of the measured order-2 ceilings
-/// `ERROR_CEILING_PLM_*` over their control's largest error, and the tolerance on either side
-/// within which the self-tests hold the Fromm control to [`FROMM_ERROR_COEFFICIENT_SSP_RK2`]
-/// and [`FROMM_ERROR_COEFFICIENT_SSP_RK3`].
+/// The order-1 ceilings of Burgers' equation and of the Euler equations are this times their own
+/// derived leading errors. It is also the margin of every measured order-2 ceiling
+/// (`ERROR_CEILING_PLM_*`, `ERROR_CEILING_BURGERS_PLM_*` and [`ERROR_CEILINGS_EULER_PLM`]) over its
+/// control's largest error, and the tolerance on either side within which the self-tests hold the
+/// controls to the derived errors of donor cell and of Fromm's scheme.
+/// [`MOVED_CORRECTLY_CEILING_COEFFICIENT`] holds its square.
 ///
 /// The modified equation of upwind is `u_t + a u_x = D u_xx + O(Δx²)`, with the numerical
 /// diffusion D = |a| Δx (1 − ν) / 2 (FVM §8.6). So the leading error at time t is t D u₀″
@@ -824,6 +826,22 @@ pub const EULER_OUTFLOW_RATIO: f64 = 0.15;
 /// of the averages themselves.
 pub const EULER_SMOOTH_AVERAGE_ROUNDING: f64 = 256.0;
 
+/// The rounding bound of the simple wave's characteristics (`crate::euler::smooth`).
+///
+/// A computed foot ξ satisfies ξ + t s = x within this · ε, for x in [0, 1] and t = 0, ⅛ or
+/// ¼, whose product with s is exact. In units of u: the foot lies within 8 of the true one
+/// ([`EULER_SMOOTH_AVERAGE_ROUNDING`]), and the left side has the slope J ≤ 1.29 in ξ, which gives
+/// 10.4. Evaluating it adds t ≤ ¼ of the error of s and one rounding, less than 5, for each of the
+/// two forms of s that the tests take:
+///
+/// - s = 1 + ⅜ φ, the speed that the bisection solves with, errs by 4.1;
+/// - s = u + c of the gas, with c = 1 + (y (1 − y))² and u = 5 (c − 1), errs by 14.6: y by 1, so y
+///   (1 − y) by 2.25, its square by 1.2 and c by 2.2, which u + c takes six times, and the
+///   roundings of u, at most 5/16, and of the sum.
+///
+/// In all less than 16 u, or 8 ε. A speed with a wrong bump, 5/16 φ say, misses x by up to 1/64.
+pub const EULER_SIMPLE_WAVE_FOOT_ROUNDING: f64 = 8.0;
+
 /// The coefficient K of the quadrature test of the simple wave's averages (`crate::euler::smooth`).
 ///
 /// Composite Simpson with step h over a cell errs by at most K h⁴ on the average of each conserved
@@ -1441,8 +1459,8 @@ mod tests {
         EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2,
         EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK3, EULER_EXACT_AVERAGE_ROUNDING,
         EULER_MOVED_CORRECTLY_RATIO, EULER_OUTFLOW_RATIO, EULER_SHOCK_POSITION_TOLERANCE,
-        EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT, EULER_SMOOTH_AVERAGE_ROUNDING,
-        EULER_SPEED_ROUNDING, EXACT_AVERAGE_ROUNDING, EulerCeilings,
+        EULER_SIMPLE_WAVE_FOOT_ROUNDING, EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT,
+        EULER_SMOOTH_AVERAGE_ROUNDING, EULER_SPEED_ROUNDING, EXACT_AVERAGE_ROUNDING, EulerCeilings,
         FROMM_ERROR_COEFFICIENT_SSP_RK2, FROMM_ERROR_COEFFICIENT_SSP_RK3,
         MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO, ORDER_SHORTFALL,
         ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_BURGERS,
@@ -1479,7 +1497,7 @@ mod tests {
     /// Every threshold with its name, for the checks that apply to all of them. Every `pub const`
     /// of this file belongs in this list, but the table [`ERROR_CEILINGS_EULER_PLM`], whose every
     /// value `the_euler_measured_ceilings_match_their_controls` checks.
-    const THRESHOLDS: [(&str, f64); 74] = [
+    const THRESHOLDS: [(&str, f64); 75] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("BURGERS_COURANT_NUMBER", BURGERS_COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
@@ -1525,6 +1543,7 @@ mod tests {
         ("EULER_SHOCK_POSITION_TOLERANCE", EULER_SHOCK_POSITION_TOLERANCE),
         ("EULER_OUTFLOW_RATIO", EULER_OUTFLOW_RATIO),
         ("EULER_SMOOTH_AVERAGE_ROUNDING", EULER_SMOOTH_AVERAGE_ROUNDING),
+        ("EULER_SIMPLE_WAVE_FOOT_ROUNDING", EULER_SIMPLE_WAVE_FOOT_ROUNDING),
         ("EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT", EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT),
         ("EULER_ENTROPY_ERROR_COEFFICIENT_LLF", EULER_ENTROPY_ERROR_COEFFICIENT_LLF),
         ("EULER_ENTROPY_ERROR_COEFFICIENT_HLLE", EULER_ENTROPY_ERROR_COEFFICIENT_HLLE),
@@ -3082,6 +3101,7 @@ mod tests {
         m2_smooth_order_one();
         m2_smooth_fromm();
         m2_smooth_rounding();
+        m2_smooth_foot();
         m2_smooth_quadrature();
         m2_smooth_donor_cell::<EulerLlf>(EULER_ENTROPY_ERROR_COEFFICIENT_LLF);
         m2_smooth_donor_cell::<EulerHlle>(EULER_ENTROPY_ERROR_COEFFICIENT_HLLE);
@@ -3193,6 +3213,24 @@ mod tests {
         assert!(mean <= 247.0, "the mean errs by {mean} ε");
         assert!(mean < EULER_SMOOTH_AVERAGE_ROUNDING, "the bound covers both");
         assert_eq!(EULER_SMOOTH_AVERAGE_ROUNDING.to_bits(), 256.0_f64.to_bits(), "256");
+    }
+
+    /// The terms of `EULER_SIMPLE_WAVE_FOOT_ROUNDING` add up as its doc comment derives, in units
+    /// of u.
+    fn m2_smooth_foot() {
+        // Both y and 1 − y err by 1, and y (1 − y) ≤ ¼ rounds; its square is φ/16 ≤ 1/16.
+        let parabola = 1.0 + 1.0 + 0.25;
+        let bump = 2.0 * 0.25 * parabola + 0.0625;
+        assert!(bump <= 1.2, "φ/16 errs by {bump}");
+        let speed = 6.0 * (bump + 1.0) + 5.0 / 16.0 + 1.0;
+        assert!(speed <= 14.6, "u + c errs by {speed}");
+        for form in [4.1, speed] {
+            let evaluated = 0.25 * form + 1.0;
+            assert!(evaluated <= 5.0, "evaluating ξ + t s errs by {evaluated}");
+        }
+        let residual = 8.0 * 1.29 + 5.0;
+        assert!(residual <= 2.0 * EULER_SIMPLE_WAVE_FOOT_ROUNDING, "a foot misses by {residual}");
+        assert_eq!(EULER_SIMPLE_WAVE_FOOT_ROUNDING.to_bits(), 8.0_f64.to_bits(), "8");
     }
 
     /// The relative error in units of u that the products, the quotients and the mean give the

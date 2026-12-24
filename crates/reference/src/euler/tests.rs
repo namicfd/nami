@@ -38,7 +38,7 @@ use crate::contract::{
     Boundary, EulerScheme, EulerVariable, Method, Properties, System, euler_row,
 };
 use crate::thresholds::{
-    EULER_EXACT_AVERAGE_ROUNDING, EULER_SHOCK_POSITION_TOLERANCE,
+    EULER_EXACT_AVERAGE_ROUNDING, EULER_SHOCK_POSITION_TOLERANCE, EULER_SIMPLE_WAVE_FOOT_ROUNDING,
     EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT, EULER_SMOOTH_AVERAGE_ROUNDING,
 };
 
@@ -642,9 +642,8 @@ fn matches_the_formulas(wave: SmoothWave, cell: GridCell, initial: &[Box<[f64]>;
 // Goal: the feet of the simple wave's characteristics converge within their named limit and with
 // room, and are feet. Method: at every edge of every N the bisection of a bracket of t b = 3/32
 // takes at most 47 steps to 2⁻⁵⁰, below the limit of 64; the foot satisfies ξ + t s(ξ) = x within
-// 8 ε, as it lies within 8 half ulps of the true one (`EULER_SMOOTH_AVERAGE_ROUNDING`), J is at
-// most 1.29 and evaluating the left side rounds by less than 5 more. The other two waves, of a
-// uniform speed, take no step, and their feet are x − t.
+// `EULER_SIMPLE_WAVE_FOOT_ROUNDING` ε. The other two waves, of a uniform speed, take no step, and
+// their feet are x − t.
 #[test]
 fn the_simple_wave_feet_converge_within_their_iteration_limit() {
     const { assert!(FOOT_ITERATIONS >= 47 + 16, "the limit leaves room") };
@@ -657,7 +656,8 @@ fn the_simple_wave_feet_converge_within_their_iteration_limit() {
             let found = foot(speed, point, FOOT_ITERATIONS);
             let reached = found.position + END_TIME * speed.value(found.position);
             let error = (reached - position).abs();
-            assert!(error <= 8.0 * f64::EPSILON, "x = {position}: the foot misses by {error:e}");
+            let allowed = EULER_SIMPLE_WAVE_FOOT_ROUNDING * f64::EPSILON;
+            assert!(error <= allowed, "x = {position}: the foot misses by {error:e}");
             most = most.max(found.iterations);
             for wave in [SmoothWave::Entropy, SmoothWave::Shear] {
                 let straight = foot(wave.speed(), point, FOOT_ITERATIONS);
@@ -684,6 +684,9 @@ fn the_simple_wave_bisection_fails_its_assertion_with_too_few_iterations() {
 
 /// The conserved variables of the simple wave at `point`, sampled along the
 /// characteristic through it: c = 1 + φ(ξ)/16, u = 5 (c − 1), ρ = c⁵ and p = c⁷/γ.
+///
+/// It asserts that the gas at the foot ξ carries its state to `point` at its own speed u + c, so a
+/// wrong speed in `SmoothWave`, which the bisection solves with, fails here.
 fn sampled_simple_wave(point: Point) -> [f64; 5] {
     let start = foot(SmoothWave::Simple.speed(), point, FOOT_ITERATIONS);
     let within = start.position.rem_euclid(1.0);
@@ -693,7 +696,12 @@ fn sampled_simple_wave(point: Point) -> [f64; 5] {
     let pressure = seventh_power(sound) / 1.4;
     assert!(density >= 1.0, "the wave only compresses the gas");
     assert!(sound <= 17.0 / 16.0, "c is at most 17/16, not {sound}");
-    State { density, velocity: [5.0 * (sound - 1.0), 0.0, 0.0], pressure }.conserved()
+    let velocity = 5.0 * (sound - 1.0);
+    let reached = start.position + point.time * (velocity + sound);
+    let error = (reached - point.position).abs();
+    let allowed = EULER_SIMPLE_WAVE_FOOT_ROUNDING * f64::EPSILON;
+    assert!(error <= allowed, "{point:?}: u + c carries the foot elsewhere, off by {error:e}");
+    State { density, velocity: [velocity, 0.0, 0.0], pressure }.conserved()
 }
 
 /// The integral over [0, 1] of Σ `coefficients[j]` (φ/16)ʲ, from ∫ (φ/16)ʲ = ((2j)!)²/(4j + 1)!.
@@ -712,9 +720,9 @@ fn polynomial_total(coefficients: &[f64]) -> f64 {
 }
 
 // Goal: the closed-form averages of the simple wave are those of the solution that its
-// characteristics carry, so a wrong profile, foot, Jacobian or product is caught. Method: on every
-// cell of N = 64, 128 and 256 at t = 0, ⅛ and ¼, composite Simpson with step h = Δx/32 on the
-// solution sampled along the characteristics, whose error is at most
+// characteristics carry, so a wrong profile, speed, foot, Jacobian or product is caught. Method: on
+// every cell of N = 64, 128 and 256 at t = 0, ⅛ and ¼, composite Simpson with step h = Δx/32 on the
+// solution sampled along the characteristics of speed u + c, whose error is at most
 // `EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT` h⁴ (the kink, at x = t, lies on a cell edge); and the
 // totals, which the periodic wave keeps, are those of the initial polynomials in φ/16, from the
 // moments of φ.

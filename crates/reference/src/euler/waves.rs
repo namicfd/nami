@@ -264,7 +264,8 @@ struct Time(f64);
 /// The exact cell averages of `wave` at `time` on `cells` cells, cell i over [i/N, (i + 1)/N): the
 /// five conserved variables in the order of [`EulerVariable::ALL`], for a problem along x.
 ///
-/// N is a power of two, at least 4, and the simple wave must not have broken by `time`.
+/// N is a power of two, from 4 to [`CELLS_LIMIT`], and `time` lies in [0, ¼], for which the
+/// rounding is bounded and before the simple wave breaks.
 pub(crate) fn exact_smooth_averages(
     wave: SmoothWave,
     cells: CellCount,
