@@ -170,7 +170,7 @@ build gpui (`str::trim_prefix` is unstable there), so dylint skips `taskui` unti
 
 - The `ci` workflow builds and tests on Linux as now; the app comes with the workspace. Its
   Vulkan is Mesa's software driver, installed by the job if the runner lacks it.
-- `.github/workflows/taskui.yml` holds a `taskui (macos)` job on `macos-latest`. It runs `cargo
+- `.github/workflows/gpui-apps.yml` holds a `taskui (macos)` job on `macos-latest`. It runs `cargo
   nextest run --locked --no-tests=fail -p taskui`, where the tests that render are compiled only off
   macOS: on macOS, headless rendering panics off the main thread, and every test runs on a worker
   thread (zed#67713). Then it builds the app and runs the binary, which renders on the main thread
@@ -186,7 +186,7 @@ and fails unless the two images differ inside every card's label area, which cat
 glyphs. `a_shot_has_the_window_size` checks the image size against the window size and scale.
 Both render, so they are compiled only off macOS. `the_fixed_board_has_three_lanes` renders
 nothing and runs on macOS too, so the macOS job always runs a test.
-`the_macos_job_runs_the_tests_and_the_binary` reads `taskui.yml` and fails unless its
+`the_macos_job_runs_the_tests_and_the_binary` reads `gpui-apps.yml` and fails unless its
 `taskui (macos)` job runs on `macos-latest`, runs `cargo nextest run --locked --no-tests=fail -p
 taskui`, and runs the binary and checks its PNG. `ci_installs_software_vulkan` reads `ci.yml`
 and fails unless the job that tests the workspace installs Mesa's software Vulkan driver when the

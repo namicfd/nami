@@ -137,7 +137,7 @@ without one.
   - `hermetic-taskui-lavapipe`: `bazel/`, `MODULE.bazel`, `MODULE.bazel.lock`, `xtask/`;
   - `hermetic-guard`: `bazel/`, `xtask/`, `docs/design/`;
   - `taskui-task-model`: `Cargo.toml`, `Cargo.lock`, `MODULE.bazel`, `MODULE.bazel.lock`,
-    `xtask/`, `.github/CODEOWNERS`, `.github/workflows/taskui.yml`, `docs/design/`, `AGENTS.md`,
+    `xtask/`, `.github/CODEOWNERS`, `.github/workflows/gpui-apps.yml`, `docs/design/`, `AGENTS.md`,
     `.claude/agents/tigerstyle-reviewer.md`, and the manifests of taskui and the new package.
 
   None of them is a rule path, so none can merge on the ratchet's proof alone.
@@ -610,7 +610,7 @@ twice.
   records the new protected path.
 - **`AGENTS.md`:** a row for the package in the repository map.
 
-- **`.github/workflows/taskui.yml`** starts its job on edits to `xtask/**`, because taskui builds
+- **`.github/workflows/gpui-apps.yml`** starts its job on edits to `xtask/**`, because taskui builds
   from xtask. It now starts on `task-model/**` in its place.
 
 After this task, `taskui-model` (tracking-view) reads the same functions as `task_model::...`.
