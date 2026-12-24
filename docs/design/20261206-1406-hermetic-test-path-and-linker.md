@@ -102,7 +102,7 @@ for compiled tests (2026-12-06, on #588).
   targets in `bazel query`, though not what `bazel test //...` runs.
 - On Linux, every Rust link action of the build uses the pinned gcc, binutils and C library files;
   their programs load the host's glibc, and their wrapper, `bazel/c_tool.sh`, runs the base's
-  `env` and `bash` (`bazel/README.md`, Known limits). Nothing reaches its `realpath` step (#1256).
+  `env` and `bash` (`bazel/README.md`, Known limits).
 - On macOS, a new runner image can change the base programs that the tests run and the clang that
   the build links with. The macOS Bazel cache is keyed by the image (ADR-20261205-1214, point 6),
   so a new image starts a new cache, but within one image those programs are pinned by nothing.
