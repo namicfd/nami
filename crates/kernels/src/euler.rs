@@ -7,12 +7,12 @@
 //! three squared velocity components. γ is the one parameter. The face frame permutes the velocity
 //! and the momentum, and leaves ρ, p and E as they are.
 //!
-//! **Admissible states** have ρ > 0 and p > 0, both finite, and speeds whose squares are finite:
-//! those of the velocity's components and of the sound speed. A state with a larger speed would
-//! stop in the assertions of `crate::math`. Nothing here raises a density or a pressure. The
-//! conversions and the bounds check their states with `debug_assert!`, and
-//! [`AdmissibleStates::is_admissible`] is for the flag that a loop over a row asserts in every
-//! build.
+//! **Admissible states** have ρ > 0 and p > 0, both finite, finite squares of the velocity's
+//! components, and a positive, finite square of the sound speed. A larger speed would stop in the
+//! assertions of `crate::math`, and a sound speed that rounds to 0 leaves p̂ (below) undefined.
+//! Nothing here raises a density or a pressure. The conversions and the bounds check their states
+//! with `debug_assert!`, and [`AdmissibleStates::is_admissible`] is for the flag that a loop over a
+//! row asserts in every build.
 //!
 //! **Any permutation of the velocity gives the same bits:** |v|² sums the squares smallest first
 //! (ADR-0042, point 4).
@@ -41,10 +41,20 @@
 //! left of the left shock. So the bounds are `min(λ⁻, u_R − c_R)` and `max(λ⁺, u_L + c_L)`.
 //!
 //! **Rounding.** The bounds on the waves are proven in exact arithmetic, and hold here only up to
-//! rounding: at a weak shock, where p̂ − p* is small, a computed bound can lie a few units in the
-//! last place inside the shock's speed. That they hold both states' ranges is exact: `min` and
-//! `max` return one of their arguments, and for a bound's own state the root of a number that is
-//! at least 1 rounds to at least 1, so that `c_L √(…)` rounds to at least `c_L`.
+//! rounding. The power 1/z = 2γ/(γ − 1) multiplies the relative rounding error of N / D, so a
+//! computed bound can lie inside the speed of a shock:
+//!
+//! - at γ = 7/5, by a few units in the last place, at a weak shock, where p̂ − p* is small;
+//! - by more as γ tends to 1, like 1/(γ − 1), and there at stronger shocks too. At γ = 1 + 1e−12 it
+//!   can be more than 1e−4 of the speed, and at the smallest γ above 1 more than a tenth. No check
+//!   sees that: LLF and HLLE compare the fan with the states' own ranges only.
+//!
+//! That the bounds hold both states' ranges is exact: `min` and `max` return one of their
+//! arguments, and for a bound's own state the root of a number that is at least 1 rounds to at
+//! least 1, so that `c_L q_L` rounds to at least `c_L`.
+//!
+//! **Overflow.** Where two streams collide fast at a γ near 1, p̂ can be too large for an `f64`,
+//! such as at γ = 1.001 for u = ±1000 at ρ = p = 1. Then `math::pow` stops the run, in every build.
 //!
 //! **Mirror symmetry.** Under (left, right, u) → (right, left, −u) the bounds change places and
 //! signs bit for bit, except that a bound of zero may keep the sign of its zero.
@@ -62,8 +72,10 @@ use crate::system::{
 #[derive(Clone, Copy, Debug)]
 pub struct Euler;
 
-/// The parameters of the Euler equations: the ratio of specific heats γ of the γ-law, in
-/// (1, 5/3], the range for which the bounds on the fan are proven (module doc).
+/// The parameters of the Euler equations: the ratio of specific heats γ of the γ-law.
+///
+/// It is in (1, 5/3], the range for which the bounds on the fan are proven in exact arithmetic.
+/// Very near 1 rounding can break them (module doc, Rounding).
 #[derive(Clone, Copy, Debug)]
 pub struct EulerParameters {
     /// The ratio γ. Only [`EulerParameters::new`] sets it, so it is in the range.
@@ -306,21 +318,23 @@ impl WaveSpeedBounds for Euler {
 }
 
 impl AdmissibleStates for Euler {
-    /// Admissible means ρ > 0 and p > 0, both finite, and the squares of the velocity's components
-    /// and of the sound speed finite (module doc). A velocity that is not finite has such a square.
+    /// Admissible means ρ > 0 and p > 0, both finite, finite squares of the velocity's components,
+    /// and a positive, finite square of the sound speed (module doc). A velocity that is not finite
+    /// has a square that is not finite.
     fn is_admissible(primitive: EulerPrimitive, parameters: &EulerParameters) -> bool {
         let EulerPrimitive { density, velocity, pressure } = primitive;
+        let sound_squared = sound_speed_squared(primitive, *parameters);
         let density_positive = density > 0.0;
         let pressure_positive = pressure > 0.0;
-        let finite = density.is_finite() & pressure.is_finite();
-        let sound_finite = sound_speed_squared(primitive, *parameters).is_finite();
-        let speeds_finite = all_finite(squares(velocity)) & sound_finite;
-        density_positive & pressure_positive & finite & speeds_finite
+        let sound_positive = sound_squared > 0.0;
+        let positive = density_positive & pressure_positive & sound_positive;
+        let finite = density.is_finite() & pressure.is_finite() & sound_squared.is_finite();
+        positive & finite & all_finite(squares(velocity))
     }
 
     /// The first conserved variable that is not finite, else the density if it is not positive,
     /// else the first velocity component whose square is not finite, else the pressure if it is
-    /// not positive and finite, else the squared sound speed if it is not finite.
+    /// not positive and finite, else the squared sound speed if it is not.
     ///
     /// The velocity and the pressure are those that the conversion computes, so a state that is
     /// not refused converts to an admissible one, and no state makes this function panic.
@@ -353,11 +367,10 @@ impl AdmissibleStates for Euler {
             return too_fast.map(refuse);
         }
         let primitive = primitive_unchecked(conserved, *parameters);
-        if !(primitive.pressure.is_finite() && primitive.pressure > 0.0) {
-            return Some(refuse(("pressure", primitive.pressure)));
-        }
         let sound_squared = sound_speed_squared(primitive, *parameters);
-        (!sound_squared.is_finite()).then_some(refuse(("squared sound speed", sound_squared)))
+        let derived = [("pressure", primitive.pressure), ("squared sound speed", sound_squared)];
+        let refused = derived.into_iter().find(|(_, value)| !(value.is_finite() && *value > 0.0));
+        refused.map(refuse)
     }
 }
 
@@ -604,6 +617,32 @@ mod tests {
         assert_eq!(momentum, [-6.0_f64, 21.0, -3.0].map(f64::to_bits), "back in the global frame");
     }
 
+    // Goal: the face frame permutes the momentum and the velocity, normal first and the transverse
+    // components in cyclic order, and leaves the scalars and the parameters; the way back undoes
+    // it. Method: vectors with distinct components, against permutations written out by hand.
+    #[test]
+    fn the_face_frame_permutes_the_vectors_and_leaves_the_scalars() {
+        let permuted = [[2.0, 3.0, 5.0], [3.0, 5.0, 2.0], [5.0, 2.0, 3.0]];
+        let vector = [2.0, 3.0, 5.0];
+        let conserved = EulerConserved { density: 7.0, momentum: vector, energy: 11.0 };
+        let primitive = EulerPrimitive { density: 7.0, velocity: vector, pressure: 11.0 };
+        let parameters = EulerParameters::new(1.5);
+        for (direction, [normal, first, second]) in Direction::ALL.into_iter().zip(permuted) {
+            let expected = [7.0, normal, first, second, 11.0].map(f64::to_bits);
+            let conserved_face = conserved.to_face_frame(direction);
+            let primitive_face = primitive.to_face_frame(direction);
+            assert_eq!(conserved_bits(conserved_face), expected, "{direction:?}: conserved");
+            assert_eq!(primitive_bits(primitive_face), expected, "{direction:?}: primitive");
+            let conserved_back = conserved_face.to_global_frame(direction);
+            let primitive_back = primitive_face.to_global_frame(direction);
+            assert_eq!(conserved_bits(conserved_back), conserved_bits(conserved), "{direction:?}");
+            assert_eq!(primitive_bits(primitive_back), primitive_bits(primitive), "{direction:?}");
+            let gammas =
+                [parameters.to_face_frame(direction), parameters.to_global_frame(direction)];
+            assert_eq!(gammas.map(|kept| kept.gamma().to_bits()), [1.5_f64.to_bits(); 2], "γ");
+        }
+    }
+
     // Goal: the range of a state is [u − c, u + c], and the bound on its signal speed |u| + c, bit
     // for bit, for a normal velocity of either sign, below and above the sound speed, whatever the
     // transverse velocity. Method: γ = 3/2, ρ = 3/2 and p = 4 give c = √4 = 2 by hand.
@@ -725,10 +764,14 @@ mod tests {
     }
 
     // Goal: reflecting the problem swaps the states and negates u, and the bounds change places
-    // and signs bit for bit. The data round, and none gives a bound of zero.
+    // and signs bit for bit. The data round, and none gives a bound of zero. On the first two pairs
+    // at γ = 7/5 the sums `(c_L + c_R) − ½(γ − 1)(u_R − u_L)` and `c_L + (c_R − ½(γ − 1)(u_R −
+    // u_L))` give other bits of a bound, so the second, which is not symmetric, fails.
     #[test]
     fn the_fan_bounds_are_mirror_symmetric_bitwise() {
         let others = [
+            [[1.4, -0.4, 1.5], [0.4, -0.6, 0.2]],
+            [[0.2, 0.8, 1.2], [0.8, -0.2, 0.3]],
             [[0.3, 0.7, 1.1], [0.9, -0.4, 0.2]],
             [[1.3, 0.1, 0.6], [1.1, 0.3, 0.7]],
             [[0.01, 0.0, 0.01], [1000.0, 0.0, 1000.0]],
@@ -789,14 +832,16 @@ mod tests {
         }
     }
 
-    // Goal: a finite state whose speeds overflow when they are squared is refused with the name of
+    // Goal: a finite state whose squared speeds overflow, or whose squared sound speed underflows
+    // to 0, is refused with the name of
     // the variable, and is not admissible, instead of panicking in `crate::math`. A state just
     // inside is not refused, and it converts and has a finite signal speed. Method: γ = 3/2. The
     // square of 1e200 overflows, 1/1e−310 is an infinite velocity, three squares of 1.2e154 are
     // each finite and their sum is not, so p is −∞, and E = 2 at the smallest density gives p = 1
-    // and an infinite γp/ρ.
+    // and an infinite γp/ρ. At ρ = 1e10 and E = 2e−320, p is 1e−320 and γp/ρ is below the smallest
+    // `f64`.
     #[test]
-    fn a_state_whose_squared_speeds_overflow_is_refused_without_a_panic() {
+    fn a_state_whose_squared_speeds_leave_the_range_is_refused_without_a_panic() {
         let parameters = EulerParameters::new(1.5);
         let (infinity, tiny) = (f64::INFINITY, f64::from_bits(1));
         let cases = [
@@ -805,15 +850,18 @@ mod tests {
             (1.0e-310, [0.0, 0.0, 1.0], 1.0, "z velocity", infinity),
             (1.0, [1.2e154, 1.2e154, 1.2e154], 1.0, "pressure", -infinity),
             (tiny, [0.0, 0.0, 0.0], 2.0, "squared sound speed", infinity),
+            (1.0e10, [0.0, 0.0, 0.0], 2.0e-320, "squared sound speed", 0.0),
         ];
         for (density, momentum, energy, name, value) in cases {
             let state = EulerConserved { density, momentum, energy };
             let refused = Euler::inadmissible_variable(state, &parameters)
-                .expect("a state whose speeds overflow is refused");
+                .expect("a state whose squared speeds leave the range is refused");
             assert_eq!(refused.name, name, "{state:?}: the variable");
             assert_eq!(refused.value.to_bits(), f64::to_bits(value), "{state:?}: its value");
         }
-        for wrong in [[1.0, 1.0e200, 1.0], [1.0, -1.0e200, 1.0], [tiny, 0.0, 1.0]] {
+        let wrong_states =
+            [[1.0, 1.0e200, 1.0], [1.0, -1.0e200, 1.0], [tiny, 0.0, 1.0], [1.0e10, 0.0, 1.0e-320]];
+        for wrong in wrong_states {
             assert!(!Euler::is_admissible(normal_state(wrong), &parameters), "{wrong:?}");
         }
         for (density, normal, energy) in [(1.0, 1.0e154, 1.0e308), (1.0e-300, 0.0, 1.0e7)] {
