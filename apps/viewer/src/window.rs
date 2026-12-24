@@ -309,19 +309,8 @@ impl Render for AppView {
 /// the module is not compiled there; the others need no renderer.
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
-    use std::cell::Cell;
-    use std::env;
-    use std::path::PathBuf;
-    use std::rc::Rc;
-    use std::sync::Arc;
-
     use anyhow::Result;
-    use gpui::{
-        App, AppContext as _, Context, DispatchPhase, Entity, HeadlessAppContext, IntoElement,
-        Modifiers, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render,
-        Styled as _, TestAppContext, VisualTestContext, Window, WindowHandle, canvas, div, point,
-        px, size,
-    };
+    use gpui::{App, TestAppContext, WindowHandle, px, size};
     use image::Rgba;
     use viewer_core::scene::{Font, MeasureText as _};
 
@@ -501,6 +490,29 @@ mod tests {
             assert_eq!(count(colour, true), 0, "the {name} is not over the bar");
         }
     }
+}
+
+/// The tests of the window that need only gpui's test platform and no renderer, so that they run on
+/// macOS too.
+#[cfg(test)]
+mod platform_tests {
+    use std::cell::Cell;
+    use std::env;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use gpui::{
+        App, AppContext as _, Background, Bounds, Context, DispatchPhase, Entity,
+        HeadlessAppContext, IntoElement, Modifiers, MouseButton, MouseMoveEvent, MouseUpEvent,
+        NoopTextSystem, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
+        Window, WindowHandle, canvas, div, point, px, rgb, size,
+    };
+
+    use super::{AppView, open, state_after};
+    use crate::app::{Action, BAR_HEIGHT, State};
+    use crate::views::profile::SLIDER_HEIGHT;
+    use crate::views::profile::testing::Scratch;
 
     /// A window of gpui's test platform on a run of three times, at the first, where a click or a
     /// drag needs no renderer.
@@ -518,15 +530,15 @@ mod tests {
 
     /// The position of the slider in `window`.
     fn slider_position(window: WindowHandle<AppView>, context: &mut VisualTestContext) -> u32 {
-        let (_, state) = shown(window, &mut context.cx);
-        state.profile.expect("a run is open").position()
+        let state = window.update(&mut context.cx, |view, _, _| view.state());
+        state.expect("the window is open").profile.expect("a run is open").position()
     }
 
     // Goal: a window that gpui cannot make is an error that says so, with gpui's reason after it.
     // Method: an app whose renderer cannot be made.
     #[test]
     fn a_window_that_cannot_be_made_is_an_error() {
-        let system = Arc::new(gpui_wgpu::CosmicTextSystem::new(FONT_FAMILY));
+        let system = Arc::new(NoopTextSystem::new());
         let mut headless = HeadlessAppContext::with_platform(system, Arc::new(()), || {
             Err(anyhow::anyhow!("no renderer"))
         });
@@ -636,7 +648,8 @@ mod tests {
     fn a_drag_goes_on_under_an_element_that_stops_events() {
         let scratch = Scratch::new("window-covered");
         let (window, mut context) = slider_window(&scratch);
-        let (_, state) = shown(window, &mut context.cx);
+        let on_screen = window.update(&mut context.cx, |view, _, _| view.state());
+        let state = on_screen.expect("the window is open");
         let content = size(px(640.0), px(480.0));
         let covered = context
             .cx
@@ -658,22 +671,21 @@ mod tests {
         assert_eq!(position(&mut events), 1, "the drag has ended");
     }
 
-    // Goal: the slider's knob has the colour of the ink and its rail that of the rail. Method:
-    // render the slider at its first position, and read the pixels in the knob's middle and in the
-    // rail's, half way along the track.
+    // Goal: the slider's knob has the colour of the ink and its rail that of the rail. Method: at
+    // the first position, find what the window painted where the knob lies, 6 inside the slider's
+    // row, and where the rail lies, 2 thick in the row's middle, and compare its colour.
     #[test]
     fn the_slider_has_the_colours_of_ink_and_rail() {
         let scratch = Scratch::new("window-colours");
-        let (window, mut context) = slider_window(&scratch);
-        let (_, state) = shown(window, &mut context.cx);
-        let shot = render_state(state).expect("it renders (see headless.rs's tests)");
-        let mut scales = 1_u32..=4;
-        let scale = scales.find(|scale| scale * 640 == shot.image.width()).expect("whole");
-        let row = scale * (u32::from(BAR_HEIGHT) + 14);
-        for (left, colour) in [(32, [0x1A, 0x20, 0x2C]), (320, [0xA0, 0xAE, 0xC0])] {
-            let [red, green, blue] = colour;
-            let pixel = *shot.image.get_pixel(scale * left, row);
-            assert_eq!(pixel, Rgba([red, green, blue, u8::MAX]), "the pixel at {left}");
+        let (_, mut context) = slider_window(&scratch);
+        let (quads, scale) =
+            context.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let knob = Bounds::new(point(px(28.0), px(34.0)), size(px(8.0), px(16.0)));
+        let rail = Bounds::new(point(px(28.0), px(41.0)), size(px(584.0), px(2.0)));
+        for (name, place, colour) in [("knob", knob, 0x001A_202C), ("rail", rail, 0x00A0_AEC0)] {
+            let painted = quads.iter().find(|quad| quad.bounds == place.scale(scale));
+            let background = painted.expect("it is painted there").background;
+            assert_eq!(background, Background::from(rgb(colour)), "the {name}");
         }
     }
 }

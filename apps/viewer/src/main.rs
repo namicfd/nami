@@ -137,9 +137,10 @@ fn open_arguments<Arguments>(arguments: Arguments) -> Option<OpenArguments>
 where
     Arguments: Iterator<Item = String>,
 {
+    // One more than the longest form takes, so that an argument too many is seen and refused.
     // #[gamma::skip(literal.int_increment, reason = "any argument too many is refused")]
-    let most = 3;
-    match arguments.skip(1).take(most).collect::<Vec<String>>().as_slice() {
+    let read_max = 3;
+    match arguments.skip(1).take(read_max).collect::<Vec<String>>().as_slice() {
         [command] if command == "open" => Some(OpenArguments { script: None }),
         [command, script] if command == "open" && !script.is_empty() => {
             Some(OpenArguments { script: Some(script.clone()) })
@@ -155,9 +156,10 @@ fn run_paths<Arguments>(arguments: Arguments) -> Option<(String, String)>
 where
     Arguments: Iterator<Item = String>,
 {
+    // One more than the longest form takes, so that an argument too many is seen and refused.
     // #[gamma::skip(literal.int_increment, reason = "any argument too many is refused")]
-    let most = 4;
-    let given: Vec<String> = arguments.skip(1).take(most).collect();
+    let read_max = 4;
+    let given: Vec<String> = arguments.skip(1).take(read_max).collect();
     let [command, script, directory] = given.as_slice() else {
         return None;
     };
@@ -178,9 +180,10 @@ fn render_path<Arguments>(arguments: Arguments) -> Result<String, &'static str>
 where
     Arguments: Iterator<Item = String>,
 {
+    // One more than the longest form takes, so that an argument too many is seen and refused.
     // #[gamma::skip(literal.int_increment, reason = "any argument too many is refused")]
-    let most = 3;
-    match arguments.skip(1).take(most).collect::<Vec<String>>().as_slice() {
+    let read_max = 3;
+    match arguments.skip(1).take(read_max).collect::<Vec<String>>().as_slice() {
         [command, output] if command == "render" && !output.is_empty() => Ok(output.clone()),
         [command, _] if command == "render" => Err(EMPTY_PATH),
         _ => Err(USAGE),
