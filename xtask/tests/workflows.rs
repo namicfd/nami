@@ -243,8 +243,8 @@ const MACOS_JOBS: [MacosJob; 2] = [
 /// from the lines of its manifest that hold `path = "<path>"`, in either quotes, spaced or not,
 /// in any dependency table.
 ///
-/// Known limit: a dependency inherited with `workspace = true` is not followed. The root's
-/// `[workspace.dependencies]` holds no path today.
+/// A dependency inherited with `workspace = true` is not followed: [`assert_no_inherited_path`]
+/// checks that none has a path.
 fn path_dependencies(directory: &str) -> Vec<String> {
     let manifest = read(&format!("{directory}/Cargo.toml"));
     let lines = manifest.lines().filter(|line| !line.trim_start().starts_with('#'));
@@ -265,6 +265,19 @@ fn path_dependencies(directory: &str) -> Vec<String> {
     resolved.collect()
 }
 
+/// Fails if the root manifest's `[workspace.dependencies]` holds a path, which a package could
+/// inherit unseen by [`path_dependencies`].
+fn assert_no_inherited_path() {
+    let root = read("Cargo.toml");
+    let table = "\n[workspace.dependencies";
+    let (_, after) = root.split_once(table).expect("the root has `[workspace.dependencies]`");
+    let (entries, rest) = after.split_once("\n[").expect("a table follows it");
+    assert!(entries.starts_with("]\n"), "its entries are inline: [workspace.dependencies{entries}");
+    assert!(!rest.contains("workspace.dependencies"), "its entries are in one table");
+    let path = entries.lines().find(|line| !line.starts_with('#') && line.contains("path"));
+    assert_eq!(path, None, "write a path dependency in each package's own manifest");
+}
+
 /// The directories of the packages that `app` builds from, its own first: its path
 /// dependencies, and theirs.
 fn built_from(app: &str) -> Vec<String> {
@@ -280,17 +293,21 @@ fn built_from(app: &str) -> Vec<String> {
     panic!("`{app}` builds from fewer than 100 packages: {found:?}");
 }
 
-/// The patterns of the `paths:` list of `event` in `workflow`, one quoted pattern a line, or
-/// fails.
+/// The patterns of the `paths:` list of `event` in `workflow`, one quoted pattern a line. Blank
+/// lines and comments are skipped, and any other line in the list fails.
 fn paths_of<'text>(workflow: &'text str, event: &str) -> Vec<&'text str> {
     let opener = format!("  {event}:");
-    let after = workflow.lines().skip_while(|line| *line != opener).skip(1);
+    let text = workflow.lines().filter(|line| {
+        let trimmed = line.trim_start();
+        !trimmed.is_empty() && !trimmed.starts_with('#')
+    });
+    let after = text.skip_while(|line| *line != opener).skip(1);
     let block = after.take_while(|line| line.starts_with("    "));
     let list = block.skip_while(|line| *line != "    paths:").skip(1);
-    let items = list.map_while(|line| line.strip_prefix("      - "));
-    let unquoted = items.map(|item| {
-        let inner = item.strip_prefix('\'').and_then(|rest| rest.strip_suffix('\''));
-        inner.unwrap_or_else(|| panic!("a pattern in single quotes: {item}"))
+    let items = list.take_while(|line| line.starts_with("     "));
+    let unquoted = items.map(|line| {
+        let inner = line.strip_prefix("      - '").and_then(|rest| rest.strip_suffix('\''));
+        inner.unwrap_or_else(|| panic!("a pattern in single quotes: {line}"))
     });
     let patterns: Vec<&str> = unquoted.collect();
     assert!(!patterns.is_empty(), "`{event}` has `paths:`");
@@ -369,6 +386,10 @@ fn the_macos_jobs_cover_every_gpui_app_and_what_it_builds_from() {
     assert_eq!(paths, paths_of(&workflow, "push"), "both events have the same `paths`");
     let push = "\n  push:\n    branches: [main]\n    paths:\n";
     assert!(workflow.contains(push), "a push to `main` runs it, filtered by `paths` alone");
+    let pull_request = "\n  pull_request:\n    types: [opened, synchronize, reopened, \
+                        ready_for_review]\n    paths:\n";
+    assert!(workflow.contains(pull_request), "every push to a pull request runs it");
+    assert_no_inherited_path();
     assert!(!paths.iter().any(|path| path.starts_with('!')), "no path is left out: {paths:?}");
     assert!(paths.contains(&GPUI_APPS), "a change to the workflow runs it: {paths:?}");
     for app in &apps {
