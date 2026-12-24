@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 pub mod adr;
-pub mod deny;
 pub mod determinism;
 pub mod doctor;
 pub mod dylint;
@@ -17,17 +16,15 @@ pub mod review;
 pub mod runs;
 pub mod task;
 pub mod test_integrity;
-pub mod test_run;
 pub mod tidy;
 
 /// The JSON parser, which `task_model` holds so that taskui shares it without linking xtask.
 pub use task_model::json;
 
-/// The sentence that ends every gate failure (ADR-0033, point 8).
+/// The way-out sentence (ADR-0033, point 8; ADR-20261222-2121, point 6).
 ///
-/// The stop hook, tidy's summary, `just check` and `cargo xtask test-integrity` end with it. It
-/// is defined here once, and `cargo xtask way-out` prints it for the recipes whose failing
-/// command does not print it itself. AGENTS.md, When a check fails, states it too.
+/// The failures that the stop hook, tidy, `cargo xtask test-integrity` and the determinism check
+/// report end with it. AGENTS.md, When a check fails, states it too.
 pub const WAY_OUT: &str = "If the check, the test or the reference is wrong, do not work around \
                            it: stop, and file it with `cargo xtask issue file --kind bug`.";
 
@@ -136,7 +133,7 @@ mod tests {
     use crate::tidy::scratch::Scratch;
 
     // Goal: AGENTS.md states the way-out sentence word for word, so that the agents read the
-    // sentence that every gate failure ends with (ADR-0033, point 8).
+    // sentence that the stop hook ends a failure with (ADR-0033, point 8).
     #[test]
     fn agents_md_states_the_way_out() {
         let text = fs::read_to_string(super::workspace_root().join("AGENTS.md"))

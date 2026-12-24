@@ -1,5 +1,5 @@
 //! Bazel's test wrappers in `bazel/` give each test program the hermetic environment of
-//! `bazel/hermetic.sh` (ADR-20261206-1406). This runs them under cargo on a fake runfiles tree,
+//! `bazel/hermetic.sh` (ADR-20261206-1406). This runs them on a fake runfiles tree,
 //! with fake pinned trees and a script as the test, which records what it sees:
 //!
 //! - `xtask_test.sh` and `checkout_test.sh` copy the declared data into a fresh scratch directory
@@ -12,8 +12,9 @@
 //!   file, when a cargo configuration lies above it;
 //! - `TMPDIR` is a symbolic link to a directory, as on macOS, so that a test that compares a path
 //!   with the same path resolved fails before the merge;
-//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base, and both a
-//!   fresh, empty `TMPDIR` below `$TEST_TMPDIR` in place of the caller's;
+//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base, and both as
+//!   `TMPDIR` a symbolic link to a fresh, empty directory below `$TEST_TMPDIR` in place of the
+//!   caller's, and a doc test that link as its `TEST_TMPDIR` too;
 //! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
 //!   the host's is detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
 //! - `cargo_package.bzl` gives the tests of the GUI apps, taskui and viewer, on Linux, the
@@ -119,17 +120,22 @@ echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 "#;
 
 /// The fake crate test, for an empty `PATH`: only bash's builtins. It records its `PATH`, where
-/// `sed` resolves, its `TMPDIR`, and whether that is an empty directory.
+/// `sed` resolves, its `TEST_TMPDIR` and `TMPDIR`, where that leads, and whether it is a link to
+/// an empty directory. It lists the directory first, as a doc test's record goes into it.
 #[cfg(target_os = "linux")]
 const FAKE_CRATE_TEST: &str = r#"
-printf 'PATH=%s\nprogram:sed=%s\n' "$PATH" "$(command -v sed)" > "$TEST_TMPDIR/record"
-printf 'TMPDIR=%s\n' "${TMPDIR-}" >> "$TEST_TMPDIR/record"
 shopt -s dotglob
 entries=("${TMPDIR-}"/*)
+listed="$([[ -e "${entries[0]}" ]] && echo some || echo none)"
+printf 'PATH=%s\nprogram:sed=%s\n' "$PATH" "$(command -v sed)" > "$TEST_TMPDIR/record"
+printf 'TMPDIR=%s\n' "${TMPDIR-}" >> "$TEST_TMPDIR/record"
+printf 'TEST_TMPDIR=%s\n' "$TEST_TMPDIR" >> "$TEST_TMPDIR/record"
+printf 'tmpdir-is-link=%s\n' "$([[ -L "${TMPDIR-}" ]] && echo yes || echo no)" \
+  >> "$TEST_TMPDIR/record"
+printf 'tmpdir-resolved=%s\n' "$(cd "${TMPDIR-}" && pwd -P)" >> "$TEST_TMPDIR/record"
 printf 'tmpdir-is-directory=%s\n' "$([[ -d "${TMPDIR-}" ]] && echo yes || echo no)" \
   >> "$TEST_TMPDIR/record"
-printf 'tmpdir-entries=%s\n' "$([[ -e "${entries[0]}" ]] && echo some || echo none)" \
-  >> "$TEST_TMPDIR/record"
+printf 'tmpdir-entries=%s\n' "$listed" >> "$TEST_TMPDIR/record"
 "#;
 
 /// The fake test binary, the fake xtask binary and the fake crate test, relative to the
@@ -452,7 +458,7 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
         let test = fake.call("crate_test.sh", mode, arguments);
         let _output = fake.run_ok(&test);
         let test_tmpdir = &test.test_tmpdir;
-        let record = Record::read(test_tmpdir);
+        let record = Record::read(&crate_test_tmpdir(&test, mode));
         let expected = if sed {
             test_tmpdir.join("bin").to_string_lossy().into_owned()
         } else {
@@ -465,9 +471,20 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
     fake.remove();
 }
 
-// Goal: a crate's test, and a doc test's runner, get a fresh, empty `TMPDIR` below
-// `$TEST_TMPDIR` in place of the one Bazel gives them, the client's, which no key holds
-// (ADR-20261217-0423): a client's `TMPDIR` does not reach the test.
+/// The `TEST_TMPDIR` that `crate_test.sh` gives the test of `call` in `mode`: Bazel's for a
+/// crate's test, and for a doc test the link that is its `TMPDIR`.
+#[cfg(target_os = "linux")]
+fn crate_test_tmpdir(call: &Call, mode: &str) -> PathBuf {
+    assert!(matches!(mode, "empty" | "base"), "a mode of crate_test.sh: {mode}");
+    assert!(call.test_tmpdir.is_dir(), "the wrapper ran: {}", call.test_tmpdir.display());
+    if mode == "base" { call.test_tmpdir.join("tmp") } else { call.test_tmpdir.clone() }
+}
+
+// Goal: a crate's test, and a doc test's runner, get as `TMPDIR` a symbolic link to a fresh,
+// empty directory below `$TEST_TMPDIR` in place of the one Bazel gives them, the client's,
+// which no key holds (ADR-20261217-0423): a client's `TMPDIR` does not reach the test, and one
+// that compares a path below it with the same path resolved fails before the merge. A doc
+// test's runner gives its examples `TEST_TMPDIR` as their `TMPDIR`, so that is the link too.
 #[test]
 #[cfg(target_os = "linux")]
 fn crate_tests_get_a_fresh_tmpdir_below_test_tmpdir() {
@@ -480,10 +497,20 @@ fn crate_tests_get_a_fresh_tmpdir_below_test_tmpdir() {
         let mut test = fake.call("crate_test.sh", mode, arguments);
         test.environment.push(("TMPDIR", host_tmpdir.as_os_str().to_owned()));
         let _output = fake.run_ok(&test);
-        let record = Record::read(&test.test_tmpdir);
+        let given = crate_test_tmpdir(&test, mode);
+        let record = Record::read(&given);
         let tmpdir = test.test_tmpdir.join("tmp");
         let expected = tmpdir.to_string_lossy();
         assert_eq!(record.value("TMPDIR"), Some(expected.as_ref()), "the {mode} TMPDIR");
+        let test_tmpdir = given.to_string_lossy();
+        let recorded = record.value("TEST_TMPDIR");
+        assert_eq!(recorded, Some(test_tmpdir.as_ref()), "the {mode} TEST_TMPDIR");
+        assert_eq!(record.value("tmpdir-is-link"), Some("yes"), "{mode}: it is a link");
+        let real = fs::canonicalize(test.test_tmpdir.join("real-tmp"))
+            .expect("the wrapper makes the directory");
+        let resolved = real.to_string_lossy();
+        let leads_to = record.value("tmpdir-resolved");
+        assert_eq!(leads_to, Some(resolved.as_ref()), "{mode}: where the link leads");
         assert_eq!(record.value("tmpdir-is-directory"), Some("yes"), "{mode}: it is a directory");
         assert_eq!(record.value("tmpdir-entries"), Some("none"), "{mode}: it starts empty");
     }
@@ -544,7 +571,7 @@ fn a_needed_file_that_is_missing_fails_the_test() {
 // driver and fonts (their doc tests cannot: rules_rust's runner clears the environment), every
 // path in it in the pinned tree or one that does not exist. taskui's, and not viewer's, also
 // get the pinned git, on Linux and macOS: its tree, and one variable that names it. It reads
-// `bazel/cargo_package.bzl` as text: under cargo, the trees themselves do not exist.
+// `bazel/cargo_package.bzl` as text, so that it needs none of the trees.
 #[test]
 fn the_gui_apps_tests_get_only_the_pinned_driver_and_fonts() {
     let source = read(&xtask::workspace_root().join(CARGO_PACKAGE));

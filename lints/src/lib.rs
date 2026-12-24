@@ -12,11 +12,11 @@
 //! What every lint misses: the repository's own tools, which the gate does not lint
 //! (ADR-20261223-0701), and code that the gate does not compile. A gate's dylint step builds every
 //! member under `crates/` and `apps/` but `taskui` and `viewer`, which the lints' nightly cannot
-//! build, for the host it runs on and with no feature but, on the cargo path, a crate's default
-//! ones. So its lints never see `taskui`, nor an item under a `cfg` that this build does not set.
+//! build, for the host it runs on and with no feature: `cargo_package` passes rustc none. So its
+//! lints never see `taskui`, nor an item under a `cfg` that this build does not set.
 //! An item under `#[cfg(target_os = "macos")]` is not seen by the Linux gate of a pull request,
 //! only by the macOS gate after merge, and an item for a target that no gate builds is never seen.
-//! Tidy's `cargo-feature` refuses features, since no gate builds every feature.
+//! Tidy's `cargo-feature` refuses features, since no gate builds any.
 //!
 //! This crate is tooling. It walks compiler data structures with the compiler's own (recursive)
 //! visitors; the no-recursion rule it enforces applies to nami's crates.
@@ -93,7 +93,7 @@ dylint_linting::declare_lint! {
     /// other crates, which it reads only from what a call passes by value or behind a `&mut`
     /// (`drop(value)` and `Vec::clear` are seen); the module doc of `lints/src/recursion.rs` lists
     /// every known gap. Drops are read from optimized MIR, so its verdict holds for the dev profile
-    /// that `just dylint` uses: the MIR inliner (opt-level 2 or more) puts the bodies of some
+    /// that `--config=dylint` uses: the MIR inliner (opt-level 2 or more) puts the bodies of some
     /// functions of other crates into the MIR, and their drops are read from there.
     ///
     /// ### Why is this bad?
@@ -219,7 +219,7 @@ dylint_linting::declare_lint! {
     /// Errors). Give it a plain name and handle it: propagate it with `?`, `match` on it, or
     /// return it. A later read of the `_name` is not this lint's concern: clippy's
     /// `used_underscore_binding` reports it, a pedantic lint that `Cargo.toml` sets to `warn`
-    /// and `just clippy` denies with `-D warnings`.
+    /// and the gate denies with `-D warnings`.
     pub NAMI_UNDERSCORE_MUST_USE,
     Deny,
     "`#[must_use]` value bound to an `_name` and dropped (TIGER_STYLE.md, Errors)"

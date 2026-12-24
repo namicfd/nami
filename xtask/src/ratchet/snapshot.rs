@@ -12,7 +12,7 @@
 //! update refuses a change that loosens them (`loosenings`) unless `--loosen` is given; a
 //! loosening still needs a policy ADR that lists it and the code owner's approval
 //! ([`super::cuts`]). The unit test `the_committed_snapshots_are_current` runs the check, so
-//! `just check` catches a stale snapshot, and `bazel test //xtask:unit_test` from cache. The
+//! `bazel test //xtask:unit_test` catches a stale snapshot. The
 //! ratchet's judge reads the base's and the head's committed snapshots as data, and fails each
 //! loosening (`judge`, the step [`Step::Snapshot`]): so a snapshot written with `--loosen`
 //! fails in CI unless its cuts are listed.
@@ -767,7 +767,7 @@ mod tests {
     use crate::tidy::scratch::Scratch;
 
     // Goal: the committed snapshots are what this tree's tidy reports on its fixtures, with
-    // this tree's table rows; a stale one fails here, in `just check` and in Bazel's unit test.
+    // this tree's table rows; a stale one fails here.
     #[test]
     fn the_committed_snapshots_are_current() {
         let report = sync(&crate::workspace_root(), Mode::Check).expect("the snapshots read");

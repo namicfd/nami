@@ -25,9 +25,8 @@
 //! a line with no arm fails.
 //!
 //! Unlike `advection_reference.rs`, whose listing test runs its lines too, this file runs each
-//! line once, [`LINES_PER_THREAD`] lines to a thread, all threads at once. nextest runs each test
-//! in a process of its own and stops one after 120 s (`.config/nextest.toml`), and a debug build
-//! takes longer than that to run the Burgers lines one after another, let alone twice.
+//! line once, [`LINES_PER_THREAD`] lines to a thread, all threads at once: a debug build takes over
+//! 120 s to run the Burgers lines one after another, let alone twice.
 
 use core::any;
 use core::marker::PhantomData;

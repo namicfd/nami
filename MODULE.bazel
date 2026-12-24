@@ -50,7 +50,7 @@ rust.toolchain(
 )
 
 # The stable toolchain for x86_64-unknown-none, a target with no `std`, for //bazel:bare_metal,
-# CI's `bare metal` build (ADR-0003): its own set, as the triple has no rustc-dev. One per host,
+# CI's bare-metal build (ADR-0003): its own set, as the triple has no rustc-dev. One per host,
 # Linux's and macOS's. Bazel downloads it only for a build that selects it. rules_rust gives
 # every set a toolchain for its host triple too, which the hub registers on every channel; the
 # second call of each set makes that one incompatible with every platform, so that only the
@@ -289,7 +289,7 @@ use_repo(crate, "dylint_driver_crates", "lint_crates")
 # says how to bump them.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-# cargo-deny's release binary, the version .github/actions/setup installs.
+# cargo-deny's release binary.
 http_archive(
     name = "cargo_deny",
     build_file_content = 'exports_files(["cargo-deny"])',
@@ -329,8 +329,8 @@ http_file(
     url = "https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-apple-darwin/rustup-init",
 )
 
-# cargo-nextest's release binary, the version .github/actions/setup installs. The release
-# publishes no sha256: each is the one of the first download, checked against a second.
+# cargo-nextest's release binary. The release publishes no sha256: each is the one of the first
+# download, checked against a second.
 http_archive(
     name = "cargo_nextest",
     build_file_content = 'exports_files(["cargo-nextest"])',

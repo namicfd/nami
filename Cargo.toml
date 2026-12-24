@@ -12,7 +12,7 @@ publish = false
 license = "MIT"
 
 # The only runtime dependency nami may have (ADR-0001). Pinned exactly.
-# Lints that need the compiler's name resolution, run with `just dylint` (ADR-0006).
+# Lints that need the compiler's name resolution, run by `bazel/check.sh` (ADR-0006).
 [workspace.metadata.dylint]
 libraries = [{ path = "lints" }]
 
@@ -37,7 +37,7 @@ opt-level = 2
 
 # Lint table of the product (ADR-0006, amended by ADR-0013): each crate under `crates/` and `apps/`
 # opts in with `[lints] workspace = true`. The tools have a baseline of their own (ADR-20261223-0701).
-# Warnings are denied in `just` and CI through `-D warnings`, never in source.
+# Warnings are denied in the gate through `-D warnings`, never in source.
 [workspace.lints.rust]
 # `deny`, not `forbid`, so that the allocation guard can carry the one allowed `#[expect]`.
 # Tidy confines `unsafe` to crates/alloc-guard (ADR-0014).
