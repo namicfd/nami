@@ -713,6 +713,18 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Floating point",
     },
     Rule {
+        identifier: "markdown-title",
+        kind: RuleKind::Source,
+        summary: "A Markdown document has exactly one H1, on its first line.",
+        detail: "Reads the `.md` files below `docs/` and at the root but `CLAUDE.md`, which only \
+                 includes `AGENTS.md`. A file that starts with YAML frontmatter is exempt. The \
+                 title is `# <title>`, without indentation. A further H1 is seen as `# <heading>`, \
+                 indented up to three spaces, or as a line underlined with `=`. Lines in fenced \
+                 code blocks are not read. A line `# ...` in an HTML comment counts as an H1. Not \
+                 seen: an HTML `<h1>`, and a heading in a list item or a block quote.",
+        reference: "ADR-0033",
+    },
+    Rule {
         identifier: "orphan-module",
         kind: RuleKind::Workspace,
         summary: "Every `.rs` file below `crates/` and `apps/` lies in a Cargo package and is a \

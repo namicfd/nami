@@ -57,15 +57,11 @@ filegroup(
 filegroup(
     name = "ruled_documents",
     srcs = glob([
-        "docs/TIGER_STYLE.md",
+        "docs/**/*.md",
         "docs/decisions/**",
         "docs/design/**",
         "docs/exec-plans/**",
-    ]) + glob(
-        # Generated, never committed: tidy's `rules-doc` reports a copy in the tree.
-        ["docs/RULES.md"],
-        allow_empty = True,
-    ) + [
+    ]) + [
         "Cargo.toml",
         "//lints:sources",
         "//xtask:Cargo.toml",

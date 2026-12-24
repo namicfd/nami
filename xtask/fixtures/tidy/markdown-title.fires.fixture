@@ -1,0 +1,10 @@
+<!-- path: docs/example.md -->
+A document that starts with prose.
+
+# The first H1, too late
+
+```sh
+# a comment, not a heading
+```
+
+# A second H1

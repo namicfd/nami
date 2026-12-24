@@ -205,6 +205,89 @@ pub(crate) fn check_adr_number(
     violations
 }
 
+/// The rule `markdown-title` (ADR-0033, point 10): the Markdown document `text` at `relative` has
+/// exactly one H1, `# <title>`, on its first line. The row of the rule says what counts as an H1.
+///
+/// A file that starts with YAML frontmatter is exempt. In a fixture, the line that names its path
+/// comes before the first line.
+pub(crate) fn check_markdown_title(relative: &Path, text: &str) -> Vec<Violation> {
+    assert!(relative.is_relative(), "the path is relative to the root");
+    if has_frontmatter(text) {
+        return Vec::new();
+    }
+    let is_fixture = text.lines().next().and_then(super::fixture_virtual_path).is_some();
+    let first = if is_fixture { 2 } else { 1 };
+    let headings = title_lines(text);
+    let is_titled = text.lines().zip(1_u32..).any(|(line, number)| {
+        number == first && line.strip_prefix("# ").is_some_and(|title| !title.trim().is_empty())
+    });
+    let mut violations = Vec::new();
+    if !is_titled {
+        let message = "the document does not start with its title; make its first line the one H1, \
+                       `# <title>` (ADR-0033, point 10)";
+        violations.push(Violation::new(relative, first, "markdown-title", message));
+    }
+    // The first H1 is the title, or the one to move to the first line. Every other is one too many.
+    for &number in headings.iter().skip(1) {
+        let message = "a second H1; a document has one, its title, so write this heading as \
+                       `## <heading>` or lower (ADR-0033, point 10)";
+        violations.push(Violation::new(relative, number, "markdown-title", message));
+    }
+    violations
+}
+
+/// Whether `text` starts with YAML frontmatter: a first line `---`, and a later one that closes it.
+fn has_frontmatter(text: &str) -> bool {
+    let mut lines = text.lines().map(str::trim_end);
+    lines.next() == Some("---") && lines.any(|line| line == "---")
+}
+
+/// The numbers of the lines of `text` that are an H1 outside fenced code blocks, from 1: a line
+/// `# <heading>`, or the line of `=` that underlines a heading.
+fn title_lines(text: &str) -> Vec<u32> {
+    let mut found = Vec::new();
+    // The mark that opened the code block around the line, and how often it stands there.
+    let mut open: Option<(char, usize)> = None;
+    let mut is_after_prose = false;
+    for (line, number) in text.lines().zip(1_u32..) {
+        let content = line.trim_start_matches(' ');
+        // Four spaces make a line code, or the continuation of a paragraph.
+        let is_indented = line.len() - content.len() > 3 || content.starts_with('\t');
+        let fence = if is_indented { None } else { fence_of(content) };
+        if let Some((mark, length)) = open {
+            let is_closed = fence.is_some_and(|(other, count, rest)| {
+                other == mark && count >= length && rest.trim().is_empty()
+            });
+            open = if is_closed { None } else { open };
+            is_after_prose = false;
+            continue;
+        }
+        open = fence.map(|(mark, length, _)| (mark, length));
+        let after_mark = content.strip_prefix('#').filter(|_| !is_indented);
+        let is_heading =
+            after_mark.is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']));
+        let is_underline = !is_indented
+            && content.starts_with('=')
+            && content.trim_end().bytes().all(|byte| byte == b'=');
+        if is_heading || (is_underline && is_after_prose) {
+            found.push(number);
+        }
+        is_after_prose = !content.trim().is_empty() && !content.starts_with('#') && open.is_none();
+    }
+    assert!(found.is_sorted(), "the lines are read in order");
+    found
+}
+
+/// The code fence that `content`, a line without its indentation, starts with: its mark, how often
+/// the mark stands there, at least three times, and the rest of the line. As in Markdown, a run
+/// of backticks with another backtick after it is no fence.
+fn fence_of(content: &str) -> Option<(char, usize, &str)> {
+    let mark = content.chars().next().filter(|mark| matches!(mark, '`' | '~'))?;
+    let rest = content.trim_start_matches(mark);
+    let length = content.len() - rest.len();
+    (length >= 3 && !(mark == '`' && rest.contains('`'))).then_some((mark, length, rest))
+}
+
 /// A path that files may cite though the tree does not hold it (`cross-ref`).
 struct AbsentPath {
     /// The path, relative to the root. What lies below it may be cited too.
@@ -1246,6 +1329,45 @@ mod tests {
             let message = &violations[0].message;
             assert!(message.contains("start `<what changed>` on this line"), "{message}");
         }
+    }
+
+    // Goal: a document has one H1, on its first line. A title that is missing, late, empty or in
+    // another form is reported at the first line, and each further H1 at its own. Lines in code
+    // blocks are no headings, and a file with frontmatter is exempt. Method: the lines reported.
+    #[test]
+    fn markdown_title_rule_fires() {
+        let lines = |text: &str| -> Vec<u32> {
+            let found = super::check_markdown_title(Path::new("docs/a.md"), text);
+            assert_eq!(rules(&found), vec!["markdown-title"; found.len()], "one rule");
+            found.iter().map(|violation| violation.line).collect()
+        };
+        let good = [
+            "# A\n",
+            "# A\n\n## B\n\n#hashtag\n",
+            "<!-- path: docs/a.md -->\n# A\n",
+            "---\nname: a\n---\n\nNo title.\n\n# B\n\n# C\n",
+            "# A\n\n```sh\n# a comment\n```\n",
+            "# A\n\n  ~~~\n# a comment\n```\n# another\n  ~~~~\n",
+            "# A\n\n````\n```\n# a comment\n````\n",
+            "# A\n\n```\n``` sh\n# a comment\n```\n",
+            "# A\n\n```\n# a block that nothing closes\n",
+            "# A\n\n    # indented code\n",
+            "# A\n\n===\n",
+        ];
+        for text in good {
+            assert_eq!(lines(text), Vec::<u32>::new(), "{text:?}");
+        }
+        for text in ["", "A\n", "\n# A\n", "## A\n", "#A\n", "# \n", " # A\n", "A\n===\n"] {
+            assert_eq!(lines(text), [1], "{text:?}");
+        }
+        assert_eq!(lines("<!-- path: docs/a.md -->\n\n# A\n"), [2], "after the fixture's path");
+        assert_eq!(lines("---\n# A\n"), [1], "a rule is no frontmatter");
+        assert_eq!(lines("# A\n\n# B\n\n## C\n\n   # D\n"), [3, 7]);
+        assert_eq!(lines("# A\n\n#\n\n#\tB\n"), [3, 5], "an empty heading, and a tab");
+        assert_eq!(lines("# A\n\nB\n===\n"), [4], "an underlined heading");
+        assert_eq!(lines("# A\n\n```\n```\n# B\n"), [5], "after a code block");
+        assert_eq!(lines("# A\n\n``` a ` b\n# B\n"), [4], "a run of backticks in prose");
+        assert_eq!(lines("A\n\n# B\n\n# C\n"), [1, 5], "the first H1 is the one to move");
     }
 
     // Goal: a directory lists as sorted relative paths, and a missing directory is an error.

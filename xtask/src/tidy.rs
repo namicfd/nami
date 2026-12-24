@@ -3,8 +3,8 @@
 //! Each rule lives in exactly one tool, so tidy only checks what clippy and rustfmt do not. Every
 //! rule has a row in [`registry`], and a firing and a passing example in `xtask/fixtures/tidy/`:
 //!
-//! - source rules are decided from one file ([`check_single_file`]): Rust sources, manifests, ADRs,
-//!   the GitHub workflows and composite actions, and the `justfile`;
+//! - source rules are decided from one file ([`check_single_file`]): Rust sources, manifests, ADRs
+//!   and the other documents, the GitHub workflows and composite actions, and the `justfile`;
 //! - workspace rules need the whole tree ([`check`]): the `#[expect]` budget, the assertion density
 //!   of each crate, and the documents generated from the registry.
 //!
@@ -274,6 +274,16 @@ pub fn is_product(relative: &Path) -> bool {
     PRODUCT_DIRECTORIES.iter().any(|directory| relative.starts_with(directory))
 }
 
+/// True for a Markdown file whose title `markdown-title` checks: one below the root's `docs/`, or
+/// at the root but `CLAUDE.md`, which only includes `AGENTS.md`.
+fn is_document(relative: &Path) -> bool {
+    assert!(relative.is_relative(), "the path must be relative to the workspace root");
+    let is_markdown = relative.extension().is_some_and(|extension| extension == "md");
+    let is_at_root = relative.parent() == Some(Path::new(""));
+    let is_include = relative == Path::new("CLAUDE.md");
+    is_markdown && !is_include && (is_at_root || relative.starts_with(DOCUMENTS_DIRECTORY))
+}
+
 /// The kinds of file that tidy has source rules for, decided from the path alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FileKind {
@@ -291,6 +301,9 @@ enum FileKind {
     CargoConfig,
     /// `YYYYMMDD-HHMM-<title>.md` or `NNNN-<title>.md` in one of [`ADR_DIRECTORIES`].
     Adr,
+    /// Any other `.md` file below the root's `docs/`, or at the root but `CLAUDE.md`, which only
+    /// includes `AGENTS.md`.
+    Document,
     /// `*.snap.new`: an insta snapshot that nobody reviewed.
     SnapshotDraft,
     /// A `.yml` or `.yaml` file directly in `.github/workflows/`.
@@ -327,6 +340,8 @@ impl FileKind {
             Self::CargoConfig
         } else if is_adr_directory(directory) && is_adr_file_name(&name) {
             Self::Adr
+        } else if is_document(relative) {
+            Self::Document
         } else if is_workflow(relative) {
             Self::Workflow
         } else if is_composite_action(relative) {
@@ -392,7 +407,7 @@ pub enum Part {
     /// with the rules that add up over them: the `#[expect]` budget and each crate's assertion
     /// density.
     Sources,
-    /// The documents with rules (the ADRs and the style guide), the plans, the ADR indexes, and
+    /// The Markdown files below `docs/`, the ADRs and the plans among them, the ADR indexes, and
     /// the documents generated from the registry.
     Documents,
     /// `adr-reference`: the ADRs that every walked file, document and agent file cites exist;
@@ -570,7 +585,10 @@ fn check_files(
     let mut violations = Vec::new();
     for relative in paths {
         let kind = FileKind::of_path(relative);
-        let text = if kind.reads_text() {
+        let text = if kind == FileKind::Document {
+            // `cross-ref` reports a document that is not UTF-8, so this walk goes on past it.
+            String::from_utf8_lossy(&fs::read(root.join(relative))?).into_owned()
+        } else if kind.reads_text() {
             fs::read_to_string(root.join(relative))?
         } else {
             String::new()
@@ -585,7 +603,7 @@ fn check_files(
 /// Runs every source rule on one file: every rule that can be decided from that file alone.
 ///
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
-/// crate or workspace manifest, a cargo configuration file, an ADR, a workflow,
+/// crate or workspace manifest, a cargo configuration file, an ADR or other document, a workflow,
 /// a composite action, the root `justfile` or a package's Bazel build file. Any other file
 /// yields nothing.
 /// `text` is the file's content, which need not be on disk yet.
@@ -636,6 +654,10 @@ fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport
             report.violations = docs::check_adr(relative, text);
             let names = docs::adr_file_names(root)?;
             report.violations.extend(docs::check_adr_number(relative, text, &names));
+            report.violations.extend(docs::check_markdown_title(relative, text));
+        }
+        FileKind::Document => {
+            report.violations = docs::check_markdown_title(relative, text);
         }
         FileKind::SnapshotDraft => {
             report.violations.push(workspace::snapshot_draft_violation(relative));
@@ -665,12 +687,13 @@ pub fn check_rust_source(relative: &Path, text: &str) -> (Vec<Violation>, Assert
     (violations, assertions::stats(text, scope))
 }
 
-/// The documents that have rules. They live under `docs/`, which the source walk skips. The
-/// ADR directory must exist.
+/// The documents that have rules: every file of the ADR directories, and every Markdown file below
+/// `docs/`, which the source walk skips. The directory must exist.
 fn document_files(root: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut paths = adr_directory_entries(root)?;
-    paths.push(PathBuf::from(STYLE_GUIDE));
-    paths.retain(|relative| root.join(relative).is_file());
+    let mut paths = files_below(root, Path::new(DOCUMENTS_DIRECTORY))?;
+    paths.retain(|relative| {
+        is_document(relative) || relative.parent().is_some_and(is_adr_directory)
+    });
     Ok(paths)
 }
 
@@ -874,10 +897,9 @@ fn walk(root: &Path, start: &Path, skips: fn(&Path, &Path) -> bool) -> io::Resul
 /// file below no skipped directory. The ratchet plants cases only where this holds.
 #[must_use]
 pub fn is_walked(root: &Path, relative: &Path) -> bool {
-    let is_document =
-        relative.parent().is_some_and(is_adr_directory) || relative == Path::new(STYLE_GUIDE);
+    let is_ruled = is_document(relative) || relative.parent().is_some_and(is_adr_directory);
     let mut directories = relative.ancestors().skip(1).filter(|path| !path.as_os_str().is_empty());
-    is_document || !directories.any(|directory| is_skipped(root, directory))
+    is_ruled || !directories.any(|directory| is_skipped(root, directory))
 }
 
 /// True if the walk skips the directory at `relative` below `root`: another checkout, or one of
@@ -938,7 +960,7 @@ fn executable_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Viola
 mod tests {
     use std::collections::BTreeSet;
     use std::os::unix::fs::{PermissionsExt as _, symlink};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::{fs, process};
 
     use super::scratch::Scratch;
@@ -969,9 +991,10 @@ mod tests {
         let scratch = Scratch::new(name);
         // A row for a file that holds no suppression, which `expect-listed` reports.
         scratch.write("xtask/expect-budget.txt", "1\nxtask/src/gone.rs dead_code 1\n");
-        scratch.write("docs/design/README.md", "");
-        scratch.write("docs/design/0001-x.md", "- Status: Accepted\n");
-        scratch.write("docs/design/notes.md", "Not an ADR, and not the index.\n");
+        scratch.write("docs/design/README.md", "# Policy\n");
+        // Its title does not name its number, which `adr-number` reports.
+        scratch.write("docs/design/0001-x.md", "# x\n\n- Status: Accepted\n");
+        scratch.write("docs/design/notes.md", "# Not an ADR, and not the index\n");
         // A technical ADR that amends a policy ADR and has a status that no ADR on `main` has,
         // which `adr-status` and `adr-in-force` report, and a committed technical index that
         // lists it.
@@ -981,13 +1004,16 @@ mod tests {
             "# ADR-0035: y\n\n- Status: Proposed\n- Amends: ADR-0001\n- Summary: S.\n\n{sections}"
         );
         scratch.write("docs/decisions/0035-y.md", &technical);
-        scratch.write("docs/decisions/README.md", "| [0035](0035-y.md) |\n");
+        scratch.write("docs/decisions/README.md", "# Technical\n\n| [0035](0035-y.md) |\n");
         // A suppression in a document, which nothing compiles.
         scratch.write("docs/decisions/x.rs", "#![expect(dead_code, reason = \"ADR-0001\")]\n");
-        scratch.write("docs/RULES.md", "A committed copy of the rules document.\n");
+        scratch.write("docs/RULES.md", "# A committed copy of the rules document\n");
         // Built at run time, so that this file cites no missing ADR itself.
-        // The second line cites a path that is not there, which `cross-ref` reports.
-        scratch.write("docs/notes.md", &format!("See ADR-{}.\nSee `docs/gone.md`.\n", "0044"));
+        // The last line cites a path that is not there, which `cross-ref` reports.
+        scratch.write(
+            "docs/notes.md",
+            &format!("# Notes\n\nSee ADR-{}.\nSee `docs/gone.md`.\n", "0044"),
+        );
         scratch.write("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n");
         let long = format!("fn a() {{\n{}}}\n", "    let _x = 1;\n".repeat(9));
         scratch.write("crates/demo/src/lib.rs", &long);
@@ -1024,7 +1050,8 @@ mod tests {
     /// not JSON, a task without a section that depends on a task that does not exist, and a
     /// completed plan with an open task.
     fn write_broken_plans(scratch: &Scratch) {
-        scratch.write("docs/exec-plans/active/empty/notes.md", "Neither a plan nor a task list.\n");
+        scratch
+            .write("docs/exec-plans/active/empty/notes.md", "# Neither a plan nor a task list\n");
         scratch.write("docs/exec-plans/active/garbled/plan.md", "# A plan\n");
         scratch.write("docs/exec-plans/active/garbled/tasks.json", "{\n");
         let orphan = task_json("orphan", "\"missing\"", "crates/demo");
@@ -1034,7 +1061,7 @@ mod tests {
             &format!("{{\"tasks\": [{orphan}]}}\n"),
         );
         let open = task_json("open", "", "crates/other");
-        scratch.write("docs/exec-plans/completed/old/plan.md", "### open\n");
+        scratch.write("docs/exec-plans/completed/old/plan.md", "# Old\n\n### open\n");
         scratch.write(
             "docs/exec-plans/completed/old/tasks.json",
             &format!("{{\"tasks\": [{open}]}}\n"),
@@ -1140,7 +1167,7 @@ mod tests {
         let adr = format!("# ADR-0000: A decision\n\n- Summary: A rule.\n\n{adr_sections}");
         scratch.write("docs/design/0000-a-decision.md", &adr);
         scratch.write("docs/design/README.md", "# Policy\n\nRun `cargo xtask adr index`.\n");
-        scratch.write("docs/exec-plans/active/all/plan.md", "### a-task\n");
+        scratch.write("docs/exec-plans/active/all/plan.md", "# All\n\n### a-task\n");
         let task = task_json("a-task", "", "crates/demo");
         let tasks = format!("{{\"tasks\": [{task}]}}\n");
         scratch.write("docs/exec-plans/active/all/tasks.json", &tasks);
@@ -1164,7 +1191,7 @@ mod tests {
             "crates/demo/Cargo.toml",
             "[package]\nname = \"demo\"\n[dependencies]\nserde = \"1\"\n",
         );
-        tree.write("docs/design/0001-x.md", "- Status: Accepted\n");
+        tree.write("docs/design/0001-x.md", "# x\n\n- Status: Accepted\n");
         // Built at run time, so that this file cites no missing ADR itself.
         tree.write("crates/demo/src/cites.rs", &format!("//! See ADR-{}.\n", "9999"));
         let parts = Part::ALL.map(|part| check_part(tree.root(), part).unwrap());
@@ -1184,6 +1211,35 @@ mod tests {
         let names = ["sources", "documents", "references"];
         assert_eq!(Part::ALL.map(Some), names.map(Part::parse), "each part has its name");
         assert_eq!(Part::parse("all"), None, "only the parts are names");
+    }
+
+    // Goal: the walk checks the title of every document: at the root, directly in `docs/`, in an
+    // ADR directory and deeper, one that is not UTF-8 too. `CLAUDE.md`, a template and a
+    // crate's Markdown are not read. Method: the same text without a title at each path.
+    #[test]
+    fn every_document_has_its_title_checked() {
+        let tree = clean_workspace("titles");
+        let titled = |root: &Path| -> Vec<PathBuf> {
+            let violations = check(root).unwrap();
+            let found = violations.into_iter().filter(|found| found.rule == "markdown-title");
+            found.map(|violation| violation.path).collect()
+        };
+        assert_eq!(titled(tree.root()), Vec::<PathBuf>::new(), "a clean tree");
+        let spared = ["CLAUDE.md", ".github/pull_request_template.md", "crates/demo/README.md"];
+        let read = [
+            "README.md",
+            "docs/a.md",
+            "docs/decisions/0002-b.md",
+            "docs/design/notes.md",
+            "docs/research/deep/c.md",
+        ];
+        for path in spared.into_iter().chain(read) {
+            tree.write(path, "No title.\n");
+        }
+        fs::write(tree.root().join("docs/research/latin.md"), b"caf\xE9\n").unwrap();
+        let found = titled(tree.root());
+        let expected = read.into_iter().chain(["docs/research/latin.md"]).map(PathBuf::from);
+        assert_eq!(found, expected.collect::<Vec<_>>());
     }
 
     // Goal: a foreign gate still runs every other rule, the guards against a committed rules
@@ -1207,9 +1263,9 @@ mod tests {
             "crates/demo/Cargo.toml",
             "[package]\nname = \"demo\"\n[dependencies]\nserde = \"1\"\n",
         );
-        tree.write("docs/design/0001-x.md", "- Status: Accepted\n");
+        tree.write("docs/design/0001-x.md", "# x\n\n- Status: Accepted\n");
         tree.write(rules_doc::RULES_DOC, "# Rules of another revision\n");
-        tree.write("docs/design/README.md", "| ADR | Title |\n");
+        tree.write("docs/design/README.md", "# Policy\n\n| ADR | Title |\n");
         let broken = check_with_policy(tree.root(), policy.root()).unwrap();
         let expected = [
             "adr-in-force",
@@ -1342,7 +1398,7 @@ mod tests {
         assert_eq!(rules("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n").len(), 1);
         assert_eq!(rules("crates/demo/Cargo.toml", "[dependencies]\ndemo = \"1\"\n").len(), 0);
         assert_eq!(rules("crates/demo/src/lib.rs", "fn a() { loop {} }"), ["unbounded-loop"]);
-        let accepted = rules("docs/design/0001-x.md", "- Status: Accepted\n");
+        let accepted = rules("docs/design/0001-x.md", "# x\n\n- Status: Accepted\n");
         assert_eq!(accepted.len(), 8, "{accepted:?}");
         assert!(accepted.contains(&"adr-status"), "an old status is malformed: {accepted:?}");
         assert_eq!(rules("crates/demo/src/a.snap.new", ""), ["snapshot-draft"]);
@@ -1356,8 +1412,10 @@ mod tests {
         assert_eq!(rules(action, &step.replace("install", "install --locked")), Vec::<&str>::new());
         assert_eq!(rules(".cargo/config.toml", "[patch.crates-io]\n"), ["cargo-config-override"]);
         assert_eq!(rules(".cargo/config.toml", "[alias]\n"), Vec::<&str>::new());
-        assert_eq!(rules("docs/RULES.md", "stale"), Vec::<&str>::new(), "a workspace rule");
-        assert_eq!(rules("README.md", "loop {}"), Vec::<&str>::new());
+        assert_eq!(rules("docs/RULES.md", "# stale"), Vec::<&str>::new(), "a workspace rule");
+        assert_eq!(rules("README.md", "# loop {}"), Vec::<&str>::new());
+        assert_eq!(rules("README.md", "loop {}"), ["markdown-title"]);
+        assert_eq!(rules("CLAUDE.md", "@AGENTS.md"), Vec::<&str>::new(), "an include");
     }
 
     // Goal: the single-file entry point reads the tree's apps and passes them to the manifest
@@ -1497,6 +1555,7 @@ mod tests {
         assert!(walked("docs/design/0099-x.md"));
         assert!(walked("docs/TIGER_STYLE.md"));
         assert!(walked("docs/decisions/0099-x.md"), "both ADR directories are documents");
+        assert!(walked("docs/exec-plans/completed/a/plan.md"), "every Markdown file is a document");
         assert!(!walked("docs/exec-plans/completed/r1.rs"));
         assert!(!walked(".claude/agents/r1.rs"));
         assert!(!walked("lints/target/r1.rs"));
@@ -1562,13 +1621,17 @@ mod tests {
         assert_eq!(kind("config.toml"), FileKind::Other, "only in `.cargo`");
         assert_eq!(kind("a.cargo/config.toml"), FileKind::Other, "whole components");
         assert_eq!(kind("docs/design/0001-dependency-policy.md"), FileKind::Adr);
-        assert_eq!(kind("docs/design/README.md"), FileKind::Other);
+        assert_eq!(kind("docs/design/README.md"), FileKind::Document);
         assert_eq!(kind("docs/decisions/0035-scope-and-roadmap.md"), FileKind::Adr);
-        assert_eq!(kind("docs/decisions/README.md"), FileKind::Other);
-        assert_eq!(kind("docs/0001-dependency-policy.md"), FileKind::Other);
-        assert_eq!(kind("docs/learnings/2026-11-25-a.md"), FileKind::Other, "retired (ADR-0021)");
-        assert_eq!(kind("docs/TIGER_STYLE.md"), FileKind::Other);
-        assert_eq!(kind("TIGER_STYLE.md"), FileKind::Other);
+        assert_eq!(kind("docs/decisions/README.md"), FileKind::Document);
+        assert_eq!(kind("docs/0001-dependency-policy.md"), FileKind::Document);
+        assert_eq!(kind("docs/learnings/2026-11-25-a.md"), FileKind::Document, "at any depth");
+        assert_eq!(kind("docs/TIGER_STYLE.md"), FileKind::Document);
+        assert_eq!(kind("README.md"), FileKind::Document, "at the root");
+        assert_eq!(kind("CLAUDE.md"), FileKind::Other, "it only includes `AGENTS.md`");
+        assert_eq!(kind("bazel/README.md"), FileKind::Other, "neither in `docs/` nor at the root");
+        assert_eq!(kind("docs/a.txt"), FileKind::Other, "not Markdown");
+        assert_eq!(kind(".github/pull_request_template.md"), FileKind::Other, "a template");
         assert_eq!(kind("crates/a/tests/snapshots/a.snap.new"), FileKind::SnapshotDraft);
         assert_eq!(kind("crates/a/tests/snapshots/a.snap"), FileKind::Other);
         assert_eq!(kind(".github/workflows/ci.yml"), FileKind::Workflow);
