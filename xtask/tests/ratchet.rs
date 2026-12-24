@@ -68,20 +68,20 @@ exit "$code"
 /// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in and
 ///   of its `tests/`, reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
 ///   With a `--manifest-path` other than that package's `Cargo.toml`, it is unexpected.
-/// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports them in
-///   human form on the examples, benchmarks and integration tests of the crates of the workspace it
-///   runs in, in color while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them. As `cargo
-///   check --all-targets` compiles an example without `--test`, it reports nothing in an example
-///   from its first `#[test]` line on; a benchmark and an integration test are compiled with
-///   `--test`. While `no-tests` exists in `lints/src/`, it skips the integration tests, as a head
-///   whose `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does.
-///   Without `--keep-going`, or while `no-keep-going` exists there, as for a head whose `xtask
-///   dylint` drops the flag, it stops after the first file it reports on, as cargo starts no new
-///   target once one has failed, so a shared run lints every planting of its directory only with
-///   the flag (ADR-20261216-0922, point 5). Before that it runs the build script of each crate that
-///   has a `build.rs`, as `crates/solver`'s does: it asks git for the top level and the commit of
-///   the crate's checkout, and fails as cargo does on a failed build script unless the top level is
-///   the tree it runs in.
+/// - `cargo dylint --all --no-deps -- --workspace ...`, which the head's `xtask dylint` runs,
+///   reports them in human form on the examples, benchmarks and integration tests of the crates of
+///   the workspace it runs in, in color while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors
+///   them. As `cargo check --all-targets` compiles an example without `--test`, it reports nothing
+///   in an example from its first `#[test]` line on; a benchmark and an integration test are
+///   compiled with `--test`. While `no-tests` exists in `lints/src/`, it skips the integration
+///   tests, as a head whose `xtask dylint` narrows `--all-targets` to `--lib --bins --examples
+///   --benches` does. Without `--keep-going`, or while `no-keep-going` exists there, as for a head
+///   whose `xtask dylint` drops the flag, it stops after the first file it reports on, as cargo
+///   starts no new target once one has failed, so a shared run lints every planting of its
+///   directory only with the flag (ADR-20261216-0922, point 5). Before that it runs the build
+///   script of each crate that has a `build.rs`, as `crates/solver`'s does: it asks git for the top
+///   level and the commit of the crate's checkout, and fails as cargo does on a failed build script
+///   unless the top level is the tree it runs in.
 /// - Both report nothing in a file that holds the line `// fake lint: nothing`, as the lints report
 ///   nothing on a UI case that passes.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while

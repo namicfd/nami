@@ -18,7 +18,8 @@
 //! taskui reaches no `xtask`, and `task-model`, through which it reads the plans and claims, no
 //! crate at all, so that an xtask edit does not rebuild the GUI app (ADR-20261207-0532). Each
 //! package's `BUILD.bazel` lists exactly its path dependencies, so that Bazel does not keep a
-//! dependency that Cargo.toml dropped.
+//! dependency that Cargo.toml dropped. And `cargo xtask dylint` selects the packages of `crates/`
+//! and `apps/` that its nightly can build, and no tool (ADR-20261223-0701).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -242,22 +243,52 @@ fn taskui_does_not_depend_on_xtask() {
 /// The names of the workspace's packages under `apps/`, from the `cargo metadata` output
 /// `text`.
 fn app_names(text: &str) -> Vec<String> {
+    names_under(text, "apps")
+}
+
+/// The names of the workspace's packages under `directory`, a directory of the workspace's root,
+/// from the `cargo metadata` output `text`.
+fn names_under(text: &str, directory: &str) -> Vec<String> {
     let metadata = json::parse(text).expect("`cargo metadata` writes JSON");
     let root = metadata.get("workspace_root").and_then(Value::as_str).expect("a workspace root");
-    let apps = Path::new(root).join("apps");
+    let parent = Path::new(root).join(directory);
     let packages = metadata.get("packages").and_then(Value::as_array).expect("a package list");
     assert!(!packages.is_empty(), "a workspace has at least one package");
     packages
         .iter()
         .filter(|package| {
             let manifest = package.get("manifest_path").and_then(Value::as_str);
-            Path::new(manifest.expect("a manifest")).starts_with(&apps)
+            Path::new(manifest.expect("a manifest")).starts_with(&parent)
         })
         .map(|package| {
             let name = package.get("name").and_then(Value::as_str);
             name.expect("a package has a name").to_owned()
         })
         .collect()
+}
+
+// Goal: `cargo xtask dylint` lints every package of the product, `crates/` and `apps/`, but
+// `taskui` and `viewer`, and no other package (ADR-20261223-0701). Method: of the workspace's
+// packages, those that its arguments do not exclude are the ones that cargo selects, and with
+// `--no-deps` only a selected package is linted, whatever depends on it. They are compared with
+// the packages whose manifest lies in the two directories.
+#[test]
+fn dylint_lints_the_product_and_nothing_else() {
+    let text = workspace_metadata(&xtask::unmutated_root());
+    let command = xtask::dylint::arguments();
+    let excluded: Vec<&String> =
+        command.windows(2).filter(|pair| pair[0] == "--exclude").map(|pair| &pair[1]).collect();
+    let selected: BTreeSet<String> =
+        graph(&text).into_keys().filter(|name| !excluded.contains(&name)).collect();
+    let mut product: BTreeSet<String> = names_under(&text, "crates").into_iter().collect();
+    product.extend(names_under(&text, "apps"));
+    for gui in ["taskui", "viewer"] {
+        assert!(product.remove(gui), "`{gui}` is an app, which the lints' nightly cannot build");
+    }
+    assert!(product.contains("kernels"), "a crate of the product: {product:?}");
+    assert!(product.contains("viewer-core"), "an app that is linted: {product:?}");
+    assert_eq!(selected, product, "the linted packages are the product's");
+    assert!(command.iter().any(|word| word == "--no-deps"), "only these: {command:?}");
 }
 
 /// Those of `apps` that reach `crate_name` ([`reachable`]), in order.
