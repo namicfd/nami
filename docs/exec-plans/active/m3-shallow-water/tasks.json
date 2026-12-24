@@ -33,7 +33,7 @@
         "reference::checks::tests::a_negative_depth_fails_admissibility",
         "reference::checks::tests::a_system_without_a_bed_claiming_well_balanced_is_refused"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-reference-riemann",
