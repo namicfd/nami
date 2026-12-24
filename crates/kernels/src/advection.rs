@@ -9,7 +9,10 @@
 
 use core::ops::{Add, Mul, Sub};
 
-use crate::system::{Direction, EquationSystem, FaceFrame, Finite, SignalSpeeds, WaveSpeedBounds};
+use crate::system::{
+    AdmissibleStates, Direction, EquationSystem, FaceFrame, Finite, InadmissibleVariable,
+    SignalSpeeds, WaveSpeedBounds,
+};
 
 /// Linear advection of one scalar at a constant velocity.
 #[derive(Clone, Copy, Debug)]
@@ -153,10 +156,26 @@ impl WaveSpeedBounds for Advection {
     }
 }
 
+impl AdmissibleStates for Advection {
+    /// Every finite state is admissible: u has no sign or range to keep.
+    fn is_admissible(primitive: Scalar, _parameters: &AdvectionParameters) -> bool {
+        primitive.is_finite()
+    }
+
+    /// The variable refused is u, if it is not finite.
+    fn inadmissible_variable(
+        conserved: Scalar,
+        _parameters: &AdvectionParameters,
+    ) -> Option<InadmissibleVariable> {
+        let refused = InadmissibleVariable { name: "u", value: conserved.value };
+        (!conserved.is_finite()).then_some(refused)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Advection, AdvectionParameters, Scalar};
-    use crate::system::{Direction, EquationSystem, FaceFrame, WaveSpeedBounds};
+    use crate::system::{AdmissibleStates, Direction, EquationSystem, FaceFrame, WaveSpeedBounds};
 
     /// A velocity with distinct, exactly representable components of both signs.
     const VELOCITY: [f64; 3] = [0.5, -2.0, 4.0];
@@ -308,5 +327,28 @@ mod tests {
         let parameters = AdvectionParameters { velocity: [f64::NAN, 1.0, 1.0] };
         let bound = Advection::signal_speed_max(Scalar { value: 1.0 }, &parameters);
         unreachable!("the bound must panic, not return {bound}");
+    }
+
+    // Goal: every finite state is admissible, whatever its sign or size, as a primitive and as a
+    // conserved state, and a state that is not finite is not: the refusal names u and its value.
+    #[test]
+    fn every_finite_state_is_admissible() {
+        let parameters = face_parameters(Direction::AlongX);
+        for value in
+            [0.0, -0.0, 1.5, -1.5, f64::MIN_POSITIVE, f64::from_bits(1), f64::MAX, f64::MIN]
+        {
+            let state = Scalar { value };
+            assert!(Advection::is_admissible(state, &parameters), "{value:e} is admissible");
+            let refused = Advection::inadmissible_variable(state, &parameters);
+            assert!(refused.is_none(), "{value:e} is not refused: {refused:?}");
+        }
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let state = Scalar { value };
+            assert!(!Advection::is_admissible(state, &parameters), "{value} is not admissible");
+            let refused = Advection::inadmissible_variable(state, &parameters)
+                .expect("a state that is not finite is refused");
+            assert_eq!(refused.name, "u", "the variable that is not finite");
+            assert_eq!(refused.value.to_bits(), value.to_bits(), "its value");
+        }
     }
 }

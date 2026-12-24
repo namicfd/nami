@@ -3,7 +3,8 @@
 //! An equation system is a type that names its `Conserved`, `Primitive` and `Parameters` types
 //! and gives the per-face physics: the conversions between conserved and primitive variables,
 //! the physical flux along a face normal and a bound on the signal speed. `WaveSpeedBounds`
-//! adds the bounds on a Riemann fan that generic solvers such as LLF ask for.
+//! adds the bounds on a Riemann fan that generic solvers such as LLF ask for, and
+//! `AdmissibleStates` says which states are physical, such as those of positive density.
 //!
 //! The flux, the signal-speed bound and the wave-speed bounds take states and parameters in the
 //! **face frame**: the vector components are permuted so that the normal component comes
@@ -175,6 +176,42 @@ pub trait WaveSpeedBounds: EquationSystem {
     /// is too narrow on one side only, as a check against [`EquationSystem::signal_speed_max`],
     /// a magnitude, cannot (`crate::riemann`).
     fn signal_range(primitive: Self::Primitive, parameters: &Self::Parameters) -> SignalSpeeds;
+}
+
+/// A variable of a state that is not admissible, for the message that refuses the state.
+#[derive(Clone, Copy, Debug)]
+pub struct InadmissibleVariable {
+    /// The name of the variable, such as "pressure". It may be a primitive variable.
+    pub name: &'static str,
+    /// Its value.
+    pub value: f64,
+}
+
+/// The admissible states of a system: those that are physical, such as the states of positive
+/// density and pressure of gas dynamics (`TIGER_STYLE.md`, Physical admissibility).
+///
+/// It is a part of the equation-system extension point, beside [`WaveSpeedBounds`], for the solver
+/// to refuse a state that is not admissible. No system makes a state admissible by changing it, and
+/// a state that is not finite is never admissible.
+pub trait AdmissibleStates: EquationSystem {
+    /// True if the primitive state is admissible, in the global frame or a face frame.
+    ///
+    /// It is computed without a branch and asserts nothing about the state, so that a loop over a
+    /// row folds it into a flag that it asserts once per row, in every build
+    /// (ADR-20261215-1518).
+    #[must_use]
+    fn is_admissible(primitive: Self::Primitive, parameters: &Self::Parameters) -> bool;
+
+    /// The first variable that makes the conserved state inadmissible, or `None` if the state is
+    /// admissible.
+    ///
+    /// It is for a check that reports a wrong state as an error instead of stopping at it, as
+    /// [`EquationSystem::primitive_from_conserved`] does in a checked build.
+    #[must_use]
+    fn inadmissible_variable(
+        conserved: Self::Conserved,
+        parameters: &Self::Parameters,
+    ) -> Option<InadmissibleVariable>;
 }
 
 #[cfg(test)]

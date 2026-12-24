@@ -20,7 +20,10 @@
 use crate::advection::Scalar;
 use crate::math;
 use crate::riemann::{CheckedFlux, RiemannSolver};
-use crate::system::{Direction, EquationSystem, FaceFrame, SignalSpeeds, WaveSpeedBounds};
+use crate::system::{
+    AdmissibleStates, Direction, EquationSystem, FaceFrame, Finite, InadmissibleVariable,
+    SignalSpeeds, WaveSpeedBounds,
+};
 
 /// Inviscid Burgers' equation for one scalar, with the flux ½u² along every face normal.
 #[derive(Clone, Copy, Debug)]
@@ -96,6 +99,22 @@ impl WaveSpeedBounds for Burgers {
         debug_assert!(primitive.value.is_finite(), "the Burgers state must be finite");
         let speed = primitive.value;
         SignalSpeeds { lower: speed, upper: speed }
+    }
+}
+
+impl AdmissibleStates for Burgers {
+    /// Every finite state is admissible: u has no sign or range to keep.
+    fn is_admissible(primitive: Scalar, _parameters: &BurgersParameters) -> bool {
+        primitive.is_finite()
+    }
+
+    /// The variable refused is u, if it is not finite.
+    fn inadmissible_variable(
+        conserved: Scalar,
+        _parameters: &BurgersParameters,
+    ) -> Option<InadmissibleVariable> {
+        let refused = InadmissibleVariable { name: "u", value: conserved.value };
+        (!conserved.is_finite()).then_some(refused)
     }
 }
 
@@ -272,7 +291,7 @@ mod tests {
     use super::{Burgers, BurgersParameters, ExactBurgers, Sides, exact_flagged, godunov_checks};
     use crate::advection::Scalar;
     use crate::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
-    use crate::system::{Direction, EquationSystem, FaceFrame, WaveSpeedBounds};
+    use crate::system::{AdmissibleStates, Direction, EquationSystem, FaceFrame, WaveSpeedBounds};
 
     /// The physical flux ½u² of the state `value`.
     fn physical(value: f64) -> f64 {
@@ -609,5 +628,28 @@ mod tests {
     fn a_flux_above_that_of_equal_states_is_rejected() {
         super::debug_assert_godunov(sides(Face { left: 1.0, right: 1.0 }), 2.0);
         unreachable!("the check must panic on the flux 2 between two states of 1");
+    }
+
+    // Goal: every finite state is admissible, whatever its sign or size, as a primitive and as a
+    // conserved state, and a state that is not finite is not: the refusal names u and its value.
+    #[test]
+    fn every_finite_state_is_admissible() {
+        let parameters = BurgersParameters;
+        for value in
+            [0.0, -0.0, 1.5, -1.5, f64::MIN_POSITIVE, f64::from_bits(1), f64::MAX, f64::MIN]
+        {
+            let state = Scalar { value };
+            assert!(Burgers::is_admissible(state, &parameters), "{value:e} is admissible");
+            let refused = Burgers::inadmissible_variable(state, &parameters);
+            assert!(refused.is_none(), "{value:e} is not refused: {refused:?}");
+        }
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let state = Scalar { value };
+            assert!(!Burgers::is_admissible(state, &parameters), "{value} is not admissible");
+            let refused = Burgers::inadmissible_variable(state, &parameters)
+                .expect("a state that is not finite is refused");
+            assert_eq!(refused.name, "u", "the variable that is not finite");
+            assert_eq!(refused.value.to_bits(), value.to_bits(), "its value");
+        }
     }
 }

@@ -145,7 +145,7 @@
         "kernels::advection::tests::every_finite_state_is_admissible",
         "kernels::burgers::tests::every_finite_state_is_admissible"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m2-hllc",
