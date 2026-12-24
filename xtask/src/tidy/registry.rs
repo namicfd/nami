@@ -1474,6 +1474,35 @@ mod tests {
         assert!(!is_planned(""), "the empty id is not planned");
     }
 
+    // Goal: the style guide tags the rules that the strict-rust plan's tidy rules and lints check,
+    // since no other check compares these tags with the tooling (ADR-20261223-0701). Each name must
+    // also be a rule or a lint that exists, so that removing a check fails here until its tag goes.
+    #[test]
+    fn strict_rust_rules_are_tagged() {
+        let root = crate::workspace_root();
+        let guide = std::fs::read_to_string(root.join(crate::tidy::STYLE_GUIDE))
+            .expect("the style guide is readable");
+        // The guide's rules start at its first section; the text before it explains the tags.
+        let (_, sections) = guide.split_once("\n## ").expect("the style guide has sections");
+        for rule_id in [
+            "assertion-shape",
+            "comment-history",
+            "crate-header",
+            "kernel-shape",
+            "markdown-title",
+            "target-cfg",
+        ] {
+            assert!(is_registered(rule_id), "`{rule_id}` is a tidy rule");
+            let tag = format!("`[tidy:{rule_id}]`");
+            assert!(sections.contains(&tag), "docs/TIGER_STYLE.md tags a rule with {tag}");
+        }
+        let lint = "nami_same_type_params";
+        let declared = crate::tidy::lints::declared(&root).expect("the lints are readable");
+        assert!(declared.iter().any(|found| found.name == lint), "`{lint}` is a dylint lint");
+        let tag = format!("`[dylint:{lint}]`");
+        assert!(sections.contains(&tag), "docs/TIGER_STYLE.md tags a rule with {tag}");
+    }
+
     // Goal: lookups see exactly the registered ids, and bans count as source rules.
     #[test]
     fn lookups_follow_the_tables() {
