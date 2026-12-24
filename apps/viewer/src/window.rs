@@ -548,7 +548,8 @@ mod platform_tests {
     }
 
     // Goal: a state larger than the desktop's display is laid out for the window it gets, not for
-    // the one it asks for. Method: gpui makes no window larger than its test display, 1920x1080.
+    // the one it asks for. Method: `Bounds::centered`, which `open` calls, cuts the size to the
+    // display's, 1920x1080 on gpui's test platform.
     #[test]
     fn a_state_larger_than_the_display_takes_the_size_of_its_window() {
         let large = WindowSize { width: 3000, height: 2000 };
