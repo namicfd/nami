@@ -9,7 +9,7 @@
 //!
 //! p̂ = (N / D)^(2γ/(γ − 1)) multiplies a rounding error of N / D by 2γ/(γ − 1), which has no
 //! limit as γ → 1. Here p̂ is measured from the lower of the two pressures. Let A be the state of
-//! the lower pressure and B the other, h = (γ − 1)/2, z = h/γ, and w = u_L − u_R the speed at
+//! the lower pressure and B the other, h = (γ − 1)/2, z = h/γ, and w = `u_L` − `u_R` the speed at
 //! which the states close in. Dividing N and D by `p_A^(−z)` gives
 //!
 //! ```text
@@ -43,19 +43,19 @@
 //! 3. *Each operation is monotone in each operand,* with a direction that the signs fix, so an
 //!    outer bound on the operands gives an outer bound on the exact result. The signs: h > 0, γ >
 //!    0, the pressures, densities and sound speeds are positive, and e ≤ 0. So an upper bound on g
-//!    needs upper bounds on w, on c_B in N and on −e, and lower bounds on c_A, on c_B in D and on 1
-//!    + e. `expm1`, `log1p`, `ln` and `√` increase. An upper bound on g gives one on p̂/p_K − 1, on
-//!    q_K, and on the distance `c_K q_K` of the wave from u_K.
+//!    needs upper bounds on w, on `c_B` in N and on −e, and lower bounds on `c_A`, on `c_B` in D
+//!    and on 1 + e. `expm1`, `log1p`, `ln` and `√` increase. An upper bound on g gives one on
+//!    `p̂/p_K` − 1, on `q_K`, and on the distance `c_K q_K` of the wave from `u_K`.
 //! 4. *The parameters are exact.* γ − 1 is exact for γ in [1, 2] (Sterbenz), and so are its half h,
 //!    which is at least 2⁻⁵³, and 2γ. Only γ + 1 rounds, and it is stepped up.
-//! 5. *Limits of the range.* A ratio p_A/p_B whose lower bound is 0 takes e = −1, below every value
-//!    of e. A lower bound on 1 + e or on c that falls below 0 is replaced by 0, which is still a
-//!    lower bound. A denominator whose lower bound is not positive, a g that overflows, a logarithm
-//!    above [`LOG_GROWTH_MAX`] or a sound speed whose upper bound overflows gives an infinite
-//!    distance, and `SignalSpeeds::UNBOUNDED`. No operation gives a NaN: infinities are only added
-//!    to finite numbers or to ∞, and only multiplied by positive ones.
+//! 5. *Limits of the range.* A ratio `p_A/p_B` whose lower bound is 0 takes e = −1, below every
+//!    value of e. A lower bound on 1 + e or on c that falls below 0 is replaced by 0, which is
+//!    still a lower bound. A denominator whose lower bound is not positive, a g that overflows, a
+//!    logarithm above [`LOG_GROWTH_MAX`] or a sound speed whose upper bound overflows gives an
+//!    infinite distance, and `SignalSpeeds::UNBOUNDED`. No operation gives a NaN: infinities are
+//!    only added to finite numbers or to ∞, and only multiplied by positive ones.
 //! 6. *p̂ ≥ p\*.* Guermond and Popov prove it for 1 < γ ≤ 5/3 (their lemma 4.3). The largest γ
-//!    accepted, the `f64` nearest 5/3, is 7.4 · 10⁻¹⁷ above it. With r = p*/p_K − 1, the velocity
+//!    accepted, the `f64` nearest 5/3, is 7.4 · 10⁻¹⁷ above it. With r = `p*/p_K` − 1, the velocity
 //!    change across a shock less that across a rarefaction to the same pressure is `c_K r³/γ · (β
 //!    (5β − 4)/24 + 0.008 r + …)` at β = (γ + 1)/(2γ), and p̂ < p* needs it to be negative. At that
 //!    γ the first term is −2.2 · 10⁻¹⁸, so it is negative only for r < 3 · 10⁻¹⁶, and then p̂ is
@@ -83,8 +83,8 @@
 //!
 //! A step is at most 2.2 · 10⁻¹⁶ of the value. Where both outer waves are rarefactions the
 //! distance `c_K` is widened by at most 1 · 10⁻¹⁵ of itself. Behind a shock the logarithm
-//! l = ln(p̂/p_A) carries a relative error of some ten steps, and an error δ of l is an error of at
-//! most δ/2 of `q_K`, so the margin grows with l. It also grows where N cancels, in two gases of
+//! l = `ln(p̂/p_A)` carries a relative error of some ten steps, and an error δ of l is an error of
+//! at most δ/2 of `q_K`, so the margin grows with l. It also grows where N cancels, in two gases of
 //! very different pressure that separate fast, whose sound speeds and velocities round.
 //!
 //! Measured on 28,000 random problems against a 100-digit exact solve, as a part of |u| plus the
@@ -97,19 +97,21 @@ use crate::euler::{EulerParameters, EulerPrimitive};
 use crate::math;
 use crate::system::SignalSpeeds;
 
-/// The largest ln(p̂/p_A), with p_A the lower pressure, for which the bounds are computed: its
+/// The largest `ln(p̂/p_A)`, with `p_A` the lower pressure, for which the bounds are computed: its
 /// exponential, 8.2 · 10³⁰⁷, is finite, and so is the distance `c_K q_K` for every finite `c_K²`.
 const LOG_GROWTH_MAX: f64 = 709.0;
 
 /// The next `f64` above a rounded result: more than the exact one (module doc, step 1).
 fn above(rounded: f64) -> f64 {
-    debug_assert!(!rounded.is_nan(), "a bound is never a NaN");
+    // An infinite bound is legitimate, so this asks for a number, not for a finite one.
+    debug_assert!(rounded.abs() <= f64::INFINITY, "a bound is a number, not a NaN");
     rounded.next_up()
 }
 
 /// The next `f64` below a rounded result: less than the exact one (module doc, step 1).
 fn below(rounded: f64) -> f64 {
-    debug_assert!(!rounded.is_nan(), "a bound is never a NaN");
+    // An infinite bound is legitimate, so this asks for a number, not for a finite one.
+    debug_assert!(rounded.abs() <= f64::INFINITY, "a bound is a number, not a NaN");
     rounded.next_down()
 }
 
@@ -175,12 +177,12 @@ struct Collision {
     low: Side,
     /// The side of the higher pressure, B.
     high: Side,
-    /// An upper bound on w = u_L − u_R.
+    /// An upper bound on w = `u_L` − `u_R`.
     closing: f64,
 }
 
 impl Collision {
-    /// An upper bound on p̂/p_A − 1, 0 where it is not positive, or ∞ where no `f64` holds it.
+    /// An upper bound on `p̂/p_A` − 1, 0 where it is not positive, or ∞ where no `f64` holds it.
     fn excess_low(self, parameters: EulerParameters) -> f64 {
         let Self { low, high, closing } = self;
         let gamma = parameters.gamma();
@@ -212,7 +214,7 @@ impl Collision {
         above(above(math::expm1(logarithm)))
     }
 
-    /// Upper bounds on p̂/p_A − 1 and p̂/p_B − 1, each 0 where it is not positive.
+    /// Upper bounds on `p̂/p_A` − 1 and `p̂/p_B` − 1, each 0 where it is not positive.
     fn excesses(self, parameters: EulerParameters) -> [f64; 2] {
         let excess_low = self.excess_low(parameters);
         debug_assert!(excess_low >= 0.0, "only the positive part of the excess counts");
@@ -239,25 +241,27 @@ pub(super) fn wave_bounds(
     right: EulerPrimitive,
     parameters: EulerParameters,
 ) -> SignalSpeeds {
-    let (left, right) = (Side::new(left, parameters), Side::new(right, parameters));
-    let closing = above(left.normal - right.normal);
+    let (side_left, side_right) = (Side::new(left, parameters), Side::new(right, parameters));
+    let closing = above(side_left.normal - side_right.normal);
     debug_assert!(closing.is_finite(), "admissible velocities have finite squares");
-    let left_lower = if left.pressure < right.pressure {
+    let left_lower = if side_left.pressure < side_right.pressure {
         true
-    } else if right.pressure < left.pressure {
+    } else if side_right.pressure < side_left.pressure {
         false
     } else {
-        left.density <= right.density
+        side_left.density <= side_right.density
     };
     let (excess_left, excess_right) = if left_lower {
-        let [low, high] = Collision { low: left, high: right, closing }.excesses(parameters);
+        let [low, high] =
+            Collision { low: side_left, high: side_right, closing }.excesses(parameters);
         (low, high)
     } else {
-        let [low, high] = Collision { low: right, high: left, closing }.excesses(parameters);
+        let [low, high] =
+            Collision { low: side_right, high: side_left, closing }.excesses(parameters);
         (high, low)
     };
-    let lower = below(left.normal - left.wave_distance(excess_left, parameters));
-    let upper = above(right.normal + right.wave_distance(excess_right, parameters));
+    let lower = below(side_left.normal - side_left.wave_distance(excess_left, parameters));
+    let upper = above(side_right.normal + side_right.wave_distance(excess_right, parameters));
     // `below` turns −∞ into itself and `above` keeps ∞, so an infinite distance stays infinite.
     if lower.is_finite() & upper.is_finite() {
         SignalSpeeds { lower, upper }
@@ -470,20 +474,20 @@ mod tests {
     // Goal: where p̂ or the bound on a sound speed is too large for an `f64`, the bounds are the
     // unbounded ones, in every build, with no panic, and LLF and HLLE refuse the face by their
     // flags. Method: the issue's streams at ±1000 and γ = 1.001, whose ln(p̂/p) is 811; a sound
-    // speed whose square is the largest `f64`; and pressures further apart than an `f64`'s range,
-    // at a γ so near 1 that the cruder bound on their ratio leaves no finite p̂. Just inside, at
-    // ±846, where ln(p̂/p) is 706, the bounds are finite.
+    // speed whose square is one step below the largest `f64`; and pressures further apart than an
+    // `f64`'s range, at a γ so near 1 that the cruder bound on their ratio leaves no finite p̂.
+    // Just inside, at ±846, where ln(p̂/p) is 706, the bounds are finite.
     #[test]
     fn a_pressure_too_large_for_an_f64_is_unbounded() {
         let tiny = 1.0 / 1024.0;
         let cases = [
             (1.001, [[1.0, 1000.0, 1.0], [1.0, -1000.0, 1.0]]),
-            (1.5, [[tiny, 0.0, tiny * (f64::MAX / 1.5)], [1.0, 0.0, 1.0]]),
+            (1.5, [[tiny, 0.0, tiny * (f64::MAX / 1.5).next_down()], [1.0, 0.0, 1.0]]),
             (1.001, [[1.0, 0.0, 1.0e-320], [1.0, 0.0, 1.0e300]]),
         ];
-        for (gamma, [left, right]) in cases {
+        for (gamma, sides) in cases {
             let parameters = EulerParameters::new(gamma);
-            let (left, right) = (state(left), state(right));
+            let [left, right] = sides.map(state);
             let speeds = wave_bounds(left, right, parameters);
             assert!(speeds.is_unbounded(), "{left:?}, {right:?}: {speeds:?}");
             let llf = <LocalLaxFriedrichs as RiemannSolver<Euler>>::flux(left, right, &parameters);

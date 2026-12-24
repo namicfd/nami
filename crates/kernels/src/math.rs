@@ -88,9 +88,10 @@ pub fn pow(Power { base, exponent }: Power) -> f64 {
     power
 }
 
-/// ln(1 + `value`) for a finite value above −1, without the rounding of the sum, so that a small
-/// value keeps all its digits. The bits are those of `libm::log1p` on every platform, whose result
-/// need not be the correctly rounded one.
+/// ln(1 + `value`) for a finite value above −1, without the rounding of the sum.
+///
+/// A small value so keeps all its digits. The bits are those of `libm::log1p` on every platform,
+/// whose result need not be the correctly rounded one.
 #[must_use]
 pub fn log1p(value: f64) -> f64 {
     assert!(value.is_finite(), "log1p argument must be finite, got {value}");
@@ -100,8 +101,9 @@ pub fn log1p(value: f64) -> f64 {
     logarithm
 }
 
-/// e to the power of a finite `exponent`, less 1, without the rounding of the difference, so that
-/// a small exponent keeps all its digits. The bits are those of `libm::expm1` on every platform,
+/// e to the power of a finite `exponent`, less 1, without the rounding of the difference.
+///
+/// A small exponent so keeps all its digits. The bits are those of `libm::expm1` on every platform,
 /// whose result need not be the correctly rounded one.
 ///
 /// A power too large for an `f64` fails here instead of returning an infinity.

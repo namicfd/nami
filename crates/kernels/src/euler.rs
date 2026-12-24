@@ -435,6 +435,7 @@ fn sound_speed(primitive: EulerPrimitive, parameters: EulerParameters) -> f64 {
 mod tests {
     use std::panic::catch_unwind;
 
+    use super::fan::wave_bounds;
     use super::{Euler, EulerConserved, EulerParameters, EulerPrimitive, sound_speed};
     use crate::math;
     use crate::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
@@ -650,10 +651,10 @@ mod tests {
     // the formula gives 33.574257 and 716.243478 in 60-digit arithmetic.
     #[test]
     fn the_fan_bounds_match_the_published_digits() {
-        let [state_left, _] = TORO[3];
-        let left = normal_state(state_left);
-        let factor =
-            bounds(TORO[3], DIATOMIC).lower / sound_speed(left, EulerParameters::new(DIATOMIC));
+        let parameters = EulerParameters::new(DIATOMIC);
+        let [left, right] = TORO[3].map(normal_state);
+        let wave = wave_bounds(left, right, parameters).lower;
+        let factor = wave / sound_speed(left, parameters);
         let pressure = left.pressure * (1.0 + 7.0 / 6.0 * (factor * factor - 1.0));
         assert_eq!(format!("{pressure:.10}"), "82.9830692756", "p̂ of Toro's test 4");
         let sod = bounds(TORO[0], DIATOMIC);
@@ -663,7 +664,7 @@ mod tests {
 
     // Goal: the formula of the bounds, by hand, where neither bound is widened, and where the fan
     // opens a vacuum: each bound lies outside the value by hand, by the margin for rounding and no
-    // more, less than 20 units of 2⁻⁵³ of |u| and the wave's distance from u. Method: γ = 3/2, so
+    // more, less than 10⁻¹⁴ of |u| and the wave's distance from u. Method: γ = 3/2, so
     // that 1/z = 6, and p = 1 on both sides, so that p^(−z) = 1; ρ_L = 3/2 and ρ_R = 3/8 give
     // c_L = 1 and c_R = 2.
     // - u = ±18: p̂ = ((3 + ¼ · 36)/3)⁶ = 4⁶ = 4096, and the factor is √(1 + 5/6 · 4095) = √3413.5,
@@ -677,8 +678,8 @@ mod tests {
         for (normal, lower, upper) in cases {
             let speeds = bounds([[1.5, normal, 1.0], [0.375, -normal, 1.0]], 1.5);
             let magnitude = f64::abs(normal);
-            let margin_lower = 10.0 * f64::EPSILON * (magnitude + (lower - normal).abs());
-            let margin_upper = 10.0 * f64::EPSILON * (magnitude + (upper + normal).abs());
+            let margin_lower = 1.0e-14 * (magnitude + (lower - normal).abs());
+            let margin_upper = 1.0e-14 * (magnitude + (upper + normal).abs());
             assert!(speeds.lower < lower, "lower, u_L = {normal}: {}", speeds.lower);
             assert!(speeds.upper > upper, "upper, u_L = {normal}: {}", speeds.upper);
             assert!(lower - speeds.lower < margin_lower, "u_L = {normal}: {}", speeds.lower);

@@ -1308,9 +1308,12 @@ fn row_checks_failed<C: Combination>(
         let cell = CellPosition { row, along_x };
         let left = SystemOf::<C>::primitive_load(|index| gather(left_rows, index, cell));
         let right = SystemOf::<C>::primitive_load(|index| gather(right_rows, index, cell));
-        let (left, right) =
-            (left.to_face_frame(frame.direction), right.to_face_frame(frame.direction));
-        SystemOf::<C>::signal_speeds(left, right, &frame.face).is_unbounded()
+        let speeds = SystemOf::<C>::signal_speeds(
+            left.to_face_frame(frame.direction),
+            right.to_face_frame(frame.direction),
+            &frame.face,
+        );
+        speeds.is_unbounded()
     });
     let cell = unbounded.map(|along_x| {
         [
@@ -1502,7 +1505,7 @@ mod tests {
     use core::marker::PhantomData;
 
     use base::index::{CellCount, CellIndex};
-    use base::rows::{RowPosition, VariableIndex};
+    use base::rows::{RowPosition, VariableCount, VariableIndex};
     use kernels::advection::{Advection, AdvectionParameters, Scalar};
     use kernels::coordinates::{Cartesian, CellPosition};
     use kernels::integrator::{FORWARD_EULER, Stage, Table};
@@ -1525,7 +1528,7 @@ mod tests {
         AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
         AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
         AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, Boundary, Combination, Problem,
-        VariableCount, Variables,
+        Variables,
     };
 
     /// The velocity along x.
