@@ -3,8 +3,9 @@
 //!
 //! A [`State`] is all that decides what the app shows: the view, the window's size, the runs that
 //! the profile view overlays, the file that the scalars view plots, what the compare view compares,
-//! and the runs whose errors the convergence view plots. An [`Action`] is what a person or a script
-//! does to it. The switcher, a bar above the scene, names every view of [`ViewKind::ALL`].
+//! the runs whose errors the convergence view plots, and the run of the space-time view. An
+//! [`Action`] is what a person or a script does to it. The switcher, a bar above the scene, names
+//! every view of [`ViewKind::ALL`].
 
 use std::path::PathBuf;
 
@@ -20,6 +21,7 @@ use crate::views::compare::Comparison;
 use crate::views::convergence::Study;
 use crate::views::profile::{Overlay, Profiles, SLIDER_HEIGHT};
 use crate::views::scalars::{OpenScalars, ScalarsChoice};
+use crate::views::spacetime::Diagram;
 
 /// The height of the view switcher's bar above the scene, in logical pixels.
 pub const BAR_HEIGHT: u16 = 28;
@@ -52,12 +54,20 @@ pub enum ViewKind {
     Compare,
     /// The errors of runs of one problem against their cell counts, with the fitted orders.
     Convergence,
+    /// A run's profiles at every output time, as a raster with a colourbar.
+    SpaceTime,
 }
 
 impl ViewKind {
     /// Every view, in the switcher's order.
-    pub const ALL: [Self; 5] =
-        [Self::Profile, Self::Test, Self::Scalars, Self::Compare, Self::Convergence];
+    pub const ALL: [Self; 6] = [
+        Self::Profile,
+        Self::Test,
+        Self::Scalars,
+        Self::Compare,
+        Self::Convergence,
+        Self::SpaceTime,
+    ];
 
     /// The view's name, in the switcher, in scripts and in the state's JSON.
     #[must_use]
@@ -68,6 +78,7 @@ impl ViewKind {
             Self::Scalars => "scalars",
             Self::Compare => "compare",
             Self::Convergence => "convergence",
+            Self::SpaceTime => "spacetime",
         }
     }
 
@@ -100,6 +111,8 @@ pub enum Action {
     Compare(Comparison),
     /// Shows the errors of runs of one problem against their cell counts.
     Convergence(Study),
+    /// Shows a run's profiles at every output time.
+    SpaceTime(Diagram),
     /// Writes the current scene as SVG to a file. It leaves the state as it is.
     Export(PathBuf),
 }
@@ -119,6 +132,8 @@ pub struct State {
     pub compare: Option<Comparison>,
     /// The runs whose errors the convergence view plots, once some are named.
     pub convergence: Option<Study>,
+    /// What the space-time view shows, once a run is named.
+    pub spacetime: Option<Diagram>,
 }
 
 impl State {
@@ -133,6 +148,7 @@ impl State {
             scalars: None,
             compare: None,
             convergence: None,
+            spacetime: None,
         }
     }
 
@@ -142,8 +158,8 @@ impl State {
     /// # Errors
     ///
     /// Runs or a scalars file that cannot be opened, or a time without open runs or past the
-    /// slider's last. The runs of a comparison or a convergence are not opened here, but by
-    /// [`State::scene`].
+    /// slider's last. The runs of a comparison, a convergence or a space-time diagram are
+    /// not opened here, but by [`State::scene`].
     pub fn after(&self, action: &Action) -> Result<Self> {
         let before = self.clone();
         let after = match action {
@@ -165,6 +181,9 @@ impl State {
             }
             Action::Convergence(study) => {
                 Self { view: ViewKind::Convergence, convergence: Some(study.clone()), ..before }
+            }
+            Action::SpaceTime(diagram) => {
+                Self { view: ViewKind::SpaceTime, spacetime: Some(diagram.clone()), ..before }
             }
             Action::Export(_) => before,
         };
@@ -214,24 +233,37 @@ impl State {
         self.convergence.as_ref().context(missing)
     }
 
+    /// What the space-time view shows.
+    ///
+    /// # Errors
+    ///
+    /// No run is named; the message says how to name one.
+    fn open_diagram(&self) -> Result<&Diagram> {
+        let missing = "no space-time diagram is open: open one with \
+                       `spacetime <output> <variable> <run>`";
+        self.spacetime.as_ref().context(missing)
+    }
+
     /// The scene that the state shows below the switcher's bar, and below the slider of the
-    /// profile view, its text measured by `measure`. The profile view, the compare view and the
-    /// convergence view read their runs' files.
+    /// profile view, its text measured by `measure`. The profile view, the compare view, the
+    /// convergence view and the space-time view read their runs' files.
     ///
     /// # Errors
     ///
     /// The window is too small to hold the bar, the slider and the view's scene, or the profile
     /// view has no open run, or runs that [`Profiles::plot`] refuses, or the scalars view has no
     /// open file, or the compare view has nothing to compare or what [`Comparison::plot`] refuses,
-    /// or the convergence view has no runs or some that [`Study::plot`] refuses, or values that no
-    /// axis covers.
+    /// or the convergence view has no runs or some that [`Study::plot`] refuses, or the space-time
+    /// view has no run or one that [`Diagram::scene`] refuses, or values that no axis covers.
     pub fn scene<M: MeasureText>(&self, measure: &M) -> Result<Scene> {
         let WindowSize { width, height } = self.window;
         let above = match self.view {
             ViewKind::Profile => BAR_HEIGHT + SLIDER_HEIGHT,
-            ViewKind::Test | ViewKind::Scalars | ViewKind::Compare | ViewKind::Convergence => {
-                BAR_HEIGHT
-            }
+            ViewKind::Test
+            | ViewKind::Scalars
+            | ViewKind::Compare
+            | ViewKind::Convergence
+            | ViewKind::SpaceTime => BAR_HEIGHT,
         };
         ensure!(width > 0, "a window {width}x{height} has no room for a scene");
         ensure!(height > above, "a window {width}x{height} has no room below its controls");
@@ -242,6 +274,10 @@ impl State {
             ViewKind::Scalars => self.open_scalars()?.plot(size, u32::from(width)),
             ViewKind::Compare => self.open_comparison()?.plot(size, u32::from(width))?,
             ViewKind::Convergence => self.open_study()?.plot(size)?,
+            // A diagram is a raster, not a plot of series, and lays out its own scene.
+            ViewKind::SpaceTime => {
+                return self.open_diagram()?.scene(size, u32::from(width), measure);
+            }
         };
         let scene = lay_out(&plot, measure)?.scene;
         assert!(!scene.items.is_empty(), "a view draws something");
@@ -329,7 +365,8 @@ mod tests {
         let error = ViewKind::from_name("nothing").expect_err("no such view");
         assert_eq!(
             error.to_string(),
-            "unknown view \"nothing\"; the views are: profile, test, scalars, compare, convergence",
+            "unknown view \"nothing\"; the views are: \
+             profile, test, scalars, compare, convergence, spacetime",
             "named"
         );
     }
