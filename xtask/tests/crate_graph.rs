@@ -509,8 +509,8 @@ fn bazel_mismatches(
 // Goal: every package's BUILD.bazel lists exactly its path dependencies, normal and dev. A
 // missing one fails the build already; an extra one, such as `//xtask:xtask_lib` left in
 // taskui's, builds fine and keeps the relink. Method: compare the BUILD files with
-// `cargo metadata`, reading the files rather than running `bazel query`: acceptance tests run
-// under cargo, where Bazel is not an input.
+// `cargo metadata`, reading the files rather than running `bazel query`: the test runs in Bazel's
+// sandbox, where Bazel itself is not an input.
 #[test]
 fn bazel_workspace_deps_match_the_path_dependencies() {
     let root = xtask::unmutated_root();

@@ -518,7 +518,7 @@ mod tests {
         QueueEntry, Services, flips, only_passes_set, pull_of_message, queue_entry, reopened,
         task_of_branch,
     };
-    use crate::task::acceptance::Nextest;
+    use crate::task::acceptance::{Gate, Runner};
     use crate::task::plan::Task;
     use crate::task::pulls::{GhProcess, GitHubPulls};
 
@@ -632,7 +632,7 @@ mod tests {
         let root = Path::new("checkout");
         let cli = GhProcess::new(root);
         let pulls = GitHubPulls::new(&cli);
-        let tests = Nextest::new(root);
+        let tests = Runner::new(root, Gate::Local);
         let services = Services { pulls: &pulls, tests: &tests };
         assert_eq!(format!("{services:?}"), "Services { .. }");
         assert_eq!(format!("{services:#?}"), "Services { .. }", "with no field, `#` adds no lines");

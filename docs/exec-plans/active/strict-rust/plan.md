@@ -35,8 +35,9 @@ built, not what holds now.
 ## Rules for every task
 
 - **A lint or rule lands with its firings fixed,** in the same PR, in every crate it applies to
-  (AGENTS.md, When a check is missing). A style rule applies to `crates/` and `apps/`, not to the
-  tools (ADR-20261223-0701). Never narrow it to make it pass.
+  (AGENTS.md, When a check is missing). A new style rule applies to `crates/` and `apps/`, not
+  to the tools; some older ones still read the tools too (ADR-20261223-0701, point 3). Never
+  narrow a rule to make it pass.
 - **A task with parts puts each part in commits of its own,** in the order of its section, so
   that a reviewer can read them one at a time.
 - **A new clippy lint or ban gets a planted violation** in the harness of guardrails task

@@ -55,8 +55,8 @@ rust_library(
     ],
 )
 
-# Clippy on the library and its test code, warnings denied, as `just clippy` runs it in
-# lints/ with `--all-targets`: on the nightly, so only --config=dylint builds it
+# Clippy on the library and its test code, warnings denied: on the nightly, so only
+# --config=dylint builds it
 # (bazel/check.sh, bazel/check-full.sh).
 rust_clippy(
     name = "clippy",
