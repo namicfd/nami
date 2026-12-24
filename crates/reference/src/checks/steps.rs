@@ -9,7 +9,7 @@
 //! `super::invariants`, each bound that holds is the `if` branch, so a NaN fails.
 
 use super::contracts::Contract;
-use super::{Case, Check, Failure, each_run};
+use super::{Case, Check, Failure, Run, Shared, each_run};
 use crate::thresholds::STEP_RULE_ROUNDING;
 
 /// The most steps a run may take: far above the steps of any reference run, such as the
@@ -108,6 +108,26 @@ where
     Ok(())
 }
 
+/// Drives `scheme` along `course` ([`drive`]), and returns the steps in order.
+///
+/// # Errors
+///
+/// The failure of [`Stepwise::step`].
+pub(super) fn drive_through<C: Stepwise>(
+    scheme: &mut C,
+    course: Course<'_>,
+) -> Result<Box<[Stride]>, Failure> {
+    let mut strides = Vec::new();
+    drive(scheme, course, |stride, _| {
+        strides.push(stride);
+        Ok(())
+    })?;
+    assert!(strides.iter().all(|stride| stride.driven >= 1), "each step was driven");
+    let ordered = strides.is_sorted_by(|before, after| before.driven < after.driven);
+    assert!(ordered, "the steps are in the order driven");
+    Ok(strides.into())
+}
+
 /// Drives a new scheme of `problem` one step at a time to the case's end time, and calls `body`
 /// with each step, the averages after it and the run's name, stopping at the first failure.
 /// Returns the time reached, as [`drive`] leaves it.
@@ -136,6 +156,47 @@ where
     Ok(reached)
 }
 
+/// Judges each step of the run of `problem` to the case's end time with the verdict of `check`, the
+/// step rule or the wave-speed bound, stopping at the first failure, and returns the time reached.
+/// The steps are those of the run in `place`, if the report's checks have finished it.
+///
+/// Otherwise this drives a run of its own, and judges each step before it takes the next, so that
+/// a step that breaks its rule fails as that and not as the state that it leads to.
+///
+/// # Errors
+///
+/// The failure of [`Stepwise::step`], or of `check` with the verdict's phrase.
+fn judge_strides<C: Stepwise>(
+    case: &Case<C::Initial>,
+    problem: &C::Problem<'_>,
+    check: Check,
+    place: Option<&Run>,
+) -> Result<f64, Failure> {
+    assert!(case.end_time() > 0.0, "a run ends after time 0");
+    let judge = |stride: Stride, context: &str| {
+        let verdict = if check == Check::StepRule {
+            stride_verdict(stride, case.end_time(), C::SPEED)
+        } else {
+            assert_eq!(check, Check::WaveSpeedBound, "the other check that judges the steps");
+            bound_verdict(stride, C::SPEED)
+        };
+        verdict.map_err(|message| Failure { check, message: format!("{context}: {message}") })
+    };
+    let Some(ended) = place else {
+        return each_step::<C, _>(case, problem, check, |stride, _, context| {
+            judge(stride, context)
+        });
+    };
+    let context = C::describe(problem, case.label());
+    assert!(!context.is_empty(), "a failure names its run");
+    for stride in &ended.strides {
+        judge(*stride, &context)?;
+    }
+    let last = ended.strides.last().expect("a run to a time after 0 takes a step");
+    assert!(last.end.is_finite(), "a finished run ends at a finite time");
+    Ok(last.end)
+}
+
 /// Each step but the last is ν Δx / s of the state it starts from, τ = ν / (N s), with s its
 /// largest signal speed, within 4ε (τ + t) from both sides, with t the time it ends at
 /// (`crate::thresholds::STEP_RULE_ROUNDING`), and for Euler the round-off of s beside it
@@ -147,16 +208,16 @@ where
 /// with it the margins that grow with the count; the upper bound a step longer than the CFL
 /// limit of the configured ν. A scheme whose count differs from the steps the check drove fails
 /// too, though the margins count the driven steps, since the count is part of the contract.
-pub(super) fn step_rule<C: Stepwise>(cases: &[Case<C::Initial>]) -> Result<(), Failure> {
+pub(super) fn step_rule<C: Stepwise>(
+    cases: &[Case<C::Initial>],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the step rule runs at least one case");
     let check = Check::StepRule;
-    each_run::<C, _>(cases, |case, problem| {
+    each_run::<C, _>(cases, shared, |case, problem, place| {
         let end_time = case.end_time();
-        let reached = each_step::<C, _>(case, &problem, check, |stride, _, context| {
-            assert!(stride.speed >= 0.0, "a largest speed is not negative");
-            stride_verdict(stride, end_time, C::SPEED)
-                .map_err(|message| Failure { check, message: format!("{context}: {message}") })
-        })?;
+        let reached = judge_strides::<C>(case, &problem, check, place.as_ref())?;
+        assert!(reached.is_finite(), "each step ends at a finite time");
         if reached.to_bits() == end_time.to_bits() {
             Ok(())
         } else {
@@ -174,10 +235,12 @@ pub(super) fn step_rule<C: Stepwise>(cases: &[Case<C::Initial>]) -> Result<(), F
 /// Whether one step keeps the step rule toward `end_time`, and if not, why, as a phrase for an
 /// `ERROR` line that names the largest signal speed `speed`.
 fn stride_verdict(stride: Stride, end_time: f64, speed: &str) -> Result<(), String> {
-    let Stride { full, full_slack, start, end, steps, driven, .. } = stride;
+    let Stride { speed: largest, full, full_slack, start, end, steps, driven, .. } = stride;
+    assert!(largest >= 0.0, "a largest speed is not negative");
     assert!(driven >= 1, "a step was driven");
     assert!(end_time > 0.0, "the run ends after time 0");
     assert!(full_slack >= 0.0, "round-off has a size");
+    assert!(!speed.is_empty(), "the speed has a name");
     if steps != driven {
         return Err(format!("the scheme counts {steps} steps after step {driven}"));
     }
@@ -207,27 +270,32 @@ fn stride_verdict(stride: Stride, end_time: f64, speed: &str) -> Result<(), Stri
 /// In each step, the scheme's wave-speed bound is at least the largest signal speed of the state
 /// the step starts from, which `reference` reads from the averages before the step: exactly for
 /// Burgers, and up to the round-off of that speed for Euler ([`Stride::speed_slack`]).
-pub(super) fn wave_speed_bound<C: Stepwise>(cases: &[Case<C::Initial>]) -> Result<(), Failure> {
+pub(super) fn wave_speed_bound<C: Stepwise>(
+    cases: &[Case<C::Initial>],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the wave-speed check runs at least one case");
     let check = Check::WaveSpeedBound;
-    each_run::<C, _>(cases, |case, problem| {
-        each_step::<C, _>(case, &problem, check, |stride, _, context| {
-            let Stride { speed, speed_slack, bound, driven, .. } = stride;
-            assert!(speed >= 0.0, "a largest speed is not negative");
-            assert!(speed_slack >= 0.0, "round-off has a size");
-            if bound >= speed - speed_slack {
-                Ok(())
-            } else {
-                Err(Failure {
-                    check,
-                    message: format!(
-                        "{context}: in step {driven} the wave-speed bound {bound:e} is below \
-                         {} = {speed:e} of the state it starts from",
-                        C::SPEED,
-                    ),
-                })
-            }
-        })
-        .map(|_reached| ())
+    each_run::<C, _>(cases, shared, |case, problem, place| {
+        judge_strides::<C>(case, &problem, check, place.as_ref()).map(|_reached| ())
     })
+}
+
+/// Whether the wave-speed bound of one step is at least the largest signal speed of the state it
+/// starts from, up to round-off, and if not, why, as a phrase for an `ERROR` line that names that
+/// speed `name`.
+fn bound_verdict(stride: Stride, name: &str) -> Result<(), String> {
+    let Stride { speed, speed_slack, bound, driven, .. } = stride;
+    assert!(speed >= 0.0, "a largest speed is not negative");
+    assert!(speed_slack >= 0.0, "round-off has a size");
+    assert!(driven >= 1, "a step was driven");
+    assert!(!name.is_empty(), "the speed has a name");
+    if bound >= speed - speed_slack {
+        Ok(())
+    } else {
+        Err(format!(
+            "in step {driven} the wave-speed bound {bound:e} is below {name} = {speed:e} of the \
+             state it starts from",
+        ))
+    }
 }

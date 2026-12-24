@@ -8,23 +8,26 @@
 use base::index::CellCount;
 
 use super::contracts::{Contract, named, rows};
-use super::{Case, Check, Failure, Run, each_run, run};
+use super::{Case, Check, Failure, Run, Shared, each_run, finished, run};
 use crate::contract::{Axis, Boundary, InitialAverages};
 
-/// Two runs of the same problem, on two new schemes, give the same averages, steps and
-/// wave-speed bound, bitwise.
-pub(super) fn determinism<C: Contract>(cases: &[Case<C::Initial>]) -> Result<(), Failure> {
+/// Two runs of the same problem, on two schemes, give the same averages, steps and wave-speed
+/// bound, bitwise. The second is always a new run of this check, never a shared one.
+pub(super) fn determinism<C: Contract>(
+    cases: &[Case<C::Initial>],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the determinism check runs at least one case");
-    each_run::<C, _>(cases, |case, problem| {
-        let first = run::<C>(&problem, case.end_time(), Check::Determinism, case.label())?;
+    each_run::<C, _>(cases, shared, |case, problem, place| {
+        let first = finished::<C>(place, &problem, case, Check::Determinism)?;
         let second = run::<C>(&problem, case.end_time(), Check::Determinism, case.label())?;
         assert_eq!(first.averages.len(), second.averages.len(), "both runs keep the cells");
         let context = C::describe(&problem, case.label());
-        compare::<C>(&first, &second.averages, Relation::Same).map_err(|difference| Failure {
+        compare::<C>(first, &second.averages, Relation::Same).map_err(|difference| Failure {
             check: Check::Determinism,
             message: format!("{context}: a second run differs, {difference}"),
         })?;
-        same_steps(&first, &second, Check::Determinism, &context)?;
+        same_steps(first, &second, Check::Determinism, &context)?;
         if first.wave_speed.to_bits() == second.wave_speed.to_bits() {
             Ok(())
         } else {
@@ -46,20 +49,23 @@ pub(super) fn determinism<C: Contract>(cases: &[Case<C::Initial>]) -> Result<(),
 /// negated; for Euler the initial data reversed and only the normal momentum negated, since
 /// (ρ, −u, v, w, p)(1 − x, t) solves the Euler equations when (ρ, u, v, w, p)(x, t) does, with
 /// the averages compared alike.
-pub(super) fn mirror_symmetry<C: Contract>(cases: &[Case<C::Initial>]) -> Result<(), Failure> {
+pub(super) fn mirror_symmetry<C: Contract>(
+    cases: &[Case<C::Initial>],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the mirror check runs at least one case");
-    each_run::<C, _>(cases, |case, problem| {
+    each_run::<C, _>(cases, shared, |case, problem, place| {
         let check = Check::MirrorSymmetry;
-        let forward = run::<C>(&problem, case.end_time(), check, case.label())?;
+        let forward = finished::<C>(place, &problem, case, check)?;
         let initial_mirrored = C::mirror_initial(C::initial(&problem));
         assert_eq!(initial_mirrored.cells(), C::initial(&problem).cells(), "the cells are kept");
         let mirror = C::mirror(&problem, &initial_mirrored);
         let mirrored = run::<C>(&mirror, case.end_time(), check, case.label())?;
         let context = C::describe(&problem, case.label());
-        compare::<C>(&forward, &mirrored.averages, Relation::Mirror).map_err(|difference| {
+        compare::<C>(forward, &mirrored.averages, Relation::Mirror).map_err(|difference| {
             Failure { check, message: format!("{context}: the mirrored run differs, {difference}") }
         })?;
-        same_steps(&forward, &mirrored, check, &context)
+        same_steps(forward, &mirrored, check, &context)
     })
 }
 
@@ -70,11 +76,14 @@ pub(super) fn mirror_symmetry<C: Contract>(cases: &[Case<C::Initial>]) -> Result
 /// Each of the three runs must also lie along its problem's axis, N cells along it and one along
 /// each other axis, as the scheme reports them: else a scheme that ignored the axis and always
 /// ran along x would pass, its three runs being one run.
-pub(super) fn rotation<C: Contract>(cases: &[Case<C::Initial>]) -> Result<(), Failure> {
+pub(super) fn rotation<C: Contract>(
+    cases: &[Case<C::Initial>],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the rotation check runs at least one case");
-    each_run::<C, _>(cases, |case, problem| {
-        let along_x = run::<C>(&problem, case.end_time(), Check::Rotation, case.label())?;
-        lies_along::<C>(&along_x, &problem, &C::describe(&problem, case.label()))?;
+    each_run::<C, _>(cases, shared, |case, problem, place| {
+        let along_x = finished::<C>(place, &problem, case, Check::Rotation)?;
+        lies_along::<C>(along_x, &problem, &C::describe(&problem, case.label()))?;
         for axis in [Axis::AlongY, Axis::AlongZ] {
             let turned = C::turn_initial(C::initial(&problem), axis);
             let rotated = C::along(&problem, &turned, axis);
@@ -83,11 +92,11 @@ pub(super) fn rotation<C: Contract>(cases: &[Case<C::Initial>]) -> Result<(), Fa
             let context = C::describe(&rotated, case.label());
             lies_along::<C>(&along, &rotated, &context)?;
             let turned_back = C::turned_back(&along.averages, axis);
-            compare::<C>(&along_x, &turned_back, Relation::Same).map_err(|difference| Failure {
+            compare::<C>(along_x, &turned_back, Relation::Same).map_err(|difference| Failure {
                 check: Check::Rotation,
                 message: format!("{context}: differs from the run along x, {difference}"),
             })?;
-            same_steps(&along_x, &along, Check::Rotation, &context)?;
+            same_steps(along_x, &along, Check::Rotation, &context)?;
         }
         Ok(())
     })
@@ -110,10 +119,11 @@ pub(super) fn rotation<C: Contract>(cases: &[Case<C::Initial>]) -> Result<(), Fa
 /// (`crate::burgers::cases`).
 pub(super) fn translation_invariance<C: Contract>(
     cases: &[Case<C::Initial>],
+    shared: &mut Shared,
 ) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "translation invariance runs at least one case");
     let mut periodic_runs = 0_u32;
-    each_run::<C, _>(cases, |case, problem| {
+    each_run::<C, _>(cases, shared, |case, problem, place| {
         let check = Check::TranslationInvariance;
         if C::boundary(&problem) != Boundary::Periodic {
             return Ok(());
@@ -127,7 +137,7 @@ pub(super) fn translation_invariance<C: Contract>(
         let label = case.label();
         assert!(moves, "half a period moves the data of {label}, so the second run is another");
         let translated = C::translated(&problem, &initial_moved);
-        let forward = run::<C>(&problem, case.end_time(), check, case.label())?;
+        let forward = finished::<C>(place, &problem, case, check)?;
         let moved = run::<C>(&translated, case.end_time(), check, case.label())?;
         let context = C::describe(&problem, case.label());
         for ((variable, row), (_, row_moved)) in
@@ -138,7 +148,7 @@ pub(super) fn translation_invariance<C: Contract>(
                 Failure { check, message }
             })?;
         }
-        same_steps(&forward, &moved, check, &context)
+        same_steps(forward, &moved, check, &context)
     })?;
     assert!(periodic_runs > 0, "translation invariance needs a periodic case");
     Ok(())

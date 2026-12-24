@@ -13,9 +13,9 @@
 use base::index::CellCount;
 
 use super::contracts::{Contract, Reading, Total, Variable};
-use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive};
+use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive_through};
 use super::symmetry::Comparison;
-use super::{Case, Check, Failure, each_run, run};
+use super::{Case, Check, Failure, Shared, each_run, finished};
 use crate::contract::{
     Axis, Boundary, Courant, EulerInitial, EulerProblem, EulerScheme, EulerVariable, Method,
     System, euler_row, pressure,
@@ -38,13 +38,15 @@ const ROOT_ITERATIONS_MAX: u32 = 60;
 ///
 /// The wrapper makes the comparison after every step of every check ([`SteppedEuler`]), so this
 /// check runs each case to its end and passes on what it finds.
-pub(super) fn admissible<S: EulerScheme>(cases: &[Case<EulerInitial>]) -> Result<(), Failure> {
+pub(super) fn admissible<S: EulerScheme>(
+    cases: &[Case<EulerInitial>],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the admissibility check runs at least one case");
-    each_run::<SteppedEuler<S>, _>(cases, |case, problem| {
-        let check = Check::Admissible;
-        let finished = run::<SteppedEuler<S>>(&problem, case.end_time(), check, case.label())?;
+    each_run::<SteppedEuler<S>, _>(cases, shared, |case, problem, place| {
+        let ended = finished::<SteppedEuler<S>>(place, &problem, case, Check::Admissible)?;
         let (axis, gamma) = (problem.axis(), problem.gamma());
-        let inadmissible = inadmissible_cell(&finished.averages, axis, gamma);
+        let inadmissible = inadmissible_cell(&ended.averages, axis, gamma);
         assert_eq!(inadmissible, None, "the wrapper judged the state the run ended at");
         Ok(())
     })
@@ -473,15 +475,25 @@ impl<S: EulerScheme> Contract for SteppedEuler<S> {
         }
     }
 
-    fn advance_to(&mut self, time: f64, check: Check, context: &str) -> Result<(), Failure> {
-        drive(self, Course { time, steps_most: STEP_LIMIT, check, context }, |_, _| Ok(()))
+    fn advance_to(
+        &mut self,
+        time: f64,
+        check: Check,
+        context: &str,
+    ) -> Result<Box<[Stride]>, Failure> {
+        drive_through(self, Course { time, steps_most: STEP_LIMIT, check, context })
     }
 
     /// On an outflow run, stops before the first step in which a signal of the scheme could have
     /// crossed the far cells to a face: through step n nothing has, for n times the cells crossed
     /// per step ([`reach_per_step`]) up to the far cells. Till then each face's flux is that of its
     /// far state.
-    fn advance_accounted(&mut self, time: f64, check: Check, context: &str) -> Result<(), Failure> {
+    fn advance_accounted(
+        &mut self,
+        time: f64,
+        check: Check,
+        context: &str,
+    ) -> Result<Box<[Stride]>, Failure> {
         let Check::Conservation { method } = check else {
             unreachable!("only conservation accounts for the totals, not {check}")
         };
@@ -490,7 +502,7 @@ impl<S: EulerScheme> Contract for SteppedEuler<S> {
             Boundary::Outflow => {
                 let steps_most = self.far.div_euclid(reach_per_step(method));
                 assert!(steps_most >= 1, "{context}: the far states last at least one step");
-                drive(self, Course { time, steps_most, check, context }, |_, _| Ok(()))
+                drive_through(self, Course { time, steps_most, check, context })
             }
         }
     }

@@ -30,7 +30,9 @@
 //! Each check that several systems share is written once for them, over the crate-private contract
 //! traits (`contracts`, `steps`), but for the wave-speed bound, of which advection has its own.
 //! Each system has its own runner: [`run_check`] for advection, [`run_burgers_check`] for Burgers
-//! and [`run_euler_check`] for Euler.
+//! and [`run_euler_check`] for Euler. A report of several checks ([`run_checks`] and its like)
+//! makes each run of the cases along x once, for all its checks that read a finished run or its
+//! steps (`Shared`).
 //!
 //! The checks that compare with an exact solution come with the system's references, and set up
 //! their own runs: moved correctly, the observed order and the error ceiling for linear
@@ -68,6 +70,7 @@ use base::index::CellCount;
 
 use self::contracts::{Advected, Contract, Stepped, Total};
 use self::euler::SteppedEuler;
+use self::steps::Stride;
 use crate::advection;
 use crate::contract::{
     Axis, Boundary, BurgersScheme, EulerInitial, EulerScheme, Initial, InitialAverages, Method,
@@ -439,14 +442,23 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
 /// The [`Failure`] of the first run that fails the check, or [`Check::Finite`] if a run
 /// produced a value that is not finite.
 pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure> {
+    run_check_sharing::<S>(check, cases, &mut Shared::new(cases, 2))
+}
+
+/// [`run_check`], with the runs that the report's checks share.
+fn run_check_sharing<S: Scheme>(
+    check: Check,
+    cases: &[Case],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "{check} runs on at least one case");
     let outcome = match check {
         Check::MovedCorrectly
         | Check::Order { .. }
         | Check::ErrorCeiling { .. }
         | Check::Periodic => advection::run_advection_check::<S>(check),
-        Check::StepCount => invariants::step_count::<S>(cases),
-        Check::WaveSpeedBound => invariants::wave_speed_bound::<S>(cases),
+        Check::StepCount => invariants::step_count::<S>(cases, shared),
+        Check::WaveSpeedBound => invariants::wave_speed_bound::<S>(cases, shared),
         Check::Finite
         | Check::Conservation { .. }
         | Check::Determinism
@@ -454,7 +466,7 @@ pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure>
         | Check::Rotation
         | Check::MaximumPrinciple { .. }
         | Check::TotalVariation { .. }
-        | Check::TranslationInvariance => run_shared::<Advected<S>>(check, cases),
+        | Check::TranslationInvariance => run_shared::<Advected<S>>(check, cases, shared),
         Check::Admissible | Check::StepRule | Check::EntropyDecay { .. } => {
             unreachable!("{check} is not a check of linear advection")
         }
@@ -475,11 +487,20 @@ pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure>
 /// The [`Failure`] of the first run that fails the check, or [`Check::Finite`] if a run
 /// produced a value that is not finite.
 pub fn run_burgers_check<S: BurgersScheme>(check: Check, cases: &[Case]) -> Result<(), Failure> {
+    run_burgers_check_sharing::<S>(check, cases, &mut Shared::new(cases, 1))
+}
+
+/// [`run_burgers_check`], with the runs that the report's checks share.
+fn run_burgers_check_sharing<S: BurgersScheme>(
+    check: Check,
+    cases: &[Case],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "{check} runs on at least one case");
     let outcome = match check {
-        Check::StepRule => steps::step_rule::<Stepped<S>>(cases),
-        Check::WaveSpeedBound => steps::wave_speed_bound::<Stepped<S>>(cases),
-        Check::EntropyDecay { method } => burgers::entropy_decay::<S>(cases, method),
+        Check::StepRule => steps::step_rule::<Stepped<S>>(cases, shared),
+        Check::WaveSpeedBound => steps::wave_speed_bound::<Stepped<S>>(cases, shared),
+        Check::EntropyDecay { method } => burgers::entropy_decay::<S>(cases, method, shared),
         Check::Finite
         | Check::Conservation { .. }
         | Check::Determinism
@@ -487,7 +508,7 @@ pub fn run_burgers_check<S: BurgersScheme>(check: Check, cases: &[Case]) -> Resu
         | Check::Rotation
         | Check::MaximumPrinciple { .. }
         | Check::TotalVariation { .. }
-        | Check::TranslationInvariance => run_shared::<Stepped<S>>(check, cases),
+        | Check::TranslationInvariance => run_shared::<Stepped<S>>(check, cases, shared),
         Check::Admissible
         | Check::StepCount
         | Check::MovedCorrectly
@@ -516,17 +537,26 @@ pub fn run_euler_check<S: EulerScheme>(
     check: Check,
     cases: &[Case<EulerInitial>],
 ) -> Result<(), Failure> {
+    run_euler_check_sharing::<S>(check, cases, &mut Shared::new(cases, 1))
+}
+
+/// [`run_euler_check`], with the runs that the report's checks share.
+fn run_euler_check_sharing<S: EulerScheme>(
+    check: Check,
+    cases: &[Case<EulerInitial>],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "{check} runs on at least one case");
     let outcome = match check {
-        Check::Admissible => euler::admissible::<S>(cases),
-        Check::StepRule => steps::step_rule::<SteppedEuler<S>>(cases),
-        Check::WaveSpeedBound => steps::wave_speed_bound::<SteppedEuler<S>>(cases),
+        Check::Admissible => euler::admissible::<S>(cases, shared),
+        Check::StepRule => steps::step_rule::<SteppedEuler<S>>(cases, shared),
+        Check::WaveSpeedBound => steps::wave_speed_bound::<SteppedEuler<S>>(cases, shared),
         Check::Finite
         | Check::Conservation { .. }
         | Check::Determinism
         | Check::MirrorSymmetry
         | Check::Rotation
-        | Check::TranslationInvariance => run_shared::<SteppedEuler<S>>(check, cases),
+        | Check::TranslationInvariance => run_shared::<SteppedEuler<S>>(check, cases, shared),
         Check::StepCount
         | Check::MaximumPrinciple { .. }
         | Check::TotalVariation { .. }
@@ -540,19 +570,27 @@ pub fn run_euler_check<S: EulerScheme>(
 }
 
 /// Runs one of the checks that several systems share, written once over the contract `C`.
-fn run_shared<C: Contract>(check: Check, cases: &[Case<C::Initial>]) -> Result<(), Failure> {
+fn run_shared<C: Contract>(
+    check: Check,
+    cases: &[Case<C::Initial>],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "{check} runs on at least one case");
     assert!(cases.iter().all(|case| case.end_time() > 0.0), "every run ends after time 0");
     let system = C::SYSTEM;
     match check {
-        Check::Finite => invariants::finite::<C>(cases),
-        Check::Conservation { method } => invariants::conservation::<C>(cases, method),
-        Check::MaximumPrinciple { method } => invariants::range_preserved::<C>(cases, method),
-        Check::TotalVariation { method } => invariants::variation_bounded::<C>(cases, method),
-        Check::Determinism => symmetry::determinism::<C>(cases),
-        Check::MirrorSymmetry => symmetry::mirror_symmetry::<C>(cases),
-        Check::Rotation => symmetry::rotation::<C>(cases),
-        Check::TranslationInvariance => symmetry::translation_invariance::<C>(cases),
+        Check::Finite => invariants::finite::<C>(cases, shared),
+        Check::Conservation { method } => invariants::conservation::<C>(cases, method, shared),
+        Check::MaximumPrinciple { method } => {
+            invariants::range_preserved::<C>(cases, method, shared)
+        }
+        Check::TotalVariation { method } => {
+            invariants::variation_bounded::<C>(cases, method, shared)
+        }
+        Check::Determinism => symmetry::determinism::<C>(cases, shared),
+        Check::MirrorSymmetry => symmetry::mirror_symmetry::<C>(cases, shared),
+        Check::Rotation => symmetry::rotation::<C>(cases, shared),
+        Check::TranslationInvariance => symmetry::translation_invariance::<C>(cases, shared),
         Check::Admissible
         | Check::StepCount
         | Check::StepRule
@@ -635,8 +673,11 @@ impl fmt::Display for Report {
 pub fn run_checks<S: Scheme>(checks: &[Check], cases: &[Case]) -> Report {
     assert!(!checks.is_empty(), "a report runs at least one check");
     assert!(!cases.is_empty(), "a report runs at least one case");
-    let failures: Box<[Failure]> =
-        checks.iter().filter_map(|check| run_check::<S>(*check, cases).err()).collect();
+    let mut shared = Shared::new(cases, 2);
+    let failures: Box<[Failure]> = checks
+        .iter()
+        .filter_map(|check| run_check_sharing::<S>(*check, cases, &mut shared).err())
+        .collect();
     Report { failures }
 }
 
@@ -646,8 +687,11 @@ pub fn run_checks<S: Scheme>(checks: &[Check], cases: &[Case]) -> Report {
 pub fn run_burgers_checks<S: BurgersScheme>(checks: &[Check], cases: &[Case]) -> Report {
     assert!(!checks.is_empty(), "a report runs at least one check");
     assert!(!cases.is_empty(), "a report runs at least one case");
-    let failures: Box<[Failure]> =
-        checks.iter().filter_map(|check| run_burgers_check::<S>(*check, cases).err()).collect();
+    let mut shared = Shared::new(cases, 1);
+    let failures: Box<[Failure]> = checks
+        .iter()
+        .filter_map(|check| run_burgers_check_sharing::<S>(*check, cases, &mut shared).err())
+        .collect();
     Report { failures }
 }
 
@@ -657,8 +701,11 @@ pub fn run_burgers_checks<S: BurgersScheme>(checks: &[Check], cases: &[Case]) ->
 pub fn run_euler_checks<S: EulerScheme>(checks: &[Check], cases: &[Case<EulerInitial>]) -> Report {
     assert!(!checks.is_empty(), "a report runs at least one check");
     assert!(!cases.is_empty(), "a report runs at least one case");
-    let failures: Box<[Failure]> =
-        checks.iter().filter_map(|check| run_euler_check::<S>(*check, cases).err()).collect();
+    let mut shared = Shared::new(cases, 1);
+    let failures: Box<[Failure]> = checks
+        .iter()
+        .filter_map(|check| run_euler_check_sharing::<S>(*check, cases, &mut shared).err())
+        .collect();
     Report { failures }
 }
 
@@ -675,6 +722,57 @@ pub(crate) struct Run {
     pub(crate) wave_speed: f64,
     /// What the conservation check holds the total of each variable to.
     pub(crate) totals: Box<[Total]>,
+    /// The steps that the check drove ([`Contract::advance_to`]).
+    pub(crate) strides: Box<[Stride]>,
+}
+
+/// The runs that the checks of one report share: the cases' own runs along x to their end times,
+/// in the order in which [`each_run`] makes them, each once a check has finished it.
+///
+/// A run depends on its problem alone, which determinism holds the scheme to with a second run
+/// that it never takes from here. So a check that reads what a finished run left behind, or its
+/// steps, reads the same from the first one. The runs from mirrored, turned or moved data, and
+/// those that stop on the way, are each check's own. A run that fails is not kept: every check
+/// that needs it makes it again, so that its failure names that check.
+#[derive(Debug)]
+pub(crate) struct Shared {
+    /// The place of each run, empty until a check has finished it.
+    runs: Box<[Option<Run>]>,
+}
+
+impl Shared {
+    /// An empty place for every run of `cases` along x, `runs_each` at each resolution
+    /// ([`Contract::problems`]): one for each sign of the speed for advection, else one.
+    fn new<I: InitialAverages>(cases: &[Case<I>], runs_each: u32) -> Self {
+        assert!(!cases.is_empty(), "a report runs at least one case");
+        assert!(runs_each >= 1, "each resolution has at least one run");
+        let initials = cases.iter().flat_map(Case::initials);
+        let runs: Box<[Option<Run>]> =
+            initials.flat_map(|_initial| (0..runs_each).map(|_run| None)).collect();
+        assert!(runs.len() >= cases.len(), "every case has a run");
+        Self { runs }
+    }
+}
+
+/// The run of `problem`, one of `case`'s own along x, to its end time: the one that `place` holds,
+/// or a new one, which it keeps.
+///
+/// # Errors
+///
+/// The failure of [`run`], which leaves the place empty.
+pub(crate) fn finished<'place, C: Contract>(
+    place: &'place mut Option<Run>,
+    problem: &C::Problem<'_>,
+    case: &Case<C::Initial>,
+    check: Check,
+) -> Result<&'place Run, Failure> {
+    let ended = match place.take() {
+        Some(ended) => ended,
+        None => run::<C>(problem, case.end_time(), check, case.label())?,
+    };
+    assert_eq!(ended.averages.len(), C::initial(problem).values().len(), "the problem's run");
+    assert!(ended.wave_speed.is_finite(), "a finished run has a finite wave-speed bound");
+    Ok(place.insert(ended))
 }
 
 /// Runs `problem` on a new scheme of the contract `C` to `end_time`, and reads it back.
@@ -692,13 +790,13 @@ pub(crate) fn run<C: Contract>(
     assert!(end_time.is_finite(), "a run ends at a finite time");
     let context = C::describe(problem, label);
     let mut scheme = C::start(problem);
-    scheme.advance_to(end_time, check, &context)?;
-    let finished = read_back(&scheme, check, &context)?;
+    let strides = scheme.advance_to(end_time, check, &context)?;
+    let finished = read_back(&scheme, strides, check, &context)?;
     assert_eq!(finished.averages.len(), C::initial(problem).values().len(), "the cells are kept");
     Ok(finished)
 }
 
-/// Reads back the run `context` that `check` advanced `scheme` through.
+/// Reads back the run `context` that `check` advanced `scheme` through, in the steps `strides`.
 ///
 /// # Errors
 ///
@@ -706,6 +804,7 @@ pub(crate) fn run<C: Contract>(
 /// The averages were checked as the scheme advanced.
 pub(crate) fn read_back<C: Contract>(
     scheme: &C,
+    strides: Box<[Stride]>,
     check: Check,
     context: &str,
 ) -> Result<Run, Failure> {
@@ -722,7 +821,9 @@ pub(crate) fn read_back<C: Contract>(
     let cells = Axis::ALL.map(|axis| scheme.cells_along(axis));
     let (steps, totals) = (scheme.steps(), scheme.totals());
     assert_eq!(totals.len(), C::VARIABLES.len(), "each variable has a total");
-    Ok(Run { averages, cells, steps, wave_speed, totals })
+    let all = strides.last().is_none_or(|last| last.driven == steps);
+    assert!(all, "the strides are those of every step driven");
+    Ok(Run { averages, cells, steps, wave_speed, totals, strides })
 }
 
 /// The run in an `ERROR` line: the case, the resolution, the speed and the axis.
@@ -738,22 +839,30 @@ pub(crate) fn describe(problem: &Problem<'_>, label: &str) -> String {
 }
 
 /// Calls `body` for every case, initial resolution and run of the contract `C` along x (both
-/// signs of the speed for advection, one run for Burgers and Euler), stopping at the first failure.
-pub(crate) fn each_run<C, F>(cases: &[Case<C::Initial>], mut body: F) -> Result<(), Failure>
+/// signs of the speed for advection, one run for Burgers and Euler), with the run's place among
+/// the `shared` ones ([`finished`]), stopping at the first failure.
+pub(crate) fn each_run<C, F>(
+    cases: &[Case<C::Initial>],
+    shared: &mut Shared,
+    mut body: F,
+) -> Result<(), Failure>
 where
     C: Contract,
-    F: FnMut(&Case<C::Initial>, C::Problem<'_>) -> Result<(), Failure>,
+    F: FnMut(&Case<C::Initial>, C::Problem<'_>, &mut Option<Run>) -> Result<(), Failure>,
 {
     assert!(!cases.is_empty(), "a check runs at least one case");
+    let mut places = shared.runs.iter_mut();
     for case in cases {
         for initial in case.initials() {
             let problems = C::problems(initial);
             assert!(!problems.is_empty(), "each resolution has at least one run");
             for problem in problems {
-                body(case, problem)?;
+                let place = places.next().expect("a place for every run of the cases");
+                body(case, problem, place)?;
             }
         }
     }
+    assert!(places.next().is_none(), "the places are those of these cases");
     Ok(())
 }
 

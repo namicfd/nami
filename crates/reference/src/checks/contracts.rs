@@ -22,7 +22,7 @@
 use base::index::CellCount;
 
 use super::invariants::sum_compensated;
-use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive};
+use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive_through};
 use super::symmetry::Comparison;
 use super::{Check, Failure, SPEEDS, describe};
 use crate::contract::{
@@ -130,7 +130,9 @@ pub(crate) trait Contract: Sized {
     /// A new scheme set up from `problem`, at time 0 with no step taken.
     fn start(problem: &Self::Problem<'_>) -> Self;
 
-    /// Advances the scheme to `time`, at least the time it reached.
+    /// Advances the scheme to `time`, at least the time it reached, and returns the steps that the
+    /// check drove it through ([`Stepwise::step`]), in order: none for a scheme that advances in
+    /// one call.
     ///
     /// A run that the check steps ([`Stepwise`]) may stop short of `time` without a failure: at a
     /// step that does not advance its time, or after [`STEP_LIMIT`] steps. Only the step rule
@@ -142,7 +144,12 @@ pub(crate) trait Contract: Sized {
     /// A [`Check::Finite`] failure, naming `check` and the run `context`, if an average, or for a
     /// stepped system the time or the wave-speed bound of a step, is not finite; for Euler, a
     /// [`Check::Admissible`] one if a cell is not admissible.
-    fn advance_to(&mut self, time: f64, check: Check, context: &str) -> Result<(), Failure>;
+    fn advance_to(
+        &mut self,
+        time: f64,
+        check: Check,
+        context: &str,
+    ) -> Result<Box<[Stride]>, Failure>;
 
     /// Advances the scheme toward `time` for as long as what flows through the ends of the axis
     /// is known ([`Contract::totals`]): to `time` itself on a periodic run, where nothing does.
@@ -150,7 +157,12 @@ pub(crate) trait Contract: Sized {
     /// # Errors
     ///
     /// As [`Contract::advance_to`].
-    fn advance_accounted(&mut self, time: f64, check: Check, context: &str) -> Result<(), Failure> {
+    fn advance_accounted(
+        &mut self,
+        time: f64,
+        check: Check,
+        context: &str,
+    ) -> Result<Box<[Stride]>, Failure> {
         self.advance_to(time, check, context)
     }
 
@@ -314,12 +326,17 @@ impl<S: Scheme> Contract for Advected<S> {
         Self { scheme, scale }
     }
 
-    fn advance_to(&mut self, time: f64, check: Check, context: &str) -> Result<(), Failure> {
+    fn advance_to(
+        &mut self,
+        time: f64,
+        check: Check,
+        context: &str,
+    ) -> Result<Box<[Stride]>, Failure> {
         assert!(time.is_finite(), "a run advances to a finite time");
         assert!(!context.is_empty(), "a failure names its run");
         self.scheme.advance_to(time);
         match non_finite_average(self.scheme.cell_averages()) {
-            None => Ok(()),
+            None => Ok(Box::new([])),
             Some(phrase) => Err(Failure {
                 check: Check::Finite,
                 message: format!("{context}, in {check} at t = {time}: {phrase}"),
@@ -490,8 +507,13 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
         Self { scheme, cells: problem.cells(), courant: problem.courant(), driven: 0, largest }
     }
 
-    fn advance_to(&mut self, time: f64, check: Check, context: &str) -> Result<(), Failure> {
-        drive(self, Course { time, steps_most: STEP_LIMIT, check, context }, |_, _| Ok(()))
+    fn advance_to(
+        &mut self,
+        time: f64,
+        check: Check,
+        context: &str,
+    ) -> Result<Box<[Stride]>, Failure> {
+        drive_through(self, Course { time, steps_most: STEP_LIMIT, check, context })
     }
 
     fn averages(&self) -> &[f64] {
