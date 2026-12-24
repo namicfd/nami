@@ -118,6 +118,16 @@ fn a_case_whose_resolutions_fall_is_refused() {
     assert!(case.initials().is_empty(), "unreachable: the case must be refused");
 }
 
+// Goal: a case gives back the label, the end time and the starts it was made of, so that every run
+// ends at the time asked for. Method: read them back from the step case, the end time bit for bit.
+#[test]
+fn a_case_keeps_what_it_was_made_of() {
+    let [case] = cases();
+    assert_eq!(case.label(), "step", "the label");
+    assert_eq!(case.end_time().to_bits(), END_TIME.to_bits(), "the end time");
+    assert_eq!(case.initials(), &*half_steps([32, 64]), "the starts, coarsest first");
+}
+
 /// Upwind that reports a wave-speed bound of NaN, its averages finite.
 #[derive(Debug)]
 struct NanSpeed(Upwind<Sound>);
