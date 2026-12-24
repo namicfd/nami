@@ -864,13 +864,16 @@ mod tests {
                 assert!(speeds.upper >= last - half_unit, "{test:?}: {} at {last}", speeds.upper);
             }
         }
-        let printed =
-            [(0, "-3.1305", "3.0178"), (1, "-5.3080", "3.1305"), (4, "-8.1305", "8.1305")];
-        for (index, lower, upper) in printed {
-            let [left, right] = PUBLISHED[index].map(state);
+        let printed = [
+            (PUBLISHED[0], "-3.1305", "3.0178"),
+            (PUBLISHED[1], "-5.3080", "3.1305"),
+            (PUBLISHED[4], "-8.1305", "8.1305"),
+        ];
+        for (test, lower, upper) in printed {
+            let [left, right] = test.map(state);
             let waves = wave_bounds(left, right, parameters);
-            assert_eq!(format!("{:.4}", waves.lower), lower, "{left:?}, {right:?}: lower");
-            assert_eq!(format!("{:.4}", waves.upper), upper, "{left:?}, {right:?}: upper");
+            assert_eq!(format!("{:.4}", waves.lower), lower, "{test:?}: lower");
+            assert_eq!(format!("{:.4}", waves.upper), upper, "{test:?}: upper");
         }
     }
 
