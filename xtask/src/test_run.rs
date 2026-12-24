@@ -88,7 +88,7 @@ impl Drop for Scratch {
 }
 
 /// Gives the owner read, write and search permission on `root` and every directory below it,
-/// through a work list (no recursion, ADR-0006). Links are not followed.
+/// through a work list (no recursion). Links are not followed.
 fn make_writable(root: &Path) -> io::Result<()> {
     assert!(fs::symlink_metadata(root)?.is_dir(), "{} is a directory", root.display());
     let mut pending = vec![root.to_path_buf()];

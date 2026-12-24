@@ -47,6 +47,17 @@
 //! ADR-0009). A difference fails the run, and its message names the build: against the gate's
 //! when it differs from the file, or for a rerun that gives other bits, with Miri's two seeds.
 //!
+//! **What it misses.** Code that the set does not run, such as another problem, scheme or equation
+//! system, until a problem that runs it joins the set. What a checkpoint's index holds beyond the
+//! layout of its data, such as its time and its step, and the run's `configuration.toml`. A new
+//! problem's first hash, which no label shows to a human (ADR-20261217-1026), and any change of a
+//! hash in a fork's pull request, which CI does not label. Bits that move on a
+//! path no canonical problem runs, which keep `RESULTS_VERSION`; and an increment of it that no
+//! changed line calls for. Nothing posts the convergence numbers before and after a change of
+//! the hashes, which ADR-0008 asks for: the pull request's author gives them. A difference that
+//! only another profile, target CPU or platform shows fails the post-merge workflow, not the pull
+//! request.
+//!
 //! This command reads `.ndf` checkpoints of major version [`FORMAT_MAJOR`] from the bytes that
 //! ADR-20261217-0003 documents, and the blocks' Morton keys of ADR-0038, with a reader of its own,
 //! so that the hash does not trust nami's. An output of another major version fails it: such a

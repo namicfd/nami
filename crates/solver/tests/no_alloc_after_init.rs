@@ -5,6 +5,11 @@
 //! another combination is one more call of it; [`GuardedSystem`] gives each equation system's
 //! part of the run. The counts are per thread, and the test harness runs each test on a thread of
 //! its own, so tests in parallel do not disturb each other.
+//!
+//! It misses: more than one block, or a block of more than one active axis; a boundary
+//! other than periodic; `Solver::restore`, output and diagnostics; the error paths of a step, which
+//! format their message and so allocate; frees, which the guard does not check; and allocations on
+//! any thread but the caller's.
 
 use core::any;
 use core::marker::PhantomData;

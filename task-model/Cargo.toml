@@ -7,5 +7,31 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
-[lints]
-workspace = true
+# The baseline for the repository's own tools (ADR-20261223-0701), the same table in `xtask`,
+# `agent-token`, `task-model` and `lints`: cargo cannot inherit a part of the workspace's table.
+# The full table, `[workspace.lints]`, holds for `crates/` and `apps/`. Warnings are denied in
+# `just` and CI through `-D warnings`. The bans are `clippy.toml`'s.
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+todo = "deny"
+dbg_macro = "deny"
+# Suppressions are `#[expect(lint, reason = "...")]`, which `xtask/expect-budget.txt` counts.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+disallowed_macros = "deny"
+# Off, as for the product: noise.
+missing_panics_doc = "allow"
+similar_names = "allow"
+many_single_char_names = "allow"
+# Off: `clippy.toml` sets their thresholds for the product.
+fn_params_excessive_bools = "allow"
+too_many_arguments = "allow"
+
+# As `[workspace.lints.rustdoc]`: the Bazel gate runs rustdoc on every workspace crate.
+[lints.rustdoc]
+missing_crate_level_docs = "warn"
+unescaped_backticks = "warn"
+private_doc_tests = "warn"

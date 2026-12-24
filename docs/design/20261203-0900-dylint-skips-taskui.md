@@ -13,6 +13,8 @@
 - Changed: 2026-12-23, #1178, ruled by the maintainer: point 1 and its Enforcement, the skip list
   has no code owner, and a policy ADR for a longer one does (ADR-20261222-1353); the Summary too,
   the list also names `viewer` (ADR-20261217-0002)
+- Changed: 2026-12-23, #1149, ruled by the maintainer: Enforcement of point 1, the name of the test,
+  which now also pins the tools (ADR-20261223-0701)
 
 ## Context
 
@@ -62,9 +64,9 @@ the rules as written here by approving its pull request (ADR-20261129-1613).
 
 - Point 1: `SKIPPED` in `xtask/src/dylint.rs` names the skipped members, and the command passes
   `--workspace` and one `--exclude <name>` for each. The test
-  `xtask::dylint::tests::the_lints_skip_only_taskui_and_viewer` pins the command word for word,
-  and checks that in a workspace with both, another member under `apps/` and one outside it, the
-  other two are linted. The file has no code owner: the reviewer app reviews a change to the
+  `xtask::dylint::tests::the_lints_skip_only_the_tools_taskui_and_viewer` pins the command word for
+  word, and checks that in a workspace with them, another member under `apps/` and one outside it,
+  the other two are linted. The file has no code owner: the reviewer app reviews a change to the
   list, and that it comes with its policy ADR (ADR-20261222-1353).
 - Point 2: the same test; no step in `just dylint` or CI ignores the lints' exit code.
 - Point 3: the task `lints-nightly-port` in `docs/exec-plans/active/tracking-view/` owns the

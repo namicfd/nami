@@ -463,12 +463,11 @@
       ],
       "owner_paths": [
         "docs/TIGER_STYLE.md",
-        "xtask/src/tidy/style_guide.rs",
         "xtask/src/tidy/registry.rs",
         "docs/RULES.md"
       ],
       "acceptance": [
-        "xtask::tidy::style_guide::tests::strict_rust_rules_are_tagged"
+        "xtask::tidy::registry::tests::strict_rust_rules_are_tagged"
       ],
       "passes": false
     },
@@ -479,7 +478,7 @@
         "retag-style-guide"
       ],
       "owner_paths": [
-        "xtask/src/tidy/style_guide.rs",
+        "xtask/src/tidy/docs.rs",
         "xtask/fixtures/tidy",
         "xtask/src/tidy/registry.rs",
         "docs/RULES.md"
@@ -487,7 +486,7 @@
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
         "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
-        "xtask::tidy::style_guide::tests::review_ratchet_rule_fires"
+        "xtask::tidy::docs::tests::review_ratchet_rule_fires"
       ],
       "passes": false
     },

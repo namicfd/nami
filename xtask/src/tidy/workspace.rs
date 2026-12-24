@@ -1,6 +1,4 @@
 //! Rules about the workspace as a whole: the `#[expect]` budget, assertion density, snapshots.
-//! The module paths of a crate's files, which `callbacks-last-imported` reads its aliases by,
-//! come from here too ([`crate_modules`]).
 //!
 //! The counting that the budget adds up lives here too, with its own token walk, not with the
 //! token rules. This file is a rule path (ADR-20261204-0428): each of its rules has cases the
@@ -375,7 +373,7 @@ fn expect_kind(arguments: TokenStream) -> String {
 }
 
 /// Every token sequence in `stream`: the stream itself and the content of every group inside
-/// it, at any depth, with an explicit work list (no recursion, ADR-0006).
+/// it, at any depth, with an explicit work list (no recursion).
 fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
     let mut pending = vec![stream];
     let mut found = Vec::new();
@@ -922,241 +920,6 @@ pub(crate) fn density_violations(
     violations
 }
 
-/// The extensions of the files that the tree may hold (`file-kind`).
-const FILE_EXTENSIONS: [&str; 13] = [
-    "bazel", "bzl", "fixture", "frozen", "json", "lock", "md", "rs", "sh", "stderr", "toml", "txt",
-    "yml",
-];
-
-/// The names of the files without such an extension that the tree may hold (`file-kind`).
-/// `.git-blame-ignore-revs` is not one: a revision it lists hides a change from `git blame`
-/// (ADR-20261202-0710).
-const FILE_NAMES: [&str; 9] = [
-    ".bazelignore",
-    ".bazeliskrc",
-    ".bazelrc",
-    ".bazelversion",
-    ".gitignore",
-    ".gitkeep",
-    "CODEOWNERS",
-    "LICENSE",
-    "justfile",
-];
-
-/// Files of another kind that the tree holds on purpose: Bazel's workspace status files
-/// (`file-kind`).
-const FILE_KIND_EXCEPTIONS: [&str; 2] =
-    ["bazel/build_info_stamped.env", "bazel/build_info_unstamped.env"];
-
-/// How a file of [`BINARY_FILES`] is named.
-#[derive(Clone, Copy)]
-enum BinaryName {
-    /// Any name with this extension.
-    Extension(&'static str),
-    /// This name, exactly.
-    Exact(&'static str),
-    /// This prefix, then exactly three ASCII digits.
-    Numbered(&'static str),
-}
-
-/// A kind of binary file that the tree may hold: the directory it is under (at any depth),
-/// where a `*` stands for any one directory, how it is named, and the bytes it starts with.
-struct BinaryFile {
-    /// The directory, relative to the root, without a final slash.
-    directory: &'static str,
-    /// How the file is named.
-    name: BinaryName,
-    /// The bytes the file starts with; empty for a kind that has none.
-    signature: &'static [u8],
-}
-
-/// The binary files that the tree holds on purpose, which `file-kind` allows and `text-bytes`
-/// spares, and nothing else: the branding's PNGs; the apps' golden PNGs, which the apps' golden
-/// tests (taskui's, and the viewer's `profile-view`) compare the rendered views with; and the
-/// `blocks` and `data-NNN` files of the `.ndf`
-/// fixtures, which `crates/ndf/tests/fixture.rs` reads (ADR-20261217-0003, points 3 and 5).
-/// A data file is raw values, so it has no signature to check.
-const BINARY_FILES: [BinaryFile; 4] = [
-    BinaryFile {
-        directory: "docs/branding",
-        name: BinaryName::Extension("png"),
-        signature: &PNG_SIGNATURE,
-    },
-    BinaryFile {
-        directory: "apps/*/tests/golden",
-        name: BinaryName::Extension("png"),
-        signature: &PNG_SIGNATURE,
-    },
-    BinaryFile {
-        directory: "crates/ndf/tests/fixtures",
-        name: BinaryName::Exact("blocks"),
-        signature: b"NDFBLOCK",
-    },
-    BinaryFile {
-        directory: "crates/ndf/tests/fixtures",
-        name: BinaryName::Numbered("data-"),
-        signature: b"",
-    },
-];
-
-/// The signature that `file` must start with to be a binary file of [`BINARY_FILES`], if its
-/// path and name are one's; only its bytes make it one ([`is_binary_file`]).
-fn binary_signature(file: &Path) -> Option<&'static [u8]> {
-    let name = file.file_name()?.to_str()?;
-    let kind = BINARY_FILES.iter().find(|kind| {
-        let named = match kind.name {
-            BinaryName::Extension(extension) => {
-                file.extension().is_some_and(|known| known == extension)
-            }
-            BinaryName::Exact(exact) => name == exact,
-            BinaryName::Numbered(prefix) => name.strip_prefix(prefix).is_some_and(|number| {
-                number.len() == 3 && number.bytes().all(|byte| byte.is_ascii_digit())
-            }),
-        };
-        named && is_under(file, kind.directory)
-    })?;
-    let is_numbered = matches!(kind.name, BinaryName::Numbered(_));
-    assert_eq!(
-        kind.signature.is_empty(),
-        is_numbered,
-        "only a numbered kind, raw values, has no signature: {}",
-        kind.directory
-    );
-    Some(kind.signature)
-}
-
-/// True if `file`, a relative path of plain names, lies below `directory`, at any depth, where
-/// a `*` in `directory` stands for any one directory.
-fn is_under(file: &Path, directory: &str) -> bool {
-    assert!(!directory.is_empty(), "a directory is named");
-    assert!(!directory.ends_with('/'), "a directory without a final slash: {directory}");
-    if !is_plain_relative(file) {
-        return false;
-    }
-    let mut parts = file.iter();
-    for wanted in directory.split('/') {
-        if !parts.next().is_some_and(|name| wanted == "*" || name == wanted) {
-            return false;
-        }
-    }
-    parts.next().is_some()
-}
-
-/// True if `file`, holding `bytes`, is a binary file of [`BINARY_FILES`]: named as one, and
-/// starting with its signature.
-fn is_binary_file(file: &Path, bytes: &[u8]) -> bool {
-    let is_binary = binary_signature(file).is_some_and(|signature| bytes.starts_with(signature));
-    assert!(!is_binary || is_plain_relative(file), "a binary file is a plain relative path");
-    is_binary
-}
-
-/// `file-kind`: every file of `files` has an extension of [`FILE_EXTENSIONS`], a name of
-/// [`FILE_NAMES`], is one of [`FILE_KIND_EXCEPTIONS`], is a binary file of [`BINARY_FILES`]
-/// that starts with its signature, or is a snapshot of [`FIXTURE_SNAPSHOTS`].
-///
-/// # Errors
-///
-/// Returns an error if a file named like a binary file of [`BINARY_FILES`] cannot be read.
-pub(crate) fn file_kind_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
-    let mut violations = Vec::new();
-    for file in files {
-        let has_extension = file
-            .extension()
-            .is_some_and(|extension| FILE_EXTENSIONS.iter().any(|known| extension == *known));
-        let has_name =
-            file.file_name().is_some_and(|name| FILE_NAMES.iter().any(|known| name == *known));
-        let is_exception = FILE_KIND_EXCEPTIONS.map(Path::new).contains(&file.as_path());
-        let (snapshots, snapshot_kind) = FIXTURE_SNAPSHOTS;
-        let is_snapshot = file.starts_with(snapshots)
-            && file.extension().is_some_and(|extension| extension == snapshot_kind);
-        let is_binary_name = binary_signature(file).is_some();
-        let is_binary = is_binary_name && is_binary_file(file, &fs::read(root.join(file))?);
-        if !has_extension && !has_name && !is_exception && !is_binary && !is_snapshot {
-            let message = if is_binary_name {
-                UNSIGNED_BINARY_MESSAGE
-            } else {
-                "a file of a kind the repository does not hold; keep it out, or, for a kind that \
-                 belongs, add its extension or name to `FILE_EXTENSIONS` or `FILE_NAMES` in \
-                 xtask/src/tidy/workspace.rs (TIGER_STYLE.md, Tooling)"
-            };
-            violations.push(Violation::new(file, 0, "file-kind", message));
-        }
-    }
-    assert!(violations.len() <= files.len(), "one violation per file at most");
-    Ok(violations)
-}
-
-/// What `file-kind` says of a file named as a binary file of [`BINARY_FILES`] that does not
-/// start with its kind's signature.
-const UNSIGNED_BINARY_MESSAGE: &str = "named as a binary file of `BINARY_FILES` in \
-     xtask/src/tidy/workspace.rs, but it does not start with that kind's signature; write the \
-     file in its format, or keep it out (TIGER_STYLE.md, Tooling)";
-
-/// The first bytes of every PNG file (ISO/IEC 15948, 5.2).
-const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
-
-/// The planted cases of `text-bytes` in tidy's fixtures, which hold the bytes it reports.
-const TEXT_BYTES_CASES: [&str; 2] = [
-    "xtask/fixtures/workspace/text-bytes/tab.fires.fixture",
-    "xtask/fixtures/workspace/text-bytes/trailing.fires.fixture",
-];
-
-/// The directory of tidy's snapshots and their kind, which `file-kind` allows there alone.
-const FIXTURE_SNAPSHOTS: (&str, &str) = ("xtask/fixtures/tidy", "snapshot");
-
-/// `text-bytes`: no line of a file holds a tab or a carriage return or ends in whitespace, and a
-/// file that is not empty ends in a newline. Every file is text, read as bytes, so that a byte
-/// that is not UTF-8 hides nothing; whitespace is an ASCII whitespace byte, or a character that
-/// Unicode calls whitespace where the line is UTF-8. Spared: a binary file of [`BINARY_FILES`]
-/// that starts with its signature, and the planted cases of [`TEXT_BYTES_CASES`].
-///
-/// # Errors
-///
-/// Returns an error if a file cannot be read.
-pub(crate) fn text_bytes_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
-    let mut violations = Vec::new();
-    for file in
-        files.iter().filter(|file| !TEXT_BYTES_CASES.map(Path::new).contains(&file.as_path()))
-    {
-        let bytes = fs::read(root.join(file))?;
-        if is_binary_file(file, &bytes) {
-            continue;
-        }
-        for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
-            let ends_in_space = line.last().is_some_and(u8::is_ascii_whitespace)
-                || String::from_utf8_lossy(line).ends_with(char::is_whitespace);
-            let problem = if line.contains(&b'\t') {
-                "a tab; indent with spaces"
-            } else if line.contains(&b'\r') {
-                "a carriage return; end lines with `\\n` alone"
-            } else if ends_in_space {
-                "trailing whitespace; remove it"
-            } else {
-                continue;
-            };
-            let line_number = u32::try_from(index + 1).expect("fewer than 2^32 lines");
-            let message = format!("{problem} (TIGER_STYLE.md, Tooling)");
-            violations.push(Violation::new(file, line_number, "text-bytes", message));
-        }
-        if bytes.last().is_some_and(|last| *last != b'\n') {
-            let message = "no newline at the end of the file; add one (TIGER_STYLE.md, Tooling)";
-            violations.push(Violation::new(file, 0, "text-bytes", message));
-        }
-    }
-    assert!(violations.iter().all(|violation| violation.rule == "text-bytes"), "one rule");
-    Ok(violations)
-}
-
-/// The directories of Rust files that no crate compiles as a module, which `orphan-module`
-/// spares: the lint library's UI cases, which their test compiles one by one, and the clippy
-/// fixtures, which their test compiles as the modules of a crate of its own.
-const ORPHAN_FIXTURES: [&str; 2] = ["lints/ui", "xtask/fixtures/clippy"];
-
-/// The Rust files outside every package that Bazel compiles, not Cargo, which `orphan-module`
-/// spares: the dylint driver and the symbols file of its build script's output.
-const BAZEL_SOURCES: [&str; 2] =
-    ["bazel/dylint/driver.rs", "bazel/dylint/out_dir/extra_symbols.rs"];
-
 /// The crate roots that Cargo finds in a package without a manifest entry, relative to the
 /// package: `*` stands for one file or directory name.
 const CRATE_ROOTS: [&str; 11] = [
@@ -1176,12 +939,12 @@ const CRATE_ROOTS: [&str; 11] = [
 /// Upper bound on the module files that the walk from the crate roots visits.
 const MODULE_FILES_MAX: u32 = 100_000;
 
-/// `orphan-module`: every `.rs` file in `files` lies in a Cargo package and is a crate root that
-/// Cargo finds ([`CRATE_ROOTS`]), or is reached from one through `mod name;` items, or lies in
-/// [`ORPHAN_FIXTURES`], or is one of [`BAZEL_SOURCES`]. Rust ignores any other file without a
-/// word, so its tests never run. A package is a directory whose `Cargo.toml` has a `[package]`
-/// table ([`is_package_header`]). `#[path]` is not followed, since ADR-20261202-1021 forbids it,
-/// so the file it names is reported.
+/// `orphan-module`: every `.rs` file of the product ([`super::is_product`]) in `files` lies in a
+/// Cargo package and is a crate root that Cargo finds ([`CRATE_ROOTS`]), or is reached from one
+/// through `mod name;` items. Rust ignores any other file without a word, so its tests never run.
+/// A package is a directory whose `Cargo.toml` has a `[package]` table ([`is_package_header`]).
+/// `#[path]` is not followed, since ADR-20261202-1021 forbids it, so the file it names is
+/// reported.
 ///
 /// # Errors
 ///
@@ -1195,8 +958,7 @@ pub(crate) fn orphan_module_violations(
     let sources: Vec<(&PathBuf, Option<PathBuf>)> = files
         .iter()
         .filter(|file| file.extension().is_some_and(|extension| extension == "rs"))
-        .filter(|file| !ORPHAN_FIXTURES.iter().any(|fixture| file.starts_with(fixture)))
-        .filter(|file| !BAZEL_SOURCES.map(Path::new).contains(&file.as_path()))
+        .filter(|file| super::is_product(file))
         .map(|file| (file, package_of(file)))
         .collect();
     let roots: Vec<PathBuf> = sources
@@ -1346,104 +1108,8 @@ fn package_of(file: &Path, packages: &[PathBuf]) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The crate root and the module path from it of each `.rs` file of `files` that the `mod`
-/// chains from the crate roots ([`CRATE_ROOTS`]) reach exactly once, for
-/// `callbacks-last-imported`, which reads the aliases of a crate by their path. Unlike
-/// `orphan-module`'s walk, only a `mod` item whose attributes are all doc comments is followed,
-/// inline or not, since under another `cfg` a gated one may be gone, and `#[path]` would move
-/// it. A file that two roots reach, or that one reaches twice, is left out.
-///
-/// # Errors
-///
-/// Returns an error if a manifest or a module file cannot be read.
-pub(crate) fn crate_modules(
-    root: &Path,
-    files: &[PathBuf],
-) -> io::Result<BTreeMap<PathBuf, (PathBuf, Vec<String>)>> {
-    let packages = packages(root, files)?;
-    let listed: BTreeSet<&PathBuf> = files.iter().collect();
-    let is_root = |file: &&PathBuf| {
-        file.extension().is_some_and(|extension| extension == "rs")
-            && package_of(file, &packages).is_some_and(|package| is_crate_root(file, &package))
-    };
-    let mut pending: Vec<(PathBuf, PathBuf, Vec<String>)> =
-        files.iter().filter(is_root).map(|file| (file.clone(), file.clone(), Vec::new())).collect();
-    let mut reached: BTreeMap<PathBuf, Vec<(PathBuf, Vec<String>)>> = BTreeMap::new();
-    for _ in 0..MODULE_FILES_MAX {
-        let Some((file, crate_root, module)) = pending.pop() else {
-            let once = reached.into_iter().filter_map(|(file, mut visits)| {
-                let only = visits.pop().filter(|_| visits.is_empty())?;
-                Some((file, only))
-            });
-            return Ok(once.collect());
-        };
-        let parent = file.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
-        let owns_directory =
-            file == crate_root || file.file_name().is_some_and(|name| name == "mod.rs");
-        let directory =
-            if owns_directory { parent } else { parent.join(file.file_stem().unwrap_or_default()) };
-        let text = fs::read_to_string(root.join(&file))?;
-        for (inner, module_directory) in documented_modules(&text, &directory) {
-            let named = inner.last().expect("a module has a name");
-            let name = named.trim_start_matches("r#");
-            let candidates = [
-                module_directory.join(format!("{name}.rs")),
-                module_directory.join(name).join("mod.rs"),
-            ];
-            let mut present = candidates.into_iter().filter(|candidate| listed.contains(candidate));
-            if let (Some(found), None) = (present.next(), present.next()) {
-                let path = [module.as_slice(), &inner].concat();
-                pending.push((found, crate_root.clone(), path));
-            }
-        }
-        reached.entry(file).or_default().push((crate_root, module));
-    }
-    panic!(
-        "callbacks-last-imported: the crate roots reach {MODULE_FILES_MAX} or more module \
-         files, a file counted once for each root or `mod` item that leads to it"
-    );
-}
-
-/// The `mod name;` items of a file whose modules live in `directory`, at any depth of inline
-/// modules, each with its module path inside the file and the directory its file lies in. Only
-/// a `mod` item whose attributes are all doc comments is read, inline or not; a file that does
-/// not parse, which the `parse` rule reports, has none.
-fn documented_modules(text: &str, directory: &Path) -> Vec<(Vec<String>, PathBuf)> {
-    let Ok(file) = super::nesting::parse_file(text) else {
-        return Vec::new();
-    };
-    let mut declared = Vec::new();
-    let mut pending: Vec<(Vec<syn::Item>, PathBuf, Vec<String>)> =
-        vec![(file.items, directory.to_path_buf(), Vec::new())];
-    for _ in 0..MODULE_FILES_MAX {
-        let Some((items, inside, path)) = pending.pop() else {
-            return declared;
-        };
-        for item in items {
-            let syn::Item::Mod(module) = item else {
-                continue;
-            };
-            if !module.attrs.iter().all(|attribute| attribute.path().is_ident("doc")) {
-                continue;
-            }
-            let name = module.ident.to_string().trim_start_matches("r#").to_owned();
-            let inner = [path.as_slice(), &[module.ident.to_string()]].concat();
-            match module.content {
-                Some((_, nested)) => pending.push((nested, inside.join(&name), inner)),
-                None => declared.push((inner, inside.clone())),
-            }
-        }
-    }
-    panic!(
-        "callbacks-last-imported: a file holds {MODULE_FILES_MAX} or more item lists, its own and \
-         one per inline module"
-    );
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-    use std::fs;
     use std::path::{Path, PathBuf};
 
     use super::{
@@ -1792,128 +1458,5 @@ mod tests {
         let bare = Scratch::new("bazel-lockfile-missing");
         bare.write("MODULE.bazel", "module(name = \"a\")\n");
         assert_eq!(lines(bare.root()), [0], "MODULE.bazel without its lockfile");
-    }
-
-    /// Bytes that are not text, among them a tab and no final newline, which `text-bytes`
-    /// reports in a file that it reads as text.
-    const BINARY_TAIL: &[u8] = b"\x00\t\r\n\xff\x01";
-
-    /// Writes `signature` then [`BINARY_TAIL`] to each of `files` in `scratch`, and returns the
-    /// files as tidy's tree walk gives them.
-    fn write_binaries(scratch: &Scratch, files: &[&str], signature: &[u8]) -> Vec<PathBuf> {
-        let bytes = [signature, BINARY_TAIL].concat();
-        for file in files {
-            let path = scratch.root().join(file);
-            fs::create_dir_all(path.parent().expect("a file has a parent")).unwrap();
-            fs::write(&path, &bytes).unwrap();
-        }
-        files.iter().map(PathBuf::from).collect()
-    }
-
-    /// The files of `files` that `file-kind` reports, and those that `text-bytes` reports.
-    fn refused(root: &Path, files: &[PathBuf]) -> (BTreeSet<PathBuf>, BTreeSet<PathBuf>) {
-        let kind = super::file_kind_violations(root, files).unwrap();
-        let bytes = super::text_bytes_violations(root, files).unwrap();
-        let paths = |violations: Vec<super::Violation>| -> BTreeSet<PathBuf> {
-            violations.into_iter().map(|violation| violation.path).collect()
-        };
-        (paths(kind), paths(bytes))
-    }
-
-    // Goal: under `crates/ndf/tests/fixtures/`, at any depth, a `blocks` file that starts with
-    // `NDFBLOCK` and a `data-` file numbered with three digits pass `file-kind` and
-    // `text-bytes`, whatever bytes follow.
-    #[test]
-    fn an_ndf_fixtures_blocks_and_record_files_are_allowed() {
-        let scratch = Scratch::new("ndf-fixture-binaries");
-        let mut files = write_binaries(
-            &scratch,
-            &["crates/ndf/tests/fixtures/blocks", "crates/ndf/tests/fixtures/one.ndf/blocks"],
-            b"NDFBLOCK",
-        );
-        let records = [
-            "crates/ndf/tests/fixtures/data-000",
-            "crates/ndf/tests/fixtures/one.ndf/data-000",
-            "crates/ndf/tests/fixtures/one.ndf/data-917",
-        ];
-        files.extend(write_binaries(&scratch, &records, b""));
-        let (kind, bytes) = refused(scratch.root(), &files);
-        assert!(kind.is_empty(), "file-kind allows the fixture's files: {kind:?}");
-        assert!(bytes.is_empty(), "text-bytes spares the fixture's files: {bytes:?}");
-    }
-
-    // Goal: a `.png` under an app's `tests/golden/`, at any depth, that starts with the PNG
-    // signature passes `file-kind` and `text-bytes`, and the branding's PNGs still do.
-    #[test]
-    fn a_golden_png_of_an_app_is_allowed() {
-        let scratch = Scratch::new("golden-pngs");
-        let pngs = [
-            "apps/viewer/tests/golden/profile.png",
-            "apps/taskui/tests/golden/board/dark.png",
-            "docs/branding/logo.png",
-        ];
-        let files = write_binaries(&scratch, &pngs, &super::PNG_SIGNATURE);
-        let (kind, bytes) = refused(scratch.root(), &files);
-        assert!(kind.is_empty(), "file-kind allows the golden PNGs: {kind:?}");
-        assert!(bytes.is_empty(), "text-bytes spares the golden PNGs: {bytes:?}");
-    }
-
-    // Goal: the allowed names in another directory (a `*` matches one directory, not two, and
-    // an allowed directory counts from the root only), names near them, and the allowed files
-    // without their signature are all refused by `file-kind` and by `text-bytes`; `file-kind`
-    // names `BINARY_FILES` for those without their signature alone.
-    #[test]
-    fn the_same_names_elsewhere_or_without_their_signature_are_refused() {
-        let scratch = Scratch::new("binaries-refused");
-        let ndf_elsewhere = [
-            "crates/ndf/tests/blocks",
-            "crates/ndf/fixtures/blocks",
-            "crates/solver/tests/fixtures/blocks",
-            "vendor/crates/ndf/tests/fixtures/blocks",
-            "blocks",
-        ];
-        let mut files = write_binaries(&scratch, &ndf_elsewhere, b"NDFBLOCK");
-        let records_misnamed = [
-            "crates/ndf/tests/data-000",
-            "crates/solver/tests/fixtures/data-000",
-            "vendor/crates/ndf/tests/fixtures/data-000",
-            "crates/ndf/tests/fixtures/data-00",
-            "crates/ndf/tests/fixtures/data-0000",
-            "crates/ndf/tests/fixtures/data-0a0",
-            "crates/ndf/tests/fixtures/data-000.bin",
-            "crates/ndf/tests/fixtures/block",
-        ];
-        files.extend(write_binaries(&scratch, &records_misnamed, b""));
-        let png_elsewhere = [
-            "apps/viewer/golden/profile.png",
-            "apps/tests/golden/profile.png",
-            "apps/viewer/extra/tests/golden/profile.png",
-            "vendor/apps/viewer/tests/golden/profile.png",
-            "vendor/docs/branding/logo.png",
-            "apps/viewer/tests/profile.png",
-            "crates/ndf/tests/fixtures/profile.png",
-            "docs/profile.png",
-        ];
-        files.extend(write_binaries(&scratch, &png_elsewhere, &super::PNG_SIGNATURE));
-        let unsigned = [
-            "crates/ndf/tests/fixtures/one.ndf/blocks",
-            "apps/viewer/tests/golden/profile.png",
-            "docs/branding/logo.png",
-        ];
-        files.extend(write_binaries(&scratch, &unsigned, b"NDFBLOC"));
-        let all: BTreeSet<PathBuf> = files.iter().cloned().collect();
-        let (kind, bytes) = refused(scratch.root(), &files);
-        assert_eq!(kind, all, "file-kind refuses each of them");
-        assert_eq!(bytes, all, "text-bytes reads each of them as text");
-        let unsigned_paths: BTreeSet<PathBuf> = unsigned.iter().map(PathBuf::from).collect();
-        for violation in super::file_kind_violations(scratch.root(), &files).unwrap() {
-            let names_table = violation.message == super::UNSIGNED_BINARY_MESSAGE;
-            let path = violation.path.display();
-            assert_eq!(
-                names_table,
-                unsigned_paths.contains(&violation.path),
-                "its message: {path}"
-            );
-        }
     }
 }

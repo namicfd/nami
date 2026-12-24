@@ -396,8 +396,8 @@ struct PendingGate {
     spot: Spot,
 }
 
-/// Reads one file into the model, through `syn::visit` under the tooling exception that
-/// `tidy::rust_source` states.
+/// Reads one file into the model, through `syn::visit`, whose recursion the file's nesting
+/// bounds, as `tidy::rust_source` says.
 struct Reader<'model> {
     /// The file, relative to the root.
     path: &'model str,

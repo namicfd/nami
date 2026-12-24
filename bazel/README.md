@@ -47,7 +47,7 @@ Each `just` check recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just test` | `bazel test //...` |
 | `just test-checked` | `bazel test //crates/... //apps/... --config=release-checked` |
 | `just test-release` | `bazel test //crates/... //apps/... --config=release` |
-| `just dylint` | `bazel build --config=dylint -- //... -//apps/taskui/... -//apps/viewer/...` |
+| `just dylint` | `bazel build --config=dylint -- //crates/... //apps/... -//apps/taskui/... -//apps/viewer/...` |
 | `just deny` | `bazel test //:deny_workspace //:deny_apps` |
 | `just bare-metal` | `bazel build //bazel:bare_metal` (also in `//...`) |
 | `just check-full` | `bazel/check-full.sh` |
@@ -115,8 +115,9 @@ that `TMPDIR` with `TEST_TMPDIR` itself, which holds the wrapper's `bin` and `tm
 is described under taskui's doc test below). The
 compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `--test_tag_filters` leaves out, so `bazel test` never runs one on its own; doc tests' are
-`manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
-rustfmt and dylint aspects check the test code.
+`manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy and
+rustfmt aspects check the test code, and the dylint aspect that of the packages it is run on
+(dylint, below).
 
 taskui's and viewer's tests render with wgpu, which on Linux needs a Vulkan driver and fonts;
 both apps' tests get Mesa's software driver, lavapipe, the
@@ -147,10 +148,8 @@ doc example. Neither app has a doc example, and `taskui_has_no_doc_example` and
 `viewer_has_no_doc_example` (`xtask/tests/bazel_hermetic.rs`) keep it so: each fails on what
 rustdoc could run as one (a fenced or indented code block in a line doc comment, a block doc
 comment, or an attribute that sets `doc`, also inside `cfg_attr` and split over lines), which
-would render with the host's driver and fonts. For taskui, the tidy rule `taskui-doc-example`
-also refuses the lines that a doc marker starts (`///` or `//!` with a code block, `/**`, `/*!`,
-`#[doc` or `#![doc`), and leaves the rest, such as a `cfg_attr` or a doc attribute after code on
-the same line, to the test. This is a known limit (ADR-20261207-0215, Consequences):
+would render with the host's driver and fonts. This is a known limit (ADR-20261207-0215,
+Consequences):
 `rust_doc_test` takes no `env`, and its runner cannot be replaced without patching rules_rust.
 One route is untried: compiling the pinned paths into an app's library (`rustc_env` with
 `compile_data`), for the app to set in its own environment at run time.
@@ -417,12 +416,13 @@ Starlark file, script or workflow without an edit of `xtask/BUILD.bazel`.
 
 ## dylint
 
-`--config=dylint` runs `lints/` on every target through an aspect
-(`bazel/dylint/dylint.bzl`, rules_rust's clippy aspect with the dylint driver in clippy's
-place). The whole build switches to nightly-2026-08-20 with rustc-dev, because the driver is
-that nightly's rustc. The library is an input of every check, so a lint change reruns all of
-them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018). taskui and viewer are
-left out (`-//apps/taskui/... -//apps/viewer/...`), as `just dylint` leaves them out;
+`--config=dylint` runs `lints/` through an aspect on the targets that the command names. The gate
+names `//crates/...` and `//apps/...` only: the tools have a baseline without these lints
+(ADR-20261223-0701). The aspect (`bazel/dylint/dylint.bzl`) is rules_rust's clippy aspect with
+the dylint driver in clippy's place. The whole build switches to nightly-2026-08-20 with
+rustc-dev, because the driver is that nightly's rustc. The library is an input of every check, so
+a lint change reruns all of them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018).
+taskui and viewer are left out (`-//apps/taskui/... -//apps/viewer/...`), as `just dylint` leaves them out;
 viewer-core, which has no gpui, is linted.
 
 `--config=dylint` also passes `-Dwarnings` to clippy, so that `//lints:clippy`, which

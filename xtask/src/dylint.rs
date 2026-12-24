@@ -10,7 +10,9 @@
 //! The members that [`SKIPPED`] names are left out by name: the lints' nightly cannot build
 //! gpui, which `taskui` and `viewer` depend on, until the lints move to a nightly that can
 //! (ADR-20261203-0900, ADR-20261217-0002, point 4). Every other member is linted, under `apps/` or
-//! not. The root toolchain still builds, tests and lints the skipped members with clippy.
+//! not, but the repository's own tools, which are held to a baseline without these lints
+//! (ADR-20261223-0701). The root toolchain still builds, tests and lints the skipped members with
+//! clippy.
 //!
 //! The check of the workspace is incremental, as cargo's `dev` profile is by default, even
 //! where the user's cargo configuration turns incremental compilation off, as a host that
@@ -45,10 +47,10 @@ pub(crate) const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 /// Prime of the 64-bit FNV-1a hash.
 const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
 
-/// The workspace members that the dylint lints skip, by package name, and only these
-/// (ADR-20261203-0900, ADR-20261217-0002, point 4). Each needs a crate that the lints' nightly
-/// cannot build.
-pub const SKIPPED: [&str; 2] = ["taskui", "viewer"];
+/// The workspace members that the dylint lints skip, by package name, and only these: `taskui`
+/// and `viewer` need a crate that the lints' nightly cannot build (ADR-20261203-0900,
+/// ADR-20261217-0002, point 4), and the others are tools (ADR-20261223-0701).
+pub const SKIPPED: [&str; 5] = ["agent-token", "task-model", "taskui", "viewer", "xtask"];
 
 /// The option of `cargo check` that makes the check of the workspace incremental, whatever the
 /// user's cargo configuration says.
@@ -273,22 +275,27 @@ mod tests {
         assert_ne!(before, after);
     }
 
-    // Goal: the lints skip `taskui` and `viewer`, by their names, and nothing else: in a
-    // workspace with both, another member under `apps/` and one outside it, the other two are
-    // linted, and the command is pinned word for word (ADR-20261203-0900, ADR-20261217-0002,
-    // point 4).
+    // Goal: the lints skip `taskui`, `viewer` and the tools, by their names, and nothing else: in
+    // a workspace with them, another member under `apps/` and one under `crates/`, the other two
+    // are linted, and the command is pinned word for word (ADR-20261203-0900, ADR-20261217-0002,
+    // point 4, ADR-20261223-0701).
     #[test]
-    fn the_lints_skip_only_taskui_and_viewer() {
+    fn the_lints_skip_only_the_tools_taskui_and_viewer() {
         let members = [
             ("kernels", "crates/kernels"),
             ("taskui", "apps/taskui"),
             ("viewer", "apps/viewer"),
             ("viewer-core", "apps/viewer-core"),
+            ("task-model", "task-model"),
+            ("xtask", "xtask"),
+            ("agent-token", "xtask/agent-token"),
         ];
         let command = arguments();
         assert_eq!(linted(&command, &members), ["kernels", "viewer-core"], "{command:?}");
-        assert_eq!(SKIPPED, ["taskui", "viewer"], "only taskui and viewer are skipped");
-        let expected = "dylint --all -- --workspace --exclude taskui --exclude viewer \
+        let skipped = ["agent-token", "task-model", "taskui", "viewer", "xtask"];
+        assert_eq!(SKIPPED, skipped, "only the tools, taskui and viewer are skipped");
+        let expected = "dylint --all -- --workspace --exclude agent-token --exclude task-model \
+                        --exclude taskui --exclude viewer --exclude xtask \
                         --all-targets --keep-going --locked --config build.incremental=true";
         assert_eq!(command.join(" "), expected, "the command cargo runs");
     }

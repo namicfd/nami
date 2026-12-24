@@ -13,10 +13,11 @@ that needs more than one small PR becomes a task of this plan when the planner p
 
 ## How the backlog stays honest
 
-- Tidy rule `doc-tag`: a tag in the style guide must name something that exists, so a planned
-  mechanism cannot be passed off as built (ADR-0018).
-- Tidy rule `planned-task`: every row of `PLANNED` has a task here, so a promise cannot be
-  dropped silently (ADR-0018).
+- Review: a tag in the style guide names something that exists, so that a planned mechanism is not
+  passed off as built. A test, `xtask/tests/clippy_fixtures.rs`, holds only the `[clippy:..]` and
+  `[rustc:..]` tags, to the lint table (ADR-20261223-0701).
+- Review: every row of `PLANNED` has a task here, so that a promise is not dropped silently. No
+  check compares the two (ADR-20261223-0701).
 - Tidy rule `rules-doc`: no copy of the rules document is committed; `cargo xtask rules` prints
   it from the registry, so it cannot drift (ADR-20261201-1517).
 
@@ -105,6 +106,9 @@ written by a different session from the one that implements the feature it tests
 
 ## Tasks
 
+The section of a finished task says what its pull request built. ADR-20261223-0701 has since removed
+the rule of `float-eq-in-eq-fn` and the test of `doc-example-sync`.
+
 ### float-eq-in-eq-fn
 
 Clippy's `float_cmp` skips functions whose name contains `eq` (ADR-0006, Known gaps). Add a tidy
@@ -148,8 +152,8 @@ documentation: slice lengths are `usize`, and they must stay usable.
 trait method, with an impl in `solver` that calls the function back, is a cycle that neither
 check sees: the bodies of upstream functions are not available under `cargo check`. Find a
 sound approximation, for example: a call to a non-local generic function whose type arguments
-name a local type may call any local impl of the traits in its bounds. It must not report
-`xtask`'s `syn` visitors without a documented exemption for tooling.
+name a local type may call any local impl of the traits in its bounds. dylint does not run on the
+tools (ADR-20261223-0701), so `xtask`'s `syn` visitors need no exemption.
 
 ### glossary
 

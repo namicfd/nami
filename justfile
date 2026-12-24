@@ -30,12 +30,10 @@ tidy:
     cargo xtask tidy
 
 # All lints, warnings denied (ADR-0006): the workspace, then the dylint library in `lints/`, its
-# own workspace, on the nightly that lints/rust-toolchain.toml pins, and last the lints of its
-# `[lints.clippy]` table on its UI cases, which no cargo target holds (`cargo xtask ui-clippy`).
+# own workspace, on the nightly that lints/rust-toolchain.toml pins.
 clippy:
     cargo clippy --workspace --all-targets --locked --quiet -- -D warnings || cargo xtask way-out
     cd lints || cargo xtask way-out; cargo clippy --all-targets --locked --quiet -- -D warnings || cargo xtask way-out
-    cargo xtask ui-clippy --rustup lints/Cargo.toml clippy.toml lints/ui/*.rs || cargo xtask way-out
 
 # Rustdoc on every workspace crate, private items included, with warnings denied (the strict-rust
 # plan, task `rustdoc-gate`). The first command leaves out a binary named like its package's

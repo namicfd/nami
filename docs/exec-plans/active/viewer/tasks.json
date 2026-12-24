@@ -31,7 +31,7 @@
       ],
       "acceptance": [
         "xtask::pull_request::tests::real_codeowners_protects_the_documented_paths",
-        "xtask::dylint::tests::the_lints_skip_only_taskui_and_viewer",
+        "xtask::dylint::tests::the_lints_skip_only_the_tools_taskui_and_viewer",
         "xtask::crate_graph::no_app_depends_on_solver",
         "xtask::crate_graph::an_app_that_reaches_solver_is_found",
         "xtask::workflows::deny_excludes_exactly_the_apps",

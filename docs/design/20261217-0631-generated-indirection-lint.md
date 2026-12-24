@@ -1,5 +1,6 @@
 # ADR-20261217-0631: A dylint lint bans `dyn` and function pointers that macros write
 
+- Status: Superseded by ADR-20261223-0701
 - Date: 2026-12-17
 - Deciders: maintainer
 - Amends: ADR-20261204-1111 (Enforcement, points 1 to 4; Consequences, the first known limit

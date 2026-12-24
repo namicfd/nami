@@ -45,7 +45,7 @@ pub struct Diff {
 const CHECK_LOOP_END: &str = "\"test-goal\", message));\n        }\n    }\n";
 
 /// The registry row that `trailing-space` sorts just before, by id.
-const NEXT_ROW: &str = "    Rule {\n        identifier: \"unasserted-function\",\n";
+const NEXT_ROW: &str = "    Rule {\n        identifier: \"unbounded-loop\",\n";
 
 /// A new line rule, `trailing-space`, with its registry row and two fixtures.
 ///
@@ -90,7 +90,7 @@ fn to_line_number(",
         reference: \"TIGER_STYLE.md, Style by the numbers\",
     },
     Rule {
-        identifier: \"unasserted-function\",
+        identifier: \"unbounded-loop\",
 ",
         },
     ],
@@ -110,22 +110,19 @@ fn to_line_number(",
 const LIB: &str = "lints/src/lib.rs";
 
 /// The frozen copy's first lint registration, before which the new lint's two statements go, since
-/// `nami_empty_loop` sorts before it by name (tidy's `lint-library-order`).
+/// `nami_empty_loop` sorts before it by name.
 const FIRST_REGISTRATION: &str = "    lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);\n";
 
 /// A new lint, `nami_empty_loop`, at `Deny`, with a UI case and the output it expects.
 ///
 /// It reports what no crate of the workspace holds: clippy's `empty_loop` denies it, in tests
 /// too, everywhere but in a panic handler, and no crate has one. A lint that fires on a crate's
-/// library stops it from compiling, and then no case planted in the crate is reported. Tidy's
-/// `unbounded-loop` reports the UI case's loops too. The verdict does not depend on that: the
-/// end-to-end check compares what tidy reports at the paths of the planted cases only.
+/// library stops it from compiling, and then no case planted in the crate is reported.
 ///
-/// On the frozen copy, it is in the layout that tidy's `lint-library-order` keeps, each line at
-/// its place by name: its module, its line in the docs' lint list, its declaration, pass and
-/// `impl` as one block before the base's first, and its own
-/// `register_lints(&[NAMI_EMPTY_LOOP]);` and its pass's registration between two of the base's
-/// statements.
+/// On the frozen copy, it is in the layout of `lints/src/lib.rs`, each line at its place by name:
+/// its module, its line in the docs' lint list, its declaration, pass and `impl` as one block
+/// before the base's first, and its own `register_lints(&[NAMI_EMPTY_LOOP]);` and its pass's
+/// registration between two of the base's statements.
 pub const LINT: Diff = Diff {
     name: "lint",
     edits: &[

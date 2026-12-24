@@ -1,8 +1,0 @@
-// path: crates/solver/src/example.rs
-//! Doc attributes whose text a macro gives, so that tidy cannot read their doctests.
-
-#[doc = concat!("The cells of a block.\n\n```\nlet scale = 1e3;\n```")]
-const CELLS: u32 = 64;
-
-#[cfg_attr(doc, doc = include_str!("ghosts.md"))]
-const GHOSTS: u32 = 2;

@@ -48,7 +48,6 @@ edit() {
   fi
   # A number of comment lines that differs between runs: rustc's output depends on the spans,
   # not on a comment's text, so equal line counts would compile to identical, cached outputs.
-  # Each line is a sentence, as tidy's comment-sentence rule asks, so that the checks pass.
   local lines=$(( 10#$(date +%N) % 40 + 1 ))
   local comment=""
   for _ in $(seq "$lines"); do comment+="\/\/ Measure $label.\n"; done
