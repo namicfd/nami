@@ -211,7 +211,7 @@
         "solver::shallow_water_reference::an_active_z_axis_is_refused_naming_its_key",
         "solver::no_alloc_after_init::every_shallow_water_combination_steps_without_allocating"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-example",

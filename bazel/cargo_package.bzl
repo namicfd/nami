@@ -93,6 +93,7 @@ THREADED_TESTS = [
     "//crates/solver:advection_reference_test",
     "//crates/solver:burgers_reference_test",
     "//crates/solver:euler_reference_test",
+    "//crates/solver:shallow_water_reference_test",
 ]
 
 # Layouts that cargo turns into targets and cargo_package does not model.

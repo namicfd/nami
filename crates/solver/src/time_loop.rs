@@ -37,17 +37,18 @@
 //! gives a finite wrong flux, which the other checks pass. The message names the cell above the
 //! first face whose flag is false, and says so where the cause is that a system has no finite
 //! bounds, such as Euler where two streams collide too fast for an `f64`, or that the flux is not
-//! finite. The update asserts once per row the flag into which the
-//! coordinates fold their checks on each cell's areas, volume and time step
-//! (ADR-20261211-1515). A source term's checks in each cell are folded and asserted the same way,
-//! and the update asserts in every build that the source is finite. The per-block backstop checks
-//! the state at the start of each step: the initial conditions in init, the checkpoint that a
-//! restore sets, and before every step's stages the state the step reads, which is the previous
-//! step's output or what a restart or a test has set. It turns a value that is not finite into an
-//! [`InitError`] or a [`StepError`] that names the block, before a kernel reads it. The state that
-//! a run ends with, after its last step, is checked by no backstop: the kernels' assertions cover
-//! every value a step writes, so a backstop after the stages would find no value that is not
-//! finite, and there is none.
+//! finite. For shallow water the flag is false too at a step of the bed that reaches the water's
+//! surface (`kernels::shallow_water::hydrostatic`), so such a run stops there. The update asserts
+//! once per row the flag into which the coordinates fold their checks on each cell's areas, volume
+//! and time step (ADR-20261211-1515). A source term's checks in each cell are folded and asserted
+//! the same way, and the update asserts in every build that the source is finite. The per-block
+//! backstop checks the state at the start of each step: the initial conditions in init, the
+//! checkpoint that a restore sets, and before every step's stages the state the step reads, which
+//! is the previous step's output or what a restart or a test has set. It turns a value that is not
+//! finite into an [`InitError`] or a [`StepError`] that names the block, before a kernel reads it.
+//! The state that a run ends with, after its last step, is checked by no backstop: the kernels'
+//! assertions cover every value a step writes, so a backstop after the stages would find no value
+//! that is not finite, and there is none.
 //!
 //! **What catches a state that is not admissible,** such as one of negative pressure
 //! (`kernels::system::AdmissibleStates`). Nothing changes such a state to admit it. The per-block
@@ -69,8 +70,9 @@
 //! [`StepError`]: the counter never wraps.
 //!
 //! M0 runs 1D problems (the M0 plan, Problem): init refuses a mesh with more than one active
-//! axis. The domain is the unit cube, in one block, whose faces all have the boundary condition
-//! of [`KEY_BOUNDARY`].
+//! axis, and one whose active axis is none of the system's (`Variables::DIRECTIONS`), such as z
+//! for shallow water. The domain is the unit cube, in one block, whose faces all have the boundary
+//! condition of [`KEY_BOUNDARY`].
 
 use core::any::type_name;
 use core::error::Error;
@@ -97,7 +99,7 @@ use ndf::write::PATH_BYTES_LIMIT;
 
 use crate::config::{Config, Key, Kind};
 use crate::problem::{
-    BlockCoordinates as _, Boundary, Combination, ParametersOf, Problem, SystemOf, Variables as _,
+    BlockCoordinates as _, Boundary, Combination, ParametersOf, Problem, SystemOf, Variables,
 };
 
 /// The cells along x. 1 makes x inactive.
@@ -476,10 +478,10 @@ impl<P: Problem> Solver<P> {
     /// # Errors
     ///
     /// An [`InitError`] that names the key, for a value that the run cannot use: a mesh with no
-    /// active axis or more than one, an active axis with fewer cells than the ghost width, a
-    /// block too large to count in `u32`, a Courant number above the combination's
-    /// [`Combination::COURANT_MAX`], an end time that is not positive or that needs more
-    /// than [`STEPS_MAX`] steps, a budget below one block, a boundary that
+    /// active axis or more than one, an active axis that the system does not run along or that
+    /// has fewer cells than the ghost width, a block too large to count in `u32`, a Courant number
+    /// above the combination's [`Combination::COURANT_MAX`], an end time that is not positive
+    /// or that needs more than [`STEPS_MAX`] steps, a budget below one block, a boundary that
     /// [`Combination::BOUNDARIES`] does not list, a run's directory that is empty or too long, or a
     /// time step that is not a positive finite number. The problem's own refusal of a parameter
     /// or setting, from [`Problem::parameters`], as it returned it. And one that names the
@@ -899,9 +901,10 @@ fn settings_read<C: Combination>(config: &Config) -> Result<Settings, InitError>
     Ok(Settings { interior, direction, boundaries, spacing, courant, end, budget, run_directory })
 }
 
-/// Reads the cells along each axis, and checks that exactly one axis is active, that it holds
-/// at least the ghost width and that the block's values fit in `u32`, so that a size the
-/// configuration's kind allows is refused here, not by an assertion in `mesh`.
+/// Reads the cells along each axis, and checks that exactly one axis is active, that the system
+/// runs along it, that it holds at least the ghost width and that the block's values fit in
+/// `u32`, so that a size the configuration's kind allows is refused here, not by an assertion in
+/// `mesh` or in the system's face frame.
 fn mesh_read<C: Combination>(
     config: &Config,
 ) -> Result<(InteriorCells, Direction, CellCount), InitError> {
@@ -928,6 +931,7 @@ fn mesh_read<C: Combination>(
             other_count.value(),
         )));
     }
+    direction_check::<SystemOf<C>>(direction, count)?;
     let ghosts = C::Reconstruction::GHOST_WIDTH;
     if count < ghosts {
         return Err(configuration_error(format!(
@@ -949,7 +953,49 @@ fn mesh_read<C: Combination>(
     }
     assert!(count.value() > 1, "the active axis has more than one cell");
     assert!(count >= ghosts, "the active axis holds the ghost width");
+    let has_axis = SystemOf::<C>::DIRECTIONS.contains(&direction);
+    assert!(has_axis, "the system has a face frame along the active axis");
     Ok((interior, direction, count))
+}
+
+/// The key of the cells along `direction`.
+const fn key_of_cells(direction: Direction) -> Key {
+    match direction {
+        Direction::AlongX => KEY_CELLS_X,
+        Direction::AlongY => KEY_CELLS_Y,
+        Direction::AlongZ => KEY_CELLS_Z,
+    }
+}
+
+/// Checks that the system `S` runs along `direction`, the active axis, which has `count` cells. A
+/// refusal names the key, the system and the keys of the axes that it runs along.
+fn direction_check<S: Variables>(direction: Direction, count: CellCount) -> Result<(), InitError> {
+    const { assert!(!S::DIRECTIONS.is_empty(), "a system runs along an axis") };
+    assert!(count.value() > 1, "the active axis has more than one cell");
+    if S::DIRECTIONS.contains(&direction) {
+        return Ok(());
+    }
+    let key = key_of_cells(direction).name;
+    let allowed: Vec<&str> =
+        S::DIRECTIONS.iter().map(|&allowed| key_of_cells(allowed).name).collect();
+    assert!(!allowed.contains(&key), "the refusal does not send the user back to {key}");
+    Err(configuration_error(format!(
+        "{key} = {} makes an axis active that {} does not run along; set {key} to 1, and the \
+         cells with {}",
+        count.value(),
+        type_name_last::<S>(),
+        allowed.join(" or "),
+    )))
+}
+
+/// The last segment of the path of the type `T`, which names it in a message. `T` has no type
+/// parameters, whose paths would be cut too.
+fn type_name_last<T>() -> &'static str {
+    let path = type_name::<T>();
+    assert!(!path.contains('<'), "the type has no type parameters: {path}");
+    let last = path.rsplit("::").next().unwrap_or(path);
+    assert!(!last.is_empty(), "a type has a name: {path}");
+    last
 }
 
 /// Reads the boundary condition of the domain, which each face of the block takes, and checks
@@ -971,9 +1017,7 @@ fn boundaries_read<C: Combination>(config: &Config) -> Result<[(Face, Boundary);
     };
     let allowed: Vec<String> =
         C::BOUNDARIES.iter().map(|boundary| format!("{:?}", boundary.name())).collect();
-    let path = type_name::<C>();
-    let combination = path.rsplit("::").next().unwrap_or(path);
-    assert!(!combination.is_empty(), "a combination's type has a name: {path}");
+    let combination = type_name_last::<C>();
     Err(configuration_error(format!(
         "{key} = {name:?} {wrong}; set it to one that {combination} allows: {}",
         allowed.join(" or "),
@@ -1492,8 +1536,9 @@ impl fmt::Display for RowChecksFailed {
                 f,
                 "its bounds and its flux are finite, and another check failed, such as that of a \
                  wave-speed bound below a state's signal speed, which a checked build \
-                 (`release-checked`) names, or that of the states between the waves, which \
-                 overflow, underflow or rounding can lose",
+                 (`release-checked`) names, that of the states between the waves, which \
+                 overflow, underflow or rounding can lose, or that of a step of the bed, which \
+                 must stay below the water's surface",
             ),
         }
     }
@@ -2449,6 +2494,7 @@ mod tests {
 
     impl Variables for Capped {
         const COUNT: VariableCount = <Advection as Variables>::COUNT;
+        const DIRECTIONS: &'static [Direction] = <Advection as Variables>::DIRECTIONS;
 
         fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
             Advection::conserved_load(value)
@@ -2637,6 +2683,7 @@ mod tests {
 
     impl Variables for TooFast {
         const COUNT: VariableCount = <Advection as Variables>::COUNT;
+        const DIRECTIONS: &'static [Direction] = <Advection as Variables>::DIRECTIONS;
 
         fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
             Advection::conserved_load(value)
@@ -3529,6 +3576,7 @@ mod tests {
 
     impl Variables for Carried {
         const COUNT: VariableCount = <Euler as Variables>::COUNT;
+        const DIRECTIONS: &'static [Direction] = <Euler as Variables>::DIRECTIONS;
 
         fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> EulerConserved {
             Euler::conserved_load(value)

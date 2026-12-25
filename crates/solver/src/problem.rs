@@ -29,6 +29,11 @@
 //! (`docs/exec-plans/active/m2-euler/plan.md`, `m2-reference-rows`), paired as Burgers' are with
 //! HLLC in place of the exact solver, such as [`EulerDonorCellHllc`] and [`EulerPlmMcHllcSspRk3`],
 //! each with periodic or outflow boundaries.
+//! M3 adds fourteen for the shallow water equations over a bed, one per shallow water row of
+//! that table (`docs/exec-plans/active/m3-shallow-water/plan.md`, `m3-reference-rows`): donor
+//! cell and PLM as before, with hydrostatic reconstruction over LLF or HLLE and the source of
+//! the bed, such as [`ShallowWaterDonorCellLlf`] and [`ShallowWaterPlmMcHlleSspRk3`], along x
+//! or y, each with periodic or outflow boundaries.
 //! [`COMBINATIONS`] lists them all, as it lists every combination declared here.
 //!
 //! A problem binary may compile several combinations and run the one that its configuration
@@ -49,8 +54,10 @@ use kernels::integrator::{FORWARD_EULER, SSP_RK2, SSP_RK3, Table};
 use kernels::limiter::{Minmod, MonotonizedCentral, VanLeer};
 use kernels::reconstruct::{DonorCell, Plm, Reconstruction};
 use kernels::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
+use kernels::shallow_water::hydrostatic::{BedSource, Hydrostatic};
+use kernels::shallow_water::{ShallowWater, ShallowWaterConserved, ShallowWaterPrimitive};
 use kernels::source::{NoSource, SourceTerm};
-use kernels::system::{AdmissibleStates, EquationSystem, WaveSpeedBounds};
+use kernels::system::{AdmissibleStates, Direction, EquationSystem, WaveSpeedBounds};
 use mesh::block::{BlockMut, Geometry};
 
 use crate::config::{Config, Key};
@@ -87,8 +94,9 @@ pub trait Combination {
     /// doc comment derives. For linear advection it is 1 for donor cell under forward Euler,
     /// which is monotone for ν ≤ 1, and ½ for PLM under SSP-RK2 or SSP-RK3, which is TVD for
     /// ν ≤ ½ (the M0b plan, Numerics); Burgers' rows derive theirs per Riemann solver (the M1
-    /// plan, Courant limits), and Euler's on the linearised system. `Solver::init` refuses a larger
-    /// `time.courant`. It has no default, so that each combination states its own.
+    /// plan, Courant limits), and Euler's and shallow water's on the linearised system.
+    /// `Solver::init` refuses a larger `time.courant`. It has no default, so that each
+    /// combination states its own.
     const COURANT_MAX: f64;
 }
 
@@ -158,6 +166,14 @@ impl Named for Hllc {
     const NAME: &'static str = "HLLC";
 }
 
+impl Named for Hydrostatic<LocalLaxFriedrichs> {
+    const NAME: &'static str = "hydrostatic LLF";
+}
+
+impl Named for Hydrostatic<Hlle> {
+    const NAME: &'static str = "hydrostatic HLLE";
+}
+
 impl Named for Advection {
     const NAME: &'static str = "advection";
 }
@@ -168,6 +184,10 @@ impl Named for Burgers {
 
 impl Named for Euler {
     const NAME: &'static str = "euler";
+}
+
+impl Named for ShallowWater {
+    const NAME: &'static str = "shallow";
 }
 
 /// The components of a combination that a configuration chooses (ADR-0035, point 2), each
@@ -288,7 +308,7 @@ pub trait OwnOutputs {
 }
 
 /// How an equation system's named state structs map onto the variables of a block's rows, one
-/// accessor per system (ADR-0043).
+/// accessor per system (ADR-0043), and the directions that it can run along.
 ///
 /// Conserved and primitive states have the same variables, in the same order: variable `v` of a
 /// block holds the `v`-th field of the conserved state, and the reconstruction's rows hold the
@@ -296,6 +316,11 @@ pub trait OwnOutputs {
 pub trait Variables: EquationSystem {
     /// The variables of a state: the rows that a block holds per cell.
     const COUNT: VariableCount;
+
+    /// The directions that a run of the system may have as its active axis, at least one:
+    /// those whose face frame the system has. `Solver::init` refuses another. It has no
+    /// default, so that each system states its own.
+    const DIRECTIONS: &'static [Direction];
 
     /// The conserved state whose variable `v` has the value `value(v)`.
     fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Self::Conserved;
@@ -315,6 +340,7 @@ const ADVECTED: VariableIndex = VariableIndex::new(0);
 
 impl Variables for Advection {
     const COUNT: VariableCount = VariableCount::new(1);
+    const DIRECTIONS: &'static [Direction] = &Direction::ALL;
 
     fn conserved_load<Read: FnMut(VariableIndex) -> f64>(mut value: Read) -> Scalar {
         Scalar { value: value(ADVECTED) }
@@ -338,6 +364,7 @@ const BURGERS_SCALAR: VariableIndex = VariableIndex::new(0);
 
 impl Variables for Burgers {
     const COUNT: VariableCount = VariableCount::new(1);
+    const DIRECTIONS: &'static [Direction] = &Direction::ALL;
 
     fn conserved_load<Read: FnMut(VariableIndex) -> f64>(mut value: Read) -> Scalar {
         Scalar { value: value(BURGERS_SCALAR) }
@@ -383,6 +410,7 @@ fn euler_store<Write: FnMut(VariableIndex, f64)>(state: (f64, [f64; 3], f64), mu
 
 impl Variables for Euler {
     const COUNT: VariableCount = VariableCount::new(5);
+    const DIRECTIONS: &'static [Direction] = &Direction::ALL;
 
     fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> EulerConserved {
         let (density, momentum, energy) = euler_load(value);
@@ -400,6 +428,62 @@ impl Variables for Euler {
 
     fn primitive_store<Write: FnMut(VariableIndex, f64)>(state: EulerPrimitive, store: Write) {
         euler_store((state.density, state.velocity, state.pressure), store);
+    }
+}
+
+/// The depth of the shallow water equations, conserved and primitive.
+const SHALLOW_WATER_DEPTH: VariableIndex = VariableIndex::new(0);
+
+/// The components along x and y of the momentum of the shallow water equations in a conserved
+/// state, and of the velocity in a primitive one.
+const SHALLOW_WATER_VECTOR: [VariableIndex; 2] = [VariableIndex::new(1), VariableIndex::new(2)];
+
+/// The height of the bed of the shallow water equations, conserved and primitive.
+const SHALLOW_WATER_BED: VariableIndex = VariableIndex::new(3);
+
+/// The four values of a state of the shallow water equations, in variable order: the depth, the
+/// vector and the bed.
+fn shallow_water_load<Read: FnMut(VariableIndex) -> f64>(mut value: Read) -> (f64, [f64; 2], f64) {
+    (value(SHALLOW_WATER_DEPTH), SHALLOW_WATER_VECTOR.map(&mut value), value(SHALLOW_WATER_BED))
+}
+
+/// Hands the four values of a state of the shallow water equations to `store`, in variable order.
+fn shallow_water_store<Write: FnMut(VariableIndex, f64)>(
+    state: (f64, [f64; 2], f64),
+    mut store: Write,
+) {
+    store(SHALLOW_WATER_DEPTH, state.0);
+    SHALLOW_WATER_VECTOR.into_iter().zip(state.1).for_each(|(index, value)| store(index, value));
+    store(SHALLOW_WATER_BED, state.2);
+}
+
+impl Variables for ShallowWater {
+    const COUNT: VariableCount = VariableCount::new(4);
+    /// x and y: z is the vertical, along which the equations are integrated over the depth.
+    const DIRECTIONS: &'static [Direction] = &[Direction::AlongX, Direction::AlongY];
+
+    fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> ShallowWaterConserved {
+        let (depth, momentum, bed) = shallow_water_load(value);
+        ShallowWaterConserved { depth, momentum, bed }
+    }
+
+    fn primitive_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> ShallowWaterPrimitive {
+        let (depth, velocity, bed) = shallow_water_load(value);
+        ShallowWaterPrimitive { depth, velocity, bed }
+    }
+
+    fn conserved_store<Write: FnMut(VariableIndex, f64)>(
+        state: ShallowWaterConserved,
+        store: Write,
+    ) {
+        shallow_water_store((state.depth, state.momentum, state.bed), store);
+    }
+
+    fn primitive_store<Write: FnMut(VariableIndex, f64)>(
+        state: ShallowWaterPrimitive,
+        store: Write,
+    ) {
+        shallow_water_store((state.depth, state.velocity, state.bed), store);
     }
 }
 
@@ -423,15 +507,16 @@ impl BlockCoordinates for Cartesian {
 /// Every selectable combination is verified (ADR-0042, point 1), and this is the list that a new
 /// one cannot avoid: tidy's `combination-listed` rule fails an `impl Combination` in the `src`
 /// of any crate under `crates/`, outside test code, that is not in this file or whose type is
-/// not named here. Each entry's type name starts with its system's, `Advection`, `Burgers` or
-/// `Euler`, and that picks the one test file that runs it: `tests/advection_reference.rs` for
-/// linear advection, `tests/burgers_reference.rs` for Burgers' equation,
-/// `tests/euler_reference.rs` for the Euler equations. Each fails an entry of its
-/// system that has no line in its list of the combinations it runs or no row in
+/// not named here. Each entry's type name starts with its system's, `Advection`, `Burgers`,
+/// `Euler` or `ShallowWater`, and that picks the one test file that runs it:
+/// `tests/advection_reference.rs` for linear advection, `tests/burgers_reference.rs` for
+/// Burgers' equation, `tests/euler_reference.rs` for the Euler equations and
+/// `tests/shallow_water_reference.rs` for the shallow water equations. Each fails an entry of
+/// its system that has no line in its list of the combinations it runs or no row in
 /// `reference::combinations::TABLE`, and an entry that none of the files runs, and runs the checks
 /// of each entry's row on it. A row with no entry does not fail, since a reference lands before the
 /// combination it tests.
-pub const COMBINATIONS: [&str; 56] = [
+pub const COMBINATIONS: [&str; 70] = [
     "AdvectionDonorCellLlf",
     "AdvectionDonorCellHlle",
     "AdvectionPlmMinmodLlfSspRk2",
@@ -488,6 +573,20 @@ pub const COMBINATIONS: [&str; 56] = [
     "EulerPlmMcHlleSspRk3",
     "EulerPlmMcHllcSspRk2",
     "EulerPlmMcHllcSspRk3",
+    "ShallowWaterDonorCellLlf",
+    "ShallowWaterDonorCellHlle",
+    "ShallowWaterPlmMinmodLlfSspRk2",
+    "ShallowWaterPlmMinmodLlfSspRk3",
+    "ShallowWaterPlmMinmodHlleSspRk2",
+    "ShallowWaterPlmMinmodHlleSspRk3",
+    "ShallowWaterPlmVanLeerLlfSspRk2",
+    "ShallowWaterPlmVanLeerLlfSspRk3",
+    "ShallowWaterPlmVanLeerHlleSspRk2",
+    "ShallowWaterPlmVanLeerHlleSspRk3",
+    "ShallowWaterPlmMcLlfSspRk2",
+    "ShallowWaterPlmMcLlfSspRk3",
+    "ShallowWaterPlmMcHlleSspRk2",
+    "ShallowWaterPlmMcHlleSspRk3",
 ];
 
 /// The boundary conditions of every combination of linear advection and of Burgers' equation: their
@@ -1137,8 +1236,8 @@ impl Combination for BurgersPlmMcExactSspRk3 {
     const INTEGRATOR: Table = SSP_RK3;
 }
 
-/// The boundary conditions of every combination of the Euler equations: their rows in
-/// `reference::combinations::TABLE` list both.
+/// The boundary conditions of every combination of the Euler and of the shallow water equations:
+/// their rows in `reference::combinations::TABLE` list both.
 const BOUNDARIES_PERIODIC_OUTFLOW: &[Boundary] = &[Boundary::Periodic, Boundary::Outflow];
 
 /// The largest Courant number of the Euler equations with donor cell, LLF, HLLE or HLLC, and
@@ -1513,6 +1612,258 @@ impl Combination for EulerPlmMcHllcSspRk3 {
     const INTEGRATOR: Table = SSP_RK3;
 }
 
+/// The largest Courant number of the shallow water equations with donor cell, hydrostatic LLF or
+/// HLLE, and forward Euler: 1, the `courant_limit` of their rows in
+/// `reference::combinations::TABLE`, whose doc comment derives it on the linearised system,
+/// over a bed that differs little from a flat one. Nothing is proven of the nonlinear scheme at a
+/// strong shock or a steep bed, where a step near the limit can leave a depth that is not positive,
+/// which stops the run.
+const COURANT_MAX_SHALLOW_WATER_DONOR_CELL: f64 = 1.0;
+
+/// The largest Courant number of the shallow water equations with PLM, any of the three limiters,
+/// hydrostatic LLF or HLLE, and SSP-RK2 or SSP-RK3: ½, the `courant_limit` of their rows in
+/// `reference::combinations::TABLE`, whose doc comment derives it on the linearised system, as it
+/// does for the Euler equations. The row proves ½; it does not show it to be sharp.
+const COURANT_MAX_SHALLOW_WATER_PLM: f64 = 0.5;
+
+/// The shallow water equations over a bed with donor cell, hydrostatic LLF and forward Euler, in
+/// Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterDonorCellLlf;
+
+impl Combination for ShallowWaterDonorCellLlf {
+    type Coordinates = Cartesian;
+    type Reconstruction = DonorCell;
+    type Riemann = Hydrostatic<LocalLaxFriedrichs>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_DONOR_CELL;
+    const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// The shallow water equations over a bed with donor cell, hydrostatic HLLE and forward Euler, in
+/// Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterDonorCellHlle;
+
+impl Combination for ShallowWaterDonorCellHlle {
+    type Coordinates = Cartesian;
+    type Reconstruction = DonorCell;
+    type Riemann = Hydrostatic<Hlle>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_DONOR_CELL;
+    const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// The shallow water equations over a bed with PLM and the minmod limiter, hydrostatic LLF and
+/// SSP-RK2, in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmMinmodLlfSspRk2;
+
+impl Combination for ShallowWaterPlmMinmodLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hydrostatic<LocalLaxFriedrichs>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The shallow water equations over a bed with PLM and the minmod limiter, hydrostatic LLF and
+/// SSP-RK3, in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmMinmodLlfSspRk3;
+
+impl Combination for ShallowWaterPlmMinmodLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hydrostatic<LocalLaxFriedrichs>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The shallow water equations over a bed with PLM and the minmod limiter, hydrostatic HLLE and
+/// SSP-RK2, in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmMinmodHlleSspRk2;
+
+impl Combination for ShallowWaterPlmMinmodHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hydrostatic<Hlle>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The shallow water equations over a bed with PLM and the minmod limiter, hydrostatic HLLE and
+/// SSP-RK3, in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmMinmodHlleSspRk3;
+
+impl Combination for ShallowWaterPlmMinmodHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hydrostatic<Hlle>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The shallow water equations over a bed with PLM and the van Leer limiter, hydrostatic LLF and
+/// SSP-RK2, in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmVanLeerLlfSspRk2;
+
+impl Combination for ShallowWaterPlmVanLeerLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hydrostatic<LocalLaxFriedrichs>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The shallow water equations over a bed with PLM and the van Leer limiter, hydrostatic LLF and
+/// SSP-RK3, in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmVanLeerLlfSspRk3;
+
+impl Combination for ShallowWaterPlmVanLeerLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hydrostatic<LocalLaxFriedrichs>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The shallow water equations over a bed with PLM and the van Leer limiter, hydrostatic HLLE and
+/// SSP-RK2, in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmVanLeerHlleSspRk2;
+
+impl Combination for ShallowWaterPlmVanLeerHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hydrostatic<Hlle>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The shallow water equations over a bed with PLM and the van Leer limiter, hydrostatic HLLE and
+/// SSP-RK3, in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmVanLeerHlleSspRk3;
+
+impl Combination for ShallowWaterPlmVanLeerHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hydrostatic<Hlle>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The shallow water equations over a bed with PLM and the MC limiter, hydrostatic LLF and SSP-RK2,
+/// in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmMcLlfSspRk2;
+
+impl Combination for ShallowWaterPlmMcLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hydrostatic<LocalLaxFriedrichs>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The shallow water equations over a bed with PLM and the MC limiter, hydrostatic LLF and SSP-RK3,
+/// in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmMcLlfSspRk3;
+
+impl Combination for ShallowWaterPlmMcLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hydrostatic<LocalLaxFriedrichs>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// The shallow water equations over a bed with PLM and the MC limiter, hydrostatic HLLE and
+/// SSP-RK2, in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmMcHlleSspRk2;
+
+impl Combination for ShallowWaterPlmMcHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hydrostatic<Hlle>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// The shallow water equations over a bed with PLM and the MC limiter, hydrostatic HLLE and
+/// SSP-RK3, in Cartesian coordinates with periodic or outflow boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterPlmMcHlleSspRk3;
+
+impl Combination for ShallowWaterPlmMcHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hydrostatic<Hlle>;
+    type Source = BedSource;
+    type System = ShallowWater;
+
+    const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
+    const COURANT_MAX: f64 = COURANT_MAX_SHALLOW_WATER_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
 #[cfg(test)]
 mod tests {
     use core::any::type_name;
@@ -1523,6 +1874,7 @@ mod tests {
     use kernels::burgers::Burgers;
     use kernels::coordinates::{Cartesian, CellPosition, Coordinates as _};
     use kernels::euler::{Euler, EulerConserved, EulerPrimitive};
+    use kernels::shallow_water::{ShallowWater, ShallowWaterConserved, ShallowWaterPrimitive};
     use kernels::system::Direction;
     use mesh::block::{AxisGeometry, Geometry};
     use reference::combinations::TABLE;
@@ -1546,7 +1898,13 @@ mod tests {
         EulerPlmMinmodHllcSspRk3, EulerPlmMinmodHlleSspRk2, EulerPlmMinmodHlleSspRk3,
         EulerPlmMinmodLlfSspRk2, EulerPlmMinmodLlfSspRk3, EulerPlmVanLeerHllcSspRk2,
         EulerPlmVanLeerHllcSspRk3, EulerPlmVanLeerHlleSspRk2, EulerPlmVanLeerHlleSspRk3,
-        EulerPlmVanLeerLlfSspRk2, EulerPlmVanLeerLlfSspRk3, Scheme, Selectable, Variables as _,
+        EulerPlmVanLeerLlfSspRk2, EulerPlmVanLeerLlfSspRk3, Scheme, Selectable,
+        ShallowWaterDonorCellHlle, ShallowWaterDonorCellLlf, ShallowWaterPlmMcHlleSspRk2,
+        ShallowWaterPlmMcHlleSspRk3, ShallowWaterPlmMcLlfSspRk2, ShallowWaterPlmMcLlfSspRk3,
+        ShallowWaterPlmMinmodHlleSspRk2, ShallowWaterPlmMinmodHlleSspRk3,
+        ShallowWaterPlmMinmodLlfSspRk2, ShallowWaterPlmMinmodLlfSspRk3,
+        ShallowWaterPlmVanLeerHlleSspRk2, ShallowWaterPlmVanLeerHlleSspRk3,
+        ShallowWaterPlmVanLeerLlfSspRk2, ShallowWaterPlmVanLeerLlfSspRk3, Variables as _,
     };
 
     /// The name of an equation system as `reference::combinations::TABLE` spells it.
@@ -1565,6 +1923,10 @@ mod tests {
 
     impl SystemName for Euler {
         const NAME: &'static str = "Euler";
+    }
+
+    impl SystemName for ShallowWater {
+        const NAME: &'static str = "Shallow";
     }
 
     /// An entry of COMBINATIONS: its type's name, its system's name in the table, its scheme,
@@ -1617,6 +1979,47 @@ mod tests {
         entries
     }
 
+    /// The entries of the combinations of the shallow water equations, as [`entries`] lists them.
+    fn entries_shallow_water() -> [Entry; 14] {
+        let entries = [
+            entry::<ShallowWaterDonorCellLlf>(["donor cell", "hydrostatic LLF", "forward Euler"]),
+            entry::<ShallowWaterDonorCellHlle>(["donor cell", "hydrostatic HLLE", "forward Euler"]),
+            entry::<ShallowWaterPlmMinmodLlfSspRk2>(["PLM minmod", "hydrostatic LLF", "SSP-RK2"]),
+            entry::<ShallowWaterPlmMinmodLlfSspRk3>(["PLM minmod", "hydrostatic LLF", "SSP-RK3"]),
+            entry::<ShallowWaterPlmMinmodHlleSspRk2>(["PLM minmod", "hydrostatic HLLE", "SSP-RK2"]),
+            entry::<ShallowWaterPlmMinmodHlleSspRk3>(["PLM minmod", "hydrostatic HLLE", "SSP-RK3"]),
+            entry::<ShallowWaterPlmVanLeerLlfSspRk2>([
+                "PLM van Leer",
+                "hydrostatic LLF",
+                "SSP-RK2",
+            ]),
+            entry::<ShallowWaterPlmVanLeerLlfSspRk3>([
+                "PLM van Leer",
+                "hydrostatic LLF",
+                "SSP-RK3",
+            ]),
+            entry::<ShallowWaterPlmVanLeerHlleSspRk2>([
+                "PLM van Leer",
+                "hydrostatic HLLE",
+                "SSP-RK2",
+            ]),
+            entry::<ShallowWaterPlmVanLeerHlleSspRk3>([
+                "PLM van Leer",
+                "hydrostatic HLLE",
+                "SSP-RK3",
+            ]),
+            entry::<ShallowWaterPlmMcLlfSspRk2>(["PLM MC", "hydrostatic LLF", "SSP-RK2"]),
+            entry::<ShallowWaterPlmMcLlfSspRk3>(["PLM MC", "hydrostatic LLF", "SSP-RK3"]),
+            entry::<ShallowWaterPlmMcHlleSspRk2>(["PLM MC", "hydrostatic HLLE", "SSP-RK2"]),
+            entry::<ShallowWaterPlmMcHlleSspRk3>(["PLM MC", "hydrostatic HLLE", "SSP-RK3"]),
+        ];
+        let shallow = entries.iter().filter(|(_, system, ..)| *system == "Shallow").count();
+        assert_eq!(shallow, entries.len(), "every entry is of the shallow water equations");
+        let both = entries.iter().all(|(.., boundaries)| *boundaries == Boundary::ALL);
+        assert!(both, "every entry allows both boundaries");
+        entries
+    }
+
     /// The entries of every combination of this module, in the order of COMBINATIONS, each
     /// beside the scheme its type names, so that swapped component names fail.
     fn entries() -> Vec<Entry> {
@@ -1657,7 +2060,8 @@ mod tests {
             entry::<BurgersPlmMcExactSspRk2>(["PLM MC", "exact", "SSP-RK2"]),
             entry::<BurgersPlmMcExactSspRk3>(["PLM MC", "exact", "SSP-RK3"]),
         ];
-        let entries: Vec<Entry> = scalar.into_iter().chain(entries_euler()).collect();
+        let systems = entries_euler().into_iter().chain(entries_shallow_water());
+        let entries: Vec<Entry> = scalar.into_iter().chain(systems).collect();
         for (position, (name, ..)) in entries.iter().enumerate() {
             let repeated = entries.iter().take(position).any(|(earlier, ..)| earlier == name);
             assert!(!repeated, "{name} has one entry");
@@ -1853,6 +2257,40 @@ mod tests {
         stored.clear();
         Euler::primitive_store(
             EulerPrimitive { density: 2.0, velocity: vector_stored, pressure: 9.0 },
+            |variable, value| stored.push((variable, value.to_bits())),
+        );
+        assert_eq!(stored, expected, "the primitive variables");
+    }
+
+    // Goal: shallow water's four variables are, in order, the depth, the momentum or the velocity
+    // along x and y, and the bed. Loading reads each from its own variable and storing writes it
+    // there, bit for bit. Method: as for Euler.
+    #[test]
+    fn shallow_water_maps_its_state_onto_four_variables_in_order() {
+        assert_eq!(<ShallowWater as super::Variables>::COUNT.value(), 4, "four variables");
+        let read = |variable: VariableIndex| f64::from(variable.value()) + 0.5;
+        let conserved = ShallowWater::conserved_load(read);
+        assert_eq!(conserved.depth.to_bits(), 0.5_f64.to_bits(), "the depth");
+        let vector = [1.5_f64, 2.5].map(f64::to_bits);
+        assert_eq!(conserved.momentum.map(f64::to_bits), vector, "the momentum along x and y");
+        assert_eq!(conserved.bed.to_bits(), 3.5_f64.to_bits(), "the bed");
+        let primitive = ShallowWater::primitive_load(read);
+        assert_eq!(primitive.depth.to_bits(), 0.5_f64.to_bits(), "the depth");
+        assert_eq!(primitive.velocity.map(f64::to_bits), vector, "the velocity along x and y");
+        assert_eq!(primitive.bed.to_bits(), 3.5_f64.to_bits(), "the bed");
+
+        let expected = [(0, 2.0_f64), (1, -1.0), (2, 0.25), (3, 9.0)]
+            .map(|(variable, value)| (VariableIndex::new(variable), value.to_bits()));
+        let vector_stored = [-1.0, 0.25];
+        let mut stored = Vec::new();
+        ShallowWater::conserved_store(
+            ShallowWaterConserved { depth: 2.0, momentum: vector_stored, bed: 9.0 },
+            |variable, value| stored.push((variable, value.to_bits())),
+        );
+        assert_eq!(stored, expected, "the conserved variables");
+        stored.clear();
+        ShallowWater::primitive_store(
+            ShallowWaterPrimitive { depth: 2.0, velocity: vector_stored, bed: 9.0 },
             |variable, value| stored.push((variable, value.to_bits())),
         );
         assert_eq!(stored, expected, "the primitive variables");
