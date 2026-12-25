@@ -31,7 +31,7 @@
 //! are then equal, the flux is the pressure ½gh*², and S is the difference of the pressures at the
 //! two faces: the flux difference. It is so bit for bit where the sums and differences of h and b
 //! are exact in `f64`, since both take h* from one function, `reconstructed`, and the pressure from
-//! another, `pressure` of [`crate::shallow_water`]. Elsewhere rounding moves the water.
+//! another, `pressure` of [`crate::shallow_water`]. Elsewhere rounding can move the water.
 //! `½g (h*²_hi − h*²_lo)` would round differently from the fluxes.
 //!
 //! **No depth is raised.** Where the bed's step reaches the surface of the water on its lower side,
