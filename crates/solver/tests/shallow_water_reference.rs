@@ -453,6 +453,57 @@ fn riemann_solver_of(name: &str) -> RiemannSolver {
     solver
 }
 
+/// The averages after eight steps along `axis` of the combination `C`: water with a level surface
+/// over a bump, on 16 periodic cells, that moves along the axis and, half as fast, across it.
+fn stepped_over_a_bump<C>(axis: Axis) -> Rows
+where
+    C: Combination<System = ShallowWater>,
+{
+    assert_ne!(axis, Axis::AlongZ, "shallow water has no z axis");
+    let bed: Box<[f64]> = (0..16_u32)
+        .map(|cell| {
+            let from_crest = (f64::from(cell) - 7.5) / 8.0;
+            0.25 * (1.0 - from_crest * from_crest)
+        })
+        .collect();
+    let depth: Box<[f64]> = bed.iter().map(|height| 1.0 - height).collect();
+    let momentum = |velocity: f64| depth.iter().map(|depth| velocity * depth).collect();
+    let (normal, transverse) = (momentum(0.5), momentum(0.25));
+    let [along_x, along_y] =
+        if axis == Axis::AlongX { [normal, transverse] } else { [transverse, normal] };
+    let initial: Rows = [depth, along_x, along_y, bed];
+    let setup = Setup { axis, cells: CellCount::new(16), courant: 0.45, ..STILL };
+    let solver = setup.init::<C>(initial.clone()).expect("every depth is positive");
+    let mut adapter = Adapter { solver, averages: initial };
+    for _ in 0..8_u32 {
+        adapter.step_toward(END_TIME);
+    }
+    assert!(adapter.time() < END_TIME, "no step is cut short by the end time");
+    adapter.averages
+}
+
+/// Fails unless the combination `C` gives the same bits along y as along x over a bed that is not
+/// flat, with the two momenta exchanged. The reference's solutions over such a bed all run along
+/// x, and its rotation check has a flat one, so neither sees a source that is wrong along y alone.
+fn same_over_a_bump_along_y<C>()
+where
+    C: Combination<System = ShallowWater>,
+{
+    let type_name = type_name_of::<C>();
+    let [depth, along_x, along_y, bed] = stepped_over_a_bump::<C>(Axis::AlongX);
+    let turned = stepped_over_a_bump::<C>(Axis::AlongY);
+    let expected: Rows = [depth, along_y, along_x, bed];
+    for ((variable, own), other) in ShallowWaterVariable::ALL.iter().zip(&turned).zip(&expected) {
+        assert_eq!(own.len(), other.len(), "both runs have the same cells");
+        let same = own.iter().zip(other).all(|(own, other)| own.to_bits() == other.to_bits());
+        assert!(
+            same,
+            "{type_name}: over a bump, the {variable} along y is not that of the run along x: \
+             {own:?}, not {other:?}"
+        );
+    }
+}
+
 /// Runs every check that the row of `name` declares on the solver's combination `C`, after
 /// checking that `C` declares the row's Courant limit, and fails with one `ERROR` line per
 /// failed check, or with the lookup's if `name` has no row. The checks are the row's generic and
@@ -460,7 +511,8 @@ fn riemann_solver_of(name: &str) -> RiemannSolver {
 /// and, for the lake at rest, on lakes of its own; its checks against the exact Riemann solutions,
 /// outflow among them (`check_shallow_water_exact`); those on the smooth waves over a flat bed
 /// (`check_shallow_water_smooth`); and those on the steady flow over a bump and the wave on a slope
-/// (`check_shallow_water_bed`).
+/// (`check_shallow_water_bed`). Those over a bed that is not flat run along x, so before them
+/// [`same_over_a_bump_along_y`] holds the runs along y to those along x.
 fn holds_on_its_row<C>(name: &CombinationName<'_>)
 where
     C: Combination<System = ShallowWater>,
@@ -484,6 +536,7 @@ where
     };
     assert_eq!(properties.boundaries.len(), 2, "{name}: its row claims both boundaries");
     assert!(properties.well_balanced, "{name}: its row claims to keep a lake at rest");
+    same_over_a_bump_along_y::<C>();
     let checks = shallow_water::checks(&properties);
     assert!(!checks.is_empty(), "{name}: its row selects generic and boundary checks");
     let report = run_shallow_water_checks::<Adapter<C>>(&checks, &shallow_water::cases());
@@ -738,7 +791,9 @@ fn m3_names() -> Vec<CombinationName<'static>> {
 // has both boundaries, so its translation invariance runs on periodic data and its outflow check on
 // the dam break and its mirror image; and every row runs the checks against the exact solutions:
 // moved correctly, the shock position, and the order and the error ceilings on the smooth waves
-// over a flat bed, the steady flow over a bump and the wave on a slope. This is the test that runs
+// over a flat bed, the steady flow over a bump and the wave on a slope. The solutions over a bed
+// that is not flat run along x, so each line is also run over a bump along y, where it must give
+// the bits of the same run along x (`same_over_a_bump_along_y`). This is the test that runs
 // the lines of `combinations_listed`, which `every_entry_of_combinations_is_run_against_its_row`
 // counts on. Method: build the fourteen names from the plan's components, apart from
 // `combinations_listed` and the table; find each once among the listed lines, which hold no other;

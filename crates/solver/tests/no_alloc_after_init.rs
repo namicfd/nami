@@ -485,8 +485,11 @@ where
     C::System: GuardedSystem,
 {
     assert!(!C::BOUNDARIES.is_empty(), "a combination allows a boundary");
-    assert!(!<C::System as GuardedSystem>::AXES.is_empty(), "a system has an axis");
-    let runs = <C::System as GuardedSystem>::AXES
+    let axes = <C::System as GuardedSystem>::AXES;
+    assert!(!axes.is_empty(), "a system has an axis");
+    let directions = <C::System as Variables>::DIRECTIONS.len();
+    assert_eq!(axes.len(), directions, "the guarded runs lie along every axis of the system");
+    let runs = axes
         .iter()
         .flat_map(|active| C::BOUNDARIES.iter().map(move |boundary| (*active, *boundary)));
     for (active, boundary) in runs {

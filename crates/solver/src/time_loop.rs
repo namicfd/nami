@@ -988,12 +988,13 @@ fn direction_check<S: Variables>(direction: Direction, count: CellCount) -> Resu
     )))
 }
 
-/// The last segment of the path of the type `T`, which names it in a message.
+/// The last segment of the path of the type `T`, which names it in a message. `T` has no type
+/// parameters, whose paths would be cut too.
 fn type_name_last<T>() -> &'static str {
     let path = type_name::<T>();
+    assert!(!path.contains('<'), "the type has no type parameters: {path}");
     let last = path.rsplit("::").next().unwrap_or(path);
     assert!(!last.is_empty(), "a type has a name: {path}");
-    assert!(!last.contains(':'), "the last segment holds no path: {path}");
     last
 }
 
