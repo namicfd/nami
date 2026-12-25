@@ -1089,6 +1089,10 @@ fn shallow_initial(boundary: Boundary, cells: &[Water]) -> ShallowWaterInitial {
 fn shallow_smooth(cells: u32) -> ShallowWaterInitial {
     let profile = |rotation: u32| initial(Profile { shape: Shape::Smooth, rotation }, cells);
     let (smooth, moved) = (profile(0), profile(cells.div_euclid(4)));
+    assert!(
+        smooth.averages().iter().all(|bump| (0.0..=1.0).contains(bump)),
+        "the smooth profile lies in [0, 1]"
+    );
     let water: Box<[Water]> = smooth
         .averages()
         .iter()
