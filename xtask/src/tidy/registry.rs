@@ -1290,9 +1290,9 @@ pub const PLANNED: &[Planned] = &[
     planned(
         "ghost-nan-fill",
         "test",
-        "Checked builds fill the ghost cells with NaN again in every step, so that reading one \
-         that the step has not written trips the finite-state assertion, and a test shows that it \
-         does.",
+        "In builds with debug assertions, each stage sets the ghost cells to NaN before it fills \
+         them, so that reading one that the stage has not written trips the finite-state \
+         assertion, and a test shows that it does.",
         "TIGER_STYLE.md, Ghost cells and buffer bleeds",
     ),
 ];
