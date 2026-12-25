@@ -401,25 +401,59 @@ fn the_macos_jobs_cover_every_gpui_app_and_what_it_builds_from() {
     }
 }
 
-// Goal: the macOS gate runs the whole gate on `macos-latest`, `bazel/check-full.sh --config=ci`,
-// after its setup. It is the one writer of the macOS Bazel cache: one save step, after the gate,
-// only on a push to `main` and only when the image's cache was not restored (ADR-20261205-1214,
-// points 5 and 6). Every run whose gate passes writes the cache's size after the gate (point
-// 10); only a run that saves checks it against the budget of 5 GiB, under the save step's
-// condition, and fails above it (ADR-20261205-1817). No step may fail, or be skipped on another
-// condition, while the job passes: the job has no condition of its own, and its steps none but
-// the save's, on the budget and save steps alone.
+/// The macOS gate's steps that check, in order and to the letter: the product's tests and the
+/// determinism hash in the `dev` profile, clippy on the apps with items that the Linux gate never
+/// compiles, and the same tests and hash in the `release` profile (ADR-20261222-1807).
+const MACOS_CHECKS: [[&str; 2]; 3] = [
+    [
+        "- name: The product's tests and the determinism hash, dev profile",
+        "run: bazel/bazel.sh test --config=ci //crates/... //apps/... //:determinism",
+    ],
+    [
+        "- name: Clippy on the apps with code that only macOS compiles",
+        "run: bazel/bazel.sh build --config=ci --config=clippy //apps/taskui/... //apps/viewer/...",
+    ],
+    [
+        "- name: The product's tests and the determinism hash, release profile",
+        "run: bazel/bazel.sh test --config=ci --config=release //crates/... //apps/... \
+         //:determinism",
+    ],
+];
+
+/// The indices of the lines in `job`, the macOS gate, that run [`MACOS_CHECKS`]. Fails unless
+/// each is a step whose only keys are its `name:` and its `run:`, in that order.
+fn macos_checks(job: &Job) -> [usize; 3] {
+    let lines = MACOS_CHECKS.map(|[name, run]| {
+        let line = job.position(run);
+        assert_eq!(step_at(job, line), [name, run], "only a name and the command");
+        line
+    });
+    assert!(lines.is_sorted(), "`dev`, clippy, then `release`: {:?}", job.lines);
+    lines
+}
+
+// Goal: the macOS gate runs the product's tests and the determinism hash on `macos-latest`, in the
+// `dev` and the `release` profile, and clippy on the two apps with code that only macOS compiles,
+// and nothing else of the gate ([`MACOS_CHECKS`]), after its setup. It is the one writer of the
+// macOS Bazel cache: one save step, after the gate, only on a push to `main` and only when the
+// image's cache was not restored (ADR-20261205-1214, points 5 and 6). Every run whose gate passes
+// writes the cache's size after the gate (point 10); only a run that saves checks it against the
+// budget of 5 GiB, under the save step's condition, and fails above it (ADR-20261205-1817). No step
+// may fail, or be skipped on another condition, while the job passes: the job has no condition of
+// its own, and its steps none but the save's, on the budget and save steps alone.
 #[test]
-fn the_macos_gate_runs_check_full_and_only_main_pushes_save_its_cache() {
+fn the_macos_gate_runs_the_product_s_tests_and_only_main_pushes_save_its_cache() {
     let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
     assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
     assert_unconditional(&job, &["continue-on-error"]);
     assert_eq!(check_conditions(&job, &[SAVE_CONDITION]), Ok(()), "only a save is conditional");
     let prepare = job.position("- uses: ./.github/actions/bazel-macos");
-    let bazel = job.position("run: bazel/check-full.sh --config=ci");
-    assert!(prepare < bazel, "the setup before the gate: {:?}", job.lines);
+    let [dev, _, release] = macos_checks(&job);
+    assert!(prepare < dev, "the setup before the gate: {:?}", job.lines);
+    let runs = job.lines.iter().filter(|line| line.contains("bazel/")).count();
+    assert_eq!(runs, MACOS_CHECKS.len(), "no other command of Bazel's: {:?}", job.lines);
     let size = job.position("- name: The Bazel disk cache's size");
-    assert!(bazel < size, "the size after the gate: {:?}", job.lines);
+    assert!(release < size, "the size after the gate: {:?}", job.lines);
     let budget = job.position("- name: The Bazel disk cache to save is within its budget of 5 GiB");
     assert!(size < budget, "the budget after the size: {:?}", job.lines);
     let limit = job.position("budget=$((5 * 1024 * 1024))");
@@ -767,10 +801,10 @@ fn gate_job() -> Job {
 
 // Goal: `ci`'s required check `gate` runs the whole gate, `bazel/check-full.sh --config=ci`, on
 // every pull request and merge group, in one step to the letter ([`GATE_STEP`]), and nothing can
-// skip that step or hide its failure (ADR-20261222-2121). The script runs its four parts, each on
+// skip that step or hide its failure (ADR-20261222-2121). The script runs its three parts, each on
 // a line to the letter: the check part on `//...`, with the format check, clippy, tidy, cargo
 // deny, the determinism hash and every test and doctest; the dylint lints on `crates/` and
-// `apps/` (ADR-20261223-0701); and all of the two in both release profiles
+// `apps/` (ADR-20261223-0701); and all of the two in the release profile
 // (ADR-20261222-1807). A part that fails makes the script fail.
 #[test]
 fn ci_gate_runs_check_full() {
@@ -782,11 +816,9 @@ fn ci_gate_runs_check_full() {
     let expected = [
         "run check \"check and deny\" test //... //bazel:bare_metal --config=check \"$@\"",
         "run dylint \"dylint\" build --config=dylint \"$@\" -- \\",
-        "run test-checked \"test-checked\" test //crates/... //apps/... --config=release-checked \
-         \"$@\"",
         "run test-release \"test-release\" test //crates/... //apps/... --config=release \"$@\"",
     ];
-    assert_eq!(parts, expected, "bazel/check-full.sh runs its four parts");
+    assert_eq!(parts, expected, "bazel/check-full.sh runs its three parts");
     let linted =
         "\n  //crates/... //apps/... -//apps/taskui/... -//apps/viewer/... //lints:clippy\n";
     assert!(
@@ -1075,30 +1107,24 @@ fn the_results_label_follows_the_existing_hash_lines_and_results_version() {
     }
 }
 
-// Goal: the macOS gate runs the determinism hash with the gate: `bazel/check-full.sh` takes
-// `//:determinism` with it on macOS (`aarch64`) as on Linux (`x86_64`), and compares the output
-// bits with the hashes that the gate on Linux checked, so a difference between the platforms
-// fails the job (ADR-0005).
+// Goal: the macOS gate runs the determinism hash on `aarch64` with the product's tests, and
+// compares the output bits with the hashes that the gate on Linux (`x86_64`) checked, so a
+// difference between the platforms fails the job (ADR-0005).
 #[test]
 fn post_merge_compares_the_macos_hash() {
     let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
     assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
-    let gate = job.position("run: bazel/check-full.sh --config=ci");
-    assert_eq!(condition_at(&job, gate), None, "the gate has no condition");
+    let [dev, _, _] = macos_checks(&job);
+    assert_eq!(condition_at(&job, dev), None, "the step has no condition");
     assert_bazel_runs_the_determinism_hash();
 }
 
 /// Fails unless the macOS gate runs the determinism hash with the `release` profile through
-/// Bazel, after the gate, in a step of its own whose only keys are its `name:` and `run:`.
+/// Bazel, in a step that nothing can skip.
 fn assert_macos_runs_the_release_hash() {
     let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
-    let run = "run: bazel/bazel.sh test --config=ci --config=release //:determinism";
-    let release = job.position(run);
-    let step = step_at(&job, release);
-    let named = "- name: The determinism hash with the release profile";
-    assert_eq!(step, [named, run], "only a name and the command");
-    let gate = job.position("run: bazel/check-full.sh --config=ci");
-    assert!(gate < release, "after the gate, which compares `dev`: {:?}", job.lines);
+    let [_, _, release] = macos_checks(&job);
+    assert_eq!(condition_at(&job, release), None, "the step has no condition");
 }
 
 /// The post-merge job `determinism (x86-64)`, the determinism matrix on `x86_64` (ADR-0005),
@@ -1158,16 +1184,16 @@ fn post_merge_compares_profiles() {
 }
 
 // Goal: the matrix compares aarch64 with the gate's x86_64, in both profiles (ADR-0005): the
-// macOS gate runs on GitHub's arm64 runner, `macos-latest`, the hash in the gate, as the gate on
-// Linux runs it, and then with the `release` profile, in steps that nothing can skip, so that a
+// macOS gate runs on GitHub's arm64 runner, `macos-latest`, the hash with the `dev` profile, as
+// the gate on Linux, and then with the `release` profile, in steps that nothing can skip, so that a
 // difference between the two architectures fails the job. A Linux arm64 runner is not among the
 // runners that `workflow_runners.rs` allows.
 #[test]
 fn post_merge_compares_aarch64() {
     let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
     assert_eq!(job.value("runs-on"), Some("macos-latest"), "GitHub's arm64 macOS runner");
-    let gate = job.position("run: bazel/check-full.sh --config=ci");
-    assert_eq!(condition_at(&job, gate), None, "the gate has no condition");
+    let [dev, _, _] = macos_checks(&job);
+    assert_eq!(condition_at(&job, dev), None, "the step with `dev` has no condition");
     assert_bazel_runs_the_determinism_hash();
     assert_macos_runs_the_release_hash();
 }

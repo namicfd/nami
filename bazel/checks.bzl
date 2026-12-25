@@ -52,8 +52,7 @@ def determinism_hash(name, examples_package, examples, hashes):
     hashes with `hashes`. `bazel run` of `<name>_write` writes that file with the same program.
 
     With --config=release the test says so to the program, whose message then names the profile.
-    It lies in no package that --config=release-checked tests, so the program never meets that
-    profile, which it would call `release` too.
+    Nothing runs it with --config=release-checked, which the program would call `release` too.
 
     Args:
         name: the test's name.

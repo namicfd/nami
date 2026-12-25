@@ -39,13 +39,13 @@ The configs are in `.bazelrc`.
 | What | Command |
 |---|---|
 | The stop gate: formatting, clippy, rustdoc, tidy, cargo deny, every test and doctest, the determinism hash, the bare-metal build, dylint | `bazel/check.sh` |
-| The whole gate, CI's: the stop gate, and the tests of `crates/` and `apps/` in both release profiles | `bazel/check-full.sh` |
+| The whole gate, CI's: the stop gate, and the tests of `crates/` and `apps/` in the release profile | `bazel/check-full.sh` |
 | Formatting | `bazel test //:fmt_check`; `cargo xtask fmt` formats |
 | Clippy | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy` |
 | Rustdoc | `bazel build //...`, which builds the `_rustdoc` targets |
 | Tidy | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | Tests | `bazel test //...` |
-| Tests, release-checked | `bazel test //crates/... //apps/... --config=release-checked` |
+| Tests, release-checked (opt-level 3 with debug assertions), which no gate runs | `bazel test //crates/... //apps/... --config=release-checked` |
 | Tests, release | `bazel test //crates/... //apps/... --config=release` |
 | dylint | `bazel build --config=dylint -- //crates/... //apps/... -//apps/taskui/... -//apps/viewer/...` |
 | cargo deny | `bazel test //:deny_workspace //:deny_apps` |
@@ -284,7 +284,7 @@ release configs. crate_universe unifies features across the workspace, as `cargo
 code.
 
 `crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. The
-gate runs it in the dev, release-checked and release profiles. To see whether cargo's build gives
+gate runs it in the dev and release profiles. To see whether cargo's build gives
 the same bits, run `cargo test --locked -p kernels --test determinism`; if only one build fails, a
 flag or feature differs, so compare `cargo build -vv` with `bazel aquery
 'mnemonic("Rustc", ...)'`.
@@ -293,8 +293,9 @@ flag or feature differs, so compare `cargo build -vv` with `bazel aquery
 
 `//:determinism` (`determinism_hash` in `bazel/checks.bzl`) runs `xtask determinism` over the
 examples that `cargo_package` builds: the canonical problem set twice, compared with
-`crates/solver/determinism.txt` (ADR-0005). It lies in `//...`, so both gates run it, in the dev
-profile, and the macOS gate runs it again with `--config=release`. When a change moves the bits on
+`crates/solver/determinism.txt` (ADR-0005). It lies in `//...`, so `bazel/check.sh` and
+`bazel/check-full.sh` run it, in the dev profile, and the post-merge job `gate (macOS arm64)`
+names it, in the dev and the release profile. When a change moves the bits on
 purpose, `bazel run //:determinism_write` runs the same program and writes the file.
 
 ## The ratchet
@@ -545,6 +546,6 @@ about a second. It also predates `unit_test_documents`, which a docs edit now re
 of `unit_test`, and the rule `markdown-title`, for which a Markdown edit below `docs/` reruns
 `tidy_documents`. Before the hermetic environment, the first row reran
 `task_passes_rustup`, which was never cached. On 2026-12-04, `bazel/check-full.sh`, warm, took
-11 s for check and deny and 2 s for dylint; release-checked from cold, 181 s. A fresh output
+11 s for check and deny and 2 s for dylint. A fresh output
 base resolves the crates and fetches the toolchains first: about half a minute with warm shared
 caches, `@crate_sources` about two minutes more the first time.
