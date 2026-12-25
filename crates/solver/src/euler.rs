@@ -365,16 +365,16 @@ impl Wave {
     ///
     /// [`InitReason::Configuration`], naming the key, for a value that is out of its range.
     fn read(config: &Config) -> Result<Self, InitError> {
-        let density = bounded_read(config, KEY_WAVE_DENSITY)?;
-        let first = bounded_read(config, KEY_WAVE_V)?;
-        let second = bounded_read(config, KEY_WAVE_W)?;
-        if density <= -1.0 {
+        let density = config.float(KEY_WAVE_DENSITY.name);
+        if density <= -1.0 || density > STATE_MAX {
             return Err(refused(format!(
-                "{} = {density:?} leaves no positive density at x = 1/2, where it is 1 plus this \
-                 amplitude; set it above -1",
+                "{} = {density:e} gives a density that the example does not take at x = 1/2, where \
+                 it is 1 plus this amplitude; set it above -1 and at most {STATE_MAX:e}",
                 KEY_WAVE_DENSITY.name
             )));
         }
+        let first = bounded_read(config, KEY_WAVE_V)?;
+        let second = bounded_read(config, KEY_WAVE_W)?;
         assert!(1.0 + density > 0.0, "the density is positive everywhere");
         assert!(first.abs() <= STATE_MAX, "`bounded_read` refuses a value above STATE_MAX");
         assert!(second.abs() <= STATE_MAX, "`bounded_read` refuses a value above STATE_MAX");
@@ -508,7 +508,7 @@ fn refused(message: String) -> InitError {
     InitError { reason: InitReason::Configuration, message: message.into() }
 }
 
-/// The value of `key`, a velocity or an amplitude.
+/// The value of `key`, a velocity or the amplitude of one.
 ///
 /// # Errors
 ///
@@ -760,7 +760,7 @@ mod tests {
 
     // Goal: the problem refuses each value outside its range with an error that names its key, not
     // a panic, whichever profile the configuration chooses, and takes the ends of each closed range
-    // and values inside the open ones.
+    // and values inside the open ones. The message ends with the range that the values show.
     #[test]
     fn the_problem_refuses_each_value_out_of_its_range() {
         let positive = [KEY_LEFT_DENSITY, KEY_LEFT_PRESSURE, KEY_RIGHT_DENSITY, KEY_RIGHT_PRESSURE];
@@ -775,21 +775,36 @@ mod tests {
             KEY_WAVE_W,
         ];
         let ranges = positive
-            .map(|key| (key, ["1.0e-50", "1.0e50"], ["0.0", "9.0e-51", "-1.0", "1.1e50"]))
+            .map(|key| {
+                let refused = ["0.0", "9.0e-51", "-1.0", "1.1e50"];
+                (key, ["1.0e-50", "1.0e50"], refused, "set it from 1e-50 to 1e50")
+            })
             .into_iter()
             .chain(bounded.map(|key| {
-                (key, ["-1.0e50", "1.0e50"], ["-1.1e50", "1.1e50", "-1.0e300", "1.0e300"])
+                let refused = ["-1.1e50", "1.1e50", "-1.0e300", "1.0e300"];
+                (key, ["-1.0e50", "1.0e50"], refused, "set it from -1e50 to 1e50")
             }))
             .chain([
-                (KEY_WAVE_DENSITY, ["-0.999", "1.0e50"], ["-1.0", "-2.0", "1.1e50", "-1.0e300"]),
-                (KEY_JUMP, ["1.0e-9", "0.999"], ["0.0", "1.0", "-0.5", "1.5"]),
+                (
+                    KEY_WAVE_DENSITY,
+                    ["-0.9999999999999999", "1.0e50"],
+                    ["-1.0", "-1.0e50", "1.1e50", "-1.0e300"],
+                    "set it above -1 and at most 1e50",
+                ),
+                (
+                    KEY_JUMP,
+                    ["1.0e-9", "0.999"],
+                    ["0.0", "1.0", "-0.5", "1.5"],
+                    "set it above 0 and below 1",
+                ),
                 (
                     KEY_GAMMA,
                     ["1.0000000000000002", "1.6666666666666667"],
                     ["1.0", "1.666666666666667", "0.5", "2.0"],
+                    "set it above 1 and at most 1.6666666666666667",
                 ),
             ]);
-        for (key, taken, refused) in ranges {
+        for (key, taken, refused, range) in ranges {
             for value in taken {
                 let set = format!("{}={value}", key.name);
                 assert!(read(&[&set]).is_ok(), "{set} is taken");
@@ -800,6 +815,7 @@ mod tests {
                 assert_eq!(error.reason, InitReason::Configuration, "{set}: {}", error.message);
                 let start = format!("{} = ", key.name);
                 assert!(error.message.starts_with(&start), "{set}: {}", error.message);
+                assert!(error.message.ends_with(range), "{set}: {}", error.message);
             }
         }
     }

@@ -473,10 +473,16 @@ fn the_shear_wave_meets_its_rows_error_ceiling() {
 }
 
 // Goal: Shu and Osher's canonical problem runs to its end time, and each of its outputs is
-// admissible in every cell. Its shock moves into the sine wave. Method: ask the kernels for the
-// variable that makes each cell's state inadmissible, and look at cell 100, at x = 1/2, which the
-// shock passes: it starts at rest with a density of at most 1.2, and ends compressed and moving. A
-// step that does nothing fails that. No accuracy is checked (module doc).
+// admissible in every cell. Its shock moves into the sine wave. No accuracy is checked (module
+// doc).
+//
+// Method: ask the kernels for the variable that makes each cell's state inadmissible, and look at
+// cell 130, at x = 0.65. Into gas of density 1 at rest, the shock moves at 3 √1.4 ≈ 3.55 and ends
+// at x = 0.74, while the gas that starts behind it moves at 2.63 and ends at x = 0.57. So the cell
+// ends with gas that the shock compressed, and not with gas that was only carried there. Its
+// density and momentum must have come more than half of the way to the exact state behind the
+// shock, from the densest gas ahead, 1.2, and from rest. The half that is left allows for the sine
+// wave, which changes the density ahead by a fifth, and for the scheme's error.
 #[test]
 fn shu_osher_runs_to_its_end_time_with_admissible_states() {
     let scratch = Scratch::new("shu-osher");
@@ -503,13 +509,17 @@ fn shu_osher_runs_to_its_end_time_with_admissible_states() {
     let (start, end) = (checkpoint(&directory, 0), checkpoint(&directory, SHU_OSHER_LAST));
     assert_eq!(end.index.moment.time.to_bits(), 0.18_f64.to_bits(), "the last output's time");
     let state =
-        |held: &Output| averages(held).map(|row| *row.get(100).expect("the problem has 200 cells"));
+        |held: &Output| averages(held).map(|row| *row.get(130).expect("the problem has 200 cells"));
     let [density_ahead, momentum_ahead, ..] = state(&start);
     assert!(density_ahead <= 1.2, "the gas ahead of the shock at the start: {density_ahead}");
     assert_eq!(momentum_ahead.to_bits(), 0.0_f64.to_bits(), "it starts at rest: {momentum_ahead}");
+    // The state behind the shock, which is the problem's left state (`solver::euler`, module doc).
+    let (exact_density, exact_momentum) = (3.857_143, 3.857_143 * 2.629_369);
     let [density_behind, momentum_behind, ..] = state(&end);
-    assert!(density_behind > 3.0, "the shock compressed the gas: {density_behind}");
-    assert!(momentum_behind > 3.0, "the shock set the gas in motion: {momentum_behind}");
+    let least_density = f64::midpoint(1.2, exact_density);
+    assert!(density_behind > least_density, "the shock compressed the gas: {density_behind}");
+    let least_momentum = 0.5 * exact_momentum;
+    assert!(momentum_behind > least_momentum, "the shock moved the gas: {momentum_behind}");
 }
 
 // Goal: the problem is the same along each axis, with the velocity turned with it. The four
