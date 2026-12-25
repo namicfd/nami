@@ -16,7 +16,7 @@
 # variables a pinned tool needs to find its own files point into its tree, and no variable of
 # the host's environment reaches the test (hermetic_tools_env).
 #
-# The wrappers run on Linux and on the macOS jobs' aarch64 macOS (bazel/bazel.sh), whose bash is
+# The wrappers work on Linux and on the macOS jobs' aarch64 macOS (bazel/bazel.sh), whose bash is
 # 3.2 and whose tools are BSD's. So this file and the wrappers keep to what bash 3.2 and both
 # GNU and BSD tools have: no `mapfile`, `${x^^}`, `sed -z`, `xargs -r` or `cp --parents`, and an
 # array that may be empty is expanded as `${a[@]+"${a[@]}"}`. Bash before 4.0 applies `set -e`
