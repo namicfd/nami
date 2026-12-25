@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # A program of the pinned C toolchain, @c_toolchain (bazel/debs.bzl, deb_c_toolchain): the
 # repository holds one copy of this script per tool, as bin/<tool>, and each runs the tool of
 # that name from the repository's root/, the Ubuntu packages of gcc and binutils.
@@ -18,6 +18,9 @@
 # the tree lacks fails the tool. Bazel's link actions run the tree's `ld`. A rustc that asks
 # for its own rust-lld instead (-fuse-ld=lld, with a -B of its own after this one) gets it,
 # with the start files and libraries above.
+#
+# The interpreter is named by its path, not through `env`: a doc test that links runs this script
+# with no PATH (bazel/README.md). Nothing before the PATH below is set may need one either.
 set -euo pipefail
 
 # Its own path as given, not resolved: in Bazel's execution root it is relative to the action's
