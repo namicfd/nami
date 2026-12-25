@@ -11,6 +11,8 @@
   and with `doc-tag` but for two kinds of tag
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `xtask/` and `lints/` have no
   owner but for a few files (ADR-20261222-1353)
+- Changed: 2026-12-25, #1300, ruled by the maintainer: Known gaps, what the
+  recursion lint sees of a call back from another crate
 
 ## Context
 
@@ -118,7 +120,7 @@ cargo decides whether to check a crate again from that crate's own inputs, and t
 
 - **Silent floors are still a review rule.** `magic-tolerance` catches the usual form, `rho.max(1.0e-12)`. A floor against a named constant passes. Banning `max` and `min` against constants was rejected, because slope limiters and HLL wave speeds use them legitimately. The planned mechanism is `floor-activation-count`.
 - **`usize` in local variables and private constants stays allowed.** Slice lengths and array sizes are `usize`.
-- **Recursion across crates through a generic callback is not seen,** because the bodies of upstream functions are not available under `cargo check`. Planned as `recursion-cross-crate`.
+- **The recursion lint follows a call back from another crate only through the bounds of the function called,** apart from the drops in that function, which it reads from the types of the call's arguments. The bodies of upstream functions are not available under `cargo check`. So `nami_recursion` takes a function of another crate to call every method that an impl of the crate being checked gives to a trait that the function's bounds lead to, with the types of the call. It misses, for example, an impl that the function reaches through `dyn Trait`. Known gaps in its module doc (`lints/src/recursion.rs`) has the details.
 - **The recursion lint does not see every call.** `nami_recursion` follows a call to a function by its path, whether it is called or used as a value, a method call, an operator that resolves to a trait method, a deref that the compiler inserts, and the `Drop` impls that a drop runs. It does not follow a call through `dyn Trait` into the impls behind it, nor a call through a function pointer or an `Fn` bound to a function that the calling function did not name. What else it misses is listed under Known gaps in its module doc (`lints/src/recursion.rs`).
 - **A float sum written as a `for` loop with `+=`** is not flagged. It cannot be told apart from other accumulations. What else `nami_float_reduction` does not see is listed under Known gaps in its module doc (`lints/src/float_reduction.rs`).
 - **The syntax-tree rules do not look inside macro arguments.** A `loop` or a `usize` parameter written inside a macro invocation is not seen. The bans and `magic-tolerance` do look there.

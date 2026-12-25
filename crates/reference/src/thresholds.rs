@@ -25,7 +25,10 @@
 //! the smooth waves `EULER_SMOOTH_*`, `EULER_SIMPLE_WAVE_*` and `EULER_ENTROPY_*`. The
 //! `*SHALLOW_WATER*` margins serve M3's runs of the shallow water equations over a bed on [0, 1],
 //! at the same Courant number and with the same time step, c = √(gh) (the M3 plan, Checks). They
-//! bound the size of the fluxes LLF and HLLE, and count the roundings of the bed's source term.
+//! bound the size of the fluxes LLF and HLLE, and count the roundings of the bed's source term. Of
+//! the `SHALLOW_WATER_*` constants, `SHALLOW_WATER_ANCHOR_UNIT` and those named for the exact
+//! averages, moved correctly, the shock position and outflow serve the checks against the exact
+//! Riemann solutions (`crate::shallow_water`).
 //!
 //! Notation: ε is `f64::EPSILON` (2⁻⁵²) and u = ε/2 is the unit round-off, the largest relative
 //! error of one rounding. ν is the Courant number, t the end time. FVM is R. J. `LeVeque`'s
@@ -866,6 +869,99 @@ pub const SHALLOW_WATER_BED_ROUNDING: f64 = 2.0 * f64::EPSILON;
 /// Checks), more than 10¹⁰ times this bound after 200 stages.
 pub const SHALLOW_WATER_LAKE_ROUNDING: f64 = 6.0 * f64::EPSILON;
 
+/// One unit in the last digit of the star states and wave speeds that anchor the exact Riemann
+/// solver of the shallow water equations (`crate::shallow_water`), printed to four decimals.
+///
+/// The anchor is Tables 10 to 12 of Toro, Müller and Siviglia (arXiv:2005.04898), and a solved
+/// value must lie within this of the printed one. A value rounded to the digits would lie within
+/// half of it, but Table 10 does not round consistently: the first test's exact h* = 0.843087 and
+/// u* = 0.512163 are printed as 0.8430 and 0.5121, as if cut off (the M3 plan, The anchor).
+pub const SHALLOW_WATER_ANCHOR_UNIT: f64 = 1.0e-4;
+
+/// The rounding bound of the exact cell averages of the shallow water equations' Riemann problems
+/// (`crate::shallow_water`).
+///
+/// Each is within this · N · ε · `M_k` of the exact average on N cells, N a power of two and at
+/// least 32, and their mean within this · ε · `M_k`, with the scales `M_k` H, S H and H V of h, hu
+/// and hv, of [`CONSERVATION_CONSTANT_SHALLOW_WATER`] over a flat bed at 0, over the solution's
+/// states.
+///
+/// In units of u, for the five problems of `crate::shallow_water` and the outflow runs, whose h*
+/// the test recomputes the conditioning of:
+///
+/// - **the star state.** A celerity errs by 2: gh by 1, of which the root takes half, and the root
+///   by 1.5. So `f_K`(h) errs by at most 10 `c_K` across a rarefaction, 2 (2c + 2 `c_K`) from its
+///   celerities and 2 `c_K` from their difference, and by 6 |`f_K`| across a shock: the difference
+///   of the depths 1, the radicand's 4 roundings, 2, the root 1.5 and the product 1. The residual
+///   φ(h) errs by those and by twice the size of its terms, δ in all. Newton's method stops where
+///   the residual's sign is lost, so h* errs by a relative κ = δ/(h* φ′(h*)) + 1, at most 83 on the
+///   two rarefactions and 16 on those with a shock. On the two rarefactions h* may be the
+///   closed-form guess itself, of which the first step finds no residual to correct: the sum it
+///   squares, 2.52, errs by 2 · 12.5 + 12.5 + 10 + 2.5 = 50, so the guess by 2 · 20 + 3 = 43, below
+///   that κ. u* errs by δ + ½ h* φ′(h*) + 2S, at most 17 S;
+/// - **the states.** h* errs by κ and hu* by κ + 17 + 1. Inside a fan c = (`u_K` + 2 `c_K` − ξ)/3
+///   errs by 4.7 S, where S is at most 2.7 times the largest celerity, u by 7.7 S, and a product of
+///   n linear factors by 6n: h by 2 · 4.7 · 2.7 + 13 and hu by 2 · 4.7 · 2.7 + 7.7 + 19. All are at
+///   most 102;
+/// - **the places.** The average is continuous at the ends of a fan, so only the contact, where hv
+///   alone jumps, and the shocks count. The contact lies within 17 t S + t S + 1 of its place. The
+///   shock's speed relative to the water ahead of it errs by κ + 6.5 of itself: the ratio of the
+///   depths by κ + 1, the radicand by twice that and 2, of which the root takes half, the root by
+///   1.5, and the celerity and the product by 3. That relative speed is at most S, so the shock
+///   lies within (κ + 6.5) t S + 2 t S + 1 of its place. Each of them moves the average of its cell
+///   by its error times N times a jump of at most 2 `M_k`. Summed over the jumps of a problem the
+///   errors are at most 16, so that is 32 N;
+/// - **the sum** of the at most six parts of a cell adds 8.
+///
+/// So an average errs by at most 32 N + 110, below 18 N ε at N ≥ 32. In the mean each place counts
+/// once and each state at most once, 32 + 110, and the mean that it is compared with adds 20, which
+/// makes 81 ε. 128 covers both. The checks compare L1 distances of order 10⁻³ `M_k` and more, so
+/// this bound matters only to the tests of the averages themselves.
+pub const SHALLOW_WATER_EXACT_AVERAGE_ROUNDING: f64 = 128.0;
+
+/// The largest ratio of a scheme's L1 distance to the exact averages over the initial averages'
+/// that the moved-correctly check of a shallow water Riemann problem admits
+/// (`crate::shallow_water`).
+///
+/// Both distances are summed over the four variables.
+///
+/// A no-op has ratio 1. A consistent scheme smears each wave over some cells, so its distance falls
+/// as N grows. `reference`'s donor-cell controls measure at most 0.266 (LLF on the sheared dam
+/// break at N = 32). ½ separates the two by a factor of 1.8 or more on each side, as
+/// [`EULER_MOVED_CORRECTLY_RATIO`] does for Euler.
+///
+/// It does not show that a scheme updates hv: a donor-cell control that never does passes, on the
+/// sheared dam break at 0.297 at most, measured once with a prototype and held by no test. The M3
+/// plan's shear wave is to judge that.
+pub const SHALLOW_WATER_MOVED_CORRECTLY_RATIO: f64 = 0.5;
+
+/// The largest distance, in cells, between the position of a shock that moves right as the
+/// integrals of h and hu each place it and the exact one (`crate::shallow_water`).
+///
+/// A conservative, consistent scheme converges to a solution with the right shock speed (the
+/// Lax–Wendroff theorem, FVM §12.10), and what is in the window differs from the exact solution by
+/// what the start of the run leaves there and what the smeared shock spills over its edges, which
+/// is a share of a cell. `reference`'s donor-cell controls place the shock at most 0.290 cells
+/// off on the runs, N = 32 to 128 (HLLE on the two shocks at N = 128).
+///
+/// The worst of the two is at least 1.963 cells for LLF's flux with half the gravity, on the two
+/// shocks at N = 32, and grows with N. ¾ separates them by a factor of 2.5 or more on each side. A
+/// flaw that moves the shock by less than that at N = 128 passes.
+pub const SHALLOW_WATER_SHOCK_POSITION_TOLERANCE: f64 = 0.75;
+
+/// The largest ratio of a scheme's L1 distance to the exact averages over the initial averages'
+/// that the outflow check admits (`crate::shallow_water`).
+///
+/// Both distances are summed over the four variables.
+///
+/// At t = ¼ the shock and the rarefaction's head of the dam break have left. `reference`'s
+/// donor-cell controls, whose ghost cells copy the cell beside the face, measure at most 0.013
+/// (LLF at N = 32), falling as N grows. Reflecting ghost cells at one face, whichever wave leaves
+/// there, measure at least 0.208 (Godunov at N = 128) and tend to a positive limit as N grows,
+/// since the reflected wave is part of their limit. 0.05 separates them by a factor of 3.9 or more
+/// on each side.
+pub const SHALLOW_WATER_OUTFLOW_RATIO: f64 = 0.05;
+
 /// The rounding bound of the exact cell averages of the Euler equations' Riemann problems
 /// (`crate::euler`).
 ///
@@ -1628,7 +1724,10 @@ mod tests {
         MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO, ORDER_SHORTFALL,
         ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_BURGERS,
         OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE, OVERSHOOT_CONSTANT_PLM_STAGE,
-        SHALLOW_WATER_BED_ROUNDING, SHALLOW_WATER_LAKE_ROUNDING, SHALLOW_WATER_SPEED_ROUNDING,
+        SHALLOW_WATER_ANCHOR_UNIT, SHALLOW_WATER_BED_ROUNDING,
+        SHALLOW_WATER_EXACT_AVERAGE_ROUNDING, SHALLOW_WATER_LAKE_ROUNDING,
+        SHALLOW_WATER_MOVED_CORRECTLY_RATIO, SHALLOW_WATER_OUTFLOW_RATIO,
+        SHALLOW_WATER_SHOCK_POSITION_TOLERANCE, SHALLOW_WATER_SPEED_ROUNDING,
         SMOOTH_CURVATURE_L1_NORM, SMOOTH_THIRD_DERIVATIVE_L1_NORM, STEP_COUNT_ROUNDING,
         STEP_RULE_ROUNDING,
     };
@@ -1645,11 +1744,12 @@ mod tests {
     use crate::checks::steps::STEP_LIMIT;
     use crate::checks::{Check, SPEEDS};
     use crate::contract::{
-        BurgersScheme, EulerScheme, EulerVariable, euler_row, largest_magnitude,
+        BurgersScheme, EulerScheme, EulerVariable, ShallowWaterScheme, ShallowWaterVariable,
+        euler_row, largest_magnitude, shallow_water_row,
     };
     use crate::euler::controls::{
-        DonorCell as EulerCell, DoubleDissipation as EulerDoubled, Godunov as EulerGodunov, Hllc,
-        Hlle as EulerHlle, Llf as EulerLlf, PeriodicLow, ReflectingHigh, ReflectingLow,
+        DonorCell as EulerCell, DoubleDissipation as EulerDoubled, Ends, Godunov as EulerGodunov,
+        Hllc, Hlle as EulerHlle, Llf as EulerLlf, PeriodicLow, ReflectingHigh, ReflectingLow,
         Solver as EulerSolver,
     };
     use crate::euler::exact::{Riemann, Side, Solution, smaller};
@@ -1659,11 +1759,23 @@ mod tests {
         Flow, ISOLATED_SHOCKS, OUTFLOW_END_TIME, RESOLUTIONS, RiemannProblem, RiemannSolver,
         shock_errors,
     };
+    use crate::shallow_water::controls::{
+        DonorCell as WaterCell, Godunov as WaterGodunov, HalfGravity, Hlle as WaterHlle,
+        Llf as WaterLlf, Still,
+    };
+    use crate::shallow_water::exact::{
+        GRAVITY, Riemann as WaterRiemann, Side as WaterSide, Solution as WaterSolution,
+        State as WaterState,
+    };
+    use crate::shallow_water::{
+        Flow as WaterFlow, ISOLATED_SHOCKS as WATER_SHOCKS, RESOLUTIONS as WATER_RESOLUTIONS,
+        RiemannProblem as WaterProblem, shock_errors as water_shock_errors,
+    };
 
     /// Every threshold with its name, for the checks that apply to all of them. Every `pub const`
     /// of this file belongs in this list, but the table [`ERROR_CEILINGS_EULER_PLM`], whose every
     /// value `the_euler_measured_ceilings_match_their_controls` checks.
-    const THRESHOLDS: [(&str, f64); 80] = [
+    const THRESHOLDS: [(&str, f64); 85] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("BURGERS_COURANT_NUMBER", BURGERS_COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
@@ -1792,6 +1904,11 @@ mod tests {
         ("SHALLOW_WATER_SPEED_ROUNDING", SHALLOW_WATER_SPEED_ROUNDING),
         ("SHALLOW_WATER_BED_ROUNDING", SHALLOW_WATER_BED_ROUNDING),
         ("SHALLOW_WATER_LAKE_ROUNDING", SHALLOW_WATER_LAKE_ROUNDING),
+        ("SHALLOW_WATER_ANCHOR_UNIT", SHALLOW_WATER_ANCHOR_UNIT),
+        ("SHALLOW_WATER_EXACT_AVERAGE_ROUNDING", SHALLOW_WATER_EXACT_AVERAGE_ROUNDING),
+        ("SHALLOW_WATER_MOVED_CORRECTLY_RATIO", SHALLOW_WATER_MOVED_CORRECTLY_RATIO),
+        ("SHALLOW_WATER_SHOCK_POSITION_TOLERANCE", SHALLOW_WATER_SHOCK_POSITION_TOLERANCE),
+        ("SHALLOW_WATER_OUTFLOW_RATIO", SHALLOW_WATER_OUTFLOW_RATIO),
     ];
 
     /// The end times of the reference runs, as fractions: t = 1/4 (order) and t = 3/10 (pulse).
@@ -2619,6 +2736,196 @@ mod tests {
         assert_eq!(EULER_OUTFLOW_RATIO.to_bits(), 0.15_f64.to_bits(), "0.15");
         assert!(1.5 * most <= EULER_OUTFLOW_RATIO, "1.5 times the controls' ratio passes");
         assert!(1.5 * EULER_OUTFLOW_RATIO <= smaller(wall, wrap), "the flaws are 1.5 above");
+    }
+
+    // Goal: the constants of shallow water's checks against the exact Riemann solutions have the
+    // values that their doc comments derive, so an edited value fails. Method: recompute the
+    // conditioning κ of each problem's star depth, the error of its u* and of the places of its
+    // jumps, add up the roundings that they enter and compare with the bound; and re-measure the
+    // donor-cell controls and the negative ones, whose extremes each separating value must part by
+    // the factors claimed.
+    #[test]
+    fn m3_riemann_constants_match_their_derivations() {
+        m3_riemann_rounding();
+        m3_riemann_moved_correctly();
+        m3_riemann_shock_position();
+        m3_riemann_outflow();
+        let unit = SHALLOW_WATER_ANCHOR_UNIT;
+        assert_eq!(unit.to_bits(), 0.000_1_f64.to_bits(), "a unit of the fourth decimal");
+    }
+
+    /// The conditioning of the exact solution of `riemann` at `time`, in units of u: κ, the
+    /// relative error of h*; the error of u* over S, the largest |u| + c of its states; the sum of
+    /// the errors of the places of its jumps; and S over the largest celerity.
+    fn m3_star_errors(riemann: WaterRiemann, time: f64) -> [f64; 4] {
+        let WaterRiemann { left, right, .. } = riemann;
+        let [star_left, star_right] = WaterSolution::new(riemann).stars();
+        let (depth, contact) = (star_left.depth, star_left.velocity[0]);
+        let step = (right.velocity[0] - left.velocity[0]).abs();
+        let (mut residual, mut slope) = (2.0 * step, 0.0);
+        for state in [left, right.mirrored()] {
+            let jump = WaterSide::new(state).jump(depth);
+            let size = jump.change.abs();
+            let wave = if depth > state.depth { 6.0 * size } else { 10.0 * state.celerity() };
+            residual += wave + 2.0 * size;
+            slope += jump.slope;
+        }
+        let states = [left, star_left, star_right, right];
+        let most = |values: [f64; 4]| values.into_iter().fold(0.0, larger);
+        let speed = most(states.map(|state| state.velocity[0].abs() + state.celerity()));
+        let celerity = most(states.map(WaterState::celerity));
+        assert!(speed > 0.0, "water has a celerity");
+        let kappa = residual / (depth * slope) + 1.0;
+        let normal = (residual + 0.5 * depth * slope) / speed + 2.0;
+        let mut places = 0.0;
+        for (state, star) in [(left, contact), (right.mirrored(), -contact)] {
+            if depth > state.depth {
+                // The speed of a shock that leaves water of the depth h* behind, from the jump of
+                // mass: s (h* − h) = h* u* − h u.
+                let mass = depth * star - state.depth * state.velocity[0];
+                let relative = (state.velocity[0] - mass / (depth - state.depth)).abs();
+                assert!(relative <= speed, "a shock is slower than the signals behind it");
+                places += (kappa + 6.5) * relative * time + 2.0 * time * speed + 1.0;
+            }
+        }
+        if left.velocity[1].to_bits() != right.velocity[1].to_bits() {
+            places += (normal + 1.0) * time * speed + 1.0;
+        }
+        [kappa, normal, places, speed / celerity]
+    }
+
+    /// The terms of `SHALLOW_WATER_EXACT_AVERAGE_ROUNDING` add up as its doc comment derives.
+    fn m3_riemann_rounding() {
+        let runs = WaterProblem::ALL.map(WaterProblem::flow);
+        for flow in runs.into_iter().chain(WaterFlow::past_the_ends()) {
+            let [depth, normal, places, froude] = m3_star_errors(flow.riemann, flow.end_time);
+            let fans = flow.riemann == WaterProblem::TwoRarefactions.riemann();
+            let most = if fans { 83.0 } else { 16.0 };
+            assert!(depth <= most, "{flow:?}: κ = {depth} is at most {most}");
+            assert!(normal <= 17.0, "{flow:?}: u* errs by {normal} S");
+            assert!(places <= 16.0, "{flow:?}: the places err by {places}");
+            assert!(froude <= 2.7, "{flow:?}: S is {froude} times the largest celerity");
+        }
+        // The closed-form guess on the two rarefactions, which enters as κ does.
+        let celerity = square_root(GRAVITY);
+        let sum = 4.0 * celerity - 10.0;
+        let guess = 2.0 * (4.0 * 2.0 * celerity + 4.0 * celerity + 10.0 + sum) / sum + 3.0;
+        assert!(guess <= 43.0, "the guess errs by {guess}, below the κ of 83 used there");
+        // The states: hu*, and a fan's h and hu.
+        let fan = 2.0 * 4.7 * 2.7;
+        for state in [83.0 + 17.0 + 1.0, fan + 13.0, fan + 7.7 + 19.0] {
+            assert!(state <= 102.0, "a state errs by {state}");
+        }
+        let average = f64::midpoint(32.0, 110.0 / 32.0);
+        let mean = 0.5 * (32.0 + 110.0 + 20.0);
+        assert!(average <= 18.0, "an average errs by {average} N ε");
+        assert!(mean <= 81.0, "the mean errs by {mean} ε");
+        assert!(mean < SHALLOW_WATER_EXACT_AVERAGE_ROUNDING, "the bound covers both");
+        assert_eq!(SHALLOW_WATER_EXACT_AVERAGE_ROUNDING.to_bits(), 128.0_f64.to_bits(), "128");
+    }
+
+    /// The averages of the scheme `S` at the end of `flow` on `cells` cells.
+    fn m3_averages<S: ShallowWaterScheme>(flow: &WaterFlow, cells: CellCount) -> Box<[f64]> {
+        let averages = flow
+            .evolve::<S>(cells)
+            .unwrap_or_else(|message| panic!("the controls stay admissible: {message}"));
+        assert_eq!(averages.len(), 4 * cells.to_usize(), "four averages per cell");
+        averages
+    }
+
+    /// The least and the largest ratio of the distances of `S` over the initial ones, over `flows`
+    /// at every resolution.
+    fn m3_ratios<S: ShallowWaterScheme>(flows: &[WaterFlow]) -> (f64, f64) {
+        assert!(!flows.is_empty(), "at least one flow");
+        let (mut least, mut most) = (f64::INFINITY, 0.0);
+        for flow in flows {
+            for cells in WATER_RESOLUTIONS.map(CellCount::new) {
+                let averages = m3_averages::<S>(flow, cells);
+                let rows = ShallowWaterVariable::ALL
+                    .map(|variable| shallow_water_row(&averages, variable));
+                let [distance, start] = flow.distances(cells, rows);
+                least = smaller(least, distance / start);
+                most = larger(most, distance / start);
+            }
+        }
+        assert!(least <= most, "the ratios are ordered");
+        (least, most)
+    }
+
+    /// The largest of the three donor-cell controls' largest ratios over `flows`, asserting that it
+    /// is LLF's.
+    fn m3_controls_most(flows: &[WaterFlow]) -> f64 {
+        let (_, llf) = m3_ratios::<WaterCell<WaterLlf>>(flows);
+        let (_, hlle) = m3_ratios::<WaterCell<WaterHlle>>(flows);
+        let (_, godunov) = m3_ratios::<WaterCell<WaterGodunov>>(flows);
+        assert!(godunov > 0.0, "a donor-cell scheme errs");
+        assert!(larger(hlle, godunov) < llf, "LLF dissipates the most");
+        llf
+    }
+
+    /// The ratio ½ parts the controls from the no-op, at ratio 1, by a factor of 1.8 on each side.
+    fn m3_riemann_moved_correctly() {
+        let flows = WaterProblem::ALL.map(WaterProblem::flow);
+        let most = m3_controls_most(&flows);
+        assert!(m2_rounds_to(most, "0.266"), "the controls' largest ratio is {most}");
+        assert_eq!(SHALLOW_WATER_MOVED_CORRECTLY_RATIO.to_bits(), 0.5_f64.to_bits(), "½");
+        assert!(1.8 * most <= SHALLOW_WATER_MOVED_CORRECTLY_RATIO, "1.8 times the ratio passes");
+        let (still, _) = m3_ratios::<WaterCell<Still>>(&flows);
+        assert_eq!(still.to_bits(), 1.0_f64.to_bits(), "a no-op has ratio 1");
+    }
+
+    /// The larger of the two shock errors of `S`: the least and the largest over the runs.
+    fn m3_shock<S: ShallowWaterScheme>() -> (f64, f64) {
+        assert!(!WATER_SHOCKS.is_empty(), "at least one problem");
+        let (mut least, mut most) = (f64::INFINITY, 0.0);
+        for problem in WATER_SHOCKS {
+            for cells in WATER_RESOLUTIONS.map(CellCount::new) {
+                let averages = m3_averages::<S>(&problem.flow(), cells);
+                let rows = ShallowWaterVariable::ALL
+                    .map(|variable| shallow_water_row(&averages, variable));
+                let worst = largest_magnitude(&water_shock_errors(problem, rows));
+                least = smaller(least, worst);
+                most = larger(most, worst);
+            }
+        }
+        assert!(least <= most, "the errors are ordered");
+        (least, most)
+    }
+
+    /// ¾ of a cell parts the controls from half the gravity.
+    fn m3_riemann_shock_position() {
+        let (_, llf) = m3_shock::<WaterCell<WaterLlf>>();
+        let (_, hlle) = m3_shock::<WaterCell<WaterHlle>>();
+        let (_, godunov) = m3_shock::<WaterCell<WaterGodunov>>();
+        assert!(m2_rounds_to(hlle, "0.290"), "HLLE's largest error is {hlle}");
+        assert!(larger(llf, godunov) < hlle, "it is the largest");
+        let (half, _) = m3_shock::<WaterCell<HalfGravity>>();
+        assert!(m2_rounds_to(half, "1.963"), "half the gravity's least is {half}");
+        let tolerance = SHALLOW_WATER_SHOCK_POSITION_TOLERANCE;
+        assert_eq!(tolerance.to_bits(), 0.75_f64.to_bits(), "¾ of a cell");
+        assert!(2.5 * hlle <= tolerance, "2.5 times the controls' error passes");
+        assert!(2.5 * tolerance <= half, "the flaw is 2.5 times above");
+    }
+
+    /// The least ratio of the three controls with the wrong ends `E` over the outflow runs.
+    fn m3_wall<E: Ends>() -> f64 {
+        let flows = WaterFlow::past_the_ends();
+        let (llf, _) = m3_ratios::<WaterCell<WaterLlf, E>>(&flows);
+        let (hlle, _) = m3_ratios::<WaterCell<WaterHlle, E>>(&flows);
+        let (godunov, _) = m3_ratios::<WaterCell<WaterGodunov, E>>(&flows);
+        assert!(godunov < smaller(llf, hlle), "Godunov's is the least");
+        godunov
+    }
+
+    /// 0.05 parts outflow from a wall at either face.
+    fn m3_riemann_outflow() {
+        let most = m3_controls_most(&WaterFlow::past_the_ends());
+        assert!(m2_rounds_to(most, "0.013"), "the controls' largest ratio is {most}");
+        let wall = smaller(m3_wall::<ReflectingLow>(), m3_wall::<ReflectingHigh>());
+        assert!(m2_rounds_to(wall, "0.208"), "a wall's least ratio is {wall}");
+        assert_eq!(SHALLOW_WATER_OUTFLOW_RATIO.to_bits(), 0.05_f64.to_bits(), "0.05");
+        assert!(3.9 * most <= SHALLOW_WATER_OUTFLOW_RATIO, "3.9 times the controls' ratio passes");
+        assert!(3.9 * SHALLOW_WATER_OUTFLOW_RATIO <= wall, "the flaws are 3.9 times above");
     }
 
     /// The seventh power of `value`.

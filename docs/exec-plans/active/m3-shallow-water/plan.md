@@ -94,8 +94,9 @@ feasible. They are no thresholds: each task derives or measures its own.
     positive. On 200 000 random pairs of states, with depth ratios down to 10⁻⁸ and speeds up to
     about c, the chord's bound stayed below twice the larger |u| + c of the pair. That factor is
     an observation, not a proof.
-  - The bound holds up to rounding only, as Euler's does (`crates/kernels/src/euler.rs`,
-    Rounding). It needs `math::sqrt` and arithmetic, and no other function.
+  - The bound is guaranteed in `f64`, as Euler's is: each operation is rounded away from the fan
+    (`crates/kernels/src/shallow_water.rs`, Rounding). It needs `math::sqrt` and arithmetic, and no
+    other function.
 - **Hydrostatic reconstruction** (Audusse, Bouchut, Bristeau, Klein and Perthame, SIAM J. Sci.
   Comput. 25, 2004; equations 2.8 to 2.14 and 3.1 to 3.9). At a face with states L and R:
   - b* = max(b_L, b_R), and h*_K = h_K − (b* − b_K) for K = L, R;
