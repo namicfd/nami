@@ -537,7 +537,7 @@ mod tests {
     }
 
     // Goal: a source that equals the flux difference undoes the update of a state of zero to the
-    // bit, which is what a scheme that is balanced at rest needs. Method: 1000 pseudo-random fluxes
+    // bit, which is what a scheme that is balanced at rest needs. Method: 1001 pseudo-random fluxes
     // and inexact spacings, along x, y and z; the update alone moves the state.
     #[test]
     fn a_source_equal_to_the_flux_difference_balances_it_bitwise() {

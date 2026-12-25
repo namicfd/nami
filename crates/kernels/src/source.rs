@@ -97,7 +97,7 @@ mod tests {
     use crate::advection::{Advection, AdvectionParameters, Scalar};
 
     // Goal: `NoSource` says that it is no source, and its source is zero with a flag that holds, so
-    // that a caller that did not skip it would change no state.
+    // that a caller that did not skip it would change no value.
     #[test]
     fn no_source_is_absent_and_zero() {
         const { assert!(!<NoSource as SourceTerm<Advection>>::PRESENT, "there is no source") };
