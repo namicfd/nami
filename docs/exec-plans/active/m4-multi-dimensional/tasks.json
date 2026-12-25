@@ -92,6 +92,7 @@
         "mesh::team::tests::a_layer_reaches_the_member_that_needs_it",
         "mesh::team::tests::a_panic_in_any_member_ends_the_run",
         "mesh::team::tests::two_panics_in_one_phase_end_the_run",
+        "mesh::team::tests::a_member_that_looks_late_at_a_failure_still_makes_the_next_wait",
         "mesh::team_allocations::no_member_allocates_after_the_first_round"
       ],
       "passes": false
@@ -115,7 +116,7 @@
     },
     {
       "id": "m4-reference-contract",
-      "title": "The contract of a run with several active axes for Euler and shallow water, and the generic checks on it: embedding, rotation, mirror, conservation, the step rule and the lake over a hill; with the policy edits of the plan's question 2",
+      "title": "The contract of a run with several active axes for Euler and shallow water, and the generic checks on it: embedding, rotation, mirror, conservation, the step rule and the lake over a hill; with the policy edits of the plan's questions 2 and 3",
       "depends_on": ["m3-reference-rows"],
       "owner_paths": [
         "crates/reference/src/lib.rs",
@@ -168,7 +169,7 @@
     },
     {
       "id": "m4-reference-rows",
-      "title": "The seven rows of hydrostatic HLLC for shallow water, with their derived order-1 ceiling and Courant limits and their measured order-2 ceilings in 1D and 2D",
+      "title": "The seven rows of hydrostatic HLLC for shallow water, public but not yet in the table, with their derived order-1 ceiling and Courant limits and their measured order-2 ceilings in 1D and 2D",
       "depends_on": ["m4-reference-vortex"],
       "owner_paths": [
         "crates/reference/src/combinations.rs",
@@ -181,7 +182,7 @@
         "crates/reference/src/multi_axis"
       ],
       "acceptance": [
-        "reference::combinations::tests::hydrostatic_hllc_has_a_row_for_every_scheme",
+        "reference::combinations::tests::hydrostatic_hllc_has_a_public_row_for_every_scheme",
         "reference::combinations::tests::the_hydrostatic_hllc_courant_limits_match_their_derivations",
         "reference::shallow_water::tests::every_hydrostatic_hllc_row_holds_on_its_control",
         "reference::thresholds::tests::the_hydrostatic_hllc_ceilings_match_their_controls"
@@ -265,16 +266,21 @@
     },
     {
       "id": "m4-shallow-combinations",
-      "title": "The solver's seven combinations of hydrostatic HLLC, each run against its row in 1D and 2D",
+      "title": "The solver's seven combinations of hydrostatic HLLC, each run against its row in 1D and 2D, with their rows in reference's table and their canonical problem",
       "depends_on": ["m4-threads", "m4-shallow-hllc", "m4-reference-rows"],
       "owner_paths": [
+        "crates/reference/src/combinations.rs",
         "crates/solver/src/problem.rs",
-        "crates/solver/tests"
+        "crates/solver/examples/shallow.rs",
+        "crates/solver/tests",
+        "crates/solver/determinism.txt",
+        "xtask/src/determinism.rs"
       ],
       "acceptance": [
         "solver::shallow_water_reference::every_hydrostatic_hllc_combination_passes_the_checks_of_its_row",
         "solver::multi_axis_reference::every_hydrostatic_hllc_combination_passes_the_checks_of_its_row",
-        "solver::no_alloc_after_init::every_hydrostatic_hllc_combination_steps_without_allocating"
+        "solver::no_alloc_after_init::every_hydrostatic_hllc_combination_steps_without_allocating",
+        "reference::combinations::tests::the_table_holds_every_hydrostatic_hllc_row"
       ],
       "passes": false
     },
@@ -293,7 +299,7 @@
       ],
       "acceptance": [
         "solver::euler_example::the_vortex_meets_its_rows_error_ceiling_on_many_blocks",
-        "solver::euler_example::the_wave_along_three_axes_runs_on_several_threads",
+        "solver::euler_example::the_wave_along_three_axes_moves_correctly_on_several_threads",
         "solver::shallow_example::the_vortex_meets_its_rows_error_ceiling_on_many_blocks",
         "solver::shallow_example::the_lake_stays_at_rest_over_a_hill",
         "xtask::determinism::tests::the_canonical_set_covers_axes_blocks_and_threads"

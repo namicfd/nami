@@ -31,7 +31,7 @@ part 1 builds. "Part 2", below, lists what it holds.
   reflection. They need stored data from another code, and so a tool that does not exist yet;
 - more than one process (M7), and communication that overlaps with computation (M7).
 
-"Open questions", at the end, holds two questions to the code owner. The plan is written to its
+"Open questions", at the end, holds three questions to the code owner. The plan is written to its
 own recommendations. If an answer differs, the tasks that the question names change first.
 
 ## What waits for M3
@@ -83,15 +83,21 @@ thresholds: each task derives or measures its own.
   - **Why.** For forward Euler, U′ = (1/d) Σₐ [U − d (Δt/Δxₐ) ΔₐF]: the mean of d updates in 1D,
     each at d times the Courant number. So each bracket is within what the row proves in 1D when
     dν is at most the row's limit.
-  - **What carries over.** A row of a system proves its limit on the linearised equations, field
-    by field, and the axes do not share their fields. They do share a symmetriser. In symmetrised
+  - **What it proves.** A row of a system proves its limit on the linearised equations, field by
+    field, and the axes do not share their fields. They do share a symmetriser. In symmetrised
     variables each bracket weighs the averages (donor cell) or the face states (PLM) by symmetric,
-    positive semi-definite matrices that add to the identity. So U′ is no larger, in the norm of
-    those variables, than the largest of the values it averages. As in 1D, this proves
-    nothing of the nonlinear scheme at a strong shock. `m4-reference-contract` writes the
-    derivation beside the limit, and stops and reports if it does not hold.
-  - **What it costs.** PLM may use ν ≤ ¼ in 2D and ν ≤ ⅙ in 3D. The bound is what the argument
-    proves, not the largest stable ν. A larger one would shorten the time to solution and needs a
+    positive semi-definite matrices A_k that add to the identity, and |Σ A_k u_k|² ≤ Σ u_k·A_k u_k.
+    Summed over the cells of a periodic grid, that gives:
+    - donor cell: Σ|U′|² ≤ Σ|U|², so the linearised scheme is stable in L2;
+    - PLM: Σ|U′|² is at most the sum over the cells of the mean of |face state|² over a cell's 2d
+      face states. It bounds a stage by its face states, not by the averages, so it is no proof of
+      stability.
+  - **What it does not prove.** No bound holds cell by cell, as one does in 1D for each field: at a
+    single cell the norm can grow. Nor does anything follow for the nonlinear scheme at a strong
+    shock, which holds in 1D too. The runs of the references are the evidence there.
+    `m4-reference-contract` writes this derivation beside the limit.
+  - **What it costs.** PLM may use ν ≤ ¼ in 2D and ν ≤ ⅙ in 3D. The limit is what the argument
+    supports, not the largest stable ν. A larger one would shorten the time to solution and needs a
     better proof, which can come later without changing anything else.
 - **HLLC for shallow water** keeps HLLE's flux F_h and F_hu for the depth and the normal
   momentum, and takes the transverse velocity from upwind: F_hv = F_h v_L where F_h ≥ 0, else
@@ -137,9 +143,9 @@ This is the design that open question 1 recommends.
   creates none and waits for nothing.
 - **What they share** is one object, the team:
   - a `Barrier`;
-  - the largest signal speed: the bits of a finite, non-negative `f64` order as the values do, so
-    an atomic maximum of integers gives it;
-  - whether a thread has failed, so that all stop at the same step;
+  - the largest signal speed along each active axis: the bits of a finite, non-negative `f64` order
+    as the values do, so an atomic maximum of integers gives it;
+  - the round in which a thread first failed, if one has, so that all stop at the same place;
   - the sum of the totals' limbs, with wrapping integer addition;
   - buffers of `AtomicU64` for the ghost layers between blocks on different threads.
 - **The ghost exchange.** For each axis, every thread copies the layers that others need into the
@@ -149,9 +155,15 @@ This is the design that open question 1 recommends.
 - **Outputs.** Thread 0 writes them. Where it needs a block of another thread, it asks through
   the team, the owner packs the block into a shared buffer, and the others serve until it is done.
   The output kinds and their writers do not change.
-- **A panic must not hang the run.** `Barrier` has no poisoning. So a guard on each thread, dropped
-  while panicking, marks the run as failed and waits once in the thread's place. Every thread looks
-  at the mark after each wait, and stops.
+- **A panic must not hang the run.** `Barrier` has no poisoning. So the waits are numbered, and
+  every thread counts its own. The mark of a failure holds the number of the wait that ends the
+  phase it happened in, and the least of two marks wins.
+  - A thread that panics in the phase before wait k marks k, and a guard, dropped while it unwinds,
+    makes wait k in its place. A thread with an error marks k too, and goes on to wait k.
+  - After wait k, a thread stops if the mark is at most k. It ignores a mark of a later wait: it
+    was late to look, and a thread that stopped there would leave the guard waiting for ever.
+  - So every thread makes wait k and none makes wait k + 1. A thread that stops makes no further
+    wait, its guard included.
 - **No allocation after init.** Prototype on Linux: barrier and atomics allocate nothing in 2000
   exchanges after the first. On other systems the standard library may create a lock on its first
   use, so init ends with one wait and one exchange.
@@ -166,8 +178,8 @@ instead allocates again at moments that nothing fixes: 7 times in the first segm
 
 ### Problems
 
-Each new problem is periodic on the unit square or cube. A profile is a polynomial, since `reference` uses
-arithmetic only.
+Each new problem is periodic on the unit square or cube. A profile is a polynomial, since
+`reference` uses arithmetic only.
 
 - **The moving vortex,** in 2D, for both systems. With r the distance to the centre, R = ½ and
   B = 1 − r²/R² inside r < R, else 0:
@@ -179,14 +191,14 @@ arithmetic only.
   It is exact: dp/dr = ρv_θ²/r, or g dh/dr = v_θ²/r, holds because r dr = −½R² dB, and a uniform
   velocity only moves the solution. Every wave of the system takes part, along both axes. It has
   no known formula for the cell averages, so they come from a quadrature with a bounded error.
-- **The oblique wave,** in 2D, with f(s) = 16z²(1 − z)² and z the fraction of s:
+- **The oblique wave,** in 2D to t = ⅛, with f(s) = 16z²(1 − z)² and z the fraction of s:
   - Euler: ρ = 1 + ⅛ f(x + y − 3t/2), at velocity (1, ½) and p = 1/γ;
   - shallow water: velocity (½, ½) + ⅛ f(x + y − t)(1, −1), at h = 1/g over a flat bed.
 
   It is linear advection, so Fromm's scheme has a derived error on it (Checks). The averages of f
   over a cell are differences of its second antiderivative.
-- **The oblique wave in 3D,** for Euler: ρ = 1 + ⅛ f(x + y + z − 2t), at velocity (1, ½, ½). It is
-  the one moving problem that varies along all three axes.
+- **The oblique wave in 3D,** for Euler, to t = ⅛: ρ = 1 + ⅛ f(x + y + z − 2t), at velocity (1, ½,
+  ½). It is the one moving problem that varies along all three axes.
 - **The lake at rest over a hill:** M3's lake over a bed that varies along x and y.
 - **Every 1D problem of M2 and M3,** embedded in 2D and 3D.
 
@@ -202,9 +214,10 @@ From `m4-reference-contract`, on every row of the two systems:
   not needed: the 4 transverse cells are at least 8 times as wide as the others, so their axes never
   set Δt, and the check asserts that both runs took the same steps;
 - **2D embedded in 3D,** in the same way, for Euler;
-- **rotation.** Every embedded 1D problem runs along each axis. A 2D problem in the plane (x, y)
-  has the same bits in (y, z), for Euler. In (z, x) it differs by round-off, because the update adds
-  the axes in the order x, y, z, so there the vortex is checked against its exact averages only;
+- **rotation.** Every embedded 1D problem runs along each axis, with the same bits. A 2D problem in
+  the plane (x, y) has the same bits in (y, z), for Euler. In (z, x) it differs by round-off,
+  because the update adds the axes in the order x, y, z. There the vortex is checked against its
+  exact averages only (open question 3);
 - **mirror** along each axis;
 - **uniform flow** stays bitwise as it is, in 3D;
 - **lake at rest over a hill,** with M3's bound per step and active axis.
@@ -228,7 +241,9 @@ From `m4-reference-vortex`:
   3.90 for an upwind flux;
 - **error ceilings** for order 2 on the vortex, measured by ADR-20261215-2128. Rows of order 1 have
   none: no error term is derived for the vortex, and that ADR does not let theirs be measured. Their
-  ceilings in 1D stay, and the embedding check carries them over bit for bit;
+  ceilings in 1D stay. In 2D the embedding check carries them over bit for bit. In 3D the limit is
+  below the ν of the runs with a ceiling, so there the check gives equality with a 1D run that
+  has none;
 - **the ceilings' anchor** (that ADR, point 3) is Fromm's scheme on the oblique wave, on the same
   control code. Its derived error is t(u + v)Δx²‖f‴‖₁/12 times the wave's amplitude in each
   conserved variable for SSP-RK3, and (1/12 + μ²/6) in place of 1/12 for SSP-RK2, with
@@ -237,8 +252,8 @@ From `m4-reference-vortex`:
 
 **What catches what.** A scheme that takes one axis after the other, with a full step for each,
 passes conservation, rotation in 1D and the embedding. The vortex catches it. Prototype: its finest
-ratio falls to 3.13 or less for van Leer and 2.65 or less for MC. A scheme that skips an axis fails
-the embedding along that axis.
+ratio falls to 3.25 or less for van Leer and 2.74 or less for MC, in both systems. A scheme that
+skips an axis fails the embedding along that axis.
 
 ## Rules that bite
 
@@ -258,7 +273,8 @@ the embedding along that axis.
 ## Sessions
 
 The three `m4-reference-*` tasks are references (ADR-0007): a session that claims one claims no
-other task of this plan but a reference. The other tasks never edit `crates/reference/`.
+other task of this plan but a reference. The other tasks do not edit `crates/reference/`, with one
+exception: `m4-shallow-combinations` lists finished rows in the table, and changes none of them.
 
 ## Order
 
@@ -299,7 +315,7 @@ app's approval; the table names what it needs beyond that.
 | `m4-multi-axis` | no | none |
 | `m4-blocks` | no | none for results; perhaps `changes-tests` |
 | `m4-threads` | no | none for results; perhaps `changes-tests` |
-| `m4-shallow-combinations` | no | none: new combinations only |
+| `m4-shallow-combinations` | yes: `crates/reference/`, one list | perhaps `changes-tests`; the results keep their bits |
 | `m4-example` | no | none: new hash lines only (ADR-20261217-1026) |
 
 A task that edits an existing test asks for `changes-tests` only if `cargo xtask test-integrity`
@@ -358,6 +374,10 @@ put a layer into a buffer and take it out.
   stay.
 - **Tests:** each function with 1, 2, 3 and 7 members; a panic in any member ends the run with a
   panic and no hang, and so do two panics in one phase; no member allocates after the first round.
+- **One test forces the late look:** a member passes wait k − 1, another panics in the phase before
+  wait k, and only then does the first look at the mark. The wait and the look are two functions
+  inside the module, so that the test can put the panic between them. A protocol whose mark has no
+  number hangs there now and then, and passes the other tests.
 - `mesh` gets `alloc-guard` as a dev-dependency.
 - A test that could hang has a limit of its own, by a named number of rounds, not by a clock.
 
@@ -380,10 +400,10 @@ written once.
 
 - **The Courant limit** for d axes and its derivation (Several axes), as a function beside
   `courant_limit`, which the solver's tests compare with init's refusal.
-- **The policy edits** of question 2, in place: ADR-0007's row on the convergence order names the
-  polynomial vortex, and ADR-20261215-2128, point 6, gives the grids of runs with several active
-  axes. Also, ADR-0042, point 4, says that the embedding check compares the steps of both runs,
-  where it now says that the test fixes Δt.
+- **The policy edits** of questions 2 and 3, in place, once they are answered: ADR-0007's row on the
+  convergence order names the polynomial vortex; ADR-20261215-2128, point 6, gives the grids of runs
+  with several active axes; and ADR-0042, point 4, says which rotations are bitwise, and that the
+  embedding check compares the steps of both runs, where it now says that the test fixes Δt.
 - **Positive control,** independent of `kernels`: donor cell with Rusanov's flux, unsplit, with the
   hydrostatic step and the source for shallow water.
 - **Negative controls:** a scheme that skips an axis fails the embedding; one whose step comes from
@@ -414,7 +434,12 @@ Courant limit derived for this flux: linearised, it is HLLE's for h and hu, and 
 gets its ceilings on M3's smooth problems and on the vortex, from its own controls. On the shear
 wave the order-1 ceiling is derived with D = |u|.
 
-`every_m3_component_has_a_row` counts the table's rows, so this task raises that number.
+**The rows are public and complete here, but not yet in `combinations::TABLE`.**
+`the_canonical_set_covers_the_components_of_the_other_systems` in `xtask/src/determinism.rs` asks
+for a canonical problem that runs each component of the table's shallow water rows, once
+`m3-example` has given that system any problem. The solver cannot run this one before its row
+exists. So `m4-shallow-combinations` adds the rows to the table together with the combinations and
+that problem, and no check has to make an exception. The tests here run the seven rows by name.
 
 ### m4-exact-totals
 
@@ -471,26 +496,33 @@ The solver on `mesh::team`.
 - **The decomposition test** (ADR-0039, Enforcement): the problems of `decomposition.rs` with 1, 2
   and 3 threads, and one case with as many threads as blocks, give the same bits, outputs and
   totals included. A panic in one thread ends the command, with that thread's message.
-- `docs/ARCHITECTURE.md` § 4(c), § 5.2 and § 7.2 are updated to match, here and not in the tasks
+- `docs/ARCHITECTURE.md` § 4(c), § 5.2 and § 7.4 are updated to match, here and not in the tasks
   before it, because `m3-interface-review` owns that file until `m4-multi-axis` starts.
 
 ### m4-shallow-combinations
 
-The seven combinations of `m4-reference-rows` in `COMBINATIONS`, each run against its row in 1D and
-2D, and stepped without allocating. The names follow `m3-combinations`: the solver is
-`hydrostatic HLLC`.
+- The seven combinations of `m4-reference-rows` in `COMBINATIONS`, each run against its row in 1D
+  and 2D, and stepped without allocating. The names follow `m3-combinations`: the solver is
+  `hydrostatic HLLC`.
+- **In the same PR,** the seven finished rows join `combinations::TABLE`, unchanged, and the
+  determinism hash gets `shallow-hydrostatic-hllc-dam-break-x`, M3's dam break with a jump in v,
+  with PLM MC and SSP-RK2 (`m4-reference-rows` says why). `every_m3_component_has_a_row` counts the
+  table's rows, so that number goes up by seven.
+- The rows go in a commit of their own, since `crates/reference/` is protected.
 
 ### m4-example
 
 - The example `euler` gains the vortex in a plane and the oblique wave in 3D. The example `shallow`
   gains the vortex and the lake over a hill. Each spells out every key.
-- Tests through `solver::cli::execute`: each vortex meets its row's public ceiling on several
-  blocks and threads, and the lake stays at rest.
+- Tests through `solver::cli::execute`, on several blocks and threads: each vortex meets its row's
+  public ceiling; the lake stays at rest; and the 3D wave ends within a tenth of the initial data's
+  L1 distance to the exact averages, which the initial data themselves fail.
 - **The determinism hash** gets three problems, each on several blocks and threads. Existing lines
   do not change:
   - `euler-vortex-xy`: PLM MC, HLLC, SSP-RK3, 16 blocks and 3 threads;
   - `euler-wave-xyz`: PLM van Leer, HLLE, SSP-RK2, 8 blocks and 2 threads;
-  - `shallow-hydrostatic-hllc-vortex-xy`: PLM minmod, SSP-RK2, 4 blocks and 2 threads.
+  - `shallow-vortex-xy`: PLM minmod, hydrostatic HLLC, SSP-RK2, 4 blocks and 2 threads. It is not
+    named after its solver, since only one problem may be.
 
 ## Part 2
 
@@ -551,5 +583,24 @@ Its plan will hold these, with what is known today:
      time in each run of the suite for Euler alone.
    - (c) **(a) before merging, and (b) after it,** by ADR-0042's split gate. Pro: both. Con: the
      first use of that split for a reference, so more machinery.
+
+   Recommended: (a).
+
+3. **Which rotations are bitwise.** ADR-0042, point 4, asks for bitwise "rotation along x, y and z,
+   by a cyclic permutation of the axes", and does not say whether the problem varies along one axis
+   or several. ADR-0007 speaks of "a 1D problem rotated to y and z". With several active axes, the
+   update adds one difference per axis in the order x, y, z. Rotating a 2D problem from (x, y) to
+   (y, z) keeps that order, but to (z, x) reverses it, so the result differs by round-off. It
+   decides one check in `m4-reference-contract`, and the update in `m4-multi-axis`.
+   - (a) **Bitwise for every 1D problem along each axis, and for a 2D problem from (x, y) to
+     (y, z),** recorded in ADR-0042. The vortex in (z, x) is held to its exact averages. Pro: the
+     plain update. An error in the face frame of any axis still changes bits in the 1D checks. Con:
+     a narrower check than the ADR's text can be read to ask for.
+   - (b) **Add the differences of a cell in an order that no permutation changes,** smallest first,
+     as |v|² does. Pro: every rotation is bitwise, in 3D too. Con: a sort of up to three numbers per
+     variable and cell in the hottest loop, just before part 2 works on its speed.
+
+   In both, the same edit of point 4 lets the embedding check compare the steps of the two runs,
+   where the ADR says that the test fixes Δt. That is as strict: with other steps, the bits differ.
 
    Recommended: (a).
