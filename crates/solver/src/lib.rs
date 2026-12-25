@@ -1,7 +1,7 @@
 //! Orchestration for nami: the control plane (`TIGER_STYLE.md`, Performance).
 //!
-//! Some modules are still empty. What each holds or will hold, and in which order it is built, is
-//! planned in `docs/exec-plans/active/m0-advection/plan.md`, for [`burgers`] in
+//! What each module holds, and in which order it is built, is planned in
+//! `docs/exec-plans/active/m0-advection/plan.md`, for [`burgers`] in
 //! `docs/exec-plans/active/m1-burgers/plan.md`, task `m1-example`, for [`euler`] in
 //! `docs/exec-plans/active/m2-euler/plan.md`, task `m2-example`, and for [`shallow`] in
 //! `docs/exec-plans/active/m3-shallow-water/plan.md`, task `m3-example`.

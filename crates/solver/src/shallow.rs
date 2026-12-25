@@ -30,8 +30,9 @@
 //!
 //! A value that the problem cannot use is a configuration error that names its key: a gravity or a
 //! depth that is not positive or lies outside [[`STATE_MIN`], [`STATE_MAX`]], a velocity whose
-//! magnitude is above [`STATE_MAX`], and a jump outside the domain. A run whose water falls dry
-//! stops: nothing raises a depth (`crate::time_loop`).
+//! magnitude is above [`STATE_MAX`], and a jump outside the domain. Nothing raises a depth: a run
+//! stops at the next stage or step that reads one that is not positive, and the state that a run
+//! ends with is not checked (`crate::time_loop`, What catches a state that is not admissible).
 //!
 //! The problem lives here, not in `crates/solver/examples/shallow.rs`, so that the tests in
 //! `crates/solver/tests/shallow_example.rs` run the example's own problem: a test cannot import an
