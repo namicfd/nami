@@ -14,6 +14,8 @@
   in a test's environment; new point 2, `USER`
 - Changed: 2026-12-23, #1174, ruled by the maintainer: `TMPDIR` is a symbolic link, for a doc
   test's examples too (Summary, points 1 and 2, Enforcement, Consequences, Alternatives, Evidence)
+- Changed: 2026-12-25, #1283, ruled by the maintainer: point 1, where a test that compares such
+  paths would fail without the link (ADR-20261222-1807)
 
 ## Context
 
@@ -51,7 +53,10 @@ the workspace reads `USER`.
 
    It is a link because on macOS `TMPDIR` lies below `/var`, a link to `/private/var`: a test
    that compares a path below `TMPDIR` with the same path resolved, such as a shell's `$PWD`,
-   would fail there only, after the merge. With the link it fails on every platform.
+   would fail there only. For `crates/` that is after the merge. For `apps/` it is before the
+   merge only in the `gpui apps` jobs (`gpui-apps.yml`), which are not required. For the tools
+   it is in no CI job, as no macOS job runs their tests (ADR-20261222-1807). With the link it
+   fails on every platform.
    `hermetic_tools_env` gives xtask's tests such a link for the same reason.
 2. **`USER` still reaches those tests.** `bazel/crate_test.sh` replaces `PATH` and `TMPDIR`, and
    for a doc test `TEST_TMPDIR` too (point 1), and keeps the rest. Whether to hold `USER` out too

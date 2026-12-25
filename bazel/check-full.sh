@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The whole gate, as CI runs it: bazel/check-full.sh [extra bazel flags...]
 #
-# Four invocations, because parts 2 to 4 each need another configuration of the whole build
+# Three invocations, because parts 2 and 3 each need another configuration of the whole build
 # (bazel/README.md lists what stays on cargo):
 #
 # 1. `check`: bazel test //... --config=check, which is formatting, clippy, tidy's three
@@ -10,20 +10,20 @@
 #    built for x86_64-unknown-none (//bazel:bare_metal);
 # 2. `dylint`: the dylint library on the targets of crates/ and apps/, on the nightly, and
 #    clippy on the dylint library and its test code (//lints:clippy);
-# 3. `test-checked`: the tests of crates/ and apps/ again in the release-checked profile;
-# 4. `test-release`: the same tests in the release profile, debug assertions off
-#    (ADR-0004). What parts 3 and 4 leave out of `//...`, such as the tools' tests, tidy and
+# 3. `test-release`: the tests of crates/ and apps/ again in the release profile, debug
+#    assertions off (ADR-0004). What it leaves out of `//...`, such as the tools' tests, tidy and
 #    //bazel:bare_metal, part 1 runs or builds in the dev profile (ADR-20261222-1807).
 #
-# Each part reports its own failures; the script runs all four and fails if any failed. The
+# No part tests at opt-level 3 with debug assertions: that is --config=release-checked, by hand.
+#
+# Each part reports its own failures; the script runs all three and fails if any failed. The
 # extra flags, such as --config=ci, go to each invocation. BAZEL names the bazel to run,
 # bazel/bazel.sh unless set.
 #
 # When CHECK_FULL_STATUS_FILE is set, the script writes to that file one line per part,
-# `<part> <bazel's exit code>`, for the parts `check`, `dylint`, `test-checked` and
-# `test-release`, in that order; the file is replaced, not appended to. The script's own exit
-# code does not change, except that it fails at once, before any part, when it cannot write the
-# file. The home
+# `<part> <bazel's exit code>`, for the parts `check`, `dylint` and `test-release`, in that
+# order; the file is replaced, not appended to. The script's own exit code does not change,
+# except that it fails at once, before any part, when it cannot write the file. The home
 # runner's cache builder reads it to tell a test that failed (Bazel's exit code 3, after which
 # the build and the passing tests are still cached) from a build or download that broke
 # (ADR-20261204-1907).
@@ -58,7 +58,6 @@ run() {
 # with its platform, and a target named explicitly fails instead. It is CI's bare-metal build.
 run check "check and deny" test //... //bazel:bare_metal --config=check "$@"
 run dylint "dylint" build --config=dylint "$@" -- //crates/... //apps/... //lints:clippy
-run test-checked "test-checked" test //crates/... //apps/... --config=release-checked "$@"
 run test-release "test-release" test //crates/... //apps/... --config=release "$@"
 
 if [[ ${#failed[@]} -gt 0 ]]; then

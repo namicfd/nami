@@ -39,13 +39,13 @@ The configs are in `.bazelrc`.
 | What | Command |
 |---|---|
 | The stop gate: formatting, clippy, rustdoc, tidy, cargo deny, every test and doctest, the determinism hash, the bare-metal build, dylint | `bazel/check.sh` |
-| The whole gate, CI's: the stop gate, and the tests of `crates/` and `apps/` in both release profiles | `bazel/check-full.sh` |
+| The whole gate, CI's: the stop gate, and the tests of `crates/` and `apps/` in the release profile | `bazel/check-full.sh` |
 | Formatting | `bazel test //:fmt_check`; `cargo xtask fmt` formats |
 | Clippy | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy` |
 | Rustdoc | `bazel build //...`, which builds the `_rustdoc` targets |
 | Tidy | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | Tests | `bazel test //...` |
-| Tests, release-checked | `bazel test //crates/... //apps/... --config=release-checked` |
+| Tests, release-checked (opt-level 3 with debug assertions), which no gate runs | `bazel test //crates/... //apps/... --config=release-checked` |
 | Tests, release | `bazel test //crates/... //apps/... --config=release` |
 | dylint | `bazel build --config=dylint -- //crates/... //apps/...` |
 | cargo deny | `bazel test //:deny_workspace //:deny_apps` |
@@ -113,7 +113,7 @@ it an empty `PATH`, or the base's for a doc test, whose runner needs `env` and `
 (ADR-20261206-1406), and as `TMPDIR` a symbolic link, `tmp`, to a fresh, empty directory,
 `real-tmp`, both below `TEST_TMPDIR`, in place of the client's, which Bazel sets outside the
 test's key (ADR-20261217-0423). So a test that compares a path below `TMPDIR` with the same path
-resolved fails before the merge, not only on macOS. A doc test's runner gives its examples
+resolved fails on Linux too, before the merge. A doc test's runner gives its examples
 `TEST_TMPDIR` as their `TMPDIR` (it is described under taskui's doc test below), so the wrapper
 sets a doc test's `TEST_TMPDIR` to the same link. The
 compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
@@ -284,7 +284,7 @@ release configs. crate_universe unifies features across the workspace, as `cargo
 code.
 
 `crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. The
-gate runs it in the dev, release-checked and release profiles. To see whether cargo's build gives
+gate runs it in the dev and release profiles. To see whether cargo's build gives
 the same bits, run `cargo test --locked -p kernels --test determinism`; if only one build fails, a
 flag or feature differs, so compare `cargo build -vv` with `bazel aquery
 'mnemonic("Rustc", ...)'`.
@@ -293,8 +293,9 @@ flag or feature differs, so compare `cargo build -vv` with `bazel aquery
 
 `//:determinism` (`determinism_hash` in `bazel/checks.bzl`) runs `xtask determinism` over the
 examples that `cargo_package` builds: the canonical problem set twice, compared with
-`crates/solver/determinism.txt` (ADR-0005). It lies in `//...`, so both gates run it, in the dev
-profile, and the macOS gate runs it again with `--config=release`. When a change moves the bits on
+`crates/solver/determinism.txt` (ADR-0005). It lies in `//...`, so `bazel/check.sh` and
+`bazel/check-full.sh` run it, in the dev profile, and the post-merge job `gate (macOS arm64)`
+names it, in the dev and the release profile. When a change moves the bits on
 purpose, `bazel run //:determinism_write` runs the same program and writes the file.
 
 ## The ratchet
@@ -370,8 +371,9 @@ real tree and runs each test in a process of its own. It and `checkout_test.sh` 
 target, so they need no `cpio`. A declared file whose link points nowhere fails the copy, naming
 the file, rather than going missing from it.
 
-The wrappers and `bazel/hermetic.sh` run on Linux and on the macOS jobs' aarch64 macOS, whose
-bash is 3.2 and whose tools are BSD's. So they keep to what both have: no `mapfile`, `${x^^}`,
+The wrappers and `bazel/hermetic.sh` work on Linux and on the macOS jobs' aarch64 macOS, where CI
+runs `crate_test.sh` and `checkout_test.sh` but not `xtask_test.sh` or `deny_test.sh`. macOS's
+bash is 3.2 and its tools are BSD's. So they keep to what both have: no `mapfile`, `${x^^}`,
 `sed -z`, `xargs -r` or `cp --parents`, every step that can fail a simple command (bash 3.2
 applies `set -e` to nothing else), and an array that may be empty expanded as
 `${a[@]+"${a[@]}"}`. BSD `xargs -I` replaces at most 255 bytes, so a test name longer than that
@@ -414,7 +416,8 @@ or a pin changes:
 `unit_test_tree` runs those that read the whole checkout, and `unit_test_documents` the others
 that read `docs/`, `AGENTS.md` or `.claude/`. `xtask/tests/bazel_hermetic.rs`
 tests the wrappers themselves, on Linux, with fake trees and links to only base programs on
-`PATH`. On Linux and macOS it also holds the guard of ADR-20261207-0215,
+`PATH`. On both systems, though CI runs it on Linux only, it also holds the guard of
+ADR-20261207-0215,
 `no_test_reads_the_host_environment`: no rule, flag or tag lets a test read the host's
 environment or leave the sandbox, `.bazelrc`'s `--test_tag_filters=-run_by_wrapper` stays, and
 every test runs through one of the wrappers. Its data is the whole checkout (`//:checkout`),
@@ -486,7 +489,7 @@ supplies only the xtask binaries). The gate itself, a fork's included, runs on B
   host's `git`; integrity from the commit hash), the base, which comes from the machine
   (`bazel/hermetic.sh`), and on macOS the image's C toolchain, which rules_cc detects there.
 - **The C toolchain on Linux runs the base and loads glibc.** `bazel/c_tool.sh`, the pinned
-  gcc's and binutils' wrapper, runs the base's `env` and `bash`, which load
+  gcc's and binutils' wrapper, runs the base's `/bin/bash`, which loads
   libraries of the host's; gcc, collect2, `as` and `ld` load the packages' own libraries
   and, of the host's, only glibc. What a link reads, start files and C library included, is
   the tree's. A build script that probes the machine (`pkg-config`) still finds what the
@@ -543,6 +546,6 @@ about a second. It also predates `unit_test_documents`, which a docs edit now re
 of `unit_test`, and the rule `markdown-title`, for which a Markdown edit below `docs/` reruns
 `tidy_documents`. Before the hermetic environment, the first row reran
 `task_passes_rustup`, which was never cached. On 2026-12-04, `bazel/check-full.sh`, warm, took
-11 s for check and deny and 2 s for dylint; release-checked from cold, 181 s. A fresh output
+11 s for check and deny and 2 s for dylint. A fresh output
 base resolves the crates and fetches the toolchains first: about half a minute with warm shared
 caches, `@crate_sources` about two minutes more the first time.

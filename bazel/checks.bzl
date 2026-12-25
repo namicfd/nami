@@ -14,7 +14,7 @@ def checkout_test(name, data, args, size = "medium"):
         data: the files of the checkout the command reads, the root markers included.
         args: the xtask command and its arguments.
         size: Bazel's test size. `medium` stops a test after 300 s; `small` stops it after 60 s,
-            which tidy's sources part can exceed on a loaded macOS runner.
+            which tidy's sources part can exceed on a loaded machine.
     """
     sh_test(
         name = name,
@@ -52,8 +52,7 @@ def determinism_hash(name, examples_package, examples, hashes):
     hashes with `hashes`. `bazel run` of `<name>_write` writes that file with the same program.
 
     With --config=release the test says so to the program, whose message then names the profile.
-    It lies in no package that --config=release-checked tests, so the program never meets that
-    profile, which it would call `release` too.
+    Nothing runs it with --config=release-checked, which the program would call `release` too.
 
     Args:
         name: the test's name.
@@ -93,7 +92,7 @@ def deny_test(name, metadata, manifest, config):
         srcs = ["//bazel/deny:deny_test.sh"],
         # The scratch directory's parent, which deny_test.sh copies the workspace below so that
         # no cargo configuration lies above it (as hermetic_options's --scratch-parent); then the
-        # release binary for the platform: Linux's, or the macOS jobs'.
+        # release binary for the platform: Linux's, or macOS's, which only a run by hand uses.
         args = ["/tmp"] + by_host(
             ["$(rootpath @cargo_deny//:cargo-deny)"],
             ["$(rootpath @cargo_deny_macos//:cargo-deny)"],

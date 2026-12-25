@@ -17,7 +17,7 @@ includes the lints' UI tests: `cargo test --locked` in `lints/`.
   the dylint lints (`cargo xtask rules` lists them). Results that Bazel cached count, so a tree that passed
   passes again in seconds.
 - `bazel/check-full.sh`: `bazel/check.sh` plus the tests of `crates/` and `apps/` in the
-  `release-checked` and `release` profiles. This is CI's gate.
+  `release` profile. This is CI's gate.
 - `bazel test //<package>:<target> --test_arg=<filter>`: run some tests while iterating, such
   as `bazel test //crates/kernels:kernels_unit_test --test_arg=limiter`. `//xtask:unit_test`
   runs with `--exact`, so there the filter is a full name, such as
@@ -34,7 +34,8 @@ includes the lints' UI tests: `cargo test --locked` in `lints/`.
 - `cargo xtask protected`: list the protected paths your branch changes.
 - `bazel run //:test_integrity -- --base <main's commit> --root <your tree> --pr <n>`: run
   inside a checkout of `main`, as CI does, to see whether your PR edits a test in a way that
-  needs the `changes-tests` label. `--pr` reads the label with gh, so it needs `GH_TOKEN`.
+  needs the `changes-tests` label, which the code owner's approver adds, never you (ADR-0033,
+  point 7). `--pr` reads the label with gh, so it needs `GH_TOKEN`.
 - `bazel run //:ratchet -- --base . --head <your tree> --no-review`: run inside a checkout of `main`
   to see the findings and the class (`additive` or `edit`) of your rule change (ADR-0022). It
   runs no mutation testing (ADR-20261204-2002). Without the reviews the review check is skipped,
@@ -115,7 +116,8 @@ non-negotiables or the rules in "When a check fails": those hold in full.
   unless it becomes very cheap; until ADR-20261204-2002 is superseded, no mutation testing
   runs on a PR.
   Reviewers do not ask for such machinery. Failing hard means a check fires: a skip or toggle
-  that silences a check or skips a test still breaks "When a check fails".
+  that silences a check or skips a test still breaks "When a check fails", unless the PR changes
+  the rule openly, as that section says.
 - **A short, known gap in a safeguard is acceptable during a migration** when its fix is already
   filed as an issue or task and comes soon. Name that issue or task in the PR, and do not build a
   workaround to close the gap meanwhile. This is about the order in which safeguards are built
@@ -133,8 +135,8 @@ non-negotiables or the rules in "When a check fails": those hold in full.
   and ask for the code owner's review
   (`GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`).
   Also still blocking: an honest-mistake gap, a PR that weakens, narrows, silences or removes
-  a check, and any route that lets text from outsiders (issues, comments, fork PRs) reach or steer an
-  agent, a review or CI.
+  a check without declaring it ("When a check fails"), and any route that lets text from
+  outsiders (issues, comments, fork PRs) reach or steer an agent, a review or CI.
 - **Keep the maintainer's work small.** Their approval is for the PRs these rules send to a
   human: the protected paths, where a safeguard could loosen, and `changes-results`. A few extra
   easy approvals for a short while are fine if they make a change simpler, as long as they do
@@ -205,7 +207,11 @@ If the check, the test or the reference is wrong, do not work around it: stop, a
     (`cargo xtask adr new --policy <slug>`), and explain why there. The PR is the
     proposal: the maintainer decides by approving it, or rejects it by closing the PR. An ADR
     on `main` is in force (ADR-20261129-1613).
-  - Say so under `Rule changes` in the PR description.
+  - Say so under `Rule changes` in the PR description, exactly and in full. A loosening
+    declared in both places needs no comment by the code owner in advance
+    (ADR-20261202-1638, point 7). That covers nothing that the bullet above forbids: a loosened
+    tolerance or threshold, a changed reference value, an added clamp or a test edited to match
+    new output.
 
 ## When a check is missing
 
@@ -233,7 +239,7 @@ not say how to fix the problem.
 
 ## Protected paths
 
-These paths need a human's approval at PR review (ADR-0008, ADR-0015). You may edit them when
+These paths need the code owner's approval at PR review (ADR-0008, ADR-0015). You may edit them when
 your task needs it, and nothing blocks you locally. A PR that touches them waits for the code owner
 instead of merging automatically, so:
 
@@ -312,7 +318,9 @@ app's is not enough. A PR that also touches a protected path waits for the owner
 - **You act as `nami-agent[bot]`.** In Claude Code, `.claude/settings.json` already makes git
   commit and push as the bot, so use plain commands: `git push origin <branch>`. Prefix gh with
   `GH_TOKEN=$(cargo run -q --locked -p agent-token)`. If a push or token is refused, stop and
-  ask. Never use a human's credentials (`docs/operations/github-setup.md`, step 6).
+  ask. Never use a human's credentials (`docs/operations/github-setup.md`, step 6). The one
+  exception is the code owner's approver, a separate agent that acts as `cxkoda` only to approve
+  a head that the CI review approved and to add `changes-tests` (ADR-0033, point 7).
 - **Write files with the Write tool, never with a shell heredoc.** A heredoc that ends early
   makes bash run the rest of the text as commands. Once it ran a `gh` command from a runbook.
   Commit messages and PR bodies count too: write them to a file, then pass the file (`-F`).

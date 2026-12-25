@@ -910,6 +910,19 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
+        identifier: "tier-tag",
+        kind: RuleKind::Workspace,
+        summary: "Every test below a `tests/` directory of `crates/reference` names its reference \
+                  tier in its goal comment.",
+        detail: "The tier is one of `invariants tier`, `symmetry tier`, `determinism tier`, \
+                 `convergence tier`, `exact-solution tier` and `regression tier`, anywhere in the \
+                 run of `//` lines above the test's attributes, across a line break too. A test \
+                 without a goal comment is reported by `test-goal` alone. Not seen: a test marked \
+                 by anything but a line `#[test]`, and a test elsewhere, such as in a `tests.rs` \
+                 or in `crates/solver/tests/`. Not checked: that the tier is the right one.",
+        reference: "ADR-0007",
+    },
+    Rule {
         identifier: "unbounded-loop",
         kind: RuleKind::Source,
         summary: "In `crates/` and `apps/`, no `loop`, no `while`, and no `for` over a range \
@@ -1275,23 +1288,12 @@ pub const PLANNED: &[Planned] = &[
         "TIGER_STYLE.md, Physical admissibility",
     ),
     planned(
-        "reference-suite",
+        "ghost-nan-fill",
         "test",
-        "The reference crate holds the tiered tests: invariants, symmetry, convergence order, \
-         exact solutions and one reference per boundary-condition type.",
-        "ADR-0007",
-    ),
-    planned(
-        "thresholds-file",
-        "codeowners",
-        "`reference/thresholds.toml` is the one human-owned file that holds every test tolerance.",
-        "ADR-0007",
-    ),
-    planned(
-        "tier-tag",
-        "tidy",
-        "Every test under `tests/` carries its reference tier.",
-        "ADR-0007",
+        "In builds with debug assertions, each stage sets the ghost cells to NaN before it fills \
+         them, so that reading one that the stage has not written trips the finite-state \
+         assertion, and a test shows that it does.",
+        "TIGER_STYLE.md, Ghost cells and buffer bleeds",
     ),
 ];
 

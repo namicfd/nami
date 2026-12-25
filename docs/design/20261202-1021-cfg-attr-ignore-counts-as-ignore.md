@@ -11,6 +11,8 @@
   the bare attribute, and so does any other skip under a `cfg` predicate that test code gains;
   when in doubt, it counts. Runtime detection of Miri is a known limit, left to review.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the acceptance test's name
+- Changed: 2026-12-25, #1310, ruled by the maintainer: Consequences, a later Miri
+  skip waits for the code owner's approver (ADR-0033, point 7)
 
 ## Context
 
@@ -161,8 +163,9 @@ points; it comes before `miri`, the first task that adds a Miri skip.
 - **The `miri` task needs the label once.** That task already waits for the code owner, since
   it adds CI checks. Its first batch of Miri skips makes the label one more click on a PR they
   review anyway.
-- **Every later Miri skip waits for a human.** A new test that Miri cannot run, or a test that
-  a later change makes too slow for Miri, needs the label.
+- **Every later Miri skip waits for the code owner's approver.** A new test that Miri cannot
+  run, or a test that a later change makes too slow for Miri, needs the label, which the
+  approver adds (ADR-0033, point 7).
 - **A test cannot be made smaller under Miri,** since `cfg!(miri)` is forbidden. It runs whole
   under Miri, or it is skipped with the attribute and the label.
 - **No `cfg`-based Miri helper can exist in a file the check reads** (see point 7 for runtime

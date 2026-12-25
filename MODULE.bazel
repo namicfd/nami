@@ -299,7 +299,8 @@ http_archive(
           "cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz",
 )
 
-# The same release for the macOS jobs; bazel/checks.bzl's deny_test picks one per platform.
+# The same release for a run by hand on a Mac, as no macOS job runs cargo deny
+# (ADR-20261222-1807); bazel/checks.bzl's deny_test picks one per platform.
 http_archive(
     name = "cargo_deny_macos",
     build_file_content = 'exports_files(["cargo-deny"])',

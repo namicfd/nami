@@ -524,4 +524,110 @@ mod tests {
                         raster of 3x2 values at 5.0,6.2, 90.0x40.5\n";
         assert_eq!(text(&State::initial(), &scene), expected, "one line for the raster");
     }
+
+    // Goal: a document that names no view or window, or whose runs are no array or no strings, is
+    // refused with the reason, which says what is wrong with which key. Method: the message of
+    // each, written out.
+    #[test]
+    fn a_refused_document_says_what_is_wrong() {
+        let window = r#""window": {"width": 1, "height": 1}"#;
+        for (keys, reason) in [
+            (r#""view": 1"#, "the state's `view` is not a string"),
+            (r#""view": "test""#, "the state has no `window`"),
+            (r#""profile": {"runs": 1}"#, "the profile's `runs` is not an array"),
+            (r#""profile": {"runs": [1]}"#, "a run of the profile is not a string"),
+            (
+                r#""convergence": {"number": 3, "runs": 1}"#,
+                "the convergence's `runs` is not an array",
+            ),
+            (
+                r#""convergence": {"number": 3, "runs": [1]}"#,
+                "a run of the convergence is not a string",
+            ),
+        ] {
+            let document = if keys.contains("view") {
+                format!("{{{keys}}}")
+            } else {
+                format!(r#"{{"view": "test", {window}, {keys}}}"#)
+            };
+            let error = from_json(&document).expect_err("the document is refused");
+            assert_eq!(error.to_string(), reason, "{document}");
+        }
+    }
+
+    // Goal: the text snapshot says which end of a text lies at its position. Method: a text that
+    // starts at a place and one that ends there, against the lines written out; the test of every
+    // kind of item has a centred one.
+    #[test]
+    fn a_text_is_described_by_its_anchor() {
+        let label = |anchor| {
+            Item::Text(Text {
+                position: Point { left: 3.0, top: 4.5 },
+                anchor,
+                content: "u".to_owned(),
+                font: Font { family: "DejaVu Sans".to_owned(), size: 12.0 },
+                colour: Colour { red: 0, green: 0, blue: 0 },
+            })
+        };
+        let items = Box::new([label(Anchor::Start), label(Anchor::End)]);
+        let scene = Scene { size: Size { width: 640.0, height: 452.0 }, items };
+        let expected = "view test in a window 640x480\n\
+                        text \"u\" starts at 3.0,4.5\n\
+                        text \"u\" ends at 3.0,4.5\n";
+        assert_eq!(text(&State::initial(), &scene), expected, "a line for each anchor");
+    }
+
+    // Goal: a position that is no whole number from 0, and runs that do not open, are errors, not
+    // panics. Method: a profile whose run does not exist: its position is read before the run is
+    // opened, so a wrong one is the reason given.
+    #[test]
+    fn a_profile_that_does_not_open_is_an_error() {
+        let refused = |position: &str| {
+            let named = r#""output": "field", "variable": "u", "runs": ["no/such/run"]"#;
+            let profile = format!(r#"{{{named}, "position": {position}}}"#);
+            let window = r#"{"width": 1, "height": 1}"#;
+            let keys = format!(r#""view": "profile", "window": {window}, "profile": {profile}"#);
+            from_json(&format!("{{{keys}}}")).expect_err("the profile is refused")
+        };
+        let position = refused("-1").to_string();
+        assert_eq!(position, "the profile's `position` is -1", "a wrong position");
+        let run = format!("{:#}", refused("0"));
+        assert!(run.contains("no/such/run"), "the run is the reason: {run}");
+    }
+
+    // Goal: the keys of what is open come in the documented order. Method: a state with a
+    // comparison and a space-time diagram, of which the diagram was opened first.
+    #[test]
+    fn the_keys_come_in_the_documented_order() {
+        let diagram = Diagram { output: "field".into(), variable: "u".into(), run: "one".into() };
+        let comparison = Comparison {
+            output: "field".into(),
+            number: 3,
+            variable: "u".into(),
+            run: "one".into(),
+            other: None,
+        };
+        let drawn = State::initial().after(&Action::SpaceTime(diagram)).expect("a diagram");
+        let state = drawn.after(&Action::Compare(comparison)).expect("a comparison");
+        let json = to_json(&state);
+        let place = |key: &str| json.find(key).expect("the state has the key");
+        assert!(place(r#""compare": "#) < place(r#""spacetime": "#), "{json}");
+    }
+
+    // Goal: a scalars file whose quantity is no string, or against which nothing known is plotted,
+    // is an error, not a panic, and the first says which key is wrong. Method: a document that
+    // names both, with one of them wrong; they are read before the file is opened.
+    #[test]
+    fn scalars_that_name_no_plot_are_an_error() {
+        let refused = |plotted: &str| {
+            let window = r#"{"width": 1, "height": 1}"#;
+            let scalars = format!(r#"{{"file": "no/such/file", {plotted}}}"#);
+            let keys = format!(r#""view": "scalars", "window": {window}, "scalars": {scalars}"#);
+            from_json(&format!("{{{keys}}}")).expect_err("the scalars are refused").to_string()
+        };
+        let quantity = refused(r#""quantity": 1, "against": "time""#);
+        assert_eq!(quantity, "the scalars' `quantity` is not a string", "a wrong quantity");
+        let against = refused(r#""quantity": "drift", "against": "mass""#);
+        assert!(against.contains("mass"), "the unknown name is the reason: {against}");
+    }
 }

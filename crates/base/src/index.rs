@@ -108,6 +108,15 @@ impl CellCount {
 }
 
 /// Read-only view of per-cell values, indexed by [`CellIndex`].
+///
+/// ```
+/// use base::index::{CellCount, CellIndex, CellSlice};
+///
+/// let depths = [1.0, 2.0, 4.0];
+/// let view = CellSlice::new(&depths);
+/// assert_eq!(view.count(), CellCount::new(3), "one value per cell");
+/// assert_eq!(view[CellIndex::new(2)], 4.0, "the third cell's value");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct CellSlice<'a, T> {
     /// The borrowed values, one per cell: the value of cell `i` is at position `i`.

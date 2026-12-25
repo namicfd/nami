@@ -7,6 +7,8 @@
   `#[should_panic]` or `#[ignore]`, bare, without the `changes-tests` label. Adding either to a
   test that the base has still needs the label, and so does a new test's Miri skip; any other
   `cfg` predicate on a new test but the bare `test` still counts as a gate.
+- Changed: 2026-12-25, #1310, ruled by the maintainer: Consequences, a new test's
+  Miri skip waits for the code owner's approver (ADR-0033, point 7)
 
 ## Context
 
@@ -58,8 +60,8 @@ points:
 - An M0 kernel PR that adds assertion-tripping tests needs no label for them.
 - A renamed test is a removed test plus a new one, so it still needs the label.
 - A new test that Miri cannot run, skipped with `#[cfg_attr(miri, ignore = "..")]`, still
-  waits for a human, as ADR-20261202-1021's consequence "Every later Miri skip waits for a
-  human" says.
+  waits for the code owner's approver, as ADR-20261202-1021's consequence "Every later Miri
+  skip waits for the code owner's approver" says.
 - A new test that is ignored from the start adds no coverage. Review sees it in the diff.
 
 ## Alternatives considered

@@ -3,6 +3,8 @@
 - Date: 2026-11-24
 - Deciders: maintainer
 - Summary: Public repo in a GitHub org with a merge queue. Strict ~5-minute gate with no test retries. Slow checks run after merge, with automatic revert.
+- Changed: 2026-12-25, #1283, ruled by the maintainer: Blocking gate, what it builds and tests in
+  `release` (ADR-20261222-1807)
 
 ## Context
 
@@ -29,7 +31,7 @@
 
 The target is about 5 minutes, on Linux x86_64. Every check must pass on the rebased result:
 
-- `cargo fmt --check`, tidy, clippy, dylint, build (`--locked`, `release` and `release-checked`);
+- `cargo fmt --check`, tidy, clippy, dylint, build (`--locked`; `crates/` and `apps/` in `release` too, ADR-20261222-1807);
 - `cargo nextest run` (unit and property tests) plus `cargo test --doc`;
 - the fast reference tier: invariants, symmetry, same-seed determinism, coarse convergence, exact Riemann at low resolution;
 - `cargo mutants --in-diff` on the PR's changes, **capped at a fixed time budget**. It is advisory until it reliably fits the budget, then blocking with zero surviving mutants.

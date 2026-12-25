@@ -7,6 +7,8 @@
 - Changed: 2026-12-23, #1197, ruled by the maintainer: the Summary, point 3 and Enforcement, the
   `#[expect]` is the only one for `unsafe_code`, not the only one, and the budget is not 1;
   Consequences, the guard crate's source has no code owner
+- Changed: 2026-12-25, #1310, ruled by the maintainer: Enforcement, a row of the expect
+  budget rises with the code owner's approval (ADR-0033, point 7)
 
 ## Context
 
@@ -25,7 +27,7 @@ ADR-0004 relied on `unsafe_code = "forbid"` to exclude `assert_unchecked`, `unre
 
 - **Clippy and rustc:** `unsafe_code = "deny"` and `undocumented_unsafe_blocks = "deny"` in `[workspace.lints]`.
 - **Tidy rule `unsafe`:** rejects `unsafe` blocks, `unsafe fn`, `unsafe impl` and `unsafe trait` outside `crates/alloc-guard`, with a fixture test.
-- **Tidy `expect-budget` and `expect-listed`:** `xtask/expect-budget.txt` holds the total of all suppressions and one row for each file and kind. Its only `unsafe_code` row allows one, in `crates/alloc-guard/src/lib.rs`. Only a human can add or raise such a row (ADR-20261217-1032, point 3), and the file is code-owned.
+- **Tidy `expect-budget` and `expect-listed`:** `xtask/expect-budget.txt` holds the total of all suppressions and one row for each file and kind. Its only `unsafe_code` row allows one, in `crates/alloc-guard/src/lib.rs`. Only the code owner's approval can add or raise such a row (ADR-20261217-1032, point 3), and the file is code-owned.
 - **Tidy runtime-dependency rule (ADR-0001):** keeps the crate out of `[dependencies]`.
 
 ## Consequences

@@ -1,5 +1,6 @@
 //! The solver's combinations for the Euler equations against their reference suite (ADR-0007,
-//! ADR-0042), and the refusal of a state with a negative pressure.
+//! ADR-0042), the refusal of a state with a negative pressure, and the stop at a flux too large for
+//! an `f64`.
 //!
 //! [`Adapter`] runs a combination of the solver as a `reference::contract::EulerScheme`: each run
 //! of a check is a [`Solver`] of its own, set up from the check's problem through the
@@ -786,7 +787,7 @@ const DRAIN: f64 = 16.0;
 
 /// HLLE, with [`DRAIN`] added to the energy flux at each face whose left state is denser than
 /// [`DRAINED_ABOVE`]. It stands in for a scheme whose step leaves a negative pressure. The flag is
-/// HLLE's, which does not look at the flux.
+/// HLLE's, of the flux without the drain.
 #[derive(Debug)]
 struct Draining;
 
@@ -861,6 +862,65 @@ fn a_negative_pressure_is_refused_naming_its_cell() {
     assert!(error.message.contains(named), "{}", error.message);
     assert_eq!(solver.steps(), steps, "the refused step is not counted");
     assert_eq!(solver.time().to_bits(), time.to_bits(), "the refused step moves no time");
+}
+
+/// The message of the panic at which the first step along `axis` of the combination `C` stops.
+///
+/// Four periodic cells of density 1e290 at γ = 7/5 hold a gas at rest of pressure 1e294, but for
+/// the third, which has the pressure 1e304 and moves at −1e7 along the axis, 0.85 of its sound
+/// speed. The density is that large so that the speeds, and with them the steps to [`END_TIME`],
+/// stay within what init accepts.
+fn overflow_message<C: Combination<System = Euler>>(axis: Axis) -> String {
+    let (at_rest, moving) = (1.0e294 / 0.4, 1.0e304 / 0.4 + 0.5 * 1.0e304);
+    let enthalpy: f64 = moving + 1.0e304;
+    assert!(enthalpy.is_finite(), "the third cell's E + p is finite: {enthalpy:e}");
+    assert!((1.0e7 * enthalpy).is_infinite(), "its energy flux is not: {enthalpy:e} · 1e7");
+    let momentum = |along: Axis| {
+        let third = if along == axis { -1.0e297 } else { 0.0 };
+        Box::from([0.0, 0.0, third, 0.0])
+    };
+    let [along_x, along_y, along_z] = Axis::ALL.map(momentum);
+    let energy = Box::from([at_rest, at_rest, moving, at_rest]);
+    let averages: Rows = [Box::from([1.0e290; 4]), along_x, along_y, along_z, energy];
+    let initialised = Setup { axis, ..AT_REST }.init::<C>(averages);
+    let mut solver = initialised.expect("the averages are admissible");
+    let stopped = panic::catch_unwind(panic::AssertUnwindSafe(|| solver.step(END_TIME)));
+    let payload = stopped.expect_err("the step stops at the row's assertion");
+    let message = payload.downcast_ref::<String>().expect("the assertion formats its message");
+    assert!(!message.is_empty(), "the assertion has a message");
+    message.clone()
+}
+
+// Goal: an admissible state with finite bounds on its waves, whose physical flux is too large for
+// an `f64`, stops the run in every build at the row's assertion, with a message that names the cell
+// and this cause, for LLF, HLLE and HLLC along each axis. Method: the third cell's energy
+// flux is u (E + p) = −1e7 · 4e304, which overflows, and every other cell's flux is finite. So
+// the first face that overflows is the third cell's low face.
+// - LLF and HLLE read the fluxes of both sides, so theirs overflows there.
+// - HLLC reads that of the side that holds the face, which is the third cell's. With 0 for the
+//   velocity on the left, S* = (p_R − p_L − m_R u_R) / (m_L − m_R), where p_R is above p_L, u_R is
+//   negative and the masses swept are negative on the left and positive on the right. So the
+//   numerator is positive, the denominator negative, and S* < 0.
+#[test]
+fn a_flux_too_large_for_an_f64_names_the_cell_and_the_cause() {
+    let sweeps = [
+        (Axis::AlongX, "in the AlongX sweep", "at the low face of cell (2, 0, 0)"),
+        (Axis::AlongY, "in the AlongY sweep", "at the low face of cell (0, 2, 0)"),
+        (Axis::AlongZ, "in the AlongZ sweep", "at the low face of cell (0, 0, 2)"),
+    ];
+    for (axis, sweep, cell) in sweeps {
+        let messages = [
+            ("LLF", overflow_message::<EulerDonorCellLlf>(axis)),
+            ("HLLE", overflow_message::<EulerDonorCellHlle>(axis)),
+            ("HLLC", overflow_message::<EulerDonorCellHllc>(axis)),
+        ];
+        for (solver, message) in messages {
+            assert!(message.contains(sweep), "{solver}, the sweep: {message}");
+            let cause = "the flux between the states on its two sides is not finite: a state or a \
+                         speed there is too large for the flux to fit in an f64";
+            assert!(message.contains(&format!("{cell}: {cause}")), "{solver}: {message}");
+        }
+    }
 }
 
 // Goal: init refuses initial conditions with a negative pressure, naming the block, the cell and

@@ -21,6 +21,9 @@
   code owner (ADR-20261222-1353)
 - Changed: 2026-12-24, #1251, ruled by the maintainer: point 7, `bazel/c_tool.sh` no longer runs
   `realpath`
+- Changed: 2026-12-25, #1307, ruled by the maintainer: point 7, nor does it run `env`
+- Changed: 2026-12-25, #1283, ruled by the maintainer: Evidence, the part `test-checked` is gone
+  (ADR-20261222-1807)
 
 ## Context
 
@@ -179,8 +182,8 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
    in the same PR, and the host's builder with it.
 7. **Machine-dependent results are cached per runner image.** Some results depend on the image,
    not on a declared input: what build-script probes (`pkg-config`) find, the host's glibc, which
-   the pinned C toolchain's programs load like every program of the build, the base's `env`
-   and `bash`, which its wrapper `bazel/c_tool.sh` runs (`bazel/README.md`, Known limits), and
+   the pinned C toolchain's programs load like every program of the build, the base's
+   `bash`, which its wrapper `bazel/c_tool.sh` runs (`bazel/README.md`, Known limits), and
    on macOS the image's C toolchain and libraries, which rules_cc detects, and its base and
    clang. Their results are cached, because the builder and the jobs run the same image
    and every change of the image starts an empty cache. No test is tagged `no-remote`, `external`
@@ -316,6 +319,7 @@ The cold time was measured by this ADR's author on 2026-12-04, not on a home slo
 `bazel/check-full.sh --config=ci` with `NAMI_BAZEL_JOBS=6` and an empty `NAMI_BAZEL_CACHE`,
 so every download, toolchain and crate included, on the maintainer's 32-core workstation while
 other sessions kept its load average between 27 and 37. It took 739 s and passed: `check and
-deny` 286 s, `dylint` 185 s and `test-checked` 261 s by Bazel's own count, the rest starting
-Bazel's server. A home slot may be slower; the 45-minute timeout leaves room for that, about
+deny` 286 s, `dylint` 185 s and `test-checked`, a part that the script no longer has
+(ADR-20261222-1807), 261 s by Bazel's own count, the rest starting Bazel's server. A home slot may
+be slower; the 45-minute timeout leaves room for that, about
 3.6 times the measured time.

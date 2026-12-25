@@ -28,6 +28,8 @@
   the home pool. Revisited after step 3's measurements.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: Consequences, the merge queue's 60 minutes
   and its 2 groups at once
+- Changed: 2026-12-25, #1283, ruled by the maintainer: points 2 and 11, what `gate (macOS arm64)`
+  runs (ADR-20261222-1807)
 
 ## Context
 
@@ -115,7 +117,8 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
    - **xtask's commands** in `pr-body.yml`, `queue.yml`, `ratchet-review.yml` and
      `review.yml`: xtask is built by Bazel. A job that holds a key runs Bazel with no cache
      at all, local or remote, as ADR-0023, rule 5, asks of every cache.
-   - **macOS:** `gate (macOS arm64)` runs `bazel/check-full.sh --config=ci`, and
+   - **macOS:** `gate (macOS arm64)` runs the product's tests and the determinism hash with
+     Bazel (ADR-20261222-1807, point 4), and
      `taskui (macos)` the Bazel targets of `taskui`, then the binary's render, as today. This
      needs a pinned bazelisk for `darwin-arm64` and a Bazel build that passes on macOS.
      `taskui (macos)` keeps its events, pushes to `main` included, as its render is a check
@@ -242,7 +245,7 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
 11. **The order, each step its own pull request or pull requests, each switched by point 1's
     variable:**
     1. **macOS on Bazel, with its cache.** A pinned bazelisk for `darwin-arm64`, a Bazel
-       build that passes on macOS, `gate (macOS arm64)` on `bazel/check-full.sh --config=ci`
+       build that passes on macOS, `gate (macOS arm64)` on Bazel (point 2)
        saving the disk cache on a push to `main`, and `taskui (macos)` on its Bazel targets,
        on its present events, restoring it.
     2. **The remaining cargo checks on Bazel,** each when its Bazel form passes: the lints'

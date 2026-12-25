@@ -11,6 +11,8 @@
   point 4 and Consequences, what depends on the image
 - Changed: 2026-12-24, #1251, ruled by the maintainer: Consequences, no test runs macOS's
   clang
+- Changed: 2026-12-25, #1283, ruled by the maintainer: Enforcement, the guard runs on Linux only
+  (ADR-20261222-1807)
 
 ## Context
 
@@ -81,7 +83,7 @@ only in review (ADR-20261206-1406, Enforcement).
   test that runs no hermetic wrapper. `the_guard_fires_on_every_banned_form` runs its checker
   on one planted text per form, each of which must be reported, and on clean texts, which
   must not be. `no_test_is_tagged_no_remote` fails on a `no-remote` in any Starlark file.
-  They run under cargo and under Bazel, on Linux and macOS; under Bazel their data is the
+  They run under cargo and under Bazel, in CI on Linux only; under Bazel their data is the
   whole checkout (`//:checkout`), so a new file is read without an edit of
   `xtask/BUILD.bazel`.
 - The guard reads text, so a form assembled from pieces gets past it: a tag or flag built by

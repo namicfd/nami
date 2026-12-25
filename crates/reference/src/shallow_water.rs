@@ -1,5 +1,5 @@
-//! Exact cell averages of the Riemann problems and of the smooth waves ([`smooth`]) of the shallow
-//! water equations, and the checks against them (ADR-0007).
+//! Exact cell averages of the Riemann problems and of the smooth solutions ([`smooth`]) of the
+//! shallow water equations, and the checks against them (ADR-0007).
 //!
 //! The Riemann problems are those of `docs/exec-plans/active/m3-shallow-water/plan.md` (The
 //! references), each a [`RiemannProblem`]: two states of water over the flat bed b = 0 on [0, 1],
@@ -27,9 +27,10 @@
 //!   distance to it. The shock leaves through the face at x = 1, and its mirror image through the
 //!   one at x = 0, so each face has a shock to pass.
 //!
-//! The observed order and the error ceiling are checked on smooth waves of their own ([`smooth`]).
-//! So the checks of a row against exact solutions are those of [`exact_checks`] and of
-//! [`smooth::smooth_checks`]. The Riemann problems have no measured L1 ceiling and no rate bound
+//! The observed order and the error ceiling are checked on smooth solutions of their own
+//! ([`smooth`]), two of them over a bed that is not flat. So the checks of a row against exact
+//! solutions are those of [`exact_checks`], [`smooth::smooth_checks`] and [`smooth::bed_checks`].
+//! The Riemann problems have no measured L1 ceiling and no rate bound
 //! (the plan's open question 7).
 //!
 //! Moved correctly is also public on averages, [`moved_correctly_on_averages`], so that a test can
@@ -39,6 +40,7 @@
 //! drive one step at a time as the generic checks do (`crate::checks`). The generic checks and the
 //! boundary checks, which [`checks`] lists, run on [`cases`].
 
+pub(crate) mod bed;
 pub(crate) mod exact;
 pub mod smooth;
 pub(crate) mod waves;
@@ -376,18 +378,18 @@ pub enum ShallowWaterCheck {
     /// The dam break and its mirror image are near the exact solution on the whole line once their
     /// shock and the head of their rarefaction have left through the outflow boundaries.
     Outflow,
-    /// On a smooth wave, the error falls as fast as the formal order claims, up to δ.
+    /// On a smooth solution, the error falls as fast as the formal order claims, up to δ.
     Order {
-        /// The wave.
+        /// The solution.
         wave: SmoothWave,
         /// The formal order the row claims.
         formal_order: u8,
         /// The scheme's family, which sets δ.
         method: Method,
     },
-    /// On a smooth wave, the error is under the row's ceiling.
+    /// On a smooth solution, the error is under the row's ceiling.
     ErrorCeiling {
-        /// The wave.
+        /// The solution.
         wave: SmoothWave,
         /// The formal order the row claims.
         formal_order: u8,
@@ -416,7 +418,7 @@ impl ShallowWaterCheck {
         name
     }
 
-    /// The smooth wave whose runs the check reads, if it reads any.
+    /// The smooth solution whose runs the check reads, if it reads any.
     fn wave(self) -> Option<SmoothWave> {
         match self {
             Self::Order { wave, .. } | Self::ErrorCeiling { wave, .. } => Some(wave),
@@ -463,7 +465,10 @@ impl fmt::Display for ShallowWaterFailure {
 }
 
 /// The checks against the exact Riemann solutions that a shallow water row's `properties` select:
-/// all three, for every row. Those on the smooth waves are [`smooth::smooth_checks`]'s.
+/// all three, for every row.
+///
+/// Those on the smooth solutions are [`smooth::smooth_checks`]'s and
+/// [`smooth::bed_checks`]'s.
 ///
 /// # Panics
 ///

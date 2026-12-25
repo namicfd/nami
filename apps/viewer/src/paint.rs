@@ -50,6 +50,7 @@ impl Measurer {
 
 impl MeasureText for Measurer {
     fn width(&self, text: &str, font: &Font) -> f64 {
+        // #[gamma::skip(literal.int_increment, reason = "a width has no colour")]
         let black = Colour { red: 0, green: 0, blue: 0 };
         let width = f64::from(f32::from(shape(&self.system, text, font, black).width()));
         assert!(width.is_finite(), "gpui gives {text:?} a finite width, got {width}");
@@ -79,6 +80,7 @@ pub fn element(scene: Scene) -> impl IntoElement {
 }
 
 /// Paints `scene`'s items in their order, with its top-left corner at `origin`.
+// #[gamma::skip(try.propagate_to_unwrap, reason = "element panics on an error too")]
 fn paint(
     scene: &Scene,
     origin: Position<Pixels>,
@@ -107,6 +109,7 @@ fn paint_polyline(
     assert!(stroke.width > 0.0, "a stroke has a positive width, got {}", stroke.width);
     let mut points = polyline.points.iter();
     let first = points.next().expect("a polyline has at least one point");
+    // #[gamma::skip(cond.always_false, reason = "gpui strokes a lone point as nothing")]
     if points.len() == 0 {
         return Ok(());
     }
@@ -115,6 +118,7 @@ fn paint_polyline(
     for next in points {
         path.line_to(placed(*next, origin));
     }
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "element panics on an error too")]
     window.paint_path(path.build()?, colour(stroke.colour));
     Ok(())
 }
@@ -131,6 +135,7 @@ fn paint_markers(markers: &Markers, origin: Position<Pixels>, window: &mut Windo
             width: side,
             height: side,
         };
+        // #[gamma::skip(literal.float_to_one, reason = "a transparent border shows nothing")]
         window.paint_quad(quad(
             bounds(area, origin),
             Pixels::from(radius),
@@ -188,6 +193,7 @@ fn paint_raster(raster: &Raster, origin: Position<Pixels>, window: &mut Window) 
     let down = [whole.top(), whole.bottom()].map(|edge| device_edge(edge, scale));
     let columns = sources(across, limit.width.into(), pixels.width());
     let rows = sources(down, limit.height.into(), pixels.height());
+    // #[gamma::skip(cond.always_false, logical, reason = "gpui paints no empty image")]
     if columns.is_empty() || rows.is_empty() {
         return Ok(());
     }
@@ -200,10 +206,13 @@ fn paint_raster(raster: &Raster, origin: Position<Pixels>, window: &mut Window) 
             bytes.extend([blue, green, red, alpha]);
         }
     }
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "a window's sides fit in an i32")]
     let [width, height] = [u32::try_from(columns.len())?, u32::try_from(rows.len())?];
+    // #[gamma::skip(try.propagate_to_unwrap, literal, reason = "every place has a pixel")]
     let scaled = RgbaImage::from_raw(width, height, bytes).context("a pixel for each place")?;
     let image = Arc::new(RenderImage::new(vec![Frame::new(scaled)]));
     let corner = point(across[0].max(0).into(), down[0].max(0).into());
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "a window's sides fit in an i32")]
     let sides = size(i32::try_from(width)?.into(), i32::try_from(height)?.into());
     let shown = Bounds::<DevicePixels>::new(corner, sides).to_pixels(scale);
     window.paint_image(shown, shown, Corners::default(), image, 0, false)
@@ -217,6 +226,7 @@ fn device_edge(edge: Pixels, scale: f32) -> i32 {
     // The conversion rounds up.
     let magnitude = i32::from(DevicePixels::from(ScaledPixels::from(exact.abs() - 0.5)));
     assert!(magnitude < i32::MAX, "an edge fits in an i32 of device pixels, got {exact}");
+    // #[gamma::skip(relational.lt_to_le, reason = "the magnitude of zero is the integer 0")]
     if exact < 0.0 { -magnitude } else { magnitude }
 }
 
@@ -288,6 +298,7 @@ fn bounds(area: Rect, origin: Position<Pixels>) -> Bounds<Pixels> {
 
 /// `ink` as gpui's opaque colour.
 fn colour(ink: Colour) -> Hsla {
+    // #[gamma::skip(literal.int_increment, reason = "rgb ignores the first byte")]
     rgb(u32::from_be_bytes([0, ink.red, ink.green, ink.blue])).into()
 }
 
@@ -313,9 +324,19 @@ mod place_tests {
         }
         assert_eq!(device_edge(px(3.0), 1.5), 4, "4.5 device pixels");
     }
+
+    // Goal: an edge less than a device pixel from the origin is rounded to the nearest one, on its
+    // own side of the origin. Method: cases worked out by hand.
+    #[test]
+    fn an_edge_near_the_origin_rounds_to_its_own_side() {
+        for (edge, expected) in [(0.6, 1), (-0.6, -1), (0.0, 0)] {
+            assert_eq!(device_edge(px(edge), 1.0), expected, "{edge} rounded");
+        }
+    }
 }
 
-/// The tests that render; on macOS only the main thread renders, so they are not compiled there.
+/// The tests that render, and one that only makes a measurer; on macOS only the main thread
+/// renders, so they are not compiled there.
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use std::sync::Arc;
@@ -521,5 +542,26 @@ mod tests {
             assert!(last <= start + width, "{anchor:?}: the ink ends at {last}, past the width");
             assert!(last - first > 0.8 * width, "{anchor:?}: from {first} to {last} of {width}");
         }
+    }
+
+    // Goal: a raster that starts above the window is cut off at the window's top edge, and what is
+    // left of it stays in its place. Method: paint one of two values, one above the other, and pin
+    // the edges of each value's pixels.
+    #[test]
+    fn a_raster_is_cut_off_at_the_top() {
+        let bytes = vec![10, 70, 160, 255, 220, 120, 60, 255];
+        let pixels = Arc::new(RgbaImage::from_raw(1, 2, bytes).expect("two pixels"));
+        let area = Rect { left: 50.0, top: -10.0, width: 20.0, height: 40.0 };
+        let painted = Painted::new(vec![Item::Raster(Raster { area, pixels })]);
+        let [upper, lower] =
+            [(10, 70, 160), (220, 120, 60)].map(|(red, green, blue)| Colour { red, green, blue });
+        painted.assert_edges(upper, [50, 0, 70, 10], "the value that is cut off");
+        painted.assert_edges(lower, [50, 10, 70, 30], "the value below it");
+    }
+
+    // Goal: a measurer's debug text names its type and says that it leaves something out.
+    #[test]
+    fn a_measurer_s_debug_text_names_it() {
+        assert_eq!(format!("{:?}", measurer()), "Measurer { .. }", "the type, and no field");
     }
 }

@@ -8,6 +8,8 @@
   else, is a weakened test and needs the `changes-tests` label from a code owner, and so is
   removing a `should_panic` from a test whose body then names `catch_unwind` or an identifier
   beginning with `spawn`; when in doubt, it counts.
+- Changed: 2026-12-25, #1310, ruled by the maintainer: Consequences, who adds the
+  label (ADR-0033, point 7)
 
 ## Context
 
@@ -110,15 +112,16 @@ lint enforces these points.
 
 ## Consequences
 
-- **A reworded panic message waits for a human.** When a PR rewords an assertion message that a
-  `should_panic` test matches, the test's `expected` changes to a string that does not contain
-  the old one, and the PR needs the label, even though the test is as strict as before. The
-  check cannot tell a reworded message from a loosened one, and a human can, in one click.
+- **A reworded panic message waits for the code owner's approver.** When a PR rewords an
+  assertion message that a `should_panic` test matches, the test's `expected` changes to a
+  string that does not contain the old one, and the PR needs the label, which the approver adds
+  (ADR-0033, point 7), even though the test is as strict as before. The check cannot tell a
+  reworded message from a loosened one, and the approver can.
 - **Narrowing stays free.** An agent may make `expected` more precise when the new value is a
   string literal the check reads.
-- **A test that moves from `should_panic` to `catch_unwind` or a joined thread waits for a
-  human,** even when its new body checks the panic's message as strictly as `expected` did.
-  The check cannot read the body's checks, and a human can.
+- **A test that moves from `should_panic` to `catch_unwind` or a joined thread waits for the
+  approver too,** even when its new body checks the panic's message as strictly as `expected` did.
+  The check cannot read the body's checks, and the approver can.
 - **Nothing in the tree changes.** All 15 `should_panic` attributes in the tree carry an
   `expected` string today.
 

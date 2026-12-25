@@ -183,7 +183,7 @@ deny_test(
 )
 
 # The determinism hash (ADR-0005): `bazel test //:determinism` checks it, and `bazel run
-# //:determinism_write` writes it. In `//...`, so the gate on Linux and on macOS runs it.
+# //:determinism_write` writes it. In `//...`, so the gate runs it; the macOS job names it.
 determinism_hash(
     name = "determinism",
     examples = [
