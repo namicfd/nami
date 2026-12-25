@@ -1492,8 +1492,8 @@ impl fmt::Display for RowChecksFailed {
                 f,
                 "its bounds and its flux are finite, and another check failed, such as that of a \
                  wave-speed bound below a state's signal speed, which a checked build \
-                 (`release-checked`) names, or that of a contact speed or a density between the \
-                 waves that overflow or rounding makes infinite",
+                 (`release-checked`) names, or that of the states between the waves, which \
+                 overflow, underflow or rounding can lose",
             ),
         }
     }

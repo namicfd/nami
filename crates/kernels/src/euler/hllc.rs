@@ -29,9 +29,11 @@
 //!
 //! # The checks
 //!
-//! The solver folds four checks into its flag (`crate::riemann`): both face states are
-//! admissible, `S_L ≤ S* ≤ S_R`, both star densities are positive and finite, and the flux is
-//! finite. In exact arithmetic the first three hold for every two admissible states, with `S*`
+//! The solver folds five checks into its flag (`crate::riemann`): both face states are
+//! admissible, `S_L ≤ S* ≤ S_R`, both star densities are positive and finite, `m_L − m_R` is
+//! finite, and the flux is finite. The fourth is there because `S*` divides by that difference:
+//! where it overflows, `S*` rounds to 0, which can lie inside the fan and give a wrong, finite
+//! flux. In exact arithmetic the first three hold for every two admissible states, with `S*`
 //! strictly inside the fan. The bounds hold both states' ranges, so `u_L − S_L ≥ c_L`, `S_R − u_R ≥
 //! c_R` and `u_R − S_L ≥ c_R`. With `ρc² = γp` that gives
 //! `S* − S_L = (p_L − p_R + ρ_L (u_L − S_L)² + ρ_R (S_R − u_R)(u_R − S_L)) / (m_R − m_L)
@@ -39,7 +41,7 @@
 //!
 //! So a false flag means a wrong bound, a state that is not admissible, a flux too large for an
 //! `f64`, or a fan that rounding or overflow loses, such as one whose sound speeds are about 1e−16
-//! of the velocity, or one whose star density is too large for an `f64`. It is false
+//! of the velocity, or one whose star density or `m_L − m_R` is too large for an `f64`. It is false
 //! too where Euler has no finite bounds on the fan ([`SignalSpeeds::UNBOUNDED`]), as LLF's and
 //! HLLE's are (`crate::riemann`).
 
@@ -72,9 +74,9 @@ impl RiemannSolver<Euler> for Hllc {
         let fan = Fan::new(speeds, Sides { left, right });
         let flux = fan.flux(*parameters);
         // A checked build leaves what is not finite to the row's assertion, which names the cell
-        // (`crate::riemann`, A flux that is not finite). The star density on the side that does not
-        // hold the face can overflow where the flux does not.
-        if cfg!(debug_assertions) && !(flux.is_finite() & fan.is_finite()) {
+        // (`crate::riemann`, A flux that is not finite). The fan can overflow where the flux does
+        // not, such as in the star density on the side that does not hold the face.
+        if cfg!(debug_assertions) && !(flux.is_finite() & fan.is_representable()) {
             return CheckedFlux { flux, checks_pass: false };
         }
         debug_assert!(fan.left.speed <= fan.contact, "the contact must not be left of the fan");
@@ -105,7 +107,7 @@ struct Sides {
 ///
 /// [`Fan::new`] and [`Fan::checks_pass`] have no `debug_assert!` on the solver's checks, so that a
 /// test can see the flag false; [`Hllc::flux`] asserts them per face in checked builds, where the
-/// flux, the contact and the star densities are finite, before it computes the flag.
+/// flux is finite and the fan [representable](Fan::is_representable), before it computes the flag.
 /// The exception is a normal velocity that is not finite, which a checked build stops wherever it
 /// is read.
 #[derive(Clone, Copy)]
@@ -116,6 +118,8 @@ struct Fan {
     right: OuterWave,
     /// The speed `S*` of the contact.
     contact: f64,
+    /// The denominator `m_L − m_R` of `S*`: minus the mass that both outer waves sweep up.
+    mass_difference: f64,
 }
 
 impl Fan {
@@ -135,14 +139,16 @@ impl Fan {
         let pressure_jump = right.pressure - left.pressure;
         let momentum_swept =
             mass_left * left.velocity_normal() - mass_right * right.velocity_normal();
-        let contact = (pressure_jump + momentum_swept) / (mass_left - mass_right);
-        Self { left: wave_left, right: wave_right, contact }
+        let mass_difference = mass_left - mass_right;
+        let contact = (pressure_jump + momentum_swept) / mass_difference;
+        Self { left: wave_left, right: wave_right, contact, mass_difference }
     }
 
     /// The solver's checks, without a branch (ADR-20261215-1518): both face states are admissible,
-    /// the contact is inside the fan, and both star densities are positive and finite.
+    /// the contact is inside the fan, both star densities are positive and finite, and the
+    /// denominator of the contact's speed is finite.
     fn checks_pass(self, parameters: EulerParameters) -> bool {
-        let Self { left, right, contact } = self;
+        let Self { left, right, contact, mass_difference } = self;
         debug_assert!(left.speed.is_finite(), "`Fan::new` takes a finite lower bound");
         debug_assert!(right.speed.is_finite(), "`Fan::new` takes a finite upper bound");
         let admissible_left = Euler::is_admissible(left.ahead, &parameters);
@@ -151,24 +157,27 @@ impl Fan {
         let held_right = contact <= right.speed;
         let density_left = is_density(left.star_density(contact));
         let density_right = is_density(right.star_density(contact));
-        let held = held_left & held_right;
+        let held = held_left & held_right & mass_difference.is_finite();
         admissible_left & admissible_right & held & density_left & density_right
     }
 
-    /// True if the speed of the contact and both star densities are finite. Where it is false, so
-    /// is [`Fan::checks_pass`].
-    fn is_finite(self) -> bool {
-        let Self { left, right, contact } = self;
+    /// True if no part of the fan is too large or too small for an `f64`: the speed of the contact,
+    /// its denominator and both star densities are finite, and no star density is 0. Where it is
+    /// false, so is [`Fan::checks_pass`].
+    fn is_representable(self) -> bool {
+        let Self { left, right, contact, mass_difference } = self;
         let density_left = left.star_density(contact);
         let density_right = right.star_density(contact);
-        contact.is_finite() & density_left.is_finite() & density_right.is_finite()
+        let densities_finite = density_left.is_finite() & density_right.is_finite();
+        let densities_nonzero = (density_left.abs() > 0.0) & (density_right.abs() > 0.0);
+        contact.is_finite() & mass_difference.is_finite() & densities_finite & densities_nonzero
     }
 
     /// The flux of the state that holds the face, and at a contact that stands still the average
     /// of the two star fluxes, which mirroring swaps (module doc). It means nothing where
     /// [`Fan::checks_pass`] is false, which [`Hllc::flux`] asserts after it.
     fn flux(self, parameters: EulerParameters) -> EulerConserved {
-        let Self { left, right, contact } = self;
+        let Self { left, right, contact, .. } = self;
         debug_assert!(left.speed.is_finite(), "`Fan::new` takes a finite lower bound");
         debug_assert!(right.speed.is_finite(), "`Fan::new` takes a finite upper bound");
         if left.speed >= 0.0 {
@@ -530,6 +539,64 @@ mod tests {
             assert!(values(face.flux).into_iter().all(f64::is_finite), "{:?}", face.flux);
             assert!(!face.checks_pass, "{left:?}, {right:?}: the flag");
         }
+    }
+
+    // Goal: a denominator m_L − m_R of S* that is too large for an `f64` clears the flag in every
+    // build, with no panic, although S* and the flux are finite. Method, by the case:
+    // - two gases at rest of density 1.7e308 and nearly equal pressures, at γ = 5/3. Each outer
+    //   wave sweeps up 1.06e308, so S* comes out as 0, inside the fan, where it should be 4.7e−3;
+    // - two gases that move left, where that 0 lies right of the fan.
+    #[test]
+    fn a_swept_mass_too_large_for_an_f64_clears_the_flag() {
+        let at_rest = |pressure| state(1.7e308, [0.0; 3], pressure);
+        let dense = state(
+            1.489_851_761_277_244_7e308,
+            [-0.511_083_635_716_518_3, -0.208_056_506_723_302, -0.081_712_617_697_451_02],
+            7.224_922_320_607_582e305,
+        );
+        let light = state(
+            4.787_471_549_297_542e307,
+            [-1.061_634_044_249_545_8, -1.148_712_168_727_524_8, -0.095_232_492_814_953_27],
+            1.084_023_211_038_039_4e307,
+        );
+        let cases = [
+            (EulerParameters::GAMMA_MAX, at_rest(4.0e307), at_rest(3.9e307)),
+            (1.366_976_342_709_180_8, dense, light),
+        ];
+        for (gamma, left, right) in cases {
+            let parameters = EulerParameters::new(gamma);
+            let fan =
+                Fan::new(Euler::signal_speeds(left, right, &parameters), Sides { left, right });
+            assert!(fan.mass_difference.is_infinite(), "{left:?}, {right:?}: m_L − m_R");
+            assert!(fan.contact.abs() <= 0.0, "{left:?}, {right:?}: S* = {}", fan.contact);
+            let face = Hllc::flux(left, right, &parameters);
+            assert!(values(face.flux).into_iter().all(f64::is_finite), "{:?}", face.flux);
+            assert!(!face.checks_pass, "{left:?}, {right:?}: the flag");
+        }
+    }
+
+    // Goal: a star density too small for an `f64` clears the flag in every build, with no panic.
+    // Method: a thin gas on the left of a dense one that moves away from it 10⁵² times as fast. The
+    // left star state fills the gap between the thin gas and the contact, which moves with the
+    // dense one, so its density is about 3 · 10⁻⁵³ of the thin gas's 2.7e−284, and rounds to 0.
+    #[test]
+    fn a_star_density_too_small_for_an_f64_clears_the_flag() {
+        let parameters = EulerParameters::new(1.602_914_433_092_451_4);
+        let thin = state(
+            2.660_203_602_888_044e-284,
+            [6.955_808_606_284_326e37, -4.442_487_619_143_533e36, 2.019_084_858_353_459_7e36],
+            3.232_998_377_965_521_4e-209,
+        );
+        let dense = state(
+            3.684_954_729_592_815e68,
+            [1.827_795_872_086_367e90, -3.523_059_310_573_252e89, 4.938_394_107_863_504e89],
+            6.396_645_991_575_936e247,
+        );
+        let speeds = Euler::signal_speeds(thin, dense, &parameters);
+        let fan = Fan::new(speeds, Sides { left: thin, right: dense });
+        let density = fan.left.star_density(fan.contact);
+        assert!(density.abs() <= 0.0, "the left star density: {density:e}");
+        assert!(!Hllc::flux(thin, dense, &parameters).checks_pass, "the flag");
     }
 
     // Goal: a face state that is not admissible clears the flag, on either side. Method: outer
