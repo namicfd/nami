@@ -639,10 +639,10 @@ pub const RULES: &[Rule] = &[
                  one. Terms are compared in lower case, character by character, and a glossary \
                  without an entry is reported. That the file exists is `cross-ref`'s to check, \
                  since the style guide cites it. Not seen: one term in two forms, such as a \
-                 singular and a plural, a term under a heading of another level, and a file that \
-                 starts with YAML frontmatter. A line `## ...` in a code block counts as an \
-                 entry. Not checked: that a definition is right, and that the code and the \
-                 documents use a word in its one meaning, which is left to review.",
+                 singular and a plural, and a term under a heading of another level. A line \
+                 `## ...` in a code block counts as an entry. Not checked: that a definition \
+                 is right, and that the code and the documents use a word in its one meaning, \
+                 which is left to review.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {

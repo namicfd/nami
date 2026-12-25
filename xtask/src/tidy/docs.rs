@@ -212,11 +212,13 @@ pub(crate) fn check_adr_number(
 /// comes before the first line.
 ///
 /// The style guide's own rule, `review-ratchet`, is reported from here too, with frontmatter or
-/// without, and so is `glossary`, the rule of `docs/glossary.md`, but only without.
+/// without, and so is `glossary`, the rule of `docs/glossary.md`.
 pub(crate) fn check_markdown_title(relative: &Path, text: &str) -> Vec<Violation> {
     assert!(relative.is_relative(), "the path is relative to the root");
     if has_frontmatter(text) {
-        return review_ratchet(relative, text);
+        let mut violations = review_ratchet(relative, text);
+        violations.extend(check_glossary(relative, text));
+        return violations;
     }
     let is_fixture = text.lines().next().and_then(super::fixture_virtual_path).is_some();
     let first = if is_fixture { 2 } else { 1 };
@@ -1550,6 +1552,8 @@ mod tests {
         assert_eq!(lines("# G\n\n## a\n\n## b\n### c\n\n## d\nD.\n"), [3, 5], "no definition");
         assert_eq!(lines("# G\n\n## a\n"), [3], "no definition at the end");
         assert_eq!(lines("# G\n\nProse.\n"), [0], "no entry");
+        let after_frontmatter = "---\nname: g\n---\n\n# G\n\n## b\nB.\n## a\nA.\n";
+        assert_eq!(lines(after_frontmatter), [9], "frontmatter exempts from `markdown-title` only");
         let other = super::check_markdown_title(Path::new("docs/a.md"), "# A\n\n## b\n## a\n");
         assert_eq!(other, Vec::new(), "another document");
     }

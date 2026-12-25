@@ -14,8 +14,9 @@ stencil reads across it, and it has no ghost cells. (`crates/mesh/src/block.rs`)
 
 ## backstop
 
-An assertion on a whole row or block, active in every build, that covers in production what the
-per-cell and per-face `debug_assert!`s check in the other builds. (ADR-0004, ADR-20261215-1518)
+An `assert!` once per row after a kernel's or a face loop, active in every build. It backs the
+`debug_assert!`s on each cell or face, which `release` leaves out. The solver's check of the state
+is another thing, the "per-block backstop". (ADR-0004, ADR-20261215-1518)
 
 ## block
 
@@ -46,8 +47,11 @@ allows, which so far every block face takes. (ADR-0037, point 1, `crates/solver/
 
 ## Courant number
 
-The ν in the time step Δt = ν Δx / s, where s is the largest signal speed. The style guide and
-`docs/ARCHITECTURE.md` also call it the CFL number. (`crates/solver/src/time_loop.rs`)
+The factor C in the time step Δt = C · min Δxₐ / |λₐ|max, with the minimum over the cells and the
+active axes a, and |λₐ|max the largest signal speed along a. With one active axis of uniform
+spacing that is ν Δx / s, as the code writes it, with s the largest signal speed of any cell. The
+style guide and `docs/ARCHITECTURE.md` also call it the CFL number. (ADR-0036, point 1,
+`crates/solver/src/time_loop.rs`)
 
 ## direction
 
@@ -139,6 +143,13 @@ interval. (ADR-20261217-0001, point 1)
 A contiguous 1D run of cells along the direction of a sweep, ghost cells included, into which y and
 z data would have to be copied. nami's kernels do not use pencils: they read row stencils in place.
 (ADR-0003, amended by ADR-0043)
+
+## per-block backstop
+
+The solver's check, at init, at a restart and before each step, that the interior state of every
+block is finite and admissible. It is no assertion: it returns an error that names the block and the
+cell. It does not cover what a step computes, such as the fluxes; the "backstop" of each row does.
+(`crates/solver/src/time_loop.rs`, ADR-20261215-1518)
 
 ## phase
 
