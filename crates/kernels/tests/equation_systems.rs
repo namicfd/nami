@@ -15,6 +15,10 @@
 //! - a face frame that puts a wrong component first, both ways. The unit tests compare it with
 //!   permutations written out by hand.
 //!
+//! A conserved state of which only one variable is not finite is not tried either: a system that
+//! forgets to check that variable passes. The unit tests of Euler and shallow water try some such
+//! states, and a scalar has only one variable.
+//!
 //! The states are far from the limits of `f64`: no product here overflows or is subnormal. What a
 //! system does there is for its own unit tests.
 
