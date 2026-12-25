@@ -583,12 +583,12 @@ const fn euler_plm(
 /// - **Formal order 1.** On smooth data h* = h − (b* − b) with b* − b a Lipschitz function of the
 ///   position times Δx, so both states at a face differ from its state by O(Δx). Each flux is the
 ///   mean of the two states' own fluxes less a dissipation times their jump, so those of h and hv
-///   are consistent to first order, as [`euler_donor_cell`]'s are, and so is the dissipation in hu.
-///   The mean of the two pressures ½g `h*`² at a face, less that of the cell's own side, is ±½ g h*
-///   times the jump of η across the face, with h* the mean of the two depths. So in the momentum
-///   the pressures and S together leave g h (ηᵢ₊₁ − ηᵢ₋₁)/2 to leading order, which is Δx g h
-///   ∂η/∂x, the gradient of the pressure and the bed's force. Forward Euler is first order. On the
-///   shear wave the leading error is derived, per flux
+///   are consistent to first order, as [`euler_donor_cell`]'s are, and so are the part hu² of hu's
+///   flux and the dissipation in it. The mean of the two pressures ½g `h*`² at a face, less that of
+///   the cell's own side, is ±½ g h* times the jump of η across the face, with h* the mean of the
+///   two depths. So in the momentum the pressures and S together leave g h (ηᵢ₊₁ − ηᵢ₋₁)/2 to
+///   leading order, which is Δx g h ∂η/∂x, the gradient of the pressure and the bed's force.
+///   Forward Euler is first order. On the shear wave the leading error is derived, per flux
 ///   (`crate::thresholds::SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF` and its HLLE neighbour), and
 ///   picks the row's error ceiling.
 /// - **Neither monotone nor TVD.** Both are properties of a scalar law: the exact solution itself
@@ -668,13 +668,13 @@ const fn shallow_water_combination(riemann_solver: &'static str) -> Combination<
 ///   stage changes nothing in exact arithmetic, nor does a combination of stages.
 /// - **Formal order 2.** Away from the extrema of smooth data each slope is q′ Δx + O(Δx²), so both
 ///   states at a face are its state up to O(Δx²), h* among them, as b* − b is O(Δx²) there, and the
-///   fluxes of h and hv and the dissipation in hu are second order, as [`euler_plm`]'s are. By
-///   [`shallow_water_donor_cell`]'s argument, the pressures and S together leave g h times the
-///   difference of the mean levels ½ (`η_L` + `η_R`) at the cell's two faces. Each mean is the
-///   level at its face plus Δx² times a smooth function, so the difference is Δx ∂η/∂x + O(Δx³). S
-///   is evaluated in every stage, from that stage's own water, so SSP-RK2 and SSP-RK3 are second
-///   and third order in time. The order shortfalls are [`plm`]'s, per limiter, and the measured
-///   ceilings are per limiter, solver and integrator
+///   fluxes of h and hv, and the part hu² of hu's flux and the dissipation in it, are second order,
+///   as [`euler_plm`]'s are. By [`shallow_water_donor_cell`]'s argument, the pressures and S
+///   together leave g h times the difference of the mean levels ½ (`η_L` + `η_R`) at the cell's two
+///   faces. Each mean is the level at its face plus Δx² times a smooth function, so the difference
+///   is Δx ∂η/∂x + O(Δx³). S is evaluated in every stage, from that stage's own water, so SSP-RK2
+///   and SSP-RK3 are second and third order in time. The order shortfalls are [`plm`]'s, per
+///   limiter, and the measured ceilings are per limiter, solver and integrator
 ///   (`crate::thresholds::ERROR_CEILINGS_SHALLOW_WATER_PLM`).
 /// - **Neither monotone nor TVD,** as [`shallow_water_donor_cell`] says.
 /// - **Courant limit ½, on the linearised system** of [`shallow_water_donor_cell`].
@@ -1238,7 +1238,9 @@ mod tests {
                 "LLF" => normal.abs() + 1.0,
                 "HLLE" => ((upper + lower) * speed - 2.0 * (upper * lower)) / (upper - lower),
                 "HLLC" => speed.abs(),
-                other => unreachable!("{other} is not a Riemann solver of an Euler row"),
+                other => {
+                    unreachable!("{other} is no Riemann solver of an Euler or a shallow water row")
+                }
             }
         }
 
@@ -1403,9 +1405,8 @@ mod tests {
     // below it, so the checks test each claim where the row makes it: advection at
     // `COURANT_NUMBER`, below M0b's limits, 1 for donor cell and ½ for PLM, the Euler and the
     // shallow water equations at the same ν and with the same limits, and Burgers' equation at
-    // `BURGERS_COURANT_NUMBER`,
-    // below every Burgers row's. Method: compare each row's limit with the runs' ν of its system,
-    // and each advection row's with its method's.
+    // `BURGERS_COURANT_NUMBER`, below every Burgers row's. Method: compare each row's limit with
+    // the runs' ν of its system, and each advection row's with its method's.
     #[test]
     fn every_row_keeps_its_claims_at_the_runs_courant_number() {
         for row in &TABLE {
