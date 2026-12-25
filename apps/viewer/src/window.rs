@@ -562,10 +562,10 @@ mod platform_tests {
         assert_eq!(fitted.expect("the window is open"), expected, "the display's size");
     }
 
-    // Goal: an export in the script that `viewer open` runs lands at its relative path, with no
-    // directory of the app's own put before it. Method: export to a path that climbs from the
-    // current directory to the root, and down to the test's directory. A path taken from a
-    // directory above the current one would land there too, so this does not tell the two apart.
+    // Goal: an export in the script that `viewer open` runs lands at its relative path. Method:
+    // export to a path that climbs from the current directory to the root, and down to the test's
+    // directory. An absolute directory no deeper than the current one, put before the path, would
+    // land there too, so this does not catch that.
     #[test]
     fn an_export_before_the_window_lands_at_its_relative_path() {
         let scratch = Scratch::new("window-export");
@@ -581,9 +581,10 @@ mod platform_tests {
         assert!(file.is_file(), "{} is written", file.display());
     }
 
-    // Goal: a click on the track goes to the position whose knob is nearest, to half a pixel.
-    // Method: in a window 640 wide the knob, 8 wide, travels 576 from the track's left end at 28,
-    // so between the first two of three positions the middle lies at 28 + 4 + 576 / 4 = 176.
+    // Goal: a click on the track goes to the position whose knob is nearest. Method: click half a
+    // pixel on either side of the middle between the first two of three positions, and no other: in
+    // a window 640 wide the knob, 8 wide, travels 576 from the track's left end at 28, so that
+    // middle lies at 28 + 4 + 576 / 4 = 176.
     #[test]
     fn a_click_on_the_track_goes_to_the_nearest_position() {
         let scratch = Scratch::new("window-nearest");
@@ -660,8 +661,8 @@ mod platform_tests {
         }
     }
 
-    // Goal: a drag follows the mouse, and ends, also where another element keeps the mouse's
-    // events to itself. Method: cover the view with a layer that stops them once they bubble.
+    // Goal: a drag follows the mouse, and ends, also under an element that stops the mouse's events
+    // once they bubble. Method: cover the view with a layer that does so.
     #[test]
     fn a_drag_goes_on_under_an_element_that_stops_events() {
         let scratch = Scratch::new("window-covered");

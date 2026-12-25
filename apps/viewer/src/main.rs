@@ -255,10 +255,10 @@ mod tests {
         }
     }
 
-    // Goal: a lone word that is not `open`, such as another command without its paths, opens no
-    // window, so that the usage is printed. Method: read each such word as `viewer open`.
+    // Goal: a lone word that is not `open`, such as another command without its paths, is not
+    // taken for `viewer open`. Method: read four such words.
     #[test]
-    fn a_lone_word_that_is_not_open_opens_no_window() {
+    fn a_lone_word_that_is_not_open_is_not_taken_for_it() {
         for word in ["render", "run", "opens", ""] {
             let given = ["viewer", word].map(str::to_owned);
             assert_eq!(open_arguments(given.into_iter()), None, "{word:?}");
