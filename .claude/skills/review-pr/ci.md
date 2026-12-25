@@ -158,7 +158,9 @@ Each reviewer ends with a `FINDINGS … END` block.
      that both places describe the loosening exactly and in full, and that the diff loosens
      nothing that they do not name. One that is missing from either place, or described wrongly
      or in part, blocks. A declaration settles no evasion route in the diff, no route for
-     external input and no other defect.
+     external input and no other defect. Nor does it cover a loosened tolerance or threshold, a
+     changed reference value, an added clamp or a test edited to match new output: those block
+     as before, unless the pull request proves that the old value was wrong.
    - **Still blocking, as before:** an undeclared loosening; and a route that lets external
      input reach or steer an agent, a review or CI: issues and comments by authors that
      ADR-0021 does not trust, or a fork's pull request (ADR-20261129-0635, ADR-0023).

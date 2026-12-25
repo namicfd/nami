@@ -112,7 +112,9 @@ their supervisor session keeps, that no confirmation in advance is needed: point
    blocks. A thread that is open only because a code owner's ruling was missing counts as
    fixed once the head declares the loosening so. A declaration settles nothing else: a route
    present in the diff blocks as point 4 says, a route for external input as point 6 says,
-   and any other defect as before.
+   and any other defect as before. Nor does it cover a loosened tolerance or threshold, a changed
+   reference value, an added clamp or a test edited to match new output: those block as before,
+   unless the PR proves that the old value was wrong.
 
 **Relation to ADR-20261129-1954.** That ADR settles a thread about an honest-mistake gap that
 AGENTS.md allows for a short time during a migration, when its fix is filed and comes soon. This

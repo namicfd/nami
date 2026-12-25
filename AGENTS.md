@@ -116,7 +116,8 @@ non-negotiables or the rules in "When a check fails": those hold in full.
   unless it becomes very cheap; until ADR-20261204-2002 is superseded, no mutation testing
   runs on a PR.
   Reviewers do not ask for such machinery. Failing hard means a check fires: a skip or toggle
-  that silences a check or skips a test still breaks "When a check fails".
+  that silences a check or skips a test still breaks "When a check fails", unless the PR changes
+  the rule openly, as that section says.
 - **A short, known gap in a safeguard is acceptable during a migration** when its fix is already
   filed as an issue or task and comes soon. Name that issue or task in the PR, and do not build a
   workaround to close the gap meanwhile. This is about the order in which safeguards are built
