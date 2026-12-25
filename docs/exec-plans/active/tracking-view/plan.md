@@ -310,6 +310,16 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
 - Move `clippy_utils` to the revision that matches the nightly, and port the lints' source to
   that nightly's compiler API. #309 names three call sites on `nightly-2026-10-01`; the lints
   written since may add more.
+- **Bazel moves with them** (#1294). `--config=dylint` takes its compiler from `MODULE.bazel`, not
+  from `lints/rust-toolchain.toml`, and `clippy_utils` from `lints/Cargo.lock`, so moving one side
+  alone breaks the gate's dylint step. In `MODULE.bazel` the port moves the nightly's version, the
+  rustfmt version, the sha256 of its `rustc-dev` archives, the tests' rustup toolchains and
+  `DYLINT_TOOLCHAIN`, and `MODULE.bazel.lock` follows. `lints/BUILD.bazel` names the lint library
+  after the nightly. In `bazel/dylint/`, `out_dir/extra_symbols.rs` is generated again for it
+  (`bazel/README.md`, Pins), the comment in `BUILD.bazel` names it, and `dylint.bzl` and
+  `Cargo.lock` change only if the driver, or gpui under the aspect, needs it.
+  `MODULE.bazel`, `MODULE.bazel.lock` and `bazel/dylint/Cargo.lock` are protected, so they go in a
+  commit of their own.
 - **No lint is weakened.** Every report a lint makes on `main`'s UI cases is still made. #309
   lists the reports the new trait solver loses: `nami_recursion`'s in `recursion_growth`
   (`calls_nest`) and `recursion_drop_growth` (`start_climb`, `main`), and `unbounded_for`'s at
