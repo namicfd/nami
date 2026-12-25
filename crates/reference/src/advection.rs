@@ -621,6 +621,7 @@ pub(crate) fn run_advection_check<S: Scheme>(check: Check) -> Result<(), Failure
         | Check::TranslationInvariance => {
             unreachable!("{check} runs on the cases it is given, not on the advection setups")
         }
+        Check::LakeAtRest { .. } => unreachable!("{check} is not a check of linear advection"),
     };
     if let Err(failure) = &outcome {
         assert!(
@@ -967,6 +968,7 @@ mod tests {
             formal_order: 2,
             monotone: false,
             tvd: true,
+            well_balanced: false,
             method: method_of::<L, I>(),
             boundaries: &[Boundary::Periodic],
         };
