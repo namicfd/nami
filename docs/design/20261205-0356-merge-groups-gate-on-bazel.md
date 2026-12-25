@@ -145,8 +145,10 @@ pull request, not on ADR-20261204-1959, whose point 8 does not justify a skipped
 - **No CI run takes the cargo gate for this repository's own changes** while the variable is
   set: not the pull request, which ADR-20261204-1907's Consequences counted on, not the merge
   group and not `main`'s push. A failure that only cargo would show, and Bazel would not,
-  shows only after the merge, in the jobs that still build with cargo (`bazel/README.md`, What
-  stays on cargo). `post-merge.yml`'s `gate (macOS arm64)` is not one of them: it runs the
+  shows before the merge only where a pull request's job still builds that code with cargo, such
+  as `lints/` in `lints (UI tests)` and the tools in `ratchet (head)`. Otherwise it shows only
+  after the merge, in the post-merge and nightly jobs that build with cargo (`bazel/README.md`,
+  What stays on cargo). `post-merge.yml`'s `gate (macOS arm64)` is not one of them: it runs the
   product's tests with Bazel (ADR-20261222-1807, point 4).
 - **Forks' pull requests build colder.** They are the only runs left on the cargo path, and they
   restore the caches that `main`'s pushes saved (ADR-20261204-1236, point 2). While the variable is
