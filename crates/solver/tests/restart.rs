@@ -16,6 +16,7 @@ use kernels::coordinates::Cartesian;
 use kernels::integrator::{FORWARD_EULER, Table};
 use kernels::reconstruct::{DonorCell, Reconstruction};
 use kernels::riemann::LocalLaxFriedrichs;
+use kernels::source::NoSource;
 use kernels::system::{
     AdmissibleStates, EquationSystem, InadmissibleVariable, SignalSpeeds, WaveSpeedBounds,
 };
@@ -196,6 +197,7 @@ impl Combination for ScaledDonorCellLlf {
     type Coordinates = Cartesian;
     type Reconstruction = DonorCell;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Scaled;
 
     const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];

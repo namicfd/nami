@@ -260,10 +260,25 @@ impl Run {
         self.end_time
     }
 
-    /// The initial cell averages, cell i over [i/N, (i + 1)/N).
+    /// The initial cell averages, cell i over [i/N, (i + 1)/N), each in the profile's range.
     #[must_use]
     pub fn initial(&self) -> Initial {
-        Initial::new(exact_cell_averages(self.profile.shape(), self.cells(), 0.0))
+        let shape = self.profile.shape();
+        let averages = exact_cell_averages(shape, self.cells(), 0.0);
+        let (first, second) = match shape {
+            Shape::Smooth(smooth) => smooth.range(),
+            Shape::Riemann(States { left, right }) => (left, right),
+        };
+        // The states of a Riemann problem come in either order; a reversed range is empty.
+        let in_range = |average: &f64| {
+            (first..=second).contains(average) || (second..=first).contains(average)
+        };
+        assert!(
+            averages.iter().all(in_range),
+            "the initial averages of {:?} lie between {first} and {second}",
+            self.profile
+        );
+        Initial::new(averages)
     }
 
     /// The exact cell averages at the end time.
@@ -587,7 +602,7 @@ fn finite_and_sized(averages: &[f64], cells: CellCount) -> Result<(), String> {
 
 /// The L1 distance Σ |ūᵢ − v̄ᵢ| Δx over the cells of `window`, of two sets of finite averages
 /// on the same N cells, with a compensated sum.
-fn l1_distance_over(left: &[f64], right: &[f64], window: Window) -> f64 {
+pub(crate) fn l1_distance_over(left: &[f64], right: &[f64], window: Window) -> f64 {
     assert_eq!(left.len(), right.len(), "the averages must be on the same cells");
     let cells = CellCount::from_usize(left.len()).value();
     let Window { first, count } = window;
@@ -644,11 +659,11 @@ fn waves_at_end(problem: RiemannProblem) -> Waves {
 /// A window of whole cells on the periodic line: `count` cells from cell `first` on, wrapping
 /// at N.
 #[derive(Clone, Copy, Debug)]
-struct Window {
+pub(crate) struct Window {
     /// The first cell, below N.
-    first: u32,
+    pub(crate) first: u32,
     /// The number of cells, at most N.
-    count: u32,
+    pub(crate) count: u32,
 }
 
 /// An interval [`start`, `end`) of the line.

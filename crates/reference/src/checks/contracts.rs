@@ -17,7 +17,8 @@
 //!   bound and entropy decay, read its [`Stride`]s. Its step count is the check's own count of the
 //!   steps it drove, which the step rule holds the scheme's to, so the margins that grow with the
 //!   steps do not trust the scheme's count;
-//! - `super::euler::SteppedEuler` wraps an `EulerScheme`, stepped the same way.
+//! - `super::euler::SteppedEuler` wraps an `EulerScheme`, and
+//!   `super::shallow_water::SteppedShallowWater` a `ShallowWaterScheme`, stepped the same way.
 
 use base::index::CellCount;
 
@@ -26,8 +27,8 @@ use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive_through};
 use super::symmetry::Comparison;
 use super::{Check, Failure, SPEEDS, describe};
 use crate::contract::{
-    Axis, Boundary, BurgersProblem, BurgersScheme, Courant, Initial, InitialAverages, Problem,
-    Scheme, System, largest_magnitude,
+    Axis, Boundary, BurgersProblem, BurgersScheme, Courant, Initial, InitialAverages, Method,
+    Problem, Scheme, System, largest_magnitude,
 };
 use crate::thresholds::{BURGERS_COURANT_NUMBER, COURANT_NUMBER};
 
@@ -45,10 +46,15 @@ pub(crate) struct Variable {
 pub(crate) struct Total {
     /// The scale of the round-off (`crate::thresholds::CONSERVATION_CONSTANT`,
     /// `crate::thresholds::CONSERVATION_CONSTANT_BURGERS`,
-    /// `crate::thresholds::CONSERVATION_CONSTANT_EULER`).
+    /// `crate::thresholds::CONSERVATION_CONSTANT_EULER`,
+    /// `crate::thresholds::CONSERVATION_CONSTANT_SHALLOW_WATER`).
     pub(crate) scale: f64,
-    /// What has flowed in through the faces at the ends of the axis: 0 on a periodic run.
-    pub(crate) inflow: f64,
+    /// What has flowed in through the faces at the ends of the axis: 0 on a periodic run. None
+    /// where the total changes by an amount that the check does not know, so that it holds the
+    /// total to nothing: shallow water's normal momentum over a bed that is not flat, which exerts
+    /// a force, and all its totals on an outflow run over such a bed, whose state at the
+    /// boundaries may not be constant.
+    pub(crate) inflow: Option<f64>,
 }
 
 /// What a check reads back of a scheme after a step, before it judges any of it finite.
@@ -71,6 +77,10 @@ pub(crate) trait Contract: Sized {
     /// The conserved variables, in the order in which the averages list them.
     const VARIABLES: &'static [Variable];
 
+    /// The axes that the rotation check turns a problem along x to: every other axis that the
+    /// system can run along.
+    const TURNS: &'static [Axis] = &[Axis::AlongY, Axis::AlongZ];
+
     /// The start of a run.
     type Initial: InitialAverages + 'static;
 
@@ -78,7 +88,8 @@ pub(crate) trait Contract: Sized {
     type Problem<'initial>: Copy;
 
     /// The runs along x from `initial`, at the Courant number of the system's reference runs:
-    /// [`COURANT_NUMBER`] for advection and Euler and [`BURGERS_COURANT_NUMBER`] for Burgers.
+    /// [`COURANT_NUMBER`] for advection, Euler and shallow water and [`BURGERS_COURANT_NUMBER`] for
+    /// Burgers.
     fn problems(initial: &Self::Initial) -> Box<[Self::Problem<'_>]>;
 
     /// The initial averages of the mirror image of `initial`, data along x, about x = ½.
@@ -135,15 +146,16 @@ pub(crate) trait Contract: Sized {
     /// one call.
     ///
     /// A run that the check steps ([`Stepwise`]) may stop short of `time` without a failure: at a
-    /// step that does not advance its time, or after [`STEP_LIMIT`] steps. Only the step rule
+    /// step that does not advance its time, or after [`STEP_LIMIT`] steps. The step rule
     /// reports that the run stopped short, and every selection for such a system includes it
-    /// (`super::select`). The other checks judge the state the run stopped at.
+    /// (`super::select`), as the lake at rest does for its own runs. The other checks judge the
+    /// state the run stopped at.
     ///
     /// # Errors
     ///
     /// A [`Check::Finite`] failure, naming `check` and the run `context`, if an average, or for a
-    /// stepped system the time or the wave-speed bound of a step, is not finite; for Euler, a
-    /// [`Check::Admissible`] one if a cell is not admissible.
+    /// stepped system the time or the wave-speed bound of a step, is not finite; for Euler and
+    /// shallow water, a [`Check::Admissible`] one if a cell is not admissible.
     fn advance_to(
         &mut self,
         time: f64,
@@ -216,6 +228,42 @@ pub(crate) fn named<C: Contract>(variable: &Variable, phrase: &str) -> String {
     } else {
         phrase.to_owned()
     }
+}
+
+/// The number of cells at each end of the axis, the lesser of the two, that hold the same averages
+/// as the end cell, bit for bit, in every one of the variables of `system` that `averages` lists:
+/// the far states.
+pub(super) fn far_cells_of(averages: &[f64], system: System) -> u32 {
+    let variables = CellCount::new(system.variables()).to_usize();
+    assert!(averages.len() >= variables, "a run has at least one cell");
+    assert!(averages.len().is_multiple_of(variables), "every variable has the same cells");
+    let far = averages
+        .chunks_exact(averages.len().div_euclid(variables))
+        .map(|row| {
+            let same = |own: &f64, end: Option<&f64>| {
+                end.is_some_and(|average| own.to_bits() == average.to_bits())
+            };
+            let low = row.iter().take_while(|average| same(average, row.first())).count();
+            let high = row.iter().rev().take_while(|average| same(average, row.last())).count();
+            CellCount::from_usize(if low < high { low } else { high }).value()
+        })
+        .min()
+        .expect("a system has at least one variable");
+    assert!(far >= 1, "the end cell holds its own averages");
+    far
+}
+
+/// The cells that data can cross in one step of `method`: per stage one for donor cell, whose face
+/// flux reads the cell on each side, and two for PLM, whose slopes read one cell more.
+pub(super) fn reach_per_step(method: Method) -> u32 {
+    let reach = match method {
+        Method::DonorCellForwardEuler => 1,
+        Method::Plm { .. } => 2,
+    };
+    let crossed = reach * u32::from(method.stages());
+    assert!(crossed >= 1, "a step reads the neighbouring cells");
+    assert!(crossed <= 6, "two cells in each of at most three stages");
+    crossed
 }
 
 /// The first average of `averages` that is not finite, with its position, as a phrase for an
@@ -362,7 +410,7 @@ impl<S: Scheme> Contract for Advected<S> {
 
     fn totals(&self) -> Box<[Total]> {
         assert!(self.scale >= 0.0, "a sum of magnitudes is not negative");
-        Box::new([Total { scale: self.scale, inflow: 0.0 }])
+        Box::new([Total { scale: self.scale, inflow: Some(0.0) }])
     }
 }
 
@@ -535,6 +583,6 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
     fn totals(&self) -> Box<[Total]> {
         assert!(self.largest > 0.0, "a Burgers run starts from a state not at rest");
         let scale = f64::from(self.cells.value()) * self.largest;
-        Box::new([Total { scale, inflow: 0.0 }])
+        Box::new([Total { scale, inflow: Some(0.0) }])
     }
 }

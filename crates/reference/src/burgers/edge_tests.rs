@@ -12,7 +12,7 @@ use super::controls::{DonorCell, Godunov, NoOp, Row, Stepping};
 use super::{
     BurgersCheck, BurgersFailure, Interval, Profile, RiemannProblem, RiemannSolver, Run, Sign,
     Window, cases, error_ceiling, error_ceiling_on_averages, evolve, exact_checks,
-    finite_and_sized, l1_distance, riemann_verdict, run_exact_check,
+    finite_and_sized, l1_distance, l1_distance_over, riemann_verdict, run_exact_check,
     transonic_rarefaction_on_averages, window,
 };
 use crate::checks::plm::{Central, Rk3, method_of};
@@ -28,6 +28,7 @@ const DONOR_CELL: Properties = Properties {
     formal_order: 1,
     monotone: true,
     tvd: true,
+    well_balanced: false,
     method: Method::DonorCellForwardEuler,
     boundaries: &[Boundary::Periodic],
 };
@@ -397,4 +398,18 @@ fn perturbed_to_nan(run: &Run) -> Box<[f64]> {
     assert!(averages.iter().all(|average| average.is_finite()), "the exact averages are finite");
     averages[0] = f64::NAN;
     averages
+}
+
+// Goal: an L1 error over a window counts the window's cells and no other, so that the wave on a
+// slope can leave out the cells near its boundaries (the M3 plan, Problems). Method: eight
+// cells that all differ, by distinct powers of two, over the middle half and over a window
+// that wraps: (4 + 8 + 16 + 32)/8 and (128 + 1)/8.
+#[test]
+fn a_windowed_l1_distance_counts_the_windows_cells_alone() {
+    let averages = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0];
+    let exact = [0.0; 8];
+    let middle = l1_distance_over(&averages, &exact, Window { first: 2, count: 4 });
+    assert_eq!(middle.to_bits(), 7.5_f64.to_bits(), "the middle half: {middle}");
+    let wrapped = l1_distance_over(&exact, &averages, Window { first: 7, count: 2 });
+    assert_eq!(wrapped.to_bits(), 16.125_f64.to_bits(), "the window wraps: {wrapped}");
 }

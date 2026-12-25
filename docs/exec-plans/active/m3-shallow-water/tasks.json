@@ -33,7 +33,7 @@
         "reference::checks::tests::a_negative_depth_fails_admissibility",
         "reference::checks::tests::a_system_without_a_bed_claiming_well_balanced_is_refused"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-reference-riemann",
@@ -59,7 +59,7 @@
         "reference::shallow_water::tests::reflecting_ghosts_at_either_face_fail_the_outflow_check",
         "reference::shallow_water::tests::the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_state"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-reference-smooth",
@@ -82,7 +82,7 @@
         "reference::thresholds::tests::the_shallow_water_fromm_controls_match_their_leading_terms",
         "reference::thresholds::tests::the_shallow_water_measured_ceilings_match_their_controls"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-reference-bed",
@@ -170,7 +170,7 @@
         "solver::time_loop::tests::a_failed_source_check_stops_its_row",
         "solver::time_loop::tests::a_combination_without_a_source_allocates_no_source_pool"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-hydrostatic",
@@ -188,7 +188,7 @@
         "kernels::shallow_water::hydrostatic::tests::the_flux_and_the_source_are_mirror_symmetric_bitwise",
         "kernels::shallow_water::hydrostatic::tests::a_bed_step_that_reaches_the_surface_clears_the_flag"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-combinations",

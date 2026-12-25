@@ -12,12 +12,17 @@
 //!
 //! - phase 1, the ghost fill: face by face, each by its boundary condition;
 //! - phase 2, the fluxes along each active direction: primitive variables, reconstruction, and the
-//!   Riemann solver in the face frame at every face of the interior;
+//!   Riemann solver in the face frame at every face of the interior; and, for a combination with a
+//!   source term, the source of each interior cell from the same face states;
 //! - phase 4, the update: the combination of the 3S* registers (`kernels::integrator`), then the
-//!   conservative update with the stage's β Δt.
+//!   conservative update with the stage's β Δt;
+//! - phase 5, the source term, if the combination has one: phase 2's source, times the factor by
+//!   which phase 4 multiplied the flux differences. Each stage has its own source, from the state
+//!   that its fluxes read.
 //!
-//! M0 has no edge fields, sources, positivity correction or refinement levels, so phases 3, 5, 6
-//! and 7 of ADR-0038 are empty.
+//! nami has no edge fields, positivity correction or refinement levels yet, so phases 3, 6 and 7
+//! of ADR-0038 are empty. A combination without a source term
+//! (`kernels::source::SourceTerm::PRESENT`) allocates nothing for one, and its phase 5 is empty.
 //!
 //! **What catches a value that is not finite.** The kernels assert, in release builds too, that
 //! every row they write is finite: the reconstruction its face states, the register combination
@@ -33,13 +38,15 @@
 //! Euler where two streams collide too fast for an `f64`, the message names the cell and that
 //! cause. The update asserts once per row the flag into which the
 //! coordinates fold their checks on each cell's areas, volume and time step
-//! (ADR-20261211-1515). The per-block backstop checks the state at the start of each step: the
-//! initial conditions in init, the checkpoint that a restore sets, and before every step's
-//! stages the state the step reads, which is the previous step's output or what a restart or a
-//! test has set. It turns a value that is not finite into an [`InitError`] or a [`StepError`]
-//! that names the block, before a kernel reads it. The state that a run ends with, after its
-//! last step, is checked by no backstop: the kernels' assertions cover every value a step writes,
-//! so a backstop after the stages would find no value that is not finite, and there is none.
+//! (ADR-20261211-1515). A source term's checks in each cell are folded and asserted the same way,
+//! and the update asserts in every build that the source is finite. The per-block backstop checks
+//! the state at the start of each step: the initial conditions in init, the checkpoint that a
+//! restore sets, and before every step's stages the state the step reads, which is the previous
+//! step's output or what a restart or a test has set. It turns a value that is not finite into an
+//! [`InitError`] or a [`StepError`] that names the block, before a kernel reads it. The state that
+//! a run ends with, after its last step, is checked by no backstop: the kernels' assertions cover
+//! every value a step writes, so a backstop after the stages would find no value that is not
+//! finite, and there is none.
 //!
 //! **What catches a state that is not admissible,** such as one of negative pressure
 //! (`kernels::system::AdmissibleStates`). Nothing changes such a state to admit it. The per-block
@@ -76,11 +83,12 @@ use kernels::integrator::{Stage, combine_registers};
 use kernels::reconstruct::{FaceRow, Reconstruction as _};
 use kernels::reduce::all_finite;
 use kernels::riemann::RiemannSolver;
+use kernels::source::{CellFaces, FaceSides, SourceTerm};
 use kernels::system::{
     AdmissibleStates as _, Direction, EquationSystem as _, FaceFrame as _, InadmissibleVariable,
     WaveSpeedBounds as _,
 };
-use kernels::update::{FaceFluxes, Sweep, update_row};
+use kernels::update::{FaceFluxes, SourceRow, Sweep, add_source_row, update_row};
 use mesh::block::{AxisGeometry, Block, BlockLayout, Geometry, InteriorCells};
 use mesh::ghost::{Face, OutflowFill, PeriodicFill};
 use mesh::pool::{BlockIndex, MemoryBudget, Pool};
@@ -193,6 +201,10 @@ const REGISTERS: u64 = 3;
 
 /// The pools of face fluxes: one per active direction, and M0 has one.
 const FLUX_POOLS: u64 = 1;
+
+/// The pools of sources, for a combination that has a source term: one, since M0 has one active
+/// direction.
+const SOURCE_POOLS: u64 = 1;
 
 /// The block-sized scratch arrays, shared by every block: the primitive variables and the left
 /// and right face states.
@@ -336,6 +348,15 @@ struct FaceStates<'scratch> {
     right: RowsMut<'scratch, f64>,
 }
 
+/// The pools that phase 2 of a stage writes, for phases 4 and 5 to apply.
+#[derive(Debug)]
+struct RatePools<'pools> {
+    /// The face fluxes.
+    fluxes: &'pools mut Pool,
+    /// The source of each cell, for a combination that has a source term.
+    sources: Option<&'pools mut Pool>,
+}
+
 /// The first cell of a block's interior that the backstop refuses, and why.
 #[derive(Clone, Copy, Debug)]
 struct Refused {
@@ -416,6 +437,9 @@ pub struct Solver<P: Problem> {
     /// The face fluxes along the active direction, of every block, at the position of the cell
     /// above each face.
     fluxes: Pool,
+    /// The source of every interior cell of every block, in units of a flux difference. `None` for
+    /// a combination without a source term.
+    sources: Option<Pool>,
     /// The scratch arrays of the flux phase.
     scratch: Scratch,
     /// The ghost fill of a periodic face.
@@ -470,13 +494,17 @@ impl<P: Problem> Solver<P> {
         );
         let variables = SystemOf::<P::Combination>::COUNT;
         let layout = BlockLayout::new(settings.interior, ghosts, variables);
-        let [mut state, mut accumulated, mut initial, mut fluxes] =
-            pools_allocate(layout, settings.budget)?;
+        let ([mut state, mut accumulated, mut initial, mut fluxes], mut sources) =
+            pools_allocate::<P::Combination>(layout, settings.budget)?;
         let geometry = unit_cube(settings.interior);
         // #[gamma::skip(collection.reverse_array, reason = "each pool takes its own block")]
         let taken = [&mut state, &mut accumulated, &mut initial, &mut fluxes]
             .map(|pool| pool.take(geometry).expect("a pool from `pools_allocate` holds a block"));
         assert!(taken.iter().all(|index| index.value() == 0), "every pool takes slot 0");
+        if let Some(pool) = &mut sources {
+            let index = pool.take(geometry).expect("a pool from `pools_allocate` holds a block");
+            assert_eq!(index.value(), 0, "the pool of sources takes slot 0 too");
+        }
 
         let (parameters, problem_settings) = problem.parameters(config)?;
         for (_, mut block) in state.blocks_mut() {
@@ -499,6 +527,7 @@ impl<P: Problem> Solver<P> {
             accumulated,
             initial,
             fluxes,
+            sources,
             scratch,
             periodic: PeriodicFill::new(layout),
             outflow: OutflowFill::new(layout),
@@ -763,15 +792,19 @@ impl<P: Problem> Solver<P> {
         }
         let frame = Frame::<P::Combination>::new(&self.parameters, self.settings.direction);
         // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
-        fluxes_compute(&self.state, &mut self.fluxes, &mut self.scratch, &frame);
+        rates_compute(
+            &self.state,
+            RatePools { fluxes: &mut self.fluxes, sources: self.sources.as_mut() },
+            &mut self.scratch,
+            &frame,
+        );
         // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         registers_combine(stage, &mut self.state, &mut self.accumulated, &self.initial);
-        fluxes_apply::<P::Combination>(
-            &mut self.state,
-            &self.fluxes,
-            self.settings.direction,
-            stage.beta * time_step,
-        );
+        let (direction, stage_step) = (self.settings.direction, stage.beta * time_step);
+        fluxes_apply::<P::Combination>(&mut self.state, &self.fluxes, direction, stage_step);
+        if let Some(sources) = &self.sources {
+            sources_apply::<P::Combination>(&mut self.state, sources, direction, stage_step);
+        }
     }
 
     /// Returns the problem.
@@ -969,30 +1002,46 @@ fn run_directory_read(config: &Config) -> Result<Box<str>, InitError> {
     Ok(directory.into())
 }
 
-/// Allocates the pools of the 3S* registers and the face fluxes, each with an equal share of
-/// what the budget leaves after the scratch arrays.
-fn pools_allocate(layout: BlockLayout, budget: u64) -> Result<[Pool; 4], InitError> {
+/// Whether the combination `C` has a source term, which takes a pool and phase 5 of each stage.
+const fn has_source<C: Combination>() -> bool {
+    <C::Source as SourceTerm<SystemOf<C>>>::PRESENT
+}
+
+/// Allocates the pools of the 3S* registers and the face fluxes, and that of the sources if the
+/// combination has a source term, each with an equal share of what the budget leaves after the
+/// scratch arrays.
+fn pools_allocate<C: Combination>(
+    layout: BlockLayout,
+    budget: u64,
+) -> Result<([Pool; 4], Option<Pool>), InitError> {
     let block_bytes = u64::from(layout.values().value()) * VALUE_BYTES;
-    let pools = REGISTERS + FLUX_POOLS;
+    let (pools, held) = if has_source::<C>() {
+        (REGISTERS + FLUX_POOLS + SOURCE_POOLS, "registers, flux and source arrays")
+    } else {
+        (REGISTERS + FLUX_POOLS, "registers and flux arrays")
+    };
     let needed = (pools + SCRATCH_ARRAYS) * block_bytes;
     if budget < needed {
         return Err(configuration_error(format!(
-            "memory.budget_bytes = {budget} does not hold one block: its {pools} registers and \
-             flux arrays and the {SCRATCH_ARRAYS} scratch arrays of {block_bytes} bytes each \
-             need {needed} bytes; raise it to at least {needed}"
+            "memory.budget_bytes = {budget} does not hold one block: its {pools} {held} and the \
+             {SCRATCH_ARRAYS} scratch arrays of {block_bytes} bytes each need {needed} bytes; \
+             raise it to at least {needed}"
         )));
     }
     let share = MemoryBudget { bytes: (budget - SCRATCH_ARRAYS * block_bytes).div_euclid(pools) };
     assert!(share.bytes >= block_bytes, "each pool's share holds a block");
     assert!(share.bytes.saturating_mul(pools) <= budget, "the pools fit the budget");
+    let allocate = || {
+        Pool::new(layout, share).map_err(|error| {
+            configuration_error(format!("memory.budget_bytes = {budget}: {error}; lower it"))
+        })
+    };
     let mut allocated = [None, None, None, None];
     for slot in &mut allocated {
-        let pool = Pool::new(layout, share).map_err(|error| {
-            configuration_error(format!("memory.budget_bytes = {budget}: {error}; lower it"))
-        })?;
-        *slot = Some(pool);
+        *slot = Some(allocate()?);
     }
-    Ok(allocated.map(|pool| pool.expect("the loop allocates every pool")))
+    let sources = has_source::<C>().then(allocate).transpose()?;
+    Ok((allocated.map(|pool| pool.expect("the loop allocates every pool")), sources))
 }
 
 /// The geometry of one block that covers the unit cube with `interior` cells.
@@ -1271,16 +1320,19 @@ fn signal_speed_max<C: Combination>(state: &Pool, frame: &Frame<C>) -> f64 {
     speed_max
 }
 
-/// Computes the face fluxes of every block along the direction of `frame` from the state, into
-/// `fluxes`.
-fn fluxes_compute<C: Combination>(
+/// Computes the face fluxes of every block along the direction of `frame` from the state, and the
+/// source of every interior cell if the combination has one, into the pools of `rates`.
+fn rates_compute<C: Combination>(
     state: &Pool,
-    fluxes: &mut Pool,
+    rates: RatePools<'_>,
     scratch: &mut Scratch,
     frame: &Frame<C>,
 ) {
     let layout = state.layout();
+    let RatePools { fluxes, sources } = rates;
     assert_eq!(fluxes.layout(), layout, "the fluxes have the state's layout");
+    assert_eq!(sources.is_some(), has_source::<C>(), "a pool for the source, if there is one");
+    let mut source_blocks = sources.map(Pool::blocks_mut);
     let (shape, count) = (layout.shape(), layout.variables());
     let Scratch { primitive, left, right } = scratch;
     assert_eq!(
@@ -1301,6 +1353,10 @@ fn fluxes_compute<C: Combination>(
             fluxes_along_row::<C>(cells, &mut faces, flux_rows, frame);
         } else {
             fluxes_across_rows::<C>(cells, &mut faces, flux_rows, frame);
+        }
+        if let Some(blocks) = &mut source_blocks {
+            let (_, mut source_block) = blocks.next().expect("a block of sources per block");
+            sources_compute::<C>(&faces, source_block.state_mut(), frame);
         }
     }
 }
@@ -1526,6 +1582,58 @@ fn fluxes_across_rows<C: Combination>(
     }
 }
 
+/// The source of every interior cell of a block, from the states at the cell's two faces along the
+/// direction of `frame`, which the flux loops left in `faces`. Asserts the source term's flag once
+/// per row, in every build (ADR-20261215-1518).
+fn sources_compute<C: Combination>(
+    faces: &FaceStates<'_>,
+    source: &mut RowsMut<'_, f64>,
+    frame: &Frame<C>,
+) {
+    let extents = source.shape().extents();
+    let direction = frame.direction;
+    assert_eq!(faces.left.shape(), source.shape(), "the source has the face states' shape");
+    assert_eq!(faces.right.shape(), source.shape(), "the source has the face states' shape");
+    for row in interior_positions(extents) {
+        let mut checks_pass = true;
+        for along_x in interior(extents.row) {
+            checks_pass &= cell_source::<C>(faces, source, CellPosition { row, along_x }, frame);
+        }
+        assert!(
+            checks_pass,
+            "a cell failed the source term's checks in the {direction:?} sweep, row {row:?}",
+        );
+    }
+}
+
+/// The source of `cell` from the states at its two faces, written to `source` at `cell`: the source
+/// term in the frame of the faces. Returns the flag of its checks in the cell, which the caller
+/// folds over the row and asserts once (ADR-20261215-1518).
+#[must_use = "the flag must be asserted for the row (ADR-20261215-1518)"]
+fn cell_source<C: Combination>(
+    faces: &FaceStates<'_>,
+    source: &mut RowsMut<'_, f64>,
+    cell: CellPosition,
+    frame: &Frame<C>,
+) -> bool {
+    let (left_rows, right_rows) = (faces.left.as_rows(), faces.right.as_rows());
+    assert_eq!(left_rows.shape(), source.shape(), "the face states have the source's shape");
+    assert_eq!(right_rows.shape(), source.shape(), "the face states have the source's shape");
+    let load = |rows, above| {
+        SystemOf::<C>::primitive_load(|index| gather(rows, index, above))
+            .to_face_frame(frame.direction)
+    };
+    // A face's states lie at the position of the cell above it.
+    let sides = |above| FaceSides { left: load(left_rows, above), right: load(right_rows, above) };
+    let around = CellFaces { low: sides(cell), high: sides(cell.next(frame.direction)) };
+    let found = <C::Source as SourceTerm<SystemOf<C>>>::source(around, &frame.face);
+    SystemOf::<C>::conserved_store(
+        found.source.to_global_frame(frame.direction),
+        |index, value| scatter(source, index, cell, value),
+    );
+    found.checks_pass
+}
+
 /// Combines the 3S* registers for `stage` in the interior of every block.
 fn registers_combine(stage: &Stage, state: &mut Pool, accumulated: &mut Pool, initial: &Pool) {
     let layout = state.layout();
@@ -1578,6 +1686,33 @@ fn fluxes_apply<C: Combination>(
             };
             let row = block.state_mut().row_mut(variable, position);
             update_row(&coordinates, sweep, face_fluxes, interior_of_mut(row, extent));
+        }
+    }
+}
+
+/// Adds the source of every interior cell, from phase 2 of the stage, with the step `time_step`
+/// that [`fluxes_apply`] took along `direction`.
+fn sources_apply<C: Combination>(
+    state: &mut Pool,
+    sources: &Pool,
+    direction: Direction,
+    time_step: f64,
+) {
+    assert!(time_step > 0.0, "a source's time step is positive");
+    assert_eq!(sources.layout(), state.layout(), "the sources have the state's layout");
+    assert_eq!(sources.taken(), state.taken(), "a block of sources per block of the state");
+    for ((_, mut block), (_, source_block)) in state.blocks_mut().zip(sources.blocks()) {
+        let coordinates = C::Coordinates::of_block(&block.geometry());
+        let layout = block.layout();
+        let extent = layout.shape().extents().row;
+        let source_rows = source_block.state();
+        let along_x = CellIndex::new(extent.ghosts.value());
+        for (variable, position) in interior_rows(layout) {
+            let sweep = Sweep { time_step, cell_first: CellPosition { row: position, along_x } };
+            let values = interior_of(source_rows.row(variable, position), extent);
+            let row = block.state_mut().row_mut(variable, position);
+            let source = SourceRow::new(direction, values);
+            add_source_row(&coordinates, sweep, source, interior_of_mut(row, extent));
         }
     }
 }
@@ -1637,10 +1772,12 @@ mod tests {
     use base::rows::{RowPosition, VariableCount, VariableIndex};
     use kernels::advection::{Advection, AdvectionParameters, Scalar};
     use kernels::coordinates::{Cartesian, CellPosition};
+    use kernels::euler::{Euler, EulerConserved};
     use kernels::integrator::{FORWARD_EULER, SSP_RK2, Stage, Table};
     use kernels::limiter::{Differences, Limiter};
     use kernels::reconstruct::{DonorCell, FaceRow, Plm, Reconstruction};
     use kernels::riemann::{CheckedFlux, LocalLaxFriedrichs, RiemannSolver};
+    use kernels::source::{CellFaces, CheckedSource, NoSource, SourceTerm};
     use kernels::system::{
         AdmissibleStates, Direction, EquationSystem, InadmissibleVariable, SignalSpeeds,
         WaveSpeedBounds,
@@ -1772,6 +1909,7 @@ mod tests {
         type Coordinates = Cartesian;
         type Reconstruction = WideStencil;
         type Riemann = LocalLaxFriedrichs;
+        type Source = NoSource;
         type System = Advection;
 
         const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
@@ -1813,6 +1951,7 @@ mod tests {
         type Coordinates = Cartesian;
         type Reconstruction = DonorCell;
         type Riemann = LocalLaxFriedrichs;
+        type Source = NoSource;
         type System = Advection;
 
         const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
@@ -2139,6 +2278,7 @@ mod tests {
         type Coordinates = Cartesian;
         type Reconstruction = DonorCell;
         type Riemann = FlagsLargeStates;
+        type Source = NoSource;
         type System = Advection;
 
         const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
@@ -2282,6 +2422,7 @@ mod tests {
         type Coordinates = Cartesian;
         type Reconstruction = DonorCell;
         type Riemann = LocalLaxFriedrichs;
+        type Source = NoSource;
         type System = Capped;
 
         const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
@@ -2469,6 +2610,7 @@ mod tests {
         type Coordinates = Cartesian;
         type Reconstruction = DonorCell;
         type Riemann = LocalLaxFriedrichs;
+        type Source = NoSource;
         type System = TooFast;
 
         const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
@@ -2536,6 +2678,7 @@ mod tests {
         type Coordinates = Cartesian;
         type Reconstruction = Plm<Steep>;
         type Riemann = LocalLaxFriedrichs;
+        type Source = NoSource;
         type System = Advection;
 
         const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
@@ -3053,6 +3196,7 @@ mod tests {
         type Coordinates = Cartesian;
         type Reconstruction = FourCells;
         type Riemann = LocalLaxFriedrichs;
+        type Source = NoSource;
         type System = Advection;
 
         const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
@@ -3081,6 +3225,340 @@ mod tests {
         assert_ne!(along_x, bits(&varied(16)), "the steps change the state");
         assert_eq!(along_x, along_y, "x and y");
         assert_eq!(along_x, along_z, "x and z");
+    }
+
+    /// A source that weighs the four states at a cell's faces, each with a weight of its own, times
+    /// the speed normal to the face.
+    #[derive(Debug)]
+    struct Weighted;
+
+    impl SourceTerm<Advection> for Weighted {
+        const PRESENT: bool = true;
+
+        fn source(
+            faces: CellFaces<Scalar>,
+            parameters: &AdvectionParameters,
+        ) -> CheckedSource<Scalar> {
+            let CellFaces { low, high } = faces;
+            let [speed_normal, _, _] = parameters.velocity;
+            let own = 2.0 * low.right.value + 4.0 * high.left.value;
+            let neighbours = low.left.value + 8.0 * high.right.value;
+            let source = Scalar { value: speed_normal * (own + neighbours) };
+            CheckedSource { source, checks_pass: true }
+        }
+    }
+
+    /// [`FourCellsLlf`] with [`Weighted`] as its source.
+    #[derive(Debug)]
+    struct FourCellsWeighted;
+
+    impl Combination for FourCellsWeighted {
+        type Coordinates = Cartesian;
+        type Reconstruction = FourCells;
+        type Riemann = LocalLaxFriedrichs;
+        type Source = Weighted;
+        type System = Advection;
+
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
+        /// M0's: the test takes one step and claims no stability.
+        const COURANT_MAX: f64 = 1.0;
+        const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    // Goal: one step adds the source of each cell, from the states at its own two faces in the face
+    // frame, with its sign and the factor Δt/Δx of the flux difference, along each axis. Method: by
+    // hand, with N = 4, ν = ½ and a = 1, so Δt/Δx = ½, and the averages 1, 2, 4 and 8.
+    // [`FourCells`] gives the faces below the cells the left states 7.25, −0.5, 2.75 and 5.5 and
+    // the right states 2.5, 1.25, 2.5 and 8.75, all distinct within each cell. The upwind flux
+    // is the left state, so the flux differences are −7.75, 3.25, 2.75 and 1.75. The weights 1, 2,
+    // 4 and 8 on the low face's left and right and the high face's left and right states give the
+    // sources 20.25, 33, 99.75 and 72. Each average gains half of source less flux difference.
+    // Every operation is exact.
+    #[test]
+    fn a_step_adds_the_source_with_the_factor_of_the_flux_difference() {
+        for direction in Direction::ALL {
+            let run = Run { direction, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+            let initialised = init_with::<FourCellsWeighted>(run, &[1.0, 2.0, 4.0, 8.0], &[]);
+            let mut solver = initialised.expect("the run initialises");
+            let step = solver.step(1.0).expect("the step is taken");
+            assert_eq!(step.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / |a| = 1/8");
+            let expected = [15.0, 16.875, 52.5, 43.125];
+            assert_eq!(bits(&averages(&solver)), bits(&expected), "{direction:?}");
+        }
+    }
+
+    /// The decay S = −u, in units of a flux difference, from the cell's own two face states. Its
+    /// flag fails in a cell whose own state is above [`FLAGGED_ABOVE`].
+    #[derive(Debug)]
+    struct Decay;
+
+    impl SourceTerm<Advection> for Decay {
+        const PRESENT: bool = true;
+
+        fn source(faces: CellFaces<Scalar>, _: &AdvectionParameters) -> CheckedSource<Scalar> {
+            let own = f64::midpoint(faces.low.right.value, faces.high.left.value);
+            CheckedSource { source: Scalar { value: -own }, checks_pass: own <= FLAGGED_ABOVE }
+        }
+    }
+
+    /// Donor cell, LLF and SSP-RK2 with [`Decay`] as its source.
+    #[derive(Debug)]
+    struct DecayHeun;
+
+    impl Combination for DecayHeun {
+        type Coordinates = Cartesian;
+        type Reconstruction = DonorCell;
+        type Riemann = LocalLaxFriedrichs;
+        type Source = Decay;
+        type System = Advection;
+
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
+        /// M0's: SSP-RK2 keeps forward Euler's limit.
+        const COURANT_MAX: f64 = 1.0;
+        const INTEGRATOR: Table = SSP_RK2;
+    }
+
+    /// Initialises [`DecayHeun`] with four cells along `direction` at a = 1 and ν = ½, so that
+    /// Δt/Δx = ½.
+    fn decay_init(direction: Direction, averages: &[f64]) -> Solver<Profile<DecayHeun>> {
+        let run = Run { direction, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        init_with::<DecayHeun>(run, averages, &[]).expect("the run initialises")
+    }
+
+    // Goal: each stage evaluates the source from the state that it reads. Method: a uniform state,
+    // whose flux differences are zero, decays by S = −u with z = Δt/Δx = ½. A step of SSP-RK2 takes
+    // u to (1 − z + z²/2) u = 0.625 u. With the source of the first stage in both stages it would
+    // take u to (1 − z) u = 0.5 u.
+    #[test]
+    fn each_stage_takes_its_source_from_its_own_state() {
+        for direction in Direction::ALL {
+            let mut solver = decay_init(direction, &[1.0; 4]);
+            let step = solver.step(1.0).expect("the step is taken");
+            assert_eq!(step.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / |a| = 1/8");
+            assert_eq!(bits(&averages(&solver)), bits(&[0.625; 4]), "{direction:?}");
+        }
+    }
+
+    // Goal: a cell whose source term's checks fail stops the run at its row, in every build
+    // (ADR-20261215-1518), with a message that names the sweep and the row. Method: the state 8 of
+    // the third cell along z, at k = 3 behind donor cell's one ghost cell, is above what [`Decay`]
+    // takes; the Riemann solver's checks pass.
+    #[test]
+    #[should_panic(
+        expected = "a cell failed the source term's checks in the AlongZ sweep, row RowPosition { \
+                    along_y: CellIndex(0), along_z: CellIndex(3) }"
+    )]
+    fn a_failed_source_check_stops_its_row() {
+        let result = decay_init(Direction::AlongZ, &[1.0, 2.0, 8.0, 1.0]).step(1.0);
+        unreachable!("the step must panic, not return {result:?}");
+    }
+
+    // Goal: the same in a sweep along the row, where a cell in the middle of the row fails and the
+    // cells after it pass.
+    #[test]
+    #[should_panic(
+        expected = "a cell failed the source term's checks in the AlongX sweep, row RowPosition { \
+                    along_y: CellIndex(0), along_z: CellIndex(0) }"
+    )]
+    fn a_failed_source_check_stops_its_row_along_x() {
+        let result = decay_init(Direction::AlongX, &[1.0, 2.0, 8.0, 1.0]).step(1.0);
+        unreachable!("the step must panic, not return {result:?}");
+    }
+
+    // Goal: a combination without a source term has no pool of sources, and its budget is that of
+    // the four other pools; one with a source has the pool, and its budget holds one more. Method:
+    // 4 cells and two ghost cells are 48 bytes, so four pools and three scratch arrays need
+    // 336 bytes, and five pools 384. 528 bytes leave four pools 96 bytes each, two blocks, and five
+    // pools 76, one block.
+    #[test]
+    fn a_combination_without_a_source_allocates_no_source_pool() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let (needed, shared) = (["memory.budget_bytes=336"], ["memory.budget_bytes=528"]);
+        for (budget, blocks) in [(needed, 1), (shared, 2)] {
+            let initialised = init_with::<AdvectionDonorCellLlf>(run, &varied(4), &budget);
+            let without = initialised.expect("the budget holds the pools");
+            assert!(without.sources.is_none(), "no pool of sources, {budget:?}");
+            assert_eq!(without.state.capacity().value(), blocks, "{budget:?}");
+        }
+        for budget in [["memory.budget_bytes=384"], shared] {
+            let initialised = init_with::<DecayHeun>(run, &varied(4), &budget);
+            let with = initialised.expect("the budget holds the pools and the sources");
+            let sources = with.sources.as_ref().expect("a pool of sources");
+            assert_eq!(sources.taken().value(), 1, "a block of sources, {budget:?}");
+            assert_eq!(sources.capacity().value(), 1, "{budget:?}");
+            assert_eq!(with.state.capacity().value(), 1, "{budget:?}");
+        }
+        let refused = init_with::<DecayHeun>(run, &varied(4), &["memory.budget_bytes=383"]);
+        let error = refused.expect_err("one byte fewer is refused");
+        let expected = "memory.budget_bytes = 383 does not hold one block: its 5 registers, flux \
+                        and source arrays and the 3 scratch arrays of 48 bytes each need 384 \
+                        bytes; raise it to at least 384";
+        assert_eq!(&*error.message, expected, "the message counts the pool of sources");
+    }
+
+    // Goal: the steps after init allocate nothing with a source term either (ADR-0003).
+    #[test]
+    fn steps_with_a_source_do_not_allocate() {
+        let mut solver = decay_init(Direction::AlongY, &[1.0, 2.0, 3.0, 4.0]);
+        let advanced = alloc_guard::assert_no_allocations(|| solver.advance_to(1.0));
+        advanced.expect("the run advances");
+        assert_eq!(solver.steps(), StepCount::new(8), "eight steps of 1/8");
+    }
+
+    /// Five variables, the state of the Euler equations, each carried by linear advection: a system
+    /// whose state has a vector, over the parameters of the test's problem.
+    #[derive(Debug)]
+    struct Carried;
+
+    impl EquationSystem for Carried {
+        type Conserved = EulerConserved;
+        type Parameters = AdvectionParameters;
+        type Primitive = EulerConserved;
+
+        fn primitive_from_conserved(
+            conserved: EulerConserved,
+            _: &AdvectionParameters,
+        ) -> EulerConserved {
+            conserved
+        }
+
+        fn conserved_from_primitive(
+            primitive: EulerConserved,
+            _: &AdvectionParameters,
+        ) -> EulerConserved {
+            primitive
+        }
+
+        fn flux_physical(
+            primitive: EulerConserved,
+            parameters: &AdvectionParameters,
+        ) -> EulerConserved {
+            let [speed_normal, _, _] = parameters.velocity;
+            primitive * speed_normal
+        }
+
+        fn signal_speed_max(primitive: EulerConserved, parameters: &AdvectionParameters) -> f64 {
+            Advection::signal_speed_max(Scalar { value: primitive.density }, parameters)
+        }
+    }
+
+    impl WaveSpeedBounds for Carried {
+        fn signal_speeds(
+            left: EulerConserved,
+            right: EulerConserved,
+            parameters: &AdvectionParameters,
+        ) -> SignalSpeeds {
+            let [below, above] = [left, right].map(|state| Scalar { value: state.density });
+            Advection::signal_speeds(below, above, parameters)
+        }
+
+        fn signal_range(
+            primitive: EulerConserved,
+            parameters: &AdvectionParameters,
+        ) -> SignalSpeeds {
+            Advection::signal_range(Scalar { value: primitive.density }, parameters)
+        }
+    }
+
+    impl AdmissibleStates for Carried {
+        fn is_admissible(_: EulerConserved, _: &AdvectionParameters) -> bool {
+            true
+        }
+
+        fn inadmissible_variable(
+            _: EulerConserved,
+            _: &AdvectionParameters,
+        ) -> Option<InadmissibleVariable> {
+            None
+        }
+    }
+
+    impl Variables for Carried {
+        const COUNT: VariableCount = <Euler as Variables>::COUNT;
+
+        fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> EulerConserved {
+            Euler::conserved_load(value)
+        }
+
+        fn primitive_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> EulerConserved {
+            Euler::conserved_load(value)
+        }
+
+        fn conserved_store<Write: FnMut(VariableIndex, f64)>(state: EulerConserved, store: Write) {
+            Euler::conserved_store(state, store);
+        }
+
+        fn primitive_store<Write: FnMut(VariableIndex, f64)>(state: EulerConserved, store: Write) {
+            Euler::conserved_store(state, store);
+        }
+    }
+
+    /// A source of [`Carried`] that adds twice the cell's own vector and, to its components in the
+    /// face frame, 2, 4 and 6.
+    #[derive(Debug)]
+    struct Push;
+
+    impl SourceTerm<Carried> for Push {
+        const PRESENT: bool = true;
+
+        fn source(
+            faces: CellFaces<EulerConserved>,
+            _: &AdvectionParameters,
+        ) -> CheckedSource<EulerConserved> {
+            let own = faces.low.right;
+            let [normal, transverse_first, transverse_second] = own.momentum;
+            let momentum =
+                [2.0 * normal + 2.0, 2.0 * transverse_first + 4.0, 2.0 * transverse_second + 6.0];
+            let source = EulerConserved { density: 0.0, momentum, energy: 8.0 };
+            CheckedSource { source, checks_pass: true }
+        }
+    }
+
+    /// Donor cell, LLF and forward Euler over [`Carried`] with [`Push`] as its source.
+    #[derive(Debug)]
+    struct CarriedPush;
+
+    impl Combination for CarriedPush {
+        type Coordinates = Cartesian;
+        type Reconstruction = DonorCell;
+        type Riemann = LocalLaxFriedrichs;
+        type Source = Push;
+        type System = Carried;
+
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
+        /// M0's: donor cell under forward Euler.
+        const COURANT_MAX: f64 = 1.0;
+        const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    // Goal: the source term sees its states in the face frame, and its source is turned back into
+    // the global frame, variable by variable. Method: a uniform state, whose flux differences are
+    // zero, of density 1, vector (10, 20, 30) and energy 5, with Δt/Δx = ½. Half of [`Push`]'s
+    // source doubles the vector and adds 1 to its normal component, 2 to the first transverse one
+    // and 3 to the second, which are x, y, z along x, y, z, x along y, and z, x, y along z. A
+    // vector that is turned only one way doubles into the wrong components.
+    #[test]
+    fn the_source_is_computed_in_the_frame_of_the_faces() {
+        let expected = [
+            (Direction::AlongX, [21.0, 42.0, 63.0]),
+            (Direction::AlongY, [23.0, 41.0, 62.0]),
+            (Direction::AlongZ, [22.0, 43.0, 61.0]),
+        ];
+        let initial: Vec<f64> =
+            [1.0, 10.0, 20.0, 30.0, 5.0].into_iter().flat_map(|value| [value; 4]).collect();
+        for (direction, [along_x, along_y, along_z]) in expected {
+            let run = Run { direction, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+            let initialised = init_with::<CarriedPush>(run, &initial, &[]);
+            let mut solver = initialised.expect("the run initialises");
+            let step = solver.step(1.0).expect("the step is taken");
+            assert_eq!(step.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / |a| = 1/8");
+            let values: Vec<f64> = [1.0, along_x, along_y, along_z, 9.0]
+                .into_iter()
+                .flat_map(|value| [value; 4])
+                .collect();
+            assert_eq!(bits(&averages(&solver)), bits(&values), "{direction:?}");
+        }
     }
 
     // Goal: the memory budget must hold one block in each pool and the scratch arrays. The bytes

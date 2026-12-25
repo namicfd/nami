@@ -8,13 +8,14 @@
 //! wave-speed bound here are linear advection's, and those of the systems whose speed is their
 //! state's are in `super::steps`.
 
-use super::contracts::{Advected, Contract, Total, Variable, named, rows};
+use super::contracts::{Advected, Contract, Variable, named, rows};
 use super::{Case, Check, Failure, Shared, describe, each_run, finished, read_back};
 use crate::contract::{Boundary, InitialAverages, Method, Problem, Scheme, System};
 use crate::thresholds::{
     CONSERVATION_CONSTANT, CONSERVATION_CONSTANT_BURGERS, CONSERVATION_CONSTANT_BURGERS_PLM_STAGE,
     CONSERVATION_CONSTANT_EULER, CONSERVATION_CONSTANT_EULER_PLM_STAGE,
-    CONSERVATION_CONSTANT_PLM_STAGE, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_BURGERS,
+    CONSERVATION_CONSTANT_PLM_STAGE, CONSERVATION_CONSTANT_SHALLOW_WATER,
+    CONSERVATION_CONSTANT_SHALLOW_WATER_PLM_STAGE, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_BURGERS,
     OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE, OVERSHOOT_CONSTANT_PLM_STAGE, STEP_COUNT_ROUNDING,
 };
 
@@ -31,6 +32,9 @@ fn conservation_per_step(system: System, method: Method) -> f64 {
         System::Advection => (CONSERVATION_CONSTANT, CONSERVATION_CONSTANT_PLM_STAGE),
         System::Burgers => (CONSERVATION_CONSTANT_BURGERS, CONSERVATION_CONSTANT_BURGERS_PLM_STAGE),
         System::Euler => (CONSERVATION_CONSTANT_EULER, CONSERVATION_CONSTANT_EULER_PLM_STAGE),
+        System::ShallowWater => {
+            (CONSERVATION_CONSTANT_SHALLOW_WATER, CONSERVATION_CONSTANT_SHALLOW_WATER_PLM_STAGE)
+        }
     };
     let constant = match method {
         Method::DonorCellForwardEuler => single,
@@ -47,7 +51,9 @@ pub(super) fn overshoot_per_step(system: System, method: Method) -> f64 {
     let (single, stage) = match system {
         System::Advection => (OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_PLM_STAGE),
         System::Burgers => (OVERSHOOT_CONSTANT_BURGERS, OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE),
-        System::Euler => unreachable!("Euler has no maximum principle, so no overshoot margin"),
+        System::Euler | System::ShallowWater => {
+            unreachable!("{system} has no maximum principle, so no overshoot margin")
+        }
     };
     let constant = match method {
         Method::DonorCellForwardEuler => single,
@@ -79,7 +85,9 @@ pub(super) fn finite<C: Contract>(
 /// (`crate::thresholds::CONSERVATION_CONSTANT_BURGERS`,
 /// `crate::thresholds::CONSERVATION_CONSTANT_BURGERS_PLM_STAGE`), and one of its own for each of
 /// Euler's five (`crate::thresholds::CONSERVATION_CONSTANT_EULER`,
-/// `crate::thresholds::CONSERVATION_CONSTANT_EULER_PLM_STAGE`).
+/// `crate::thresholds::CONSERVATION_CONSTANT_EULER_PLM_STAGE`) and of shallow water's four
+/// (`crate::thresholds::CONSERVATION_CONSTANT_SHALLOW_WATER`,
+/// `crate::thresholds::CONSERVATION_CONSTANT_SHALLOW_WATER_PLM_STAGE`).
 ///
 /// Nothing flows in on a periodic run. On an Euler run with outflow boundaries the inflow by time
 /// t is t (F(Ū₀) − F(`Ū_{N−1}`)) while both far states are as they started, F the physical flux:
@@ -87,7 +95,11 @@ pub(super) fn finite<C: Contract>(
 /// consistent scheme makes the physical one. So such a run is compared at the last step before
 /// which no signal of the scheme can have reached a face ([`Contract::advance_accounted`]), and
 /// not at its end: a captured shock or a rarefaction's foot is smeared over cells well ahead of
-/// the exact wave.
+/// the exact wave. Shallow water's outflow runs over a flat bed are held alike.
+///
+/// A total whose inflow is unknown (`super::contracts::Total::inflow`) is held to nothing. Over all
+/// the cases at least one total must be held, so that the check never passes on runs that it cannot
+/// account for.
 ///
 /// Every term carries the same factor Δx = 1/N, so the check compares the sums of the
 /// averages, Σ Ū, with N times the bound, which is the same inequality with fewer roundings.
@@ -99,6 +111,7 @@ pub(super) fn conservation<C: Contract>(
     assert!(!cases.is_empty(), "the conservation check runs at least one case");
     let check = Check::Conservation { method };
     let constant = conservation_per_step(C::SYSTEM, method);
+    let mut totals_held = 0_u32;
     each_run::<C, _>(cases, shared, |case, problem, place| {
         let context = C::describe(&problem, case.label());
         let stopped;
@@ -117,9 +130,11 @@ pub(super) fn conservation<C: Contract>(
         let starts = rows::<C>(initial);
         let ends = rows::<C>(&ended.averages);
         for (((variable, start), (_, end)), total) in starts.zip(ends).zip(&ended.totals) {
+            let Some(inflow) = total.inflow else { continue };
+            totals_held += 1;
             let allowed = constant * f64::EPSILON * total.scale * f64::from(ended.steps);
             let changed = Changed { variable, start, end };
-            conserves::<C>(&changed, total, allowed).map_err(|phrase| Failure {
+            conserves::<C>(&changed, Inflow(inflow), allowed).map_err(|phrase| Failure {
                 check,
                 message: format!(
                     "{context}: {phrase} after {} steps, C_mass = {constant} for {method}",
@@ -128,8 +143,15 @@ pub(super) fn conservation<C: Contract>(
             })?;
         }
         Ok(())
-    })
+    })?;
+    assert!(totals_held > 0, "conservation needs a case whose totals it can account for");
+    Ok(())
 }
+
+/// What flowed in through the ends of the axis, passed as its own type, so that a caller cannot
+/// swap it with the margin beside it.
+#[derive(Clone, Copy)]
+struct Inflow(f64);
 
 /// One variable's averages at the start and at the end of a run.
 struct Changed<'run> {
@@ -141,26 +163,26 @@ struct Changed<'run> {
     end: &'run [f64],
 }
 
-/// Whether the total of `changed` changed by no more than `allowed` beside its inflow, and if
+/// Whether the total of `changed` changed by no more than `allowed` beside the inflow, and if
 /// not, by how much, as a phrase for an `ERROR` line.
 fn conserves<C: Contract>(
     changed: &Changed<'_>,
-    total: &Total,
+    Inflow(inflow): Inflow,
     allowed: f64,
 ) -> Result<(), String> {
     let Changed { variable, start, end } = *changed;
     let mass_start = sum_compensated(start.iter().copied());
     let mass_end = sum_compensated(end.iter().copied());
-    let change = (mass_end - mass_start - total.inflow).abs();
+    let change = (mass_end - mass_start - inflow).abs();
     assert_eq!(start.len(), end.len(), "a run keeps its cells");
     assert!(allowed >= 0.0, "the conservation bound {allowed} is not negative");
     assert!(change.is_finite(), "the mass of finite averages changes by a finite amount");
     if change <= allowed {
         return Ok(());
     }
-    let inflow = if total.inflow.abs() > 0.0 { " − inflow" } else { "" };
+    let beside = if inflow.abs() > 0.0 { " − inflow" } else { "" };
     let phrase = format!(
-        "N |M_end − M_0{inflow}| = {change:e} exceeds N C_mass ε scale steps = {allowed:e}"
+        "N |M_end − M_0{beside}| = {change:e} exceeds N C_mass ε scale steps = {allowed:e}"
     );
     Err(named::<C>(variable, &phrase))
 }

@@ -1,0 +1,160 @@
+error: `<Rank as std::cmp::PartialOrd>::partial_cmp` is recursive: <Rank as std::cmp::PartialOrd>::partial_cmp -> <Rank as std::cmp::Ord>::cmp -> std::cmp::max -> <Rank as std::cmp::PartialOrd>::partial_cmp. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:18:5
+   |
+LL |     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `<Rank as std::cmp::Ord>::cmp` is recursive: <Rank as std::cmp::Ord>::cmp -> std::cmp::max -> <Rank as std::cmp::Ord>::cmp. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:24:5
+   |
+LL |     fn cmp(&self, other: &Self) -> Ordering {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Countdown as std::iter::Iterator>::next` is recursive: <Countdown as std::iter::Iterator>::next -> std::iter::Iterator::count -> <Countdown as std::iter::Iterator>::next. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:36:5
+   |
+LL |     fn next(&mut self) -> Option<u32> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Metres as std::convert::From<Feet>>::from` is recursive: <Metres as std::convert::From<Feet>>::from -> <T as std::convert::Into<U>>::into -> <Metres as std::convert::From<Feet>>::from. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:47:5
+   |
+LL |     fn from(feet: Feet) -> Metres {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Tree as std::cmp::PartialEq>::eq` is recursive: <Tree as std::cmp::PartialEq>::eq -> std::vec::partial_eq::<impl std::cmp::PartialEq<std::vec::Vec<U, A2>> for std::vec::Vec<T, A1>>::eq -> <Tree as std::cmp::PartialEq>::eq. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:57:5
+   |
+LL |     fn eq(&self, other: &Self) -> bool {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Leaf as std::cmp::PartialEq>::eq` is recursive: <Leaf as std::cmp::PartialEq>::eq -> std::cmp::impls::<impl std::cmp::PartialEq<&B> for &A>::eq -> <Leaf as std::cmp::PartialEq>::eq. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:66:5
+   |
+LL |     fn eq(&self, other: &Self) -> bool {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Level as std::cmp::PartialOrd>::partial_cmp` is recursive: <Level as std::cmp::PartialOrd>::partial_cmp -> core::slice::<impl [T]>::sort_unstable -> <Level as std::cmp::PartialOrd>::partial_cmp. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:77:5
+   |
+LL |     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Steps as std::iter::Iterator>::next` is recursive: <Steps as std::iter::Iterator>::next -> std::iter::Iterator::flatten -> <Steps as std::iter::Iterator>::next. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:107:5
+   |
+LL |     fn next(&mut self) -> Option<u32> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Bag as std::iter::Extend<u32>>::extend` is recursive: <Bag as std::iter::Extend<u32>>::extend -> std::iter::Iterator::unzip -> <Bag as std::iter::Extend<u32>>::extend. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:118:5
+   |
+LL |     fn extend<Source: IntoIterator<Item = u32>>(&mut self, source: Source) {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Ticks as std::iter::Iterator>::next` is recursive: <Ticks as std::iter::Iterator>::next -> <I as std::iter::IntoIterator>::into_iter -> <Ticks as std::iter::Iterator>::next. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:139:5
+   |
+LL |     fn next(&mut self) -> Option<u32> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Failure as std::convert::From<u32>>::from` is recursive: <Failure as std::convert::From<u32>>::from -> rejected -> <std::result::Result<T, F> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, E>>>::from_residual -> <Failure as std::convert::From<u32>>::from. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:152:5
+   |
+LL |     fn from(code: u32) -> Failure {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `rejected` is recursive: rejected -> <std::result::Result<T, F> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, E>>>::from_residual -> <Failure as std::convert::From<u32>>::from -> rejected. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:157:1
+   |
+LL | fn rejected(code: u32) -> Result<(), Failure> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Pair as std::clone::Clone>::clone` is recursive: <Pair as std::clone::Clone>::clone -> std::slice::<impl [T]>::to_vec -> <Pair as std::clone::Clone>::clone. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:167:5
+   |
+LL |     fn clone(&self) -> Self {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Couple as std::clone::Clone>::clone` is recursive: <Couple as std::clone::Clone>::clone -> std::clone::Clone::clone -> <Couple as std::clone::Clone>::clone. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:176:5
+   |
+LL |     fn clone(&self) -> Self {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Echo as std::clone::Clone>::clone` is recursive: <Echo as std::clone::Clone>::clone -> <std::option::Option<T> as std::clone::Clone>::clone -> <Echo as std::clone::Clone>::clone. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:186:5
+   |
+LL |     fn clone(&self) -> Self {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Card as std::cmp::PartialOrd>::partial_cmp` is recursive: <Card as std::cmp::PartialOrd>::partial_cmp -> <Card as std::cmp::Ord>::cmp -> std::iter::Iterator::collect -> <Hand as std::iter::FromIterator<Card>>::from_iter -> std::iter::Iterator::max -> <Card as std::cmp::PartialOrd>::partial_cmp. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:203:5
+   |
+LL |     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Card as std::cmp::Ord>::cmp` is recursive: <Card as std::cmp::Ord>::cmp -> std::iter::Iterator::collect -> <Hand as std::iter::FromIterator<Card>>::from_iter -> std::iter::Iterator::max -> <Card as std::cmp::Ord>::cmp. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:209:5
+   |
+LL |     fn cmp(&self, other: &Self) -> Ordering {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Hand as std::iter::FromIterator<Card>>::from_iter` is recursive: <Hand as std::iter::FromIterator<Card>>::from_iter -> std::iter::Iterator::max -> <Card as std::cmp::Ord>::cmp -> std::iter::Iterator::collect -> <Hand as std::iter::FromIterator<Card>>::from_iter. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:216:5
+   |
+LL |     fn from_iter<Source: IntoIterator<Item = Card>>(source: Source) -> Self {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Coin as std::cmp::PartialOrd>::partial_cmp` is recursive: <Coin as std::cmp::PartialOrd>::partial_cmp -> <Coin as std::cmp::Ord>::cmp -> std::iter::Iterator::min -> <Coin as std::cmp::PartialOrd>::partial_cmp. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:226:5
+   |
+LL |     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Coin as std::cmp::Ord>::cmp` is recursive: <Coin as std::cmp::Ord>::cmp -> std::iter::Iterator::min -> <Coin as std::cmp::Ord>::cmp. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:232:5
+   |
+LL |     fn cmp(&self, other: &Self) -> Ordering {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Page as std::cmp::PartialOrd>::partial_cmp` is recursive: <Page as std::cmp::PartialOrd>::partial_cmp -> <Page as std::cmp::Ord>::cmp -> std::iter::Iterator::collect -> <Book as std::iter::FromIterator<Block>>::from_iter -> std::iter::Iterator::max -> <Page as std::cmp::PartialOrd>::partial_cmp. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:245:5
+   |
+LL |     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Page as std::cmp::Ord>::cmp` is recursive: <Page as std::cmp::Ord>::cmp -> std::iter::Iterator::collect -> <Book as std::iter::FromIterator<Block>>::from_iter -> std::iter::Iterator::max -> <Page as std::cmp::Ord>::cmp. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:251:5
+   |
+LL |     fn cmp(&self, other: &Self) -> Ordering {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Book as std::iter::FromIterator<Block>>::from_iter` is recursive: <Book as std::iter::FromIterator<Block>>::from_iter -> std::iter::Iterator::max -> <Page as std::cmp::Ord>::cmp -> std::iter::Iterator::collect -> <Book as std::iter::FromIterator<Block>>::from_iter. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:263:5
+   |
+LL |     fn from_iter<Source: IntoIterator<Item = Block>>(source: Source) -> Self {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Port as std::io::Write>::write` is recursive: <Port as std::io::Write>::write -> discard -> <std::io::BufWriter<W> as std::ops::Drop>::drop -> <Port as std::io::Write>::write. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:275:5
+   |
+LL |     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `discard` is recursive: discard -> <std::io::BufWriter<W> as std::ops::Drop>::drop -> <Port as std::io::Write>::write -> discard. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:285:1
+   |
+LL | fn discard(_buffered: Option<BufWriter<Port>>) {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Strides as std::iter::Iterator>::nth` is recursive: <Strides as std::iter::Iterator>::nth -> std::iter::Iterator::max_by_key -> <Strides as std::iter::Iterator>::nth. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+  --> $DIR/recursion_cross_crate.rs:298:5
+   |
+LL |     fn nth(&mut self, _skipped: usize) -> Option<u32> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 26 previous errors
+

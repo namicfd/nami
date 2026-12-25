@@ -109,7 +109,7 @@ TigerStyle starts from NASA's [Power of Ten](https://spinroot.com/gerard/pdf/P10
 - **Do not use recursion,** direct or mutual. This guarantees that everything that should be
   bounded is bounded. The one exception is the drop glue of a type whose doc names the constant
   that caps how deep its values nest, and only where the walk of what the type holds finishes
-  (ADR-20261202-0649, point 2). `[dylint:nami_recursion]` `[planned:recursion-cross-crate]`
+  (ADR-20261202-0649, point 2). `[dylint:nami_recursion]`
 - **No `dyn Trait` and no function pointers outside `xtask`.** Static dispatch keeps the call
   graph fully resolvable for the recursion check and keeps inner loops free of indirect calls.
   Exempt are inline `#[cfg(test)]` modules, the test programs of ADR-20261204-1111 (point 3)
@@ -565,7 +565,7 @@ finite-volume codes, and especially in agent-written ones.
   (ADR-0033) `[clippy:absolute_paths]`
 - **Do not overload names.** For example, "flux" means the numerical flux at a face, while the
   physical flux function is `flux_physical`. Pick one meaning per word and record it in
-  `docs/glossary.md`. `[review]` `[planned:glossary]`
+  `docs/glossary.md`. `[tidy:glossary]` `[review]`
 - **Prefer nouns that work in prose,** such as `solver.pencil` over `solver.sweeping`. `[review]`
 - **Make arguments impossible to mix up.**
   - A function with two or more parameters of the same type that could be swapped (two `f64`
