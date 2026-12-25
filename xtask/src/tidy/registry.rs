@@ -474,9 +474,8 @@ pub const RULES: &[Rule] = &[
                  `owner_paths` entry of a task that does not pass yet, for a file below `docs/`, \
                  or below a row of `ABSENT_PATHS` in `xtask/src/tidy/docs.rs`, each with its \
                  reason: for any file, paths that a tool makes or an example uses, files of other \
-                 repositories, and three files that rules of tidy name although the tree has \
-                 none of them, the planned `docs/glossary.md` and the retired `docs/RULES.md` and \
-                 `xtask/agent-token.sh`; \
+                 repositories, and two files that rules of tidy name although the tree has \
+                 neither, the retired `docs/RULES.md` and `xtask/agent-token.sh`; \
                  for files below `docs/` also other paths that are planned or gone, or that a \
                  record names. A section is what follows the \
                  guide's name and a comma or a possessive, in quotes or not, if it starts with a \
@@ -630,6 +629,21 @@ pub const RULES: &[Rule] = &[
                  `env::vars()` by a prefix. Not read either: a doctest, whose code is the text \
                  of a doc comment.",
         reference: "ADR-20261204-1926",
+    },
+    Rule {
+        identifier: "glossary",
+        kind: RuleKind::Source,
+        summary: "`docs/glossary.md` has one entry per term, each with a definition, in \
+                  alphabetical order.",
+        detail: "An entry is a line `## <term>`, and its definition is the text down to the next \
+                 one. Terms are compared in lower case, character by character, and a glossary \
+                 without an entry is reported. That the file exists is `cross-ref`'s to check, \
+                 since the style guide cites it. Not seen: one term in two forms, such as a \
+                 singular and a plural, and a term under a heading of another level. A line \
+                 `## ...` in a code block counts as an entry. Not checked: that a definition \
+                 is right, and that the code and the documents use a word in its one meaning, \
+                 which is left to review.",
+        reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
         identifier: "kernel-indirection",
@@ -1259,12 +1273,6 @@ pub const PLANNED: &[Planned] = &[
         "A floor or limiter that is part of a scheme counts its activations, and a reference \
          test fails on an unexpected count.",
         "TIGER_STYLE.md, Physical admissibility",
-    ),
-    planned(
-        "glossary",
-        "docs",
-        "`docs/glossary.md` records the one meaning of each word that could be overloaded.",
-        "TIGER_STYLE.md, Naming",
     ),
     planned(
         "reference-suite",

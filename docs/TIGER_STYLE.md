@@ -565,7 +565,7 @@ finite-volume codes, and especially in agent-written ones.
   (ADR-0033) `[clippy:absolute_paths]`
 - **Do not overload names.** For example, "flux" means the numerical flux at a face, while the
   physical flux function is `flux_physical`. Pick one meaning per word and record it in
-  `docs/glossary.md`. `[review]` `[planned:glossary]`
+  `docs/glossary.md`. `[tidy:glossary]` `[review]`
 - **Prefer nouns that work in prose,** such as `solver.pencil` over `solver.sweeping`. `[review]`
 - **Make arguments impossible to mix up.**
   - A function with two or more parameters of the same type that could be swapped (two `f64`
