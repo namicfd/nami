@@ -249,7 +249,7 @@
       "acceptance": [
         "kernels::equation_systems::every_system_passes_the_checks_of_the_interface"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }
