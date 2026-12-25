@@ -51,7 +51,7 @@ task. If that task changes `time_loop.rs`, `m4-multi-axis` gets a dependency on 
 
 **Nothing waits for the review in** the keys, the block tree, the exchange, the thread team, the
 exact sum and the references: none of them uses a trait of an equation system. `m4-shallow-hllc`
-implements `RiemannSolver` once more, as three solvers do already, so a change of that trait would
+implements `RiemannSolver` once more, as other solvers do already, so a change of that trait would
 reach it like them.
 
 **Can start at once:** `m4-morton-keys` and `m4-exact-sum`.
@@ -125,9 +125,9 @@ thresholds: each task derives or measures its own.
 ### Totals
 
 ADR-0039 replaces `sum_compensated` by an exact, order-independent accumulator for the conservation
-totals: Neal's small superaccumulator (arXiv:1505.05571), a fixed array of integer limbs that
-together hold every finite `f64`. Adding a value is integer arithmetic, so the order does not
-matter. The sum is rounded once, to the nearest `f64`.
+totals. Of the kinds it cites, this plan takes Neal's small superaccumulator (arXiv:1505.05571): a
+fixed array of integer limbs that together hold every finite `f64`. Adding a value is integer
+arithmetic, so the order does not matter. The sum is rounded once, to the nearest `f64`.
 
 The totals go to the `scalars` file, which the determinism hash covers. `sum_compensated` is nearly
 exact, so most totals keep their bits, but one that cancels to round-off may not. **Not measured:**
@@ -202,11 +202,12 @@ Each new problem is periodic on the unit square or cube. A profile is a polynomi
 - **The oblique wave in 3D,** for Euler, to t = ⅛: ρ = 1 + ⅛ f(x + y + z − 2t), at velocity (1, ½,
   ½). It is the one moving problem that varies along all three axes.
 - **The lake at rest over a hill:** M3's lake over a bed that varies along x and y.
-- **Every 1D problem of M2 and M3,** embedded in 2D and 3D.
+- **Every 1D problem of M2 and M3,** embedded in 2D, and M2's in 3D too.
 
 ### Checks
 
-From `m4-reference-contract`, on every row of the two systems:
+From `m4-reference-contract`, on every row of the two systems. Whatever runs in 3D or along z is for
+Euler only, since shallow water has no axis z:
 
 - **finite, determinism, admissible, conservation,** as in 1D. The margins count the roundings of
   each axis;
@@ -294,7 +295,9 @@ m4-threads, m4-shallow-hllc, m4-reference-rows ── m4-shallow-combinations �
 
 - Up to four lines run in parallel: the references, the mesh with the team, the exact sum, and
   shallow water's HLLC.
-- **The solver tasks** run in series: they share `time_loop.rs` and the tests' configurations.
+- **The solver tasks** run in series from `m4-multi-axis` on: they share the solver's files and the
+  tests' configurations. `m4-exact-totals` can run beside `m4-multi-axis`, and does not wait for the
+  interface review.
 - **`m4-multi-axis`** does not wait for the last reference task, which covers only the new solver.
 
 ## Tasks
@@ -428,8 +431,9 @@ anchor.
   and MC; γ or g wrong in the flux fails the ceilings.
 - The error ceiling is also public on averages, for `m4-example`. So is a moved-correctly check of
   the 3D wave at N = 32, by the ratio that Euler's Riemann problems have,
-  `EULER_MOVED_CORRECTLY_RATIO` = ½; a no-op, at ratio 1, fails it. In a prototype by the local
-  review, the ratio was 0.014 at N = 32 for HLLE with van Leer.
+  `EULER_MOVED_CORRECTLY_RATIO` = ½; a no-op, at ratio 1, fails it. Prototype: 0.014 for
+  HLLE with van Leer, and 0.27 for a scheme that skips y or z. So this check does not show that
+  every axis is updated. The embedding and the wave's order in 3D do.
 - **If a row of the table in "Checks" falls below its bound** with the session's own control, the
   session stops and reports it. The profile or the end time must then change, not the bound.
 
@@ -497,7 +501,8 @@ The solver on `mesh::team`.
 - The key `run.threads`, from 1 to the number of blocks. It does not define the problem, and a
   restart may use another number.
 - Each member holds a `Solver` over its range of blocks. `Solver::init` with one thread keeps its
-  signature, so existing tests do not change. The command line runs the team.
+  signature, so the calls in existing tests stay, and only their configurations gain the key. The
+  command line runs the team.
 - The least step, the failure of any member, the totals and the outputs go through the team, as
   "Threads" says. Of several errors in one step, the lowest block's is reported.
 - **The decomposition test** (ADR-0039, Enforcement): the problems of `decomposition.rs` with 1, 2
@@ -538,8 +543,9 @@ Its plan will hold these, with what is known today:
 
 - **The checks and backends of `math::sqrt`, `pow`, `min` and `max`,** and whether Euler's bounds on
   the fan keep their powers (M2's open question 1; ADR-0043). The layout prototype
-  (`docs/research/layout-prototype.md`) has the numbers: with today's `math::sqrt` nami's layout
-  ran at 0.1 to 0.9 times Athena++'s speed, and at 1.8 to 1.9 times with a square root that
+  (`docs/research/layout-prototype.md`) has the numbers: with a copy of today's
+  `math::sqrt`, depending on how it is inlined, nami's layout ran at 0.1 to 0.9 times Athena++'s
+  speed, and at 1.8 to 1.9 times with a square root that
   vectorises and checks its argument in debug builds only.
   The options for one are the standard library's in `kernels`, a small audited `unsafe` wrapper, a
   patched `libm`, or to wait for `core::f64::math::sqrt`, still unstable on 1.100. Most need a
@@ -584,8 +590,10 @@ Its plan will hold these, with what is known today:
    table names the "isentropic vortex", whose usual form needs an exponential, which `reference`
    does not have. It decides `m4-reference-contract` and `m4-reference-vortex`.
    - (a) **N = 32, 64 and 128 along each axis, and the polynomial vortex,** with a sentence in each
-     ADR. Pro: every row passes today's bounds there; about an eighth of the time of (b). Con: LLF
-     with minmod passes by 1 % only (3.52 against 3.482).
+     ADR. Pro: every row passes today's bounds there; about an eighth of the time of (b). Con: two
+     rows with LLF have thin margins: shallow water's donor cell, 1.88 against 1.866, and Euler's
+     minmod,
+     3.52 against 3.482.
    - (b) **N = 64, 128 and 256, and the polynomial vortex.** Pro: ADR-20261215-2128 as written, and
      more margin: LLF with minmod gives 3.74. Con: by the planner's guess, some 20 minutes of CPU
      time in each run of the suite for Euler alone.
