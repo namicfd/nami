@@ -56,7 +56,7 @@ shift 2
 # A symbolic link, as hermetic_tools_env gives xtask's tests and as on macOS, where TMPDIR lies
 # below /var, a link to /private/var: a test that compares a path below TMPDIR with the same path
 # resolved fails on Linux too. For the tools' crates that is the only place in CI, as the macOS
-# gate runs the tests of crates/ and apps/ alone (ADR-20261222-1807).
+# jobs, the post-merge gate and the `gpui apps` jobs, run no tests of theirs (ADR-20261222-1807).
 # mkdir without -p: TEST_TMPDIR is fresh for each test, so an existing directory is a bug.
 tmpdir="$TEST_TMPDIR/tmp"
 mkdir "$TEST_TMPDIR/real-tmp"
