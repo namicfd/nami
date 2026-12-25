@@ -101,8 +101,8 @@ fn the_verdict_names_the_cell_that_is_not_finite() {
     assert_eq!(verdict, Err("the average of cell 2 is NaN".into()), "the cell of the NaN");
 }
 
-// Goal: a result on the wrong number of cells fails the verdict rather than panic, since a scheme
-// under test returns it. Method: the exact averages without their last cell.
+// Goal: the verdict returns an error for a result on another number of cells, rather than panic.
+// Method: the exact averages without their last cell.
 #[test]
 fn a_result_on_other_cells_fails_the_verdict() {
     let verdict = moved_correctly_verdict(&INITIAL, &EXACT[..3], &EXACT, 0.5);
