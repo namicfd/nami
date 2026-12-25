@@ -40,8 +40,9 @@ The kind of output that holds the full state in `f64`, from which a run restarts
 ## combination
 
 The choice of extension points that a run is compiled with, named as Rust types. The configuration
-picks one compiled combination at init, and a boundary condition for each block face among those
-that the combination allows. (ADR-0037, point 1, `crates/solver/src/problem.rs`)
+picks one compiled combination at init, and a boundary condition among those that the combination
+allows, which so far every block face takes. (ADR-0037, point 1, `crates/solver/src/problem.rs`,
+`crates/solver/src/time_loop.rs`)
 
 ## Courant number
 
