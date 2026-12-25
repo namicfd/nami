@@ -80,7 +80,7 @@ pub fn element(scene: Scene) -> impl IntoElement {
 }
 
 /// Paints `scene`'s items in their order, with its top-left corner at `origin`.
-// #[gamma::skip(try.propagate_to_unwrap, reason = "its caller panics on an error too")]
+// #[gamma::skip(try.propagate_to_unwrap, reason = "element panics on an error too")]
 fn paint(
     scene: &Scene,
     origin: Position<Pixels>,
@@ -118,7 +118,7 @@ fn paint_polyline(
     for next in points {
         path.line_to(placed(*next, origin));
     }
-    // #[gamma::skip(try.propagate_to_unwrap, reason = "its caller panics on an error too")]
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "element panics on an error too")]
     window.paint_path(path.build()?, colour(stroke.colour));
     Ok(())
 }
@@ -206,13 +206,13 @@ fn paint_raster(raster: &Raster, origin: Position<Pixels>, window: &mut Window) 
             bytes.extend([blue, green, red, alpha]);
         }
     }
-    // #[gamma::skip(try.propagate_to_unwrap, reason = "its caller panics on an error too")]
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "a window's sides fit in an i32")]
     let [width, height] = [u32::try_from(columns.len())?, u32::try_from(rows.len())?];
     // #[gamma::skip(try.propagate_to_unwrap, literal, reason = "every place has a pixel")]
     let scaled = RgbaImage::from_raw(width, height, bytes).context("a pixel for each place")?;
     let image = Arc::new(RenderImage::new(vec![Frame::new(scaled)]));
     let corner = point(across[0].max(0).into(), down[0].max(0).into());
-    // #[gamma::skip(try.propagate_to_unwrap, reason = "its caller panics on an error too")]
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "a window's sides fit in an i32")]
     let sides = size(i32::try_from(width)?.into(), i32::try_from(height)?.into());
     let shown = Bounds::<DevicePixels>::new(corner, sides).to_pixels(scale);
     window.paint_image(shown, shown, Corners::default(), image, 0, false)
@@ -226,7 +226,7 @@ fn device_edge(edge: Pixels, scale: f32) -> i32 {
     // The conversion rounds up.
     let magnitude = i32::from(DevicePixels::from(ScaledPixels::from(exact.abs() - 0.5)));
     assert!(magnitude < i32::MAX, "an edge fits in an i32 of device pixels, got {exact}");
-    // #[gamma::skip(relational.lt_to_le, reason = "zero has no sign")]
+    // #[gamma::skip(relational.lt_to_le, reason = "the magnitude of zero is the integer 0")]
     if exact < 0.0 { -magnitude } else { magnitude }
 }
 
