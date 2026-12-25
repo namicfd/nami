@@ -30,7 +30,10 @@
 //! it, the supertraits of a trait that they name and the bounds on that trait's associated types,
 //! and in turn those of an impl of another crate that meets one: comparing two `Vec<Cell>` calls
 //! `Cell`'s `eq`. The `Clone` that the compiler implements for a tuple or a closure clones each
-//! part. This over-approximates: the function may call another method of the trait, or none. The
+//! part. The same holds for the `Drop` impl of another crate that a drop runs: dropping a
+//! `BufWriter<Port>` calls `Port`'s `write`.
+//!
+//! This over-approximates: the function may call another method of the trait, or none. The
 //! report then names the function of the other crate on the path and says what the lint took it to
 //! do. It needs no exemption: the method that closes such a cycle can move to an impl of its own
 //! type.
@@ -369,6 +372,27 @@ struct Called<'tcx> {
     /// The function of another crate that may call the instance back, or `None` for a call in
     /// the caller's own body.
     through: Option<DefId>,
+}
+
+/// The functions that an instance calls, with their arguments.
+#[derive(Default)]
+struct Callees<'tcx> {
+    /// Those of this crate, whose bodies the search follows.
+    local: Vec<FunctionInstance<'tcx>>,
+    /// Those of other crates, whose bounds say what they may call back (`callbacks`).
+    foreign: FxIndexSet<CallSite<'tcx>>,
+}
+
+impl<'tcx> Callees<'tcx> {
+    /// Adds a resolved function of any crate.
+    fn add(&mut self, tcx: TyCtxt<'tcx>, (callee, args): CallSite<'tcx>) {
+        match local_instance(tcx, callee, args) {
+            Some(instance) => self.local.push(instance),
+            None => {
+                let _newly_added = self.foreign.insert((callee, args));
+            }
+        }
+    }
 }
 
 /// One function on the path of a cycle.
@@ -1121,20 +1145,20 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
         if index == INSTANCES_PER_ROOT_MAX || depth == CALL_DEPTH_MAX {
             return Outcome::Unbounded(function);
         }
-        let mut callees = Vec::new();
+        let mut callees = Callees::default();
         let scope = Scope { tcx, graph, typing_env };
         match instance_callees(scope, instance, &mut callees) {
             Ok(()) => {}
             Err(DropUnknown::TooLarge) => return Outcome::UnboundedDrop(function),
             Err(DropUnknown::Unnormalized) => return Outcome::UnnormalizedDrop(function),
         }
-        let called_back = match foreign_callees(scope, instance) {
+        let called_back = match foreign_callees(scope, &callees.foreign) {
             Ok(called_back) => called_back,
             Err(CallbacksUnbounded { foreign }) => {
                 return Outcome::UnboundedCallbacks(function, foreign);
             }
         };
-        let direct = callees.into_iter().map(|callee| Called {
+        let direct = callees.local.into_iter().map(|callee| Called {
             instance: callee,
             typing_env,
             through: None,
@@ -1150,20 +1174,15 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
     unreachable!("the search returns at the latest when it reaches the instance bound");
 }
 
-/// The instances of this crate that the functions of other crates called by an instance may call
-/// back (`callbacks`), in the order of the calls.
+/// The instances of this crate that `foreign`, the functions of other crates that an instance
+/// calls or whose `Drop` impls it runs, may call back (`callbacks`), in their order.
 fn foreign_callees<'tcx>(
     scope: Scope<'_, 'tcx>,
-    (function, args): FunctionInstance<'tcx>,
+    foreign: &FxIndexSet<CallSite<'tcx>>,
 ) -> Result<Vec<Called<'tcx>>, CallbacksUnbounded> {
-    let Scope { tcx, graph, typing_env } = scope;
     let mut found = Vec::new();
-    for &site in graph.calls.get(&function).into_iter().flatten() {
-        if let Some((callee, callee_args)) = resolved_callee(tcx, typing_env, args, site)
-            && !callee.is_local()
-        {
-            found.extend(callbacks(scope, callee, callee_args)?);
-        }
+    for &(callee, args) in foreign {
+        found.extend(callbacks(scope, callee, args)?);
     }
     Ok(found)
 }
@@ -1274,8 +1293,10 @@ fn bounds<'tcx>(
 /// The functions that the methods of a trait resolve to for the trait's arguments `args`, `Self`
 /// first, each with its own arguments. A generic method keeps its own parameters, since only the
 /// calling function's body says what it passes for them. Left out is a method that resolves to no
-/// impl, as for a `Self` that is a generic parameter, and the trait's own default body, which
-/// can call only what the trait's bounds name.
+/// impl, as for a `Self` that is a generic parameter, and the trait's own default body. That body
+/// can call only what the trait's bounds and its own method's `where` clauses name, as
+/// `Iterator::max` needs `Self::Item: Ord`. A caller in another crate must meet those clauses, so
+/// the caller's own bounds cover them, or they name nothing of this crate.
 fn trait_methods<'tcx>(
     tcx: TyCtxt<'tcx>,
     typing_env: TypingEnv<'tcx>,
@@ -1379,16 +1400,18 @@ fn projects_from_itself(part: Ty<'_>) -> bool {
     )
 }
 
-/// Adds to `callees` the instances of this crate that an instance calls, its calls first and its
-/// drops after them. Fails if the drops of a value are not known.
+/// Adds to `callees` the functions that an instance calls, its calls first and the `Drop` impls
+/// that its drops run after them. Fails if the drops of a value are not known.
 fn instance_callees<'tcx>(
     scope: Scope<'_, 'tcx>,
     (function, args): FunctionInstance<'tcx>,
-    callees: &mut Vec<FunctionInstance<'tcx>>,
+    callees: &mut Callees<'tcx>,
 ) -> Result<(), DropUnknown> {
     let Scope { tcx, graph, typing_env } = scope;
     for &site in graph.calls.get(&function).into_iter().flatten() {
-        callees.extend(callee_instance(tcx, typing_env, args, site));
+        if let Some(callee) = resolved_callee(tcx, typing_env, args, site) {
+            callees.add(tcx, callee);
+        }
     }
     for &(dropped, how) in graph.drops.get(&function).into_iter().flatten() {
         // Resolving `Drop::drop` needs a normalized type, so a type that does not normalize
@@ -1435,18 +1458,6 @@ fn unboxed<'tcx>(tcx: TyCtxt<'tcx>, called: Ty<'tcx>) -> Ty<'tcx> {
     inner
 }
 
-/// The instance that a call site reaches when the function around it is instantiated with
-/// `caller_args`, or `None` if the callee has no body in this crate.
-fn callee_instance<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    typing_env: TypingEnv<'tcx>,
-    caller_args: GenericArgsRef<'tcx>,
-    site: CallSite<'tcx>,
-) -> Option<FunctionInstance<'tcx>> {
-    let (callee, args) = resolved_callee(tcx, typing_env, caller_args, site)?;
-    local_instance(tcx, callee, args)
-}
-
 /// The function that a call site reaches when the function around it is instantiated with
 /// `caller_args`, of any crate, or `None` if it is an intrinsic or a compiler-generated shim other
 /// than that of `Clone::clone`, which its declaration stands in for.
@@ -1480,18 +1491,19 @@ fn resolved_callee<'tcx>(
     }
 }
 
-/// Adds to `callees` the `Drop::drop` of every type of this crate that dropping a value of
+/// Adds to `callees` the `Drop::drop` of every type, of any crate, that dropping a value of
 /// `dropped` runs. Fails if the value holds more than `DROPPED_TYPES_MAX` types, a type that
 /// does not normalize, or a type whose `Drop` impl does not resolve.
 fn drop_callees<'tcx>(
     scope: Scope<'_, 'tcx>,
     dropped: Ty<'tcx>,
-    callees: &mut Vec<FunctionInstance<'tcx>>,
+    callees: &mut Callees<'tcx>,
 ) -> Result<(), DropUnknown> {
     let Scope { tcx, graph, typing_env } = scope;
     for &(value, _) in &held_types(tcx, typing_env, [dropped])? {
         // Its `drop` is found by resolving `Drop::drop` for the type, as a call to a trait
-        // method is resolved. An impl of another crate has no body here.
+        // method is resolved. An impl of another crate has no body here, but its bounds say what
+        // it may call back.
         let TyKind::Adt(adt, _) = *value.kind() else {
             continue;
         };
@@ -1501,7 +1513,7 @@ fn drop_callees<'tcx>(
         let args = tcx.mk_args(&[value.into()]);
         match Instance::try_resolve(tcx, typing_env, graph.drop_method, args) {
             Ok(Some(Instance { def: InstanceKind::Item(callee), args })) => {
-                callees.extend(local_instance(tcx, callee, args));
+                callees.add(tcx, (callee, args));
             }
             // A `Drop` impl may not add bounds (E0367), but a caller may write `where
             // Wrapper<U>: Drop`; resolution then picks that bound, not the impl, and the drop

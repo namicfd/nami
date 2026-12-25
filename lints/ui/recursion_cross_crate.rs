@@ -7,6 +7,7 @@ use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::{self, BufWriter, Write};
 
 // Recursive: `max` compares with `<`, which calls `Rank::partial_cmp`, that calls `Rank::cmp`, and
 // that calls `max` again.
@@ -265,6 +266,24 @@ where
     }
 }
 
+// Recursive: dropping a `BufWriter<Port>` runs its `Drop` impl, of the standard library, which
+// writes what is left through `Port::write`. The lint reads the type that is dropped, not that the
+// value here is a `None`.
+struct Port(u32);
+
+impl Write for Port {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        discard(None);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn discard(_buffered: Option<BufWriter<Port>>) {}
+
 // Reported, an over-approximation: `max_by_key` never calls `nth`, but its bound is `Iterator`,
 // which has it.
 struct Strides(u32);
@@ -350,6 +369,7 @@ fn main() {
     println!("{} {} {}", Pair(1).clone().0, Couple(1).clone().0, Echo(1).clone().0);
     println!("{:?} {:?}", Card(1).cmp(&Card(2)), Coin(1).cmp(&Coin(2)));
     println!("{:?}", Page(1).cmp(&Page(2)));
+    println!("{:?}", Port(1).write(&[1]).is_ok());
     println!("{:?} {}", Strides(2).nth(0), Keys::default());
     println!("{:?} {} {}", sorted(vec![Key(1)]), doubled(&[Key(1)]), wrapped());
     println!("{}", <Label as Borrow<u32>>::borrow(&Label(1)));
