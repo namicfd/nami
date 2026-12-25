@@ -101,8 +101,9 @@ constant of the reconstruction, `GHOST_WIDTH`. (ADR-0037, point 2,
 ## init
 
 The part of a run before its first step: validating the configuration, allocating all memory and
-setting the initial conditions. Nothing allocates after it. It is `Solver::init`, and in a problem
-binary `Run::init`, which calls it and allocates what the outputs need. (ADR-0003, ADR-0038,
+setting the initial conditions, or the state of the checkpoint that a restart reads. Nothing
+allocates after it. It is `Solver::init`, and in a problem binary `Run::init_with` or
+`Run::init_restart`, which call it and allocate what the outputs need. (ADR-0003, ADR-0038,
 point 4, `crates/solver/src/cli.rs`)
 
 ## interior cell
