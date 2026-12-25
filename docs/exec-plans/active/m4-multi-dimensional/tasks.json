@@ -1,6 +1,35 @@
 {
   "tasks": [
     {
+      "id": "ghost-nan-fill",
+      "title": "In builds with debug assertions each stage sets the ghost cells to NaN before it fills them, so that the finite-state assertions catch a ghost cell that a fill left out",
+      "depends_on": ["tier-tag", "m3-combinations"],
+      "owner_paths": [
+        "crates/solver/src/time_loop.rs",
+        "docs/TIGER_STYLE.md",
+        "xtask/src/tidy/registry.rs"
+      ],
+      "acceptance": [
+        "solver::time_loop::tests::a_ghost_fill_left_out_stops_the_stage"
+      ],
+      "passes": false
+    },
+    {
+      "id": "geometric-source-removal",
+      "title": "Coordinates::geometric_source, which nothing calls, goes until M6 designs it, and the documentation of the equation-system traits is corrected",
+      "depends_on": ["m3-interface-review"],
+      "owner_paths": [
+        "crates/kernels/src/system.rs",
+        "crates/kernels/src/source.rs",
+        "crates/kernels/src/coordinates.rs",
+        "crates/kernels/src/update.rs"
+      ],
+      "acceptance": [
+        "kernels::equation_systems::every_system_passes_the_checks_of_the_interface"
+      ],
+      "passes": false
+    },
+    {
       "id": "m4-morton-keys",
       "title": "The block's Morton key moves from ndf to base::morton, so that mesh and ndf share it, with every stored bit unchanged",
       "depends_on": [],
@@ -210,7 +239,7 @@
     {
       "id": "m4-multi-axis",
       "title": "Several active axes in the solver on one block: unsplit fluxes and sources, the time step over all axes, the Courant limit per number of axes, and every Euler and shallow water combination against its checks",
-      "depends_on": ["m3-combinations", "m3-interface-review", "m4-reference-vortex"],
+      "depends_on": ["ghost-nan-fill", "m3-interface-review", "m4-reference-vortex"],
       "owner_paths": [
         "crates/solver/src/problem.rs",
         "crates/solver/src/time_loop.rs",

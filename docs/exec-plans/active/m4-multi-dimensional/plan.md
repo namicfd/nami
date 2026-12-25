@@ -31,8 +31,11 @@ part 1 builds. "Part 2", below, lists what it holds.
   reflection. They need stored data from another code, and so a tool that does not exist yet;
 - more than one process (M7), and communication that overlaps with computation (M7).
 
-"Open questions", at the end, holds three questions to the code owner. The plan is written to its
-own recommendations. If an answer differs, the tasks that the question names change first.
+"Open questions", at the end, holds three questions to the code owner. All are decided, as the plan
+recommended, and none is open.
+
+**Two small tasks came with the decisions:** `ghost-nan-fill`, and `geometric-source-removal`, which
+the interface review of M3 asks for.
 
 ## What waits for M3
 
@@ -40,21 +43,23 @@ own recommendations. If an answer differs, the tasks that the question names cha
 |---|---|---|
 | `m3-reference-rows` | the references, `m4-reference-*` | they share `reference`'s files |
 | `m3-hydrostatic` | `m4-shallow-hllc` | the solver goes inside `Hydrostatic<R>` |
-| `m3-combinations` | `m4-multi-axis` | they share `problem.rs` and `time_loop.rs` |
+| `m3-combinations` | `ghost-nan-fill`, `m4-multi-axis` | they share `time_loop.rs` |
 | `m3-interface-review` | `m4-multi-axis`, and all solver tasks after it | below |
 | `m3-example` | `m4-exact-totals`, and all solver tasks after it | they share `cli.rs` and hashes |
 
-**The interface review** ends in an ADR that may change the traits of an equation system, such as
-the source term's, which M4 calls once per axis. So no task that calls them from the solver starts
-before the maintainer has accepted that ADR, and before the change it asks for, if any, has its
-task. If that task changes `time_loop.rs`, `m4-multi-axis` gets a dependency on it.
+**The interface review** ends in an ADR on the traits of an equation system, such as the source
+term's, which M4 calls once per axis. So no task that adds such calls to the solver starts before
+the maintainer has accepted that ADR. Its draft asks for one change to the code:
+`Coordinates::geometric_source` goes. That is `geometric-source-removal`, and no other task waits
+for it.
 
 **Nothing waits for the review in** the keys, the block tree, the exchange, the thread team, the
 exact sum and the references: none of them uses a trait of an equation system. `m4-shallow-hllc`
 implements `RiemannSolver` once more, as other solvers do already, so a change of that trait would
 reach it like them.
 
-**Can start at once:** `m4-morton-keys` and `m4-exact-sum`.
+**Can start at once:** `m4-morton-keys`, `m4-exact-sum` and `m4-shallow-hllc`, whose
+`m3-hydrostatic` is on `main`.
 
 ## Numerics
 
@@ -135,7 +140,7 @@ whether an existing hash line changes.
 
 ### Threads
 
-This is the design that open question 1 recommends.
+This is the design that the code owner chose in question 1.
 
 - **One program on every thread.** `std::thread::scope` creates the threads once, and each runs
   the same time loop over its own contiguous range of blocks. Each allocates its own pools and
@@ -220,7 +225,7 @@ Euler only, since shallow water has no axis z:
 - **rotation.** Every embedded 1D problem runs along each axis, with the same bits. A 2D problem in
   the plane (x, y) has the same bits in (y, z), for Euler. In (z, x) it differs by round-off,
   because the update adds the axes in the order x, y, z. There the vortex is checked against its
-  exact averages only (open question 3);
+  exact averages only (question 3);
 - **mirror** along each axis;
 - **uniform flow** stays bitwise as it is, in 3D;
 - **lake at rest over a hill,** with M3's bound per step and active axis.
@@ -228,7 +233,7 @@ Euler only, since shallow water has no axis z:
 From `m4-reference-vortex`:
 
 - **observed order** on the vortex, for every row, at N = 32, 64 and 128 cells along each axis
-  (open question 2). The runs use 0.9 of the limit: ν = 0.45 for donor cell, 0.225 for PLM.
+  (question 2). The runs use 0.9 of the limit: ν = 0.45 for donor cell, 0.225 for PLM.
   Prototype, the error ratio of the finest pair:
 
   | Row | Bound today | Euler: LLF, HLLE, HLLC | Shallow water: LLF, HLLE, HLLC |
@@ -286,8 +291,10 @@ m3-reference-rows ── m4-reference-contract ── m4-reference-vortex ──
 m4-morton-keys ── m4-block-tree ──┬── m4-block-exchange
                                   └── m4-team
 m3-hydrostatic ── m4-shallow-hllc
+m3-interface-review ── geometric-source-removal
+tier-tag, m3-combinations ── ghost-nan-fill
 m4-exact-sum, m3-example ── m4-exact-totals
-m3-combinations, m3-interface-review, m4-reference-vortex ── m4-multi-axis
+ghost-nan-fill, m3-interface-review, m4-reference-vortex ── m4-multi-axis
 m4-multi-axis, m4-block-exchange, m4-exact-totals ── m4-blocks
 m4-blocks, m4-team ── m4-threads
 m4-threads, m4-shallow-hllc, m4-reference-rows ── m4-shallow-combinations ── m4-example
@@ -298,6 +305,10 @@ m4-threads, m4-shallow-hllc, m4-reference-rows ── m4-shallow-combinations �
 - **The solver tasks** run in series from `m4-multi-axis` on: they share the solver's files and the
   tests' configurations. `m4-exact-totals` can run beside `m4-multi-axis`, and does not wait for the
   interface review.
+- **`ghost-nan-fill`** comes before `m4-multi-axis`, with which it shares `time_loop.rs`, so that it
+  guards the new ghost fills from their first run. It follows `tier-tag` of the guardrails plan and
+  precedes that plan's `floor-activation-count`, since all three edit the style guide and tidy's
+  registry.
 - **`m4-multi-axis`** does not wait for the last reference task, which covers only the new solver.
 
 ## Tasks
@@ -307,6 +318,8 @@ app's approval; the table names what it needs beyond that.
 
 | Task | Code owner's approval | Label |
 |---|---|---|
+| `ghost-nan-fill` | yes: `docs/TIGER_STYLE.md` | none |
+| `geometric-source-removal` | only with the label | probably `changes-tests`: it deletes a test |
 | `m4-morton-keys` | yes: `crates/ndf/Cargo.toml` and `Cargo.lock` | none |
 | `m4-exact-sum` | no | none |
 | `m4-block-tree` | no | none |
@@ -325,6 +338,43 @@ app's approval; the table names what it needs beyond that.
 
 A task that edits an existing test asks for `changes-tests` only if `cargo xtask test-integrity`
 reports the edit.
+
+### ghost-nan-fill
+
+In builds with debug assertions, each stage sets every ghost cell of the state to NaN before it
+fills any. A ghost cell that a fill leaves out then holds NaN, where today it holds the value of an
+earlier stage, which is finite and wrong. The assertions on the state that follow stop the run. This
+is what the style guide asks for under "Ghost cells and buffer bleeds".
+
+- **Where:** in `Solver::stage`, before the loop over the faces. It writes the ghost cells only, and
+  allocates nothing. Builds without debug assertions do not run it.
+- **No result changes:** a correct fill writes every ghost cell again. The determinism hash shows
+  it.
+- **Its test,** in builds with debug assertions: a stage that leaves out the fill of one face stops
+  at an assertion on the state. The stage before it filled that face, so without the NaN the run
+  would go on. The test asserts on the message, so that an unrelated panic does not pass.
+- **The style guide's rule** carries the tag `[planned:ghost-nan-fill]` once `tier-tag` is on
+  `main`. This task replaces it with the tag of the built check, of a kind that the guide's table of
+  tags then has, and removes the id's row from `PLANNED` in `xtask/src/tidy/registry.rs`. The
+  ratchet calls that an edit, which the reviewer app's approval settles.
+
+`m4-blocks` keeps the step in front of the exchange between blocks.
+
+### geometric-source-removal
+
+The one follow-up of `m3-interface-review`, by points 8 and 11 of that task's ADR:
+`Coordinates::geometric_source` goes, since nothing calls it, until M6 designs the interface that
+curvilinear coordinates need. It changes no result.
+
+- **The method goes** from the trait, from `Cartesian` and from the implementations in tests, in
+  `coordinates.rs` and `update.rs`. So does its test, `cartesian_has_no_geometric_source`, which is
+  why the PR probably needs `changes-tests`.
+- **The documentation follows:** `coordinates.rs` no longer promises a geometric source. In
+  `system.rs`, `FaceFrame` stops saying that every implementation uses `Direction`'s permutation of
+  three components: shallow water has two. The traits' documentation, in `system.rs` and
+  `source.rs`, states what point 3 of the ADR adds to it.
+- `crates/solver/src/problem.rs` mentions geometric source terms in one comment. `m4-multi-axis`
+  owns that file and corrects it.
 
 ### m4-morton-keys
 
@@ -373,7 +423,7 @@ the number of members, the size of the buffers and the function that every membe
 its index and functions to wait, to agree on a maximum, on a failure and on a sum of limbs, and to
 put a layer into a buffer and take it out.
 
-- **The ADRs,** edited in place (ADR-20261222-1352) once question 1 is answered: ADR-0039, point 2,
+- **The ADRs,** edited in place (ADR-20261222-1352) by the answer to question 1: ADR-0039, point 2,
   says how ghost cells pass between threads, where it now says that the barrier orders phases over
   borrowed blocks; ADR-0038's Enforcement says how the test counts on every thread. Point 2's bans
   stay.
@@ -407,10 +457,12 @@ written once.
 
 - **The Courant limit** for d axes and its derivation (Several axes), as a function beside
   `courant_limit`, which the solver's tests compare with init's refusal.
-- **The policy edits** of questions 2 and 3, in place, once they are answered: ADR-0007's row on the
-  convergence order names the polynomial vortex; ADR-20261215-2128, point 6, gives the grids of runs
-  with several active axes; and ADR-0042, point 4, says which rotations are bitwise, and that the
-  embedding check compares the steps of both runs, where it now says that the test fixes Δt.
+- **The policy edits** of questions 2 and 3, in place, as the code owner decided:
+  - ADR-0007's row on the convergence order names the polynomial vortex;
+  - ADR-20261215-2128, point 6, gives the grids of runs with several active axes;
+  - ADR-0042, point 4, names the rotations that are bitwise, exactly these: every 1D problem along
+    each axis, and a 2D problem from (x, y) to (y, z). It also says that the embedding check
+    compares the steps of both runs, where it now says that the test fixes Δt.
 - **Positive control,** independent of `kernels`: donor cell with Rusanov's flux, unsplit, with the
   hydrostatic step and the source for shallow water.
 - **Negative controls:** a scheme that skips an axis fails the embedding; one whose step comes from
@@ -473,6 +525,7 @@ Several active axes in the solver, on one block.
   the system, beside the directions that `m3-combinations` adds. Advection and Burgers keep
   today's refusal, whose text no longer says "M0". Init refuses a Courant number above the limit
   for the active axes.
+- The comment on `Combination::Coordinates` in `problem.rs` no longer names geometric source terms.
 - `crates/solver/tests/multi_axis_reference.rs` (new): the contract over the solver, and every Euler
   and shallow water combination on the checks of its row.
 - The PR reports the suite's time in CI. The planner's guess is 2 to 3 minutes of CPU time for
@@ -486,8 +539,9 @@ Many blocks in the solver, on one thread.
 - Three keys, `mesh.block_cells_x`, `_y` and `_z`, with the refusals of "Blocks". They do not define
   the problem. A restart needs the blocks of its checkpoint, and refuses others by name. Every
   existing configuration gets them, with the domain's own cells, so existing runs keep one block.
-- Every phase runs over all blocks, with the exchange before it. Errors name the block and its
-  cells in the domain.
+- Every phase runs over all blocks. A stage sets the ghost cells of all blocks to NaN, in builds
+  with debug assertions (`ghost-nan-fill`), then exchanges, then computes. Errors name the block
+  and its cells in the domain.
 - Outputs, `cast` and restart write and read one record per block. `determinism.rs` reads them
   already: it hashes in the domain's order, whatever the blocks.
 - `crates/solver/tests/decomposition.rs` (new): one problem in 1D, 2D and 3D gives the same bits for
@@ -566,6 +620,11 @@ Its plan will hold these, with what is known today:
 
 ## Open questions for the code owner
 
+All three are decided by the code owner, on 2026-12-25, in
+<https://github.com/namicfd/nami/pull/1296#issuecomment-8061523605>. The same ruling adds
+`ghost-nan-fill` and the removal of `Coordinates::geometric_source`. Each question keeps its options
+and their reasons, and ends with the option that holds.
+
 1. **How ghost cells pass between threads.** It decides `m4-team`, and through it `m4-threads`.
    ADR-0039, point 2, expects that scoped threads borrow disjoint ranges of blocks and that the
    barrier orders the phases. That covers each thread's own blocks, but not reading a neighbour's
@@ -582,8 +641,8 @@ Its plan will hold these, with what is known today:
    - (d) **New threads for each phase,** so that the borrows end with it. Pro: plain safe Rust. Con:
      it creates threads thousands of times and allocates each time, against ADR-0003 and ADR-0039.
 
-   Recommended: (a). Part 2 measures its cost, and (c) stays possible behind the same functions if
-   the cost matters.
+   Decided: (a), as recommended. Part 2 measures its cost, and (c) stays possible behind the same
+   functions if the cost matters.
 
 2. **The grids and the vortex of the 2D references.** Two ADRs bear on it. ADR-20261215-2128, point
    6, says that every order-2 row runs its order and its ceiling on N = 64, 128 and 256. ADR-0007's
@@ -592,15 +651,14 @@ Its plan will hold these, with what is known today:
    - (a) **N = 32, 64 and 128 along each axis, and the polynomial vortex,** with a sentence in each
      ADR. Pro: every row passes today's bounds there; about an eighth of the time of (b). Con: two
      rows with LLF have thin margins: shallow water's donor cell, 1.88 against 1.866, and Euler's
-     minmod,
-     3.52 against 3.482.
+     minmod, 3.52 against 3.482.
    - (b) **N = 64, 128 and 256, and the polynomial vortex.** Pro: ADR-20261215-2128 as written, and
      more margin: LLF with minmod gives 3.74. Con: by the planner's guess, some 20 minutes of CPU
      time in each run of the suite for Euler alone.
    - (c) **(a) before merging, and (b) after it,** by ADR-0042's split gate. Pro: both. Con: the
      first use of that split for a reference, so more machinery.
 
-   Recommended: (a).
+   Decided: (a), as recommended. `m4-reference-contract` adds the two sentences.
 
 3. **Which rotations are bitwise.** ADR-0042, point 4, asks for bitwise "rotation along x, y and z,
    by a cyclic permutation of the axes", and does not say whether the problem varies along one axis
@@ -619,4 +677,5 @@ Its plan will hold these, with what is known today:
    In both, the same edit of point 4 lets the embedding check compare the steps of the two runs,
    where the ADR says that the test fixes Δt. That is as strict: with other steps, the bits differ.
 
-   Recommended: (a).
+   Decided: (a), as recommended. `m4-reference-contract` names exactly these cases in ADR-0042,
+   point 4.
