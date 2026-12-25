@@ -231,7 +231,8 @@ Euler only, since shallow water has no axis z:
   row. Every flux difference is exactly 0, so only the integrator's combination could move a value.
   It is exact for forward Euler and SSP-RK2. SSP-RK3's weights ⅓ and ⅔ are rounded, so it moves some
   constants by an ulp and returns others exactly. The check uses a state whose conserved values it
-  returns exactly, and asserts that first. Prototype: about half of the states tried are such;
+  returns exactly, and asserts that first. Prototype: ρ = 0.7, velocity (1, ½, ¼), p = 1 and
+  γ = 7/5 is one for Euler, and h = 1, velocity (0.3, 0.7) and b = 0.1 for shallow water;
 - **lake at rest over a hill,** with M3's bound per step and active axis.
 
 From `m4-reference-vortex`:

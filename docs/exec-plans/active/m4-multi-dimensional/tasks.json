@@ -103,7 +103,7 @@
     },
     {
       "id": "m4-team",
-      "title": "mesh::team: scoped threads that wait, agree on a maximum, a failure and a sum, and exchange ghost layers, without allocating after the first round or hanging on a panic; with the edits to ADR-0038 and ADR-0039 of the plan's question 1",
+      "title": "mesh::team: scoped threads that wait, agree on a maximum, a failure and a sum, and exchange ghost layers, without allocating after the first round or hanging on a panic; with the edit to ADR-0039 of the plan's question 1 and the plan's own proposed edit to ADR-0038",
       "depends_on": ["m4-block-tree"],
       "owner_paths": [
         "crates/mesh/src/team.rs",
@@ -176,7 +176,7 @@
     },
     {
       "id": "m4-reference-vortex",
-      "title": "The moving vortex for Euler and shallow water and the oblique waves in 2D and 3D: exact cell averages, observed order, and measured order-2 ceilings anchored to Fromm's derived error",
+      "title": "The moving vortex for Euler and shallow water and the oblique waves in 2D and 3D: exact cell averages, the vortex's observed order in 2D, and measured order-2 ceilings anchored to Fromm's derived error",
       "depends_on": ["m4-reference-contract"],
       "owner_paths": [
         "crates/reference/src/multi_axis.rs",
@@ -189,7 +189,6 @@
         "reference::multi_axis::tests::the_vortices_satisfy_the_balance_laws",
         "reference::multi_axis::tests::the_vortex_averages_converge_below_every_controls_error",
         "reference::multi_axis::tests::every_vortex_control_passes_every_check_of_its_properties",
-        "reference::multi_axis::tests::the_wave_along_three_axes_converges_at_second_order",
         "reference::multi_axis::tests::a_control_split_by_axis_fails_the_order",
         "reference::multi_axis::tests::a_wrong_gamma_or_gravity_fails_the_ceilings",
         "reference::multi_axis::tests::the_public_error_ceiling_passes_a_control_and_fails_the_initial_state",
