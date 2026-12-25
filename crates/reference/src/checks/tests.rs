@@ -406,17 +406,19 @@ fn a_case_coarser_than_32_cells_is_refused() {
 // (ADR-0007: each boundary type gets its own reference). The guarantee for every variant is not
 // this test but the exhaustive `match` of `boundary_checks`, which fails to compile on a new
 // variant until an arm says what checks it. Outflow is not listed: a scalar law refuses it, and
-// Euler's check of it is not a `Check` (`crate::euler::exact_checks`). Method: the test lists the
-// variants by hand and asserts that each selects at least one check (`boundary_checks` itself
-// asserts that none is generic); its own `match` only reminds whoever adds a variant to list it.
+// Euler's and shallow water's checks of it are not `Check`s (`crate::euler::exact_checks`,
+// `crate::shallow_water::exact_checks`). Method: the test lists the variants by hand and asserts
+// that each selects at least one check (`boundary_checks` itself asserts that none is generic); its
+// own `match` only reminds whoever adds a variant to list it.
 #[test]
 fn each_declared_boundary_has_a_check() {
     let every = [Boundary::Periodic];
     for boundary in every {
         let declared: &'static [Boundary] = match boundary {
             Boundary::Periodic => &[Boundary::Periodic],
-            // Euler's own check, which `crate::euler::exact_checks` selects and `crate::euler`
-            // tests; the scalar laws refuse it (`a_declared_outflow_boundary_is_refused`).
+            // Euler's and shallow water's own check, which the system's `exact_checks` selects and
+            // its module tests; the scalar laws refuse it
+            // (`a_declared_outflow_boundary_is_refused`).
             Boundary::Outflow => &[Boundary::Outflow],
         };
         let properties = Properties { boundaries: declared, ..TABLE[0].properties };
