@@ -18,6 +18,8 @@
 - Changed: 2026-12-24, #1273, ruled by the maintainer: point 6, which loosens what a skip may
   answer: a mutant that is shown to hang, because it does not end or runs far longer, takes a
   reasoned skip, but not one that ends and fails a test when it gets more time
+- Changed: 2026-12-25, #1310, ruled by the maintainer: Consequences, any other raise needs the
+  code owner's approval, which their approver may give (ADR-0033, point 7)
 
 ## Context
 
@@ -95,7 +97,7 @@ The maintainer decided point 6 on 2026-12-24, in a comment by the code owner `cx
   mutant would be.
 - A mutant skipped under point 6 is not run again: if a later change made it end, nothing would
   report that.
-- A raise beyond the pull requests of points 4 and 6 still waits for the maintainer.
+- A raise beyond the pull requests of points 4 and 6 still waits for the code owner.
 
 ## Alternatives considered
 

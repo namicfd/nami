@@ -11,6 +11,8 @@
   rustdoc, and what `just check-full` adds, which is no mutation testing (ADR-20261204-2002)
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, what CODEOWNERS covers of
   `xtask/` and `lints/` (ADR-20261222-1353)
+- Changed: 2026-12-25, #1310, ruled by the maintainer: the total of suppressions rises
+  only with the code owner's approval (ADR-0033, point 7)
 
 ## Context
 
@@ -38,7 +40,7 @@ Three tools. **Each rule lives in exactly one of them.**
 
 - **Error format:** `file:line: error[<rule-id>]: <what>; use <replacement> (ADR-NNNN)`. The message tells the agent how to fix the problem.
 - **Fixture crate** (`xtask/fixtures/`): one deliberate violation per rule. A test asserts that each rule still fires, so rules cannot go silent after a toolchain or library upgrade.
-- **Suppressions:** only `#[expect(lint, reason = "...")]`. The total count is ratcheted in a committed file that only humans may raise.
+- **Suppressions:** only `#[expect(lint, reason = "...")]`. The total count is ratcheted in a committed file, which rises only with the code owner's approval.
 - **Warnings policy:** `-D warnings` only in CI and `just`. Never write `#![deny(warnings)]` in source, because new toolchains add lints and would break builds.
 - **Initial thresholds** (to be tuned in the implementing PR):
   - `too-many-lines-threshold = 60` (code lines, as a backstop to tidy's 70 physical lines);

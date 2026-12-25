@@ -2,9 +2,12 @@
 
 - Date: 2026-11-24
 - Deciders: maintainer
-- Summary: Humans approve the guardrails that CODEOWNERS names, references, ADRs and any change to output bits. Everything else auto-merges after the gates and an AI review.
+- Summary: The code owner approves the guardrails that CODEOWNERS names, references, policy ADRs and any change to output bits, in person or through their approver, an agent. Everything else auto-merges after the gates and an AI review.
 - Changed: 2026-12-23, #1178, ruled by the maintainer: the Summary and "Always requires human
   approval", most of the tooling has no code owner (ADR-20261222-1353)
+- Changed: 2026-12-25, #1310, ruled by the maintainer: the Summary, "Always requires
+  the code owner's approval", Agent identity and Consequences, the code owner's approver is an agent
+  (ADR-0033, point 7)
 
 ## Context
 
@@ -12,9 +15,9 @@ A swarm produces far more PRs than one person can read. OpenAI's harness team me
 
 ## Decision
 
-### Always requires human approval
+### Always requires the code owner's approval
 
-These are enforced through CODEOWNERS and required reviews.
+These are enforced through CODEOWNERS and required reviews. The maintainer gives the approval, or their approver does: an agent that passes to the maintainer in person what ADR-0033, point 7, lists, reference values and output changes among it. Reference code still merges only with a human's approval (ADR-0007, point 2): the ruling on the approver does not mention it.
 
 - **Guardrails:**
   - `Cargo.toml` (all of them) and `Cargo.lock`;
@@ -50,7 +53,7 @@ The merge queue merges every other PR once all blocking gates pass (ADR-0009) an
 
 ### Agent identity
 
-Agents act through their own identity, a GitHub App (ADR-0009). This is required because GitHub does not let a user approve their own PR, so CODEOWNERS review only works if agents are not the maintainer.
+Agents act through their own identity, a GitHub App (ADR-0009). This is required because GitHub does not let a user approve their own PR, so CODEOWNERS review only works if the agents that write PRs are not the maintainer. The one agent that acts under the maintainer's login is their approver, which never writes the PR or reviews it for the AI review (ADR-0033, point 7).
 
 ## Enforcement
 
@@ -60,7 +63,8 @@ Agents act through their own identity, a GitHub App (ADR-0009). This is required
 
 ## Consequences
 
-- Human attention goes where agents are weakest (references, guardrails, result changes) and nowhere else.
+- Human attention goes where agents are weakest (references, result changes and what else the approver passes on) and nowhere else.
+- An agent can approve a change to a guardrail that no human has read, a raise of the expect budget included (ADR-0033, point 7).
 - A subtle bug that changes no output bits and passes every reference can merge unseen. The sampled audits and mutation testing are the defence against that.
 
 ## Alternatives considered

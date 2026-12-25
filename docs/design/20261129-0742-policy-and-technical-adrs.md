@@ -12,6 +12,8 @@
   Consequence on the README files, no index is committed (ADR-20261201-1517); point 7, technical
   ADRs exist; Enforcement and the second known gap follow; Amends no longer names ADR-0000 and
   ADR-20261128-1856, which say so themselves
+- Changed: 2026-12-25, #1310, ruled by the maintainer: point 2, the code owner's
+  approver may give the approval (ADR-0033, point 7)
 
 ## Context
 
@@ -39,9 +41,10 @@ decision that changes policy out of the unowned directory.
    - **When in doubt, it is policy.** A decision with a technical part and a policy part is
      split: the policy part is a policy ADR, and the technical ADR cites it in parentheses as
      context.
-2. **Only a human decides a policy ADR** (ADR-0000, point 5): the code owner's approval of the
-   merge is the decision (ADR-20261129-1613, point 1). A technical ADR is decided the way any
-   change is, by the approval that merges it. ADR-0000's other points hold for both kinds: the
+2. **Only the code owner decides a policy ADR** (ADR-0000, point 5): their approval of the
+   merge is the decision (ADR-20261129-1613, point 1). Their approver may give it, but passes a
+   policy choice that no ruling covers to the maintainer (ADR-0033, point 7). A technical ADR is
+   decided the way any change is, by the approval that merges it. ADR-0000's other points hold for both kinds: the
    sections, no status but `Superseded by`, and edits in place with a `- Changed:` line
    (ADR-20261222-1352).
 3. **A technical ADR never amends or supersedes a policy ADR.** If it has to, it is a policy

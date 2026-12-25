@@ -4,16 +4,21 @@
 - Deciders: maintainer
 - Amends: ADR-20261129-0635 (Decision 2: a thread open only for a hypothetical evasion route
   settles without a fix, point 3 below), ADR-20261129-1954 (its list of what settles a thread
-  besides a fix gains that case), ADR-0022 (point 6: on a rule-path PR, that case only; a route
-  present in the diff blocks until a code owner decides, point 4)
+  besides a fix gains that case, and the case of point 7), ADR-0022 (point 6: on a rule-path PR,
+  those two cases only; a route present in the diff blocks until a code owner decides, point 4)
 - Summary: A finding that a later PR could defeat a check by a deliberate route is a
   non-blocking note, and its thread settles without a fix. A deliberate route present in the
   PR's own diff blocks as possible guardrail evasion, on every PR, and a code owner decides.
-  An honest-mistake gap, a weakened check and a route for outsiders' input still block.
+  An honest-mistake gap, an undeclared loosening and a route for outsiders' input still
+  block. A loosening that the PR declares, under `Rule changes` and in a policy ADR, is
+  reviewed like any change, and needs no ruling in advance.
 - Changed: 2026-12-23, #1122, ruled by the maintainer: point 3, why a known limit does not go into
   an ADR on `main` (ADR-20261222-1352, point 7)
 - Changed: 2026-12-23, #1123, ruled by the maintainer: point 3 and Consequences, the ratchet asks
   for no mutant (ADR-20261205-1116)
+- Changed: 2026-12-25, #1310, ruled by the maintainer: Amends, the Summary, points 3
+  and 5, new point 7 and what follows from it, a declared loosening needs no comment by the
+  code owner in advance
 
 ## Context
 
@@ -40,6 +45,11 @@ on every PR, rule-path PRs included; weakening a rule blocks as before; outsider
 untrusted. This PR proposes it as policy, and the code owner's approval of the PR decides it
 (ADR-20261129-1613).
 
+The CI review also held a PR that loosened a check on purpose until a code owner had
+commented that they ruled it, although such a PR changes a policy ADR and so waits for the
+code owner's approval anyway. The maintainer ruled on 2026-12-25, in the work order that
+their supervisor session keeps, that no confirmation in advance is needed: point 7.
+
 ## Decision
 
 1. **The threat is the honest mistake, and the act in a diff.** A guardrail is meant to stop an
@@ -65,8 +75,7 @@ untrusted. This PR proposes it as policy, and the code owner's approval of the P
    `main` is not edited for this (ADR-20261222-1352, point 7). Nobody loops on them. A thread that
    is open only for such a finding counts as settled once the reviewer confirms that the route is
    hypothetical. This holds on every PR, rule-path PRs included: there the reviewer app may then
-   approve a rule-code edit (ADR-0022, point 2). That is the one place this ADR loosens a gate, and
-   it is declared under the PR's `Rule changes`.
+   approve a rule-code edit (ADR-0022, point 2). This loosens a gate, as point 7 does.
 4. **A route present in the diff blocks, as possible guardrail evasion.** A route is present
    when the PR's own diff takes it, so that its code gets past a check by it, whether the
    construct is new or already on `main`, or when the diff adds a deliberate route's construct
@@ -80,33 +89,54 @@ untrusted. This PR proposes it as policy, and the code owner's approval of the P
 5. **What still blocks, as before.**
    - an honest-mistake gap, unless it is the short, known gap that ADR-20261129-1954 lets a
      filed issue settle;
-   - a PR that weakens, narrows, silences or removes a check: it needs a policy ADR and the
-     maintainer (`AGENTS.md`, "When a check fails");
-   - no mechanical check or trust rule is removed or loosened because of this ADR; the review
-     rule loosens only as point 3 says.
+   - a PR that weakens, narrows, silences or removes a check without declaring it as point 7
+     says (`AGENTS.md`, "When a check fails").
+
+   No mechanical check or trust rule is removed or loosened because of this ADR; the review
+   rule loosens only as points 3 and 7 say.
 6. **External input stays untrusted.** Issues and comments by authors that ADR-0021 does not
    trust, and fork PRs, which the review does not run on (ADR-20261129-0635, Decision 2) and
    whose runs get no secrets (ADR-0023), are not an agent's mistake and may be hostile on
    purpose. Every trust rule for them stays (ADR-0021, ADR-0023, ADR-20261129-1954), and a
    finding that such input could reach or steer an agent, a review or CI blocks, even when the
    route is hypothetical. This ADR loosens nothing for external input.
+7. **A declared loosening is reviewed, not held.** A PR declares a loosening when it names it
+   under `Rule changes` in its description and in a policy ADR in `docs/design/` that the PR
+   adds or edits. That file needs the code owner's approval, and the approval is the ruling
+   (ADR-20261129-1613). So the review asks for no comment, confirmation or ruling by a code
+   owner in advance, and does not block because there is none. It asks two things instead:
+   - Do both places describe the loosening exactly and in full?
+   - Does the diff loosen anything that they do not name?
+
+   A loosening that is missing from either place, or that they describe wrongly or in part,
+   blocks. A thread that is open only because a code owner's ruling was missing counts as
+   fixed once the head declares the loosening so. A declaration settles nothing else: a route
+   present in the diff blocks as point 4 says, a route for external input as point 6 says,
+   and any other defect as before. Nor does it cover a loosened tolerance or threshold, a changed
+   reference value, an added clamp or a test edited to match new output: those block as before,
+   unless the PR proves that the old value was wrong.
 
 **Relation to ADR-20261129-1954.** That ADR settles a thread about an honest-mistake gap that
 AGENTS.md allows for a short time during a migration, when its fix is filed and comes soon. This
 ADR adds a different case: a thread open only for a hypothetical deliberate route settles on the
 reviewer's confirmation, needs no filed issue, and need not be closed soon. It adds nothing for
-a route present in the diff, which only a fix or a code owner settles.
+a route present in the diff, which only a fix or a code owner settles. Point 7 adds another case:
+a thread open only because a code owner's ruling on a loosening was missing.
 
 ## Enforcement
 
-- `AGENTS.md`, "Be pragmatic": one bullet, for authors.
+- `AGENTS.md`, for authors: one bullet of "Be pragmatic", and for point 7 also "When a check
+  fails".
 - The reviewers' prompts: `.claude/skills/review-pr/ci.md` (steps 2 and 3, the CI review),
-  `.claude/skills/review-pr/SKILL.md` (steps 4 and 6, the local review) and
-  `.claude/agents/tigerstyle-reviewer.md` ("How to report"). No code in `xtask/src/review*`
-  decides what blocks.
+  `.claude/skills/review-pr/SKILL.md` (steps 2 and 3, the local review) and
+  `.claude/agents/tigerstyle-reviewer.md` ("What to look for", item 1, and "How to
+  report"), and for the changes that point 7 does not cover also
+  `.claude/agents/numerics-verifier.md`. No code in `xtask/src/review*` decides what blocks.
 - Whether a route is deliberate, and whether the diff takes it, is the reviewer's judgement
   against points 2 to 4. No check sees it. The words "possible guardrail evasion" in the thread
   are how the maintainer finds such a finding; nothing checks that they are there.
+- Whether a loosening is declared exactly and in full (point 7) is the reviewer's judgement.
+  CODEOWNERS on `docs/design/` asks for the code owner's approval of the declaring ADR.
 - Writing a known limit down (point 3) has no mechanism: nothing checks that a check's module
   doc or new ADR names it. A filed issue is listed under `## Follow-up issues`, which
   `cargo xtask pr-body` checks. Either way the review's suggestion names the route.
@@ -119,7 +149,11 @@ a route present in the diff, which only a fix or a code owner settles.
   on a rule-path PR that would otherwise merge on the reviewer app's approval.
 - On a rule-path PR (ADR-0022), the reviewer app can now approve a rule-code edit after a thread
   settled as a hypothetical route, without a fix, as ADR-20261129-1954 already allows for its two
-  cases. A route in the diff, or a weakened rule, still blocks.
+  cases. A route in the diff, or an undeclared loosening, still blocks.
+- **Point 7 loosens the review.** The reviewer app can approve a PR that loosens a check
+  before a code owner has said anything about it. The code owner's approval of the policy ADR
+  is then the only decision on whether the loosening is wanted; the review vouches only that
+  it is described exactly and that nothing else is loosened.
 - A reviewer may miss a route in a diff, or misjudge one as ordinary. Defeating a check on purpose
   in a way that no reviewer notices is the accepted limit; the protected paths, the code owner's
   approval and the rulesets on `main` are unchanged.
@@ -134,6 +168,9 @@ a route present in the diff, which only a fix or a code owner settles.
   must reach the maintainer.
 - **Keep rule-path PRs out of the change.** Rejected: #248, #258 and #273, the loops this ADR
   ends, were rule and tooling PRs.
+- **Keep asking for a code owner's comment before a declared loosening passes review.**
+  Rejected by the maintainer. The approval of the policy ADR already is that decision
+  (ADR-20261129-1613).
 - **Treat outsiders' text the same way.** Rejected: the repository is public, and an outsider can
   be hostile on purpose.
 
@@ -142,3 +179,5 @@ a route present in the diff, which only a fix or a code owner settles.
 - #248, #273 and #258: several review rounds each on hypothetical evasion routes.
 - The maintainer's decision of 2026-12-02, relayed by the maintainer's proxy session, and the
   review of #292, which asked how the change reaches rule-path PRs.
+- The maintainer's ruling of 2026-12-25 (point 7), in the work order and confirmed on #1310:
+  <https://github.com/namicfd/nami/pull/1310#issuecomment-8063157585>.
