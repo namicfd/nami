@@ -29,7 +29,6 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
             violations.push(Violation::new(path, line_number, "test-goal", message));
         }
     }
-    violations.extend(tier_tag(path, &lines));
     violations.extend(comment_history(path, text));
     violations
 }
@@ -399,16 +398,20 @@ fn has_goal_comment(lines: &[&str], test_line_index: usize) -> bool {
 ///
 /// The goal comment is the run of `//` lines above the test's attributes. A test without one is
 /// left to `test-goal`, so that it is reported once.
-fn tier_tag(path: &Path, lines: &[&str]) -> Vec<Violation> {
+///
+/// A workspace rule, though one file decides it: the ratchet holds a source rule to report nothing
+/// on the passing fixtures of other rules, whose tests name no tier, at any path of the tree.
+pub(crate) fn tier_tag(path: &Path, text: &str) -> Vec<Violation> {
     let directory = path.strip_prefix("crates/reference").ok().and_then(Path::parent);
     if !directory.is_some_and(|inner| inner.iter().any(|component| component == "tests")) {
         return Vec::new();
     }
+    let lines: Vec<&str> = text.lines().collect();
     let mut violations = Vec::new();
     for (line_index, line) in lines.iter().enumerate() {
         let is_untagged = line.trim() == TEST_ATTRIBUTE
-            && has_goal_comment(lines, line_index)
-            && !names_tier(&goal_words(lines, line_index));
+            && has_goal_comment(&lines, line_index)
+            && !names_tier(&goal_words(&lines, line_index));
         if is_untagged {
             let message = "reference test without its tier; name it in the goal comment as \
                            `(<name> tier)`, where <name> is `invariants`, `symmetry`, \
@@ -2143,7 +2146,8 @@ mod tests {
     #[test]
     fn tier_tag_rule_fires() {
         let found = |path: &str, text: &str| -> Vec<(&str, u32)> {
-            let violations = check(Path::new(path), text);
+            let mut violations = check(Path::new(path), text);
+            violations.extend(super::tier_tag(Path::new(path), text));
             violations.iter().map(|violation| (violation.rule, violation.line)).collect()
         };
         let reference = |text: &str| found("crates/reference/tests/a.rs", text);

@@ -911,7 +911,7 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         identifier: "tier-tag",
-        kind: RuleKind::Source,
+        kind: RuleKind::Workspace,
         summary: "Every test below a `tests/` directory of `crates/reference` names its reference \
                   tier in its goal comment.",
         detail: "The tier is one of `invariants tier`, `symmetry tier`, `determinism tier`, \
