@@ -67,14 +67,15 @@ const STILL: ShallowWaterPrimitive =
 fn reconstructed(sides: FaceSides<ShallowWaterPrimitive>) -> FaceSides<ShallowWaterPrimitive> {
     let FaceSides { left, right } = sides;
     let bed = math::max(left.bed, right.bed);
-    debug_assert!(bed >= left.bed, "b* is at least the left bed");
-    debug_assert!(bed >= right.bed, "b* is at least the right bed");
     let raised = |state: ShallowWaterPrimitive| ShallowWaterPrimitive {
         depth: state.depth - (bed - state.bed),
         bed,
         ..state
     };
-    FaceSides { left: raised(left), right: raised(right) }
+    let raised_sides = FaceSides { left: raised(left), right: raised(right) };
+    debug_assert!(raised_sides.left.depth <= left.depth, "h* is at most h on the left");
+    debug_assert!(raised_sides.right.depth <= right.depth, "h* is at most h on the right");
+    raised_sides
 }
 
 /// The flux of the solver `R` between the hydrostatically reconstructed states of a face (module
@@ -276,12 +277,22 @@ mod tests {
     // with h* and b* by hand, for a step up and a step down.
     #[test]
     fn over_a_step_the_flux_is_the_inner_solvers_between_the_reconstructed_states() {
-        let by_hand = [
-            [[0.5, 0.5, 0.25, 0.5], [0.75, -0.5, 2.0, 0.5]],
-            [[0.625, 1.5, -1.0, 0.375], [1.375, 0.25, 0.5, 0.375]],
-            [[1.0, 6.0, 0.5, 0.25], [0.75, 5.0, -0.5, 0.25]],
+        // The states at the face, and those that the inner solver sees.
+        let cases = [
+            (
+                [[1.0, 0.5, 0.25, 0.0], [0.75, -0.5, 2.0, 0.5]],
+                [[0.5, 0.5, 0.25, 0.5], [0.75, -0.5, 2.0, 0.5]],
+            ),
+            (
+                [[0.625, 1.5, -1.0, 0.375], [2.0, 0.25, 0.5, -0.25]],
+                [[0.625, 1.5, -1.0, 0.375], [1.375, 0.25, 0.5, 0.375]],
+            ),
+            (
+                [[1.0, 6.0, 0.5, 0.25], [1.0, 5.0, -0.5, 0.0]],
+                [[1.0, 6.0, 0.5, 0.25], [0.75, 5.0, -0.5, 0.25]],
+            ),
         ];
-        for (step, raised) in STEPS.into_iter().zip(by_hand) {
+        for (step, raised) in cases {
             let found = checks_and_flux_are_the_inner_solvers([face(step), face(raised)]);
             assert!(found, "{step:?}: the checks");
         }
@@ -290,10 +301,9 @@ mod tests {
     // Goal: at rest over submerged steps, the difference of the fluxes at a cell's two faces is the
     // source of the cell, bit for bit, so that a lake stays at rest, although g = 9.8 is not exact.
     // Method: dyadic depths and beds with the level h + b = 1, given by the beds on the two sides
-    // of the low face and of the high one, for a cell of one state and for cells whose two face
-    // states differ, as a linear reconstruction gives. The pressures at the faces must be
-    // rounded before they are subtracted: the test asserts that ½g (h*²_hi − h*²_lo) is another
-    // number.
+    // of the low face and of the high one, for two cells of one state and for one whose two face
+    // states differ, as a linear reconstruction gives. The pressures at the faces must be rounded
+    // before they are subtracted: the test asserts that ½g (h*²_hi − h*²_lo) is another number.
     #[test]
     fn at_rest_the_source_equals_the_flux_difference_bitwise() {
         // The beds on both sides of the low and the high face, and h* there by hand.
