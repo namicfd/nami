@@ -77,7 +77,9 @@ freeze covers (point 1), where the bed lives (point 5), what `SourceTerm` is for
    add a variable to every pool and buy nothing.
 
 5. **A variable that is constant in time stays in the conserved state,** with zero flux, as the bed
-   is. Its speed, 0, is no part of the signal range or the fan, since no flux depends on it.
+   is. Its speed, 0, is no part of the signal range or the fan, since no physical flux depends on
+   it. LLF and HLLE would give it a flux where it jumps, so a solver for such a system hands them
+   the same value on both sides, as `Hydrostatic` does.
    Outputs, checkpoints, ghost cells and reconstruction carry it without new code, and M4's exchange
    between blocks will. The cost is memory and updates: 20 values per cell in the pools of a 1D run
    where a static field would need 16. By M4's plan, which adds a pool of fluxes and one of sources
@@ -90,7 +92,8 @@ freeze covers (point 1), where the bed lives (point 5), what `SourceTerm` is for
 
 7. **`SourceTerm` is for sources that balance a flux difference.** It sees the states at a cell's
    two faces along one sweep, and is in units of a flux difference. That is what a bed needs, and it
-   lets the lake at rest balance bit for bit.
+   lets the lake at rest balance: bit for bit where the sums and differences of h and b are exact in
+   `f64`, and up to rounding elsewhere.
    - It does not fit friction, a gravity given as a density, or a user's source. They need the
      cell's own state, its position or the time. They also act once per cell, while a `SourceTerm`
      acts once per sweep, so with two active axes such a source would be added twice.
@@ -174,6 +177,8 @@ freeze covers (point 1), where the bed lives (point 5), what `SourceTerm` is for
 - The code owner's decisions of 2026-12-25 on points 1, 5, 7 and 8, each as the review recommended,
   relayed by the Chief of Staff's session. The description of the pull request that adds this ADR
   records them, and the code owner's approval of it puts the ADR in force (ADR-20261129-1613).
+  For point 8, M4's plan ("Open questions for the code owner") also records the removal, as part of
+  the ruling in <https://github.com/namicfd/nami/pull/1296#issuecomment-8061523605>.
 - `crates/kernels/src/{system,riemann,source,coordinates,advection,burgers,euler,shallow_water}.rs`,
   `crates/solver/src/{problem,time_loop}.rs`, read on 2026-12-25 with all 14 shallow water
   combinations in place.
