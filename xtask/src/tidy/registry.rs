@@ -1279,13 +1279,23 @@ const fn planned(
 
 /// Mechanisms that are promised but not built. Keep the rows sorted by id. When one is built,
 /// delete its row, retag the style guide and move its task to `docs/exec-plans/completed/`.
-pub const PLANNED: &[Planned] = &[planned(
-    "floor-activation-count",
-    "test",
-    "A floor or limiter that is part of a scheme counts its activations, and a reference \
-     test fails on an unexpected count.",
-    "TIGER_STYLE.md, Physical admissibility",
-)];
+pub const PLANNED: &[Planned] = &[
+    planned(
+        "floor-activation-count",
+        "test",
+        "A floor or limiter that is part of a scheme counts its activations, and a reference \
+         test fails on an unexpected count.",
+        "TIGER_STYLE.md, Physical admissibility",
+    ),
+    planned(
+        "ghost-nan-fill",
+        "test",
+        "Checked builds fill the ghost cells with NaN again in every step, so that reading one \
+         that the step has not written trips the finite-state assertion, and a test shows that it \
+         does.",
+        "TIGER_STYLE.md, Ghost cells and buffer bleeds",
+    ),
+];
 
 /// True if `relative` is one of the `allowed` files or lies inside one of the directories.
 #[must_use]
