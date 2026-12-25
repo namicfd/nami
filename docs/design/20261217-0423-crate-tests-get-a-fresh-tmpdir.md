@@ -53,8 +53,10 @@ the workspace reads `USER`.
 
    It is a link because on macOS `TMPDIR` lies below `/var`, a link to `/private/var`: a test
    that compares a path below `TMPDIR` with the same path resolved, such as a shell's `$PWD`,
-   would fail there only: after the merge for the product, and in no CI job for the tools, whose
-   tests no macOS job runs (ADR-20261222-1807). With the link it fails on every platform.
+   would fail there only. For `crates/` that is after the merge. For `apps/` it is before the
+   merge only in the `gpui apps` jobs (`gpui-apps.yml`), which are not required. For the tools
+   it is in no CI job, as no macOS job runs their tests (ADR-20261222-1807). With the link it
+   fails on every platform.
    `hermetic_tools_env` gives xtask's tests such a link for the same reason.
 2. **`USER` still reaches those tests.** `bazel/crate_test.sh` replaces `PATH` and `TMPDIR`, and
    for a doc test `TEST_TMPDIR` too (point 1), and keeps the rest. Whether to hold `USER` out too

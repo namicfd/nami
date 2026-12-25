@@ -98,9 +98,10 @@ for compiled tests (2026-12-06, on #588).
   system but Linux and Darwin, on a missing base program, and without `--tools`. The macOS Bazel
   gate (`post-merge.yml`) runs `bazel/crate_test.sh` and `bazel/checkout_test.sh` on bash 3.2, but
   not `bazel/xtask_test.sh` or `bazel/deny/deny_test.sh`, as it runs only the product's tests and
-  the determinism hash (ADR-20261222-1807). On Linux, `xtask/tests/bazel_hermetic.rs` tests the first
-  three, and `deny_test.sh` runs only as the gate's own cargo deny tests (`//:deny_workspace` and the
-  others in `BUILD.bazel`).
+  the determinism hash (ADR-20261222-1807). The `gpui apps` jobs (`gpui-apps.yml`) run
+  `bazel/crate_test.sh` there too, with the apps' tests. On Linux,
+  `xtask/tests/bazel_hermetic.rs` tests the first three, and `deny_test.sh` runs only as the
+  gate's own cargo deny tests (`//:deny_workspace` and the others in `BUILD.bazel`).
 
 ## Consequences
 

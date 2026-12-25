@@ -49,9 +49,9 @@ ADR-20261206-1406, ADR-20261207-0215 and ADR-20261204-1907, point 7, say so in t
 - Point 1: Bazel checks each package's sha256 when it fetches it; `conda_tree` fails on a
   package that holds no single `pkg-*.tar.zst`.
 - Point 2: `bazel/xtask.bzl` passes `--tools` for both hosts, and `bazel/hermetic.sh` fails
-  without it. The macOS Bazel gate (`post-merge.yml`) runs taskui's tests that run git with
-  the pinned tree: a git that cannot load a library fails those tests. No CI job runs xtask's
-  tests on macOS (ADR-20261222-1807). `xtask/tests/
+  without it. The macOS Bazel gate (`post-merge.yml`) and `taskui (macos)` (`gpui-apps.yml`)
+  run taskui's tests that run git with the pinned tree: a git that cannot load a library fails
+  those tests. No CI job runs xtask's tests on macOS (ADR-20261222-1807). `xtask/tests/
   bazel_hermetic.rs` runs the wrappers on Linux only, as before.
 - Point 3: no new check.
 

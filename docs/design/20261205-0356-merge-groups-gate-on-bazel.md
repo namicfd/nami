@@ -18,7 +18,8 @@
   home pool, and deleting the variable is the one fallback for every event.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the merge queue's 60 minutes
 - Changed: 2026-12-25, #1283, ruled by the maintainer: Consequences, what `gate (macOS arm64)`
-  runs (ADR-20261222-1807)
+  runs (ADR-20261222-1807), where a failure that only cargo would show appears, and the `gpui
+  apps` jobs on a push
 
 ## Context
 
@@ -170,7 +171,8 @@ pull request, not on ADR-20261204-1959, whose point 8 does not justify a skipped
   (`docs/operations/github-setup.md`, the Bypass row), so its commit skips the merge queue.
   While the variable is set, its push then runs no gate job on Linux: it is checked by its
   pull request's own checks, if they ran, by `lints (UI tests)` on the push, by the macOS gate's
-  tests of the product, late and only if no newer push replaces its job, and by the host's cache
+  tests of the product, late and only if no newer push replaces its job, by the `gpui apps` jobs'
+  tests of the apps on macOS, if the push changes one of their paths, and by the host's cache
   builder's Bazel run of `main`, which fills the cache and is no CI check. Nothing is built for
   this.
 - **Unset, everything returns to cargo:** pull requests, merge groups and pushes to `main`
