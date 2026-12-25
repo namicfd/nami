@@ -910,6 +910,19 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
+        identifier: "tier-tag",
+        kind: RuleKind::Source,
+        summary: "Every test below a `tests/` directory of `crates/reference` names its reference \
+                  tier in its goal comment.",
+        detail: "The tier is one of `invariants tier`, `symmetry tier`, `determinism tier`, \
+                 `convergence tier`, `exact-solution tier` and `regression tier`, anywhere in the \
+                 run of `//` lines above the test's attributes, across a line break too. A test \
+                 without a goal comment is reported by `test-goal` alone. Not seen: a test marked \
+                 by anything but a line `#[test]`, and a test elsewhere, such as in a `tests.rs` \
+                 or in `crates/solver/tests/`. Not checked: that the tier is the right one.",
+        reference: "ADR-0007",
+    },
+    Rule {
         identifier: "unbounded-loop",
         kind: RuleKind::Source,
         summary: "In `crates/` and `apps/`, no `loop`, no `while`, and no `for` over a range \
@@ -1266,34 +1279,13 @@ const fn planned(
 
 /// Mechanisms that are promised but not built. Keep the rows sorted by id. When one is built,
 /// delete its row, retag the style guide and move its task to `docs/exec-plans/completed/`.
-pub const PLANNED: &[Planned] = &[
-    planned(
-        "floor-activation-count",
-        "test",
-        "A floor or limiter that is part of a scheme counts its activations, and a reference \
-         test fails on an unexpected count.",
-        "TIGER_STYLE.md, Physical admissibility",
-    ),
-    planned(
-        "reference-suite",
-        "test",
-        "The reference crate holds the tiered tests: invariants, symmetry, convergence order, \
-         exact solutions and one reference per boundary-condition type.",
-        "ADR-0007",
-    ),
-    planned(
-        "thresholds-file",
-        "codeowners",
-        "`reference/thresholds.toml` is the one human-owned file that holds every test tolerance.",
-        "ADR-0007",
-    ),
-    planned(
-        "tier-tag",
-        "tidy",
-        "Every test under `tests/` carries its reference tier.",
-        "ADR-0007",
-    ),
-];
+pub const PLANNED: &[Planned] = &[planned(
+    "floor-activation-count",
+    "test",
+    "A floor or limiter that is part of a scheme counts its activations, and a reference \
+     test fails on an unexpected count.",
+    "TIGER_STYLE.md, Physical admissibility",
+)];
 
 /// True if `relative` is one of the `allowed` files or lies inside one of the directories.
 #[must_use]

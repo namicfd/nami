@@ -29,6 +29,7 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
             violations.push(Violation::new(path, line_number, "test-goal", message));
         }
     }
+    violations.extend(tier_tag(path, &lines));
     violations.extend(comment_history(path, text));
     violations
 }
@@ -391,6 +392,62 @@ fn has_goal_comment(lines: &[&str], test_line_index: usize) -> bool {
     let above = lines.iter().take(test_line_index).rev();
     let mut non_attributes = above.filter(|line| !line.trim_start().starts_with("#["));
     non_attributes.next().is_some_and(|line| line.trim_start().starts_with("//"))
+}
+
+/// Reports every test below a `tests/` directory of `crates/reference` whose goal comment does not
+/// name its reference tier (ADR-0007, Reference tiers).
+///
+/// The goal comment is the run of `//` lines above the test's attributes. A test without one is
+/// left to `test-goal`, so that it is reported once.
+fn tier_tag(path: &Path, lines: &[&str]) -> Vec<Violation> {
+    let directory = path.strip_prefix("crates/reference").ok().and_then(Path::parent);
+    if !directory.is_some_and(|inner| inner.iter().any(|component| component == "tests")) {
+        return Vec::new();
+    }
+    let mut violations = Vec::new();
+    for (line_index, line) in lines.iter().enumerate() {
+        let is_untagged = line.trim() == TEST_ATTRIBUTE
+            && has_goal_comment(lines, line_index)
+            && !names_tier(&goal_words(lines, line_index));
+        if is_untagged {
+            let message = "reference test without its tier; name it in the goal comment as \
+                           `(<name> tier)`, where <name> is `invariants`, `symmetry`, \
+                           `determinism`, `convergence`, `exact-solution` or `regression` \
+                           (ADR-0007, Reference tiers)";
+            violations.push(Violation::new(path, to_line_number(line_index), "tier-tag", message));
+        }
+    }
+    assert!(violations.len() <= lines.len(), "a test is reported at most once");
+    violations
+}
+
+/// The words of the comment above the attributes of the test at `test_line_index`, in order,
+/// without the punctuation around them.
+fn goal_words<'text>(lines: &[&'text str], test_line_index: usize) -> Vec<&'text str> {
+    assert!(test_line_index < lines.len(), "the test is in the file");
+    let above = lines.iter().take(test_line_index).rev().map(|line| line.trim_start());
+    let comment =
+        above.skip_while(|line| line.starts_with("#[")).take_while(|line| line.starts_with("//"));
+    let mut block: Vec<&str> = comment.collect();
+    block.reverse();
+    let words = block.iter().flat_map(|line| line.split_whitespace());
+    words.map(|word| word.trim_matches(|end: char| !end.is_alphanumeric())).collect()
+}
+
+/// True if two neighbours in `words` are the name of a reference tier and `tier`.
+fn names_tier(words: &[&str]) -> bool {
+    words.array_windows::<2>().any(|&[name, noun]| {
+        let is_name = matches!(
+            name,
+            "invariants"
+                | "symmetry"
+                | "determinism"
+                | "convergence"
+                | "exact-solution"
+                | "regression"
+        );
+        is_name && noun == "tier"
+    })
 }
 
 /// The 1-based line number of the 0-based `line_index`.
@@ -2076,6 +2133,49 @@ mod tests {
         assert_eq!(tool.len(), 0, "a tool's test");
         assert_eq!(rules("// Goal: x.\n#[test]\n#[should_panic]\nfn a() {}\n"), Vec::<&str>::new());
         assert_eq!(rules("// Goal: x.\n#[cfg(miri)]\n#[test]\nfn a() {}\n"), Vec::<&str>::new());
+    }
+
+    // Goal: a test below a `tests/` directory of `crates/reference` names its tier in its goal
+    // comment, by one of the six names, on one line or across two. Other tests need none, and a
+    // test without a goal comment is reported by `test-goal` alone.
+    #[test]
+    fn tier_tag_rule_fires() {
+        let found = |path: &str, text: &str| -> Vec<(&str, u32)> {
+            let violations = check(Path::new(path), text);
+            violations.iter().map(|violation| (violation.rule, violation.line)).collect()
+        };
+        let reference = |text: &str| found("crates/reference/tests/a.rs", text);
+        let untagged = "// Goal: x.\n#[test]\nfn a() {}\n";
+        let clean = Vec::<(&str, u32)>::new();
+        assert_eq!(reference(untagged), [("tier-tag", 2)], "no tier");
+        let nested = found("crates/reference/src/euler/tests/a.rs", untagged);
+        assert_eq!(nested, [("tier-tag", 2)], "any `tests/` directory of the crate");
+        for path in
+            ["crates/reference/src/tests.rs", "crates/solver/tests/a.rs", "crates/reference/tests"]
+        {
+            assert_eq!(found(path, untagged), clean, "not in the rule's reach: {path}");
+        }
+        assert_eq!(reference("#[test]\nfn a() {}\n"), [("test-goal", 1)], "one report");
+
+        let goal =
+            |sentence: &str| reference(&format!("// Goal: {sentence}\n#[test]\nfn a() {{}}\n"));
+        for name in
+            ["invariants", "symmetry", "determinism", "convergence", "exact-solution", "regression"]
+        {
+            assert_eq!(goal(&format!("x ({name} tier).")), clean, "the {name} tier");
+        }
+        assert_eq!(goal("x (invariants tier, positivity)."), clean, "a note after the tier");
+        assert_eq!(goal("x (invariants\n// tier). Method: y."), clean, "wrapped");
+        for sentence in ["x (tier).", "x (fast tier).", "invariants of a tier.", "x (symmetry)."] {
+            assert_eq!(goal(sentence), [("tier-tag", 2)], "names no tier: {sentence}");
+        }
+
+        let apart = "// (symmetry tier)\n\n// Goal: x.\n#[test]\nfn a() {}\n";
+        assert_eq!(reference(apart), [("tier-tag", 4)], "another comment's tier");
+        let attributes = "// Goal: x (symmetry tier).\n#[cfg(miri)]\n#[test]\nfn a() {}\n";
+        assert_eq!(reference(attributes), clean, "attributes between");
+        let second = "// Goal: x (symmetry tier).\n#[test]\nfn a() {}\n// Goal: y.\n#[test]\n";
+        assert_eq!(reference(second), [("tier-tag", 5)], "each test names its own");
     }
 
     /// The lines on which `comment-history` reports in the Rust source `text` at `path`.
