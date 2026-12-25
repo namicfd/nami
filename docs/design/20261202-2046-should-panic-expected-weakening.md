@@ -112,11 +112,11 @@ lint enforces these points.
 
 ## Consequences
 
-- **A reworded panic message waits for the code owner's approver** (ADR-0033, point 7)**.** When a PR
-  rewords an assertion message that a
-  `should_panic` test matches, the test's `expected` changes to a string that does not contain
-  the old one, and the PR needs the label, even though the test is as strict as before. The
-  check cannot tell a reworded message from a loosened one, and the approver can.
+- **A reworded panic message waits for the code owner's approver.** When a PR rewords an
+  assertion message that a `should_panic` test matches, the test's `expected` changes to a
+  string that does not contain the old one, and the PR needs the label, which the approver adds
+  (ADR-0033, point 7), even though the test is as strict as before. The check cannot tell a
+  reworded message from a loosened one, and the approver can.
 - **Narrowing stays free.** An agent may make `expected` more precise when the new value is a
   string literal the check reads.
 - **A test that moves from `should_panic` to `catch_unwind` or a joined thread waits for the

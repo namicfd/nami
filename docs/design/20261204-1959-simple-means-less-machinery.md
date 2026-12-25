@@ -11,8 +11,8 @@
   reviewer does not ask for such machinery, and a PR that adds it gets a finding.
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Consequences, no mutation testing runs on a
   pull request (ADR-20261204-2002)
-- Changed: 2026-12-25, #1310, ruled by the maintainer: point 8, a loosening that
-  the PR declares does not block (ADR-20261202-1638, point 7)
+- Changed: 2026-12-25, #1310, ruled by the maintainer: points 6 and 8, a loosening
+  that the PR declares does not block (ADR-20261202-1638, point 7)
 
 ## Context
 
@@ -48,8 +48,8 @@ These are the maintainer's decisions of 2026-12-04:
    just because it fits the gate's budget (amends ADR-0009).
 6. **Guardrails protect against honest mistakes, not malicious agents.** A hypothetical
    evasion route is a non-blocking note. This restates ADR-20261202-1638, which keeps all
-   its blocking cases: a route that the PR's own diff takes or adds, an honest-mistake gap, a
-   weakened check and a route for outsiders' input still block.
+   its blocking cases: a route that the PR's own diff takes or adds, an honest-mistake gap, an
+   undeclared loosening and a route for outsiders' input still block.
 7. **Reviewers do not ask for such machinery.** A review does not block on, or suggest, a
    quiet skip, shadow run, trial period, extra toggle or side-by-side run to soften a
    failure, or a new expensive check on every PR, and treats a PR that adds one as a finding.

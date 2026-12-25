@@ -16,9 +16,9 @@
   an ADR on `main` (ADR-20261222-1352, point 7)
 - Changed: 2026-12-23, #1123, ruled by the maintainer: point 3 and Consequences, the ratchet asks
   for no mutant (ADR-20261205-1116)
-- Changed: 2026-12-25, #1310, ruled by the maintainer: the Summary, point 5, new
-  point 7 and what follows from it, a declared loosening needs no comment by the code owner
-  in advance
+- Changed: 2026-12-25, #1310, ruled by the maintainer: Amends, the Summary, points 3
+  and 5, new point 7 and what follows from it, a declared loosening needs no comment by the
+  code owner in advance
 
 ## Context
 
@@ -75,8 +75,7 @@ their supervisor session keeps, that no confirmation in advance is needed: point
    `main` is not edited for this (ADR-20261222-1352, point 7). Nobody loops on them. A thread that
    is open only for such a finding counts as settled once the reviewer confirms that the route is
    hypothetical. This holds on every PR, rule-path PRs included: there the reviewer app may then
-   approve a rule-code edit (ADR-0022, point 2). That is the one place this ADR loosens a gate, and
-   it is declared under the PR's `Rule changes`.
+   approve a rule-code edit (ADR-0022, point 2). This loosens a gate, as point 7 does.
 4. **A route present in the diff blocks, as possible guardrail evasion.** A route is present
    when the PR's own diff takes it, so that its code gets past a check by it, whether the
    construct is new or already on `main`, or when the diff adds a deliberate route's construct
@@ -123,11 +122,12 @@ a route present in the diff, which only a fix or a code owner settles.
 
 ## Enforcement
 
-- `AGENTS.md`, "Be pragmatic": one bullet, for authors.
+- `AGENTS.md`, for authors: one bullet of "Be pragmatic", and for point 7 also "When a check
+  fails".
 - The reviewers' prompts: `.claude/skills/review-pr/ci.md` (steps 2 and 3, the CI review),
   `.claude/skills/review-pr/SKILL.md` (steps 2 and 3, the local review) and
-  `.claude/agents/tigerstyle-reviewer.md` ("How to report"). No code in `xtask/src/review*`
-  decides what blocks.
+  `.claude/agents/tigerstyle-reviewer.md` ("What to look for", item 1, and "How to
+  report"). No code in `xtask/src/review*` decides what blocks.
 - Whether a route is deliberate, and whether the diff takes it, is the reviewer's judgement
   against points 2 to 4. No check sees it. The words "possible guardrail evasion" in the thread
   are how the maintainer finds such a finding; nothing checks that they are there.

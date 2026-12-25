@@ -93,9 +93,10 @@ Two further gaps are specific to agents:
    `#[ignore]` or `#[should_panic]`, or changes a float literal in a test or in a constant whose
    name ends in `_TOLERANCE` or `_THRESHOLD`. A `changes-tests` label lifts it only if a code
    owner added the label. The trust rule is the one that `needs-decision` uses (ADR-0021).
-   The code owner's approver adds it: the session that acts for the code owner on GitHub,
-   under their login, since the check counts no other. The maintainer need not add it in
-   person. An agent that writes PRs never adds it: it asks for it.
+   The code owner's approver adds it, whoever the code owner lets approve for them, so the
+   maintainer need not add it in person. The check counts only a code owner's login. An agent
+   that writes PRs never adds it: it asks for it. This point gives no agent the use of a
+   human's credentials.
 8. **Every gate failure names the way out.** The stop hook and the failure summaries of tidy,
    `just check` and the test-integrity check end with the same sentence: if the check, the test
    or the reference is wrong, stop and file it as an issue rather than work around it.
@@ -154,7 +155,7 @@ The tasks that build each point are in `docs/exec-plans/active/strict-rust/plan.
 - **A legitimate test change waits for the code owner's approver.** Renaming a test counts as
   removing one. That is the price of point 7, and the label makes it one step.
 - **A test can change without the maintainer having seen it.** The approver judges the change
-  for them. The check cannot tell which of the two added the label, since both use one login.
+  for them. The check sees only the login that added the label, not who judged the change.
 - **The 50 `[review]` tags shrink.** The plan turns about 15 of them into checks, and a ratchet
   keeps the count from growing again.
 
