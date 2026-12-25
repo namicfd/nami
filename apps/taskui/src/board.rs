@@ -75,6 +75,15 @@ pub struct Rect {
     pub height: u16,
 }
 
+/// Which card of a board: its lane and its row there, both counted from zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardPlace {
+    /// The lane.
+    pub lane: u16,
+    /// The row in the lane.
+    pub row: u16,
+}
+
 impl Board {
     /// The lanes of `board`: one per plan, with a card per task, both in the board's order.
     ///
@@ -115,13 +124,14 @@ impl Board {
         Rect { left: lane_left(lane), top: GAP, width: LANE_WIDTH, height: HEADING_HEIGHT }
     }
 
-    /// Where card `row` of lane `lane`, both counted from zero, sits.
+    /// Where the card at `place` sits.
     ///
     /// # Panics
     ///
-    /// Panics if `lane` is not below [`LANES_MAX`] or `row` not below [`CARDS_MAX`].
+    /// Panics if the lane is not below [`LANES_MAX`] or the row not below [`CARDS_MAX`].
     #[must_use]
-    pub fn card(lane: u16, row: u16) -> Rect {
+    pub fn card(place: CardPlace) -> Rect {
+        let CardPlace { lane, row } = place;
         assert!(lane < LANES_MAX, "lane {lane} is below {LANES_MAX}");
         assert!(row < CARDS_MAX, "row {row} is below {CARDS_MAX}");
         let first = GAP + HEADING_HEIGHT + CARD_GAP;
@@ -143,7 +153,7 @@ impl Board {
             assert!(index < LANES_MAX, "the board has at most {LANES_MAX} lanes");
             areas.push(Self::heading(index));
             for (_, row) in lane.cards.iter().zip(0_u16..) {
-                areas.push(Self::card(index, row));
+                areas.push(Self::card(CardPlace { lane: index, row }));
             }
         }
         let cards: usize = self.lanes.iter().map(|lane| lane.cards.len()).sum();
@@ -255,7 +265,7 @@ mod tests {
     use task_model::State;
     use task_model::claims::Claim;
 
-    use super::{Board, CARDS_MAX, Card, LANES_MAX, Rect, fixed, state_text};
+    use super::{Board, CARDS_MAX, Card, CardPlace, LANES_MAX, Rect, fixed, state_text};
     use crate::app::{
         Action, Pan, Point, Scope, State as Shown, View, WINDOW, ZOOM_MAX, ZOOM_MIN, testing,
     };
@@ -363,7 +373,7 @@ mod tests {
             assert_eq!(Board::heading(lane), Rect { left, ..heading }, "lane {lane}'s heading");
             for (row, top) in [(0, 52), (1, 108), (2, 164)] {
                 let card = Rect { left, top, width: 260, height: 48 };
-                assert_eq!(Board::card(lane, row), card, "lane {lane}'s card {row}");
+                assert_eq!(Board::card(CardPlace { lane, row }), card, "lane {lane}'s card {row}");
             }
         }
     }
@@ -428,7 +438,7 @@ mod tests {
         assert_eq!(board_lines, expected, "the chain is not dimmed, the rest is");
         assert!(details.starts_with("details a-held "), "{details}");
         for (chained, lane, row) in [(true, 0, 0), (true, 0, 2), (false, 1, 1), (true, 2, 3)] {
-            let place = Board::card(lane, row);
+            let place = Board::card(CardPlace { lane, row });
             let same = part(&plain, place) == part(&focused, place);
             assert_eq!(same, chained, "the card in row {row} of column {lane}");
         }

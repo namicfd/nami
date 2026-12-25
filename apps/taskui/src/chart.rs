@@ -68,9 +68,9 @@ pub struct ChartLane {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hidden {
     /// The finished ones.
-    pub done: usize,
+    pub done: u32,
     /// The others, which come after those that have a card.
-    pub later: usize,
+    pub later: u32,
 }
 
 /// One dependency.
@@ -151,7 +151,10 @@ impl Chart {
             task.depends_on.iter().map(|dependency| Edge {
                 dependency: dependency.clone(),
                 dependent: task.identifier.clone(),
-                route: route(cell(dependency), cell(&task.identifier)),
+                route: route(Joined {
+                    dependency: cell(dependency),
+                    dependent: cell(&task.identifier),
+                }),
             })
         });
         Ok(Self { lanes: charted_lanes, edges: edges.collect() })
@@ -189,7 +192,8 @@ impl Chart {
             let hidden = plan.tasks.iter().filter(|task| !shown.contains(&task.identifier));
             let (done, later): (Vec<_>, Vec<_>) =
                 hidden.partition(|task| task.state == TaskState::Done);
-            lane.hidden = Hidden { done: done.len(), later: later.len() };
+            lane.hidden =
+                Hidden { done: u32::try_from(done.len())?, later: u32::try_from(later.len())? };
         }
         Ok(chart)
     }
@@ -244,8 +248,18 @@ fn frame(cell: Cell) -> Frame {
     }
 }
 
-/// The corners of the edge between the cards in the cells `dependency` and `dependent`.
-fn route(dependency: Cell, dependent: Cell) -> Vec<Corner> {
+/// The cells of two cards that an edge joins.
+#[derive(Debug, Clone, Copy)]
+struct Joined {
+    /// The cell of the task that must pass first.
+    dependency: Cell,
+    /// The cell of the task that waits for it.
+    dependent: Cell,
+}
+
+/// The corners of the edge between the cards in the cells `joined`.
+fn route(joined: Joined) -> Vec<Corner> {
+    let Joined { dependency, dependent } = joined;
     assert!(dependency.layer < dependent.layer, "a dependency lies in an earlier layer");
     let (from, into) = (frame(dependency), frame(dependent));
     let (out, back) = (from.left + PORT, into.left + PORT);
@@ -290,8 +304,8 @@ const _: () =
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{CELLS_MAX, Cell, Chart, Corner, Frame, Hidden, route};
-    use crate::board::{self, Board, LANES_MAX};
+    use super::{CELLS_MAX, Cell, Chart, Corner, Frame, Hidden, Joined, route};
+    use crate::board::{self, Board, CardPlace, LANES_MAX};
     use crate::model::{self, Plan, PlanTask, TaskState};
 
     /// An active plan named `name` whose tasks are given by their IDs and dependencies.
@@ -345,7 +359,7 @@ mod tests {
         for (lane, index) in chart.lanes.iter().zip(0_u16..) {
             assert_eq!(lane.heading.left, u32::from(Board::heading(index).left), "{lane:?}");
             for ((_, place), row) in lane.cards.iter().zip(0_u16..) {
-                let expected = Board::card(index, row);
+                let expected = Board::card(CardPlace { lane: index, row });
                 assert_eq!(place.left, u32::from(expected.left), "card {row} of lane {index}");
                 assert_eq!(place.top, u32::from(expected.top), "card {row} of lane {index}");
             }
@@ -354,6 +368,12 @@ mod tests {
 
     /// True if the stretch from `one` to `next` is level or upright and passes no card: it lies in
     /// the space between two rows, or, upright, in a gutter.
+    ///
+    /// # Symmetric
+    ///
+    /// A stretch passes the same cards from either end: the two corners are only compared for
+    /// equality and held to the same condition, and `one.left` alone is read only where both
+    /// are equal.
     fn passes_no_card(one: Corner, next: Corner) -> bool {
         // Counted from the first row's lower side, one row and its space further up.
         let gap = |top: u32| (top - 44).div_euclid(56);
@@ -374,7 +394,7 @@ mod tests {
         let pairs = grid().flat_map(|one| grid().map(move |other| (one, other)));
         let mut count = 0;
         for (from, into) in pairs.filter(|(one, other)| one.layer < other.layer) {
-            let line = route(from, into);
+            let line = route(Joined { dependency: from, dependent: into });
             let start = Corner { left: 44 + from.slot * 276, top: 100 + from.layer * 56 };
             let end = Corner { left: 44 + into.slot * 276, top: 52 + into.layer * 56 };
             assert_eq!(line.first(), Some(&start), "it leaves its dependency");
@@ -433,7 +453,7 @@ mod tests {
             .iter()
             .map(|lane| (lane.plan.as_str(), lane.heading.left, lane.heading.top, lane.hidden))
             .collect();
-        let hidden = |done: usize, later: usize| Hidden { done, later };
+        let hidden = |done: u32, later: u32| Hidden { done, later };
         let expected = [
             ("d-shown", 16, 16, hidden(0, 0)),
             ("b-done", 292, 16, hidden(1, 0)),

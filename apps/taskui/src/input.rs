@@ -114,10 +114,10 @@ impl Pointer {
     /// shows `scene` of `state`.
     pub fn turn(&mut self, turn: i32, place: Point, shown: Shown<'_>) -> Option<Action> {
         if shown.scene.on_details(place) {
-            let lines = whole_steps(&mut self.line_rest, turn, TURN_LINE);
+            let lines = whole_steps(&mut self.line_rest, Turned { turn, size: TURN_LINE });
             return (lines != 0).then(|| Action::ScrollDetails(lines.saturating_neg()));
         }
-        let steps = whole_steps(&mut self.zoom_rest, turn, TURN_ZOOM);
+        let steps = whole_steps(&mut self.zoom_rest, Turned { turn, size: TURN_ZOOM });
         let zoom = shown.state.view().zoom;
         let percent = zoomed(zoom, steps);
         (percent != zoom).then_some(Action::ZoomAt { percent, place })
@@ -168,9 +168,19 @@ pub fn key(name: &str, typed: Option<&str>, view: &View) -> Option<Action> {
     }
 }
 
-/// How many whole steps of `size` the turns `rest` and `turn` make together. What is left over
-/// stays in `rest`.
-fn whole_steps(rest: &mut i32, turn: i32, size: i32) -> i32 {
+/// A turn of the wheel, to be counted in steps.
+#[derive(Debug, Clone, Copy)]
+struct Turned {
+    /// How far it turned, up being positive.
+    turn: i32,
+    /// The turn that makes one step.
+    size: i32,
+}
+
+/// How many whole steps `turned` makes together with the turn `rest`. What is left over stays in
+/// `rest`.
+fn whole_steps(rest: &mut i32, turned: Turned) -> i32 {
+    let Turned { turn, size } = turned;
     assert!(size > 0, "a step has a size, not {size}");
     let whole = rest.saturating_add(turn);
     // A turn back starts at the last step, not past it, so both directions take as long.
@@ -201,11 +211,6 @@ mod tests {
     use crate::app::testing::state;
     use crate::app::{Action, Pan, Point, Scope, State, View, WINDOW, ZOOM_MAX, ZOOM_MIN};
 
-    /// The point `left` pixels right and `top` pixels down in the window.
-    const fn spot(left: i32, top: i32) -> Point {
-        Point { left, top }
-    }
-
     /// What a press and a release at `place` do to `shown`.
     fn click(shown: &State, place: Point) -> Option<Action> {
         let scene = shown.scene(WINDOW);
@@ -221,14 +226,26 @@ mod tests {
     fn a_click_acts_on_what_lies_under_it() {
         let start = state();
         let held = Action::Select("a-held".to_owned());
-        assert_eq!(click(&start, spot(100, 120)), Some(held.clone()), "a card");
+        assert_eq!(click(&start, Point { left: 100, top: 120 }), Some(held.clone()), "a card");
         let toggle = Action::ToggleLane("alpha".to_owned());
-        assert_eq!(click(&start, spot(16, 16)), Some(toggle), "a heading's first pixel");
-        assert_eq!(click(&start, spot(15, 16)), Some(Action::Deselect), "beside it");
-        assert_eq!(click(&start, spot(1000, 400)), Some(Action::Deselect), "the background");
+        assert_eq!(
+            click(&start, Point { left: 16, top: 16 }),
+            Some(toggle),
+            "a heading's first pixel"
+        );
+        assert_eq!(click(&start, Point { left: 15, top: 16 }), Some(Action::Deselect), "beside it");
+        assert_eq!(
+            click(&start, Point { left: 1000, top: 400 }),
+            Some(Action::Deselect),
+            "the background"
+        );
         let selected = start.after(&held).expect("a task");
-        assert_eq!(click(&selected, spot(1000, 400)), None, "the details");
-        assert_eq!(click(&selected, spot(899, 400)), Some(Action::Deselect), "beside them");
+        assert_eq!(click(&selected, Point { left: 1000, top: 400 }), None, "the details");
+        assert_eq!(
+            click(&selected, Point { left: 899, top: 400 }),
+            Some(Action::Deselect),
+            "beside them"
+        );
     }
 
     // Goal: the board follows a drag pixel for pixel, a press that shakes is still a click, and a
@@ -238,23 +255,39 @@ mod tests {
         let shown = state();
         let scene = shown.scene(WINDOW);
         let mut pointer = Pointer::idle();
-        assert_eq!(pointer.drag(spot(5, 5)), None, "no press, no drag");
-        pointer.press(spot(100, 120), &scene);
-        assert_eq!(pointer.drag(spot(103, 117)), None, "a shake");
-        assert!(pointer.release(spot(103, 117), &scene).is_some(), "still a click");
-        pointer.press(spot(100, 120), &scene);
+        assert_eq!(pointer.drag(Point { left: 5, top: 5 }), None, "no press, no drag");
+        pointer.press(Point { left: 100, top: 120 }, &scene);
+        assert_eq!(pointer.drag(Point { left: 103, top: 117 }), None, "a shake");
+        assert!(pointer.release(Point { left: 103, top: 117 }, &scene).is_some(), "still a click");
+        pointer.press(Point { left: 100, top: 120 }, &scene);
         let pan = |left: i32, top: i32| Some(Action::Pan(Pan { left, top }));
-        assert_eq!(pointer.drag(spot(104, 120)), pan(4, 0), "from where it was pressed");
-        assert_eq!(pointer.drag(spot(104, 120)), None, "the mouse rests");
-        assert_eq!(pointer.drag(spot(90, 125)), pan(-14, 5), "from where it was last");
-        assert_eq!(pointer.release(spot(100, 120), &scene), None, "a drag is no click");
-        assert_eq!(pointer.drag(spot(0, 0)), None, "the drag is over");
-        pointer.press(spot(100, 120), &scene);
+        assert_eq!(
+            pointer.drag(Point { left: 104, top: 120 }),
+            pan(4, 0),
+            "from where it was pressed"
+        );
+        assert_eq!(pointer.drag(Point { left: 104, top: 120 }), None, "the mouse rests");
+        assert_eq!(
+            pointer.drag(Point { left: 90, top: 125 }),
+            pan(-14, 5),
+            "from where it was last"
+        );
+        assert_eq!(
+            pointer.release(Point { left: 100, top: 120 }, &scene),
+            None,
+            "a drag is no click"
+        );
+        assert_eq!(pointer.drag(Point { left: 0, top: 0 }), None, "the drag is over");
+        pointer.press(Point { left: 100, top: 120 }, &scene);
         pointer.lift();
-        assert_eq!(pointer.drag(spot(0, 0)), None, "the button went up outside the window");
+        assert_eq!(
+            pointer.drag(Point { left: 0, top: 0 }),
+            None,
+            "the button went up outside the window"
+        );
         let selected = shown.after(&Action::Select("a-held".to_owned())).expect("a task");
-        pointer.press(spot(1000, 400), &selected.scene(WINDOW));
-        assert_eq!(pointer.drag(spot(500, 400)), None, "a press on the details");
+        pointer.press(Point { left: 1000, top: 400 }, &selected.scene(WINDOW));
+        assert_eq!(pointer.drag(Point { left: 500, top: 400 }), None, "a press on the details");
     }
 
     // Goal: the wheel keeps what is under the cursor there over a whole gesture, to the half pixel
@@ -264,7 +297,7 @@ mod tests {
     // between them is the first one, grown with the zoom.
     #[test]
     fn many_small_steps_keep_the_cursors_place() {
-        let place = spot(300, 200);
+        let place = Point { left: 300, top: 200 };
         let turned = |shown: &State, turn: i32| {
             let scene = shown.scene(WINDOW);
             let action =
@@ -302,13 +335,13 @@ mod tests {
         let scene = shown.scene(WINDOW);
         let view = Shown { state: &shown, scene: &scene };
         let mut pointer = Pointer::idle();
-        let place = spot(300, 200);
+        let place = Point { left: 300, top: 200 };
         assert_eq!(pointer.turn(TURN_ZOOM - 1, place, view), None, "less than a step");
         let zoom_in = Some(Action::ZoomAt { percent: 104, place });
         assert_eq!(pointer.turn(1, place, view), zoom_in, "the rest of it");
         let out = Some(Action::ZoomAt { percent: 93, place });
         assert_eq!(pointer.turn(-2 * TURN_ZOOM, place, view), out, "two steps out");
-        let details = spot(1000, 200);
+        let details = Point { left: 1000, top: 200 };
         let down = Some(Action::ScrollDetails(2));
         assert_eq!(pointer.turn(-2 * TURN_LINE, details, view), down, "two lines down");
         assert_eq!(pointer.turn(TURN_LINE, details, view), Some(Action::ScrollDetails(-1)), "up");
@@ -323,8 +356,12 @@ mod tests {
     #[test]
     fn a_click_on_the_status_line_is_none() {
         let shown = state().after(&Action::ToggleCriticalPath).expect("valid");
-        assert_eq!(click(&shown, spot(700, 780)), None, "on the line");
-        assert_eq!(click(&shown, spot(700, 771)), Some(Action::Deselect), "above it");
+        assert_eq!(click(&shown, Point { left: 700, top: 780 }), None, "on the line");
+        assert_eq!(
+            click(&shown, Point { left: 700, top: 771 }),
+            Some(Action::Deselect),
+            "above it"
+        );
     }
 
     // Goal: each key does what it is for: the commands outside a search, and during one the text,

@@ -141,6 +141,15 @@ pub(crate) mod testing {
         }
     }
 
+    /// The steps of a long scalars file.
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct LongRun {
+        /// How many there are.
+        pub(crate) count: u32,
+        /// The one whose total differs.
+        pub(crate) spike: u32,
+    }
+
     impl ScalarsFile {
         /// A file for the test `test`, of two steps, in which each total of `names` goes from 2
         /// to 3 and the one mechanism, `floor`, activates 0 and 4 times.
@@ -161,9 +170,10 @@ pub(crate) mod testing {
             Self(path)
         }
 
-        /// A file for the test `test` of one total, `mass`, that is 2 in each of `count` steps but
-        /// one, `spike`, where it is 3.
-        pub(crate) fn long(test: &str, count: u32, spike: u32) -> Self {
+        /// A file for the test `test` of one total, `mass`, that is 2 in each step of `run` but
+        /// its spike, where it is 3.
+        pub(crate) fn long(test: &str, run: LongRun) -> Self {
+            let LongRun { count, spike } = run;
             assert!(spike > 1, "the first step gives the total to compare with");
             assert!(spike <= count, "the spike is one of the steps");
             let line = |step: u32| {
@@ -190,7 +200,7 @@ mod tests {
     use viewer_core::scalars::{Against, Quantity};
     use viewer_core::scene::{Curve, Item, Series, Size};
 
-    use super::testing::ScalarsFile;
+    use super::testing::{LongRun, ScalarsFile};
     use super::{COLUMNS_MAX, OpenScalars, ScalarsChoice};
     use crate::app::testing::Monospace;
     use crate::app::{Action, State, ViewKind};
@@ -251,7 +261,7 @@ mod tests {
     // shows. Method: 20 000 steps in the window's 640 columns, then in more columns than the most.
     #[test]
     fn a_long_file_is_drawn_in_bounded_points_with_its_spike() {
-        let file = ScalarsFile::long("scalars-long", 20_000, 12_345);
+        let file = ScalarsFile::long("scalars-long", LongRun { count: 20_000, spike: 12_345 });
         let state = State::initial().after(&Action::Scalars(file.drift())).expect("it opens");
         let open = state.scalars.as_ref().expect("the file is open");
         let size = Size { width: 640.0, height: 400.0 };

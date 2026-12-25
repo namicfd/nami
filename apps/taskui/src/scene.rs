@@ -306,13 +306,14 @@ fn lane_elements(
     viewport: Viewport,
 ) -> Vec<Element> {
     let folded = view.folded.contains(&lane.plan);
+    let cards = u32::try_from(lane.cards.len()).expect("a chart holds at most CELLS_MAX² cards");
     let heading = viewport.area(lane.heading).map(|area| Element {
         identifier: lane.plan.clone(),
         kind: Kind::Lane,
-        text: heading_text(lane, if folded { lane.cards.len() } else { 0 }),
+        text: heading_text(lane, if folded { cards } else { 0 }),
         area,
     });
-    let cards = lane.cards.iter().filter(|_| !folded).filter_map(|(card, place)| {
+    let elements = lane.cards.iter().filter(|_| !folded).filter_map(|(card, place)| {
         let area = viewport.area(*place)?;
         let selected = view.selected.as_ref() == Some(&card.task);
         let changed = view.changed.contains(&card.task);
@@ -321,12 +322,12 @@ fn lane_elements(
         let state = board::state_text(&card.state);
         Some(Element { identifier: card.task.clone(), kind, text: state, area })
     });
-    heading.into_iter().chain(cards).collect()
+    heading.into_iter().chain(elements).collect()
 }
 
 /// The heading of `lane`, of which `folded` cards are folded: its plan, and how many of its tasks
 /// have no card, as in `guardrails: 3 done`.
-fn heading_text(lane: &ChartLane, folded: usize) -> String {
+fn heading_text(lane: &ChartLane, folded: u32) -> String {
     let Hidden { done, later } = lane.hidden;
     let counts = [(folded, "folded"), (done, "done"), (later, "later")];
     let parts: Vec<String> = counts
