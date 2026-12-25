@@ -12,7 +12,8 @@
 //!
 //! [`Registers`] holds a row's averages and stages for any flux of the two face states: [`Plm`]
 //! gives it the LLF flux of a u, and the Burgers controls of `crate::burgers` their own fluxes. The
-//! Euler controls of `crate::euler` couple five rows, and share [`slope`] and [`shu_osher`].
+//! Euler controls of `crate::euler` couple five rows, and the shallow water ones of
+//! `crate::shallow_water` four; both share [`slope`] and [`shu_osher`].
 //!
 //! [`Doubled`] wraps a scheme and doubles its error against the exact solution: the control
 //! whose error ceiling must fail.

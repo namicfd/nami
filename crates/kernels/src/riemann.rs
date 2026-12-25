@@ -591,8 +591,9 @@ mod tests {
     /// The flag of `flux_flagged` for [`Misreported`] at velocity 2 along x, between the states
     /// of `face`, with the bounds `speeds` and the speed `speed`. `LocalLaxFriedrichs::flux`
     /// returns that result as it is when `speed` is its own, the larger magnitude of finite
-    /// bounds. For a bound that is not finite it returns nothing: in a checked build its
-    /// `debug_assert!` on the bound stops it first, and in every build `math::max` does.
+    /// bounds. For [`SignalSpeeds::UNBOUNDED`] it returns a false flag in every build. For any
+    /// other bound that is not finite it returns nothing: in a checked build its `debug_assert!`
+    /// on the bound stops it, and in a build without debug assertions `math::max` does.
     fn checks_pass(face: Face, speeds: SignalSpeeds, speed: f64) -> bool {
         llf_flag_with(face, &misreported(2.0, speeds), speed)
     }
@@ -946,8 +947,10 @@ mod tests {
     // ranges, so that only the magnitude falls short: the states 3 and 1 have the speeds 6 and 2,
     // which the fan [−6, 6] holds, and the bounds 7 and 3, which its magnitude 6 reaches only
     // on the right. For right bounds the flag is true, and there `Hlle::flux` returns
-    // `hlle_flagged`'s flux and flag bit for bit. A bound that is not finite stops HLLE in
-    // every build, in `math::max`. Bounds that miss one side's signal range are in
+    // `hlle_flagged`'s flux and flag bit for bit. For `SignalSpeeds::UNBOUNDED` HLLE's
+    // flag is false in every build. Any other bound that is not finite stops HLLE: in a checked
+    // build in its `debug_assert!` on the bound, and in a build without debug assertions in
+    // `math::max`. Bounds that miss one side's signal range are in
     // `a_fan_narrower_than_one_sides_range_trips_the_row_backstop`.
     #[test]
     fn understated_hlle_bounds_trip_the_row_backstop() {

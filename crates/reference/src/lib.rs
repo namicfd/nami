@@ -5,8 +5,9 @@
 //! implementing that feature. The modules hold the references of milestone M0
 //! (`docs/exec-plans/active/m0-advection/plan.md`), for Burgers' equation of M1
 //! (`docs/exec-plans/active/m1-burgers/plan.md`), for the Euler equations of M2
-//! (`docs/exec-plans/active/m2-euler/plan.md`) and, so far without their smooth problems, for the
-//! shallow water equations of M3 (`docs/exec-plans/active/m3-shallow-water/plan.md`):
+//! (`docs/exec-plans/active/m2-euler/plan.md`) and, so far without the steady flow over a bump and
+//! the wave on a slope, for the shallow water equations of M3
+//! (`docs/exec-plans/active/m3-shallow-water/plan.md`):
 //!
 //! - [`thresholds`]: every test tolerance, as a documented constant;
 //! - [`contract`]: one contract per equation system (ADR-0042): the [`contract::Scheme`] trait that
