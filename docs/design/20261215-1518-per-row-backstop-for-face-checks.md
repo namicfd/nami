@@ -11,7 +11,8 @@
   ADR-20261222-1352 ended
 - Changed: 2026-12-24, #1278, ruled by the maintainer: Enforcement, Tests, names a test that sees
   `LocalLaxFriedrichs::flux` itself return a false flag, where it said that none does
-- Changed: 2026-12-25, #1292, ruled by the maintainer: Consequences, the message names the cell too
+- Changed: 2026-12-25, #1292, ruled by the maintainer: Consequences, the message names the cell too;
+  the ruling is the approval of #1292 itself
 
 ## Context
 
