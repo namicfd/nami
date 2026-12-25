@@ -23,8 +23,9 @@
 //!   the window ¼ ≤ x ≤ ¾ alone, which no characteristic from a boundary reaches. The scheme's own
 //!   signals do, and add at most `crate::thresholds::SHALLOW_WATER_WINDOW_SHARE` of the error.
 //!
-//! The steady flow passes a source that is kept from a step's first stage, so the wave on a slope
-//! is the one that tests a source that moves with the water.
+//! The steady flow passes a scheme that changes nothing, and a source that is kept from a step's
+//! first stage. So the wave on a slope is the one that catches both, and the one that tests a
+//! source that moves with the water.
 //!
 //! The exact averages are in `super::waves` and `super::bed`. The errors are L1 distances to them,
 //! summed over the four variables. The checks, each a [`ShallowWaterCheck`] of its own per

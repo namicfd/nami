@@ -1082,8 +1082,8 @@ pub const SHALLOW_WATER_STEADY_QUADRATURE_COEFFICIENT: f64 = 0.31;
 ///   interval, 3/32 of either distance: 2 · 0.21 (3/32)¹⁶/(1 − 3/32) < 2 · 10⁻¹⁷, or 0.2, and three
 ///   such means weigh 0.6.
 ///
-/// That is 18 u, or 9 ε, and 10 covers it. A slope of another fall, or a shift that does not match
-/// the velocity it gives, misses by 10⁻⁴ or more.
+/// That is 18 u, or 9 ε, and 10 covers it. A bed whose fall g s is wrong by δ puts the
+/// balance out by ½ Δx² δ h. With h ≥ 1/g that is above 7 · 10⁻⁴ |δ| Δx.
 pub const SHALLOW_WATER_SLOPE_BALANCE_ROUNDING: f64 = 10.0;
 
 /// The largest share of the error of the wave on a slope in its window that the boundaries may
@@ -1198,7 +1198,7 @@ pub struct ShallowWaterCeilings {
 /// | minmod | LLF | SSP-RK3 | 2.1613 | 0.9957 | 0.1070 | 0.2675 |
 /// | minmod | HLLE | SSP-RK2 | 1.4537 | 1.0295 | 0.0651 | 0.2772 |
 /// | minmod | HLLE | SSP-RK3 | 1.4524 | 0.9957 | 0.0651 | 0.2674 |
-/// | van Leer | LLF | SSP-RK2 | 0.6119 | 0.4473 | 0.0222 | 0.1312 |
+/// | van Leer | LLF | SSP-RK2 | 0.6119 | 0.4473 | 0.0223 | 0.1312 |
 /// | van Leer | LLF | SSP-RK3 | 0.6069 | 0.3899 | 0.0222 | 0.1111 |
 /// | van Leer | HLLE | SSP-RK2 | 0.4653 | 0.4473 | 0.0153 | 0.1312 |
 /// | van Leer | HLLE | SSP-RK3 | 0.4602 | 0.3899 | 0.0153 | 0.1111 |
@@ -4629,9 +4629,9 @@ mod tests {
 
     // Goal: each measured shallow water ceiling is what ADR-20261215-2128 records: 1.5 times the
     // largest error · N² of `reference`'s own control with the row's limiter, Riemann solver and
-    // integrator on each smooth wave at N = 64, 128 and 256, rounded up to three decimals, so a
-    // change to a control or a constant fails. Method: re-measure each control, and compare the
-    // rounded value bitwise with the one row of the table.
+    // integrator on each smooth wave over a flat bed at N = 64, 128 and 256, rounded up to three
+    // decimals, so a change to a control or a constant fails. Method: re-measure each control, and
+    // compare the rounded value bitwise with the one row of the table.
     #[test]
     fn the_shallow_water_measured_ceilings_match_their_controls() {
         let mut differing = Vec::new();
@@ -4662,7 +4662,7 @@ mod tests {
         let row = rows.next().expect("every control has a row");
         assert!(rows.next().is_none(), "{limiter:?}, {solver:?}, {integrator:?} has one row");
         let ShallowWaterCeilings { shear, simple, .. } = *row;
-        for (wave, recorded) in WaterWave::ALL.into_iter().zip([shear, simple]) {
+        for (wave, recorded) in WaterWave::OVER_A_FLAT_BED.into_iter().zip([shear, simple]) {
             let scaled = water_scaled_errors::<WaterPlm<L, I, F>>(wave);
             let largest = scaled.into_iter().fold(0.0, larger);
             let ceiling = (ERROR_CEILING_FACTOR * largest * 1000.0).ceil() / 1000.0;
@@ -4785,6 +4785,7 @@ mod tests {
         assert!(most <= recorded, "K covers Simpson's term, {most}");
         assert!(1.01 * most >= recorded, "and no more than 1 % beyond it");
     }
+
     // Goal: each measured shallow water ceiling over a bed that is not flat is what
     // ADR-20261215-2128 records: 1.5 times the largest error · N² of `reference`'s own control with
     // the row's limiter, Riemann solver and integrator on the steady flow and on the wave on a

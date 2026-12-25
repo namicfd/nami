@@ -44,11 +44,11 @@ use crate::contract::{
 use crate::euler::controls::{AsDeclared, Ends, ReflectingHigh, ReflectingLow};
 use crate::euler::exact::{Piece, larger};
 use crate::thresholds::{
-    COURANT_NUMBER, SHALLOW_WATER_ANCHOR_UNIT, SHALLOW_WATER_EXACT_AVERAGE_ROUNDING,
-    SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING, SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT,
-    SHALLOW_WATER_SLOPE_BALANCE_ROUNDING, SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING,
-    SHALLOW_WATER_STEADY_BERNOULLI_ROUNDING, SHALLOW_WATER_STEADY_QUADRATURE_COEFFICIENT,
-    SHALLOW_WATER_WINDOW_SHARE,
+    COURANT_NUMBER, ERROR_CEILING_FACTOR, SHALLOW_WATER_ANCHOR_UNIT,
+    SHALLOW_WATER_EXACT_AVERAGE_ROUNDING, SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING,
+    SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT, SHALLOW_WATER_SLOPE_BALANCE_ROUNDING,
+    SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING, SHALLOW_WATER_STEADY_BERNOULLI_ROUNDING,
+    SHALLOW_WATER_STEADY_QUADRATURE_COEFFICIENT, SHALLOW_WATER_WINDOW_SHARE,
 };
 
 /// The properties of a donor-cell shallow water row, which runs with both boundary types and keeps
@@ -784,10 +784,11 @@ fn plm_passes<L: Slope, I: Stages>() {
 // Goal: every check that a row of order 1 or 2 runs passes a correct scheme, so a ceiling, an order
 // or a margin that fails everything is caught, and the controls keep every depth positive on every
 // problem. Method: donor cell with LLF, HLLE and Godunov's flux, and PLM with each limiter and each
-// of LLF and HLLE under SSP-RK2 and SSP-RK3, each against every check that its properties select:
-// the generic and the boundary ones, the lake at rest, those against the exact Riemann solutions,
-// and those on the smooth waves. The controls share nothing and each is deterministic, so a thread
-// for donor cell and one for each limiter and integrator change the test's time alone.
+// of LLF and HLLE under SSP-RK2 and SSP-RK3, each against every check that its properties select
+// but those over a bed, which `every_bed_control_passes_every_check_of_its_properties` runs: the
+// generic and the boundary ones, the lake at rest, those against the exact Riemann solutions, and
+// those on the smooth waves. The controls share nothing and each is deterministic, so a thread for
+// donor cell and one for each limiter and integrator change the test's time alone.
 #[test]
 fn every_smooth_control_passes_every_check_of_its_properties() {
     let finished = thread::scope(|scope| {
@@ -959,10 +960,13 @@ fn fails_the_order<S: ShallowWaterScheme>(wave: SmoothWave, formal_order: u8, me
 
 // Goal: the observed-order check catches a scheme below the order it claims, with each of its three
 // ratios: first order's, minmod's second order's and the other limiters' second order's. Method: on
-// each wave the no-op, of order 0, fails a first-order claim, and donor cell with HLLE, of order 1,
-// a second-order claim with minmod, van Leer and MC. And PLM with minmod, whose shortfall δ is the
-// larger, fails MC's claim on the shear wave, which tells the two second-order ratios apart. The
-// controls pass their own claims (`every_smooth_control_passes_every_check_of_its_properties`).
+// each solution donor cell without a flux, of order 0, fails a first-order claim, and with HLLE, of
+// order 1, a second-order claim with minmod, van Leer and MC. Without a flux it changes nothing
+// over a flat bed, but still applies the force of one that is not flat:
+// `a_scheme_that_changes_nothing_fails_on_the_slope_alone` has the one without either. And PLM with
+// minmod, whose shortfall δ is the larger, fails MC's claim on the shear wave, which tells the two
+// second-order ratios apart. The controls pass their own claims
+// (`every_smooth_control_passes_every_check_of_its_properties`).
 #[test]
 fn a_scheme_below_its_claimed_order_fails_the_order_check() {
     for wave in SmoothWave::ALL {
@@ -1503,6 +1507,100 @@ fn every_bed_control_passes_every_check_of_its_properties() {
     holds_for_every_family::<PassesOverABed>();
 }
 
+/// Asserts that the averages of the control `S`, with twice their error, are above the ceiling over
+/// each bed of the row with `properties` and `solver`, at one N at least.
+fn twice_the_error_fails<S: ShallowWaterScheme>(properties: &Properties, solver: RiemannSolver) {
+    let Properties { formal_order, method, .. } = *properties;
+    let selected = bed_checks(properties, solver);
+    for wave in SmoothWave::OVER_A_BED {
+        let check = ShallowWaterCheck::ErrorCeiling { wave, formal_order, method, solver };
+        assert!(selected.contains(&check), "the row selects {check}");
+        let verdicts = super::smooth::RESOLUTIONS.map(|cells| {
+            let run = SmoothRun::new(wave, cells);
+            let (averages, exact) = (smooth_averages_of::<S>(run), run.exact());
+            let doubled = [0, 1, 2, 3].map(|part| -> Box<[f64]> {
+                let pairs = averages[part].iter().zip(&exact[part]);
+                pairs.map(|(average, truth)| truth + 2.0 * (average - truth)).collect()
+            });
+            ceiling_verdict(check, run, doubled.each_ref().map(|row| &**row))
+        });
+        let above = |failure: &ShallowWaterFailure| failure.message.contains("above the ceiling");
+        assert!(
+            verdicts.iter().any(|verdict| verdict.as_ref().is_err_and(above)),
+            "{method} with {solver:?}: twice the error on the {} passes at every N",
+            wave.label(),
+        );
+    }
+}
+
+/// Claims that twice the error of each PLM control is above its row's ceilings over a bed.
+struct FailsWithTwiceTheError;
+
+impl Claim for FailsWithTwiceTheError {
+    /// Order 1 has no ceiling over a bed, so none can fail it.
+    fn donor_cell() {
+        let run = SmoothRun::new(SmoothWave::Slope, 64);
+        let exact = run.exact();
+        let rows = exact.each_ref().map(|row| &**row);
+        for solver in [Llf::SOLVER, Hlle::SOLVER] {
+            let none = error_ceiling_on_averages(&DONOR_CELL, solver, run, rows)
+                .expect_err("order 1 has no ceiling over a bed");
+            assert!(none.message.contains("no error ceiling"), "it says so: {none}");
+        }
+        assert_eq!(DONOR_CELL.formal_order, 1, "donor cell is of order 1");
+    }
+
+    fn plm<L: Slope, I: Stages>() {
+        let properties = plm_properties::<L, I>();
+        assert_eq!(properties.formal_order, 2, "PLM is of order 2");
+        assert_ne!(Llf::SOLVER, Hlle::SOLVER, "each solver has a ceiling of its own");
+        twice_the_error_fails::<Plm<L, I, Llf>>(&properties, Llf::SOLVER);
+        twice_the_error_fails::<Plm<L, I, Hlle>>(&properties, Hlle::SOLVER);
+    }
+}
+
+// Goal: each ceiling over a bed catches a scheme that converges at the right order with too large
+// an error (ADR-0007), so one that is too high, or read from another column of the table, is
+// caught. Method: the exact averages plus twice the error of each PLM control. The ceiling is 1.5
+// times the control's largest error · N², so twice the error is above it at the N of that largest
+// one, for both solutions and every row. The controls themselves pass
+// (`every_bed_control_passes_every_check_of_its_properties`).
+#[test]
+fn twice_the_error_fails_each_ceiling_over_a_bed() {
+    const { assert!(ERROR_CEILING_FACTOR < 2.0, "twice the error is above the ceiling") };
+    holds_for_every_family::<FailsWithTwiceTheError>();
+}
+
+/// Asserts that the control `S`, which changes nothing, fails every check on the wave on a slope
+/// that a row with `properties` and `solver` runs, and none on the steady flow.
+fn fails_on_the_slope_alone<S: ShallowWaterScheme>(properties: &Properties, solver: RiemannSolver) {
+    let selected = bed_checks(properties, solver);
+    let expected: Vec<ShallowWaterCheck> =
+        selected.iter().copied().filter(|check| check.wave() == Some(SmoothWave::Slope)).collect();
+    assert_eq!(2 * expected.len(), selected.len(), "each solution has the same checks");
+    let failures = check_shallow_water_bed::<S>(properties, solver);
+    let failed: Vec<ShallowWaterCheck> = failures.iter().map(|failure| failure.check).collect();
+    assert_eq!(failed, expected, "{} with {solver:?}: {failures:?}", properties.method);
+}
+
+// Goal: a scheme that changes nothing is caught over a bed. The steady flow cannot catch it, since
+// the exact averages do not move, so the wave on a slope has to (ADR-0042, point 2). Method: donor
+// cell, and PLM with minmod and SSP-RK2, with neither a flux nor the bed's force. Each fails the
+// order on the wave on a slope, and PLM the ceiling there too. Neither fails on the steady flow,
+// where the averages keep their bits and so have no error.
+#[test]
+fn a_scheme_that_changes_nothing_fails_on_the_slope_alone() {
+    type Nothing = DonorCell<Still, AsDeclared, NoForce>;
+    fails_on_the_slope_alone::<Nothing>(&DONOR_CELL, Llf::SOLVER);
+    let second = plm_properties::<Minmod, Rk2>();
+    fails_on_the_slope_alone::<Plm<Minmod, Rk2, Still, NoForce>>(&second, Llf::SOLVER);
+    let run = SmoothRun::new(SmoothWave::Slope, 64);
+    let (kept, initial) = (smooth_averages_of::<Nothing>(run), run.initial());
+    for (row, variable) in kept.iter().zip(ShallowWaterVariable::ALL) {
+        assert_eq!(&**row, initial.averages(variable), "{variable:?} does not change");
+    }
+}
+
 /// Claims that the controls without the bed's force fail the order over both beds.
 struct FailsWithoutASource;
 
@@ -1531,7 +1629,7 @@ impl Claim for FailsWithoutASource {
 // Goal: a scheme whose water does not feel the bed is caught by the order on each of the two
 // solutions (the plan, `m3-reference-bed`, Negative controls). Method: donor cell and PLM, each
 // limiter, solver and integrator, without the source. Their errors do not shrink: the finest pair's
-// ratio is 0.99 to 1.01, where order 1 needs 1.866. With the source the same code passes
+// ratio is 0.99 to 1.00, where order 1 needs 1.866. With the source the same code passes
 // (`every_bed_control_passes_every_check_of_its_properties`).
 #[test]
 fn a_control_without_the_bed_source_fails_the_order_over_both_beds() {
