@@ -39,7 +39,7 @@
         "nami_lints::the_nightly_has_str_trim_prefix",
         "xtask::dylint::tests::the_lints_run_on_the_apps"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "taskui-scaffold",
