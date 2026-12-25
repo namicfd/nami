@@ -137,7 +137,10 @@ fn open_arguments<Arguments>(arguments: Arguments) -> Option<OpenArguments>
 where
     Arguments: Iterator<Item = String>,
 {
-    match arguments.skip(1).take(3).collect::<Vec<String>>().as_slice() {
+    // One more than the longest form takes, so that an argument too many is seen and refused.
+    // #[gamma::skip(literal.int_increment, reason = "any argument too many is refused")]
+    let read_max = 3;
+    match arguments.skip(1).take(read_max).collect::<Vec<String>>().as_slice() {
         [command] if command == "open" => Some(OpenArguments { script: None }),
         [command, script] if command == "open" && !script.is_empty() => {
             Some(OpenArguments { script: Some(script.clone()) })
@@ -153,7 +156,10 @@ fn run_paths<Arguments>(arguments: Arguments) -> Option<(String, String)>
 where
     Arguments: Iterator<Item = String>,
 {
-    let given: Vec<String> = arguments.skip(1).take(4).collect();
+    // One more than the longest form takes, so that an argument too many is seen and refused.
+    // #[gamma::skip(literal.int_increment, reason = "any argument too many is refused")]
+    let read_max = 4;
+    let given: Vec<String> = arguments.skip(1).take(read_max).collect();
     let [command, script, directory] = given.as_slice() else {
         return None;
     };
@@ -174,7 +180,10 @@ fn render_path<Arguments>(arguments: Arguments) -> Result<String, &'static str>
 where
     Arguments: Iterator<Item = String>,
 {
-    match arguments.skip(1).take(3).collect::<Vec<String>>().as_slice() {
+    // One more than the longest form takes, so that an argument too many is seen and refused.
+    // #[gamma::skip(literal.int_increment, reason = "any argument too many is refused")]
+    let read_max = 3;
+    match arguments.skip(1).take(read_max).collect::<Vec<String>>().as_slice() {
         [command, output] if command == "render" && !output.is_empty() => Ok(output.clone()),
         [command, _] if command == "render" => Err(EMPTY_PATH),
         _ => Err(USAGE),
@@ -243,6 +252,16 @@ mod tests {
             &["viewer", "open", "steps.txt", "more"],
         ] {
             assert_eq!(given(refused), None, "{refused:?}");
+        }
+    }
+
+    // Goal: a lone word that is not `open`, such as another command without its paths, is not
+    // taken for `viewer open`. Method: read four such words.
+    #[test]
+    fn a_lone_word_that_is_not_open_is_not_taken_for_it() {
+        for word in ["render", "run", "opens", ""] {
+            let given = ["viewer", word].map(str::to_owned);
+            assert_eq!(open_arguments(given.into_iter()), None, "{word:?}");
         }
     }
 }

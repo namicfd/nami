@@ -11,6 +11,8 @@
 - Changed: 2026-12-24, #1251, ruled by the maintainer: the Summary, Context, points 4 and 5,
   Enforcement and Consequences: no test runs cargo-nextest or a cargo that links, so neither
   cargo-nextest nor `cc` is on a test's `PATH`
+- Changed: 2026-12-25, #1307, ruled by the maintainer: point 4 and Consequences:
+  a doc example links on Linux, as `bazel/c_tool.sh` names its `bash` by path and runs no `env`
 
 ## Context
 
@@ -60,7 +62,8 @@ GNU coreutils, glibc and the Ubuntu git.
    pinned packages. On macOS it is the image's, which rules_cc detects. No test's cargo links a
    binary, so no wrapper puts a `cc` on a test's `PATH`. A test that comes to need one gets the
    compiler of the build's C toolchain, as a declared input. rules_rust names that compiler to a
-   doc test's rustdoc by its path. No doc example links today, and on Linux one would fail (#1256).
+   doc test's rustdoc by its path. A doc example links with it, as `CellSlice`'s
+   in `crates/base` does.
 5. **macOS: the Rust tools and git pinned, the base the image's.** On the macOS jobs' aarch64
    macOS, the wrappers give a test the same pinned Rust tools as on Linux: rules_rust's
    aarch64-apple-darwin toolchains through rustup 1.29.3, each by sha256. git comes from the pinned
@@ -102,7 +105,7 @@ for compiled tests (2026-12-06, on #588).
   targets in `bazel query`, though not what `bazel test //...` runs.
 - On Linux, every Rust link action of the build uses the pinned gcc, binutils and C library files;
   their programs load the host's glibc, and their wrapper, `bazel/c_tool.sh`, runs the base's
-  `env` and `bash` (`bazel/README.md`, Known limits).
+  `bash` (`bazel/README.md`, Known limits).
 - On macOS, a new runner image can change the base programs that the tests run and the clang that
   the build links with. The macOS Bazel cache is keyed by the image (ADR-20261205-1214, point 6),
   so a new image starts a new cache, but within one image those programs are pinned by nothing.
