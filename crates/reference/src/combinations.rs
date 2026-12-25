@@ -50,13 +50,13 @@ pub struct Row {
     /// The Courant number ν up to which the row's doc comment proves every claim of the row, in
     /// (0, 1]: the largest the solver may step the combination at. ν is Δt |a| / Δx
     /// for linear advection, Δt max |ū| / Δx for Burgers' equation and Δt max(|ū| + c) / Δx for
-    /// the Euler equations, with the maximum over the state each step starts from. An Euler row
-    /// claims no bound on its solution, and its limit is the one that its doc comment proves on
-    /// the linearised system.
+    /// the Euler and the shallow water equations, with the maximum over the state each step starts
+    /// from. A row of either system claims no bound on its solution, and its limit is the one that
+    /// its doc comment proves on the linearised system.
     pub courant_limit: f64,
 }
 
-/// The supported combinations, one row each: M0's row first, then M0b's, M1's and M2's.
+/// The supported combinations, one row each: M0's row first, then M0b's, M1's, M2's and M3's.
 ///
 /// M0 has one (`M0_ROW`). M0b (`docs/exec-plans/active/m0b-higher-order/plan.md`, open
 /// question 2, option (b)) adds thirteen: donor cell with HLLE under forward Euler
@@ -70,8 +70,13 @@ pub struct Row {
 /// limiter and each of the three under SSP-RK2 or SSP-RK3 (`burgers_plm`). M2
 /// (`docs/exec-plans/active/m2-euler/plan.md`, `m2-reference-rows`) adds twenty-one for the Euler
 /// equations, paired the same way, with HLLC in the place of the exact solver: donor cell
-/// (`euler_donor_cell`) and PLM (`euler_plm`).
-pub const TABLE: [Row; 56] = [
+/// (`euler_donor_cell`) and PLM (`euler_plm`). M3
+/// (`docs/exec-plans/active/m3-shallow-water/plan.md`, `m3-reference-rows`) adds fourteen for the
+/// shallow water equations over a bed, paired the same way, with LLF or HLLE between the states of
+/// hydrostatic reconstruction: donor cell (`shallow_water_donor_cell`) and PLM
+/// (`shallow_water_plm`). It has no row without the hydrostatic step, which changes nothing over a
+/// flat bed, and without which either flux is wrong over any other bed.
+pub const TABLE: [Row; 70] = [
     M0_ROW,
     DONOR_CELL_HLLE_ROW,
     plm(Limiter::Minmod, "LLF", SspRungeKutta::Two),
@@ -128,6 +133,20 @@ pub const TABLE: [Row; 56] = [
     euler_plm(Limiter::MonotonizedCentral, "HLLE", SspRungeKutta::Three),
     euler_plm(Limiter::MonotonizedCentral, "HLLC", SspRungeKutta::Two),
     euler_plm(Limiter::MonotonizedCentral, "HLLC", SspRungeKutta::Three),
+    shallow_water_donor_cell("hydrostatic LLF"),
+    shallow_water_donor_cell("hydrostatic HLLE"),
+    shallow_water_plm(Limiter::Minmod, "hydrostatic LLF", SspRungeKutta::Two),
+    shallow_water_plm(Limiter::Minmod, "hydrostatic LLF", SspRungeKutta::Three),
+    shallow_water_plm(Limiter::Minmod, "hydrostatic HLLE", SspRungeKutta::Two),
+    shallow_water_plm(Limiter::Minmod, "hydrostatic HLLE", SspRungeKutta::Three),
+    shallow_water_plm(Limiter::VanLeer, "hydrostatic LLF", SspRungeKutta::Two),
+    shallow_water_plm(Limiter::VanLeer, "hydrostatic LLF", SspRungeKutta::Three),
+    shallow_water_plm(Limiter::VanLeer, "hydrostatic HLLE", SspRungeKutta::Two),
+    shallow_water_plm(Limiter::VanLeer, "hydrostatic HLLE", SspRungeKutta::Three),
+    shallow_water_plm(Limiter::MonotonizedCentral, "hydrostatic LLF", SspRungeKutta::Two),
+    shallow_water_plm(Limiter::MonotonizedCentral, "hydrostatic LLF", SspRungeKutta::Three),
+    shallow_water_plm(Limiter::MonotonizedCentral, "hydrostatic HLLE", SspRungeKutta::Two),
+    shallow_water_plm(Limiter::MonotonizedCentral, "hydrostatic HLLE", SspRungeKutta::Three),
 ];
 
 /// M0's row (`docs/exec-plans/active/m0-advection/plan.md`, `reference-suite`): linear advection
@@ -542,6 +561,153 @@ const fn euler_plm(
     Row { combination, properties, courant_limit: 0.5 }
 }
 
+/// The row of the shallow water equations over a bed with donor cell, the `riemann_solver` flux
+/// (`hydrostatic LLF` or `hydrostatic HLLE`) and forward Euler, on a Cartesian mesh with periodic
+/// or outflow boundaries. Its Courant limit is 1.
+///
+/// The step is Δt = ν Δx / s with s = max(|ū| + c) over the averages it starts from, c = √(gh), and
+/// u the velocity normal to the faces. At a face, hydrostatic reconstruction (Audusse, Bouchut,
+/// Bristeau, Klein and Perthame 2004) puts both states over the higher of their two beds, b* =
+/// max(`b_L`, `b_R`), and takes the depth h* = h − (b* − b) on each side. LLF or HLLE is then the
+/// flux between the two, over the M3 plan's bounds λ⁻ and λ⁺ on the fan, and the cell's momentum
+/// gains the plan's source S. With η = h + b the surface level, and h, b and h* at the cell's own
+/// side of its high and low face:
+///
+/// S = ½g `h*`²(high) − ½g `h*`²(low) − ½g (h(high) + h(low)) (η(high) − η(low)).
+///
+/// - **Well balanced.** In a lake at rest u = v = 0 and η is uniform, so h* = η − b* is one depth
+///   on both sides of a face. Each flux is consistent, so it is that depth's pressure ½g `h*`² in
+///   the momentum and 0 in h and hv. Donor cell has η(high) = η(low), so S is the difference of the
+///   two faces' pressures, which is the difference of their fluxes, and the step changes nothing in
+///   exact arithmetic. `crate::thresholds::SHALLOW_WATER_LAKE_ROUNDING` counts what rounding adds.
+/// - **Formal order 1.** On smooth data h* = h − (b* − b) with b* − b a Lipschitz function of the
+///   position times Δx, so both states at a face differ from its state by O(Δx). Each flux is the
+///   mean of the two states' own fluxes less a dissipation times their jump, so those of h and hv
+///   are consistent to first order, as [`euler_donor_cell`]'s are, and so is the dissipation in hu.
+///   The mean of the two pressures ½g `h*`² at a face, less that of the cell's own side, is ±½ g h*
+///   times the jump of η across the face, with h* the mean of the two depths. So in the momentum
+///   the pressures and S together leave g h (ηᵢ₊₁ − ηᵢ₋₁)/2 to leading order, which is Δx g h
+///   ∂η/∂x, the gradient of the pressure and the bed's force. Forward Euler is first order. On the
+///   shear wave the leading error is derived, per flux
+///   (`crate::thresholds::SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF` and its HLLE neighbour), and
+///   picks the row's error ceiling.
+/// - **Neither monotone nor TVD.** Both are properties of a scalar law: the exact solution itself
+///   leaves the range of its initial data, as the depth does between the two shocks of the plan's
+///   problem of that name, 1.167 from 1 and 0.5. `crate::checks::select` refuses either claim for a
+///   system.
+/// - **Courant limit 1, on the linearised system.** Take water and a bed that differ little from a
+///   uniform state over a flat bed. Without the bed's part, h, hu and hv obey ∂U/∂t + A ∂U/∂x = 0,
+///   where A has the eigenvalues a = u − c, u and u + c, and s = |u| + c.
+///   - The bed adds a term that does not depend on the water. b keeps its value, since its flux is
+///     0 and it has no source, so b* − b is a fixed small number on each side of each face. To
+///     first order the states h* are the water's own less that number, and so each flux is that
+///     over a flat bed and a fixed term, while S is g h (b*(low) − b*(high)), with the uniform
+///     state's h. So the difference of two solutions over one bed obeys the scheme over a flat bed,
+///     and the bed changes no bound on ν.
+///   - Over a flat bed h* = h and S = 0, and the scheme has the form of [`euler_donor_cell`]'s: the
+///     flux is ½ A (`U_L` + `U_R`) − ½ D (`U_R` − `U_L`), with an eigenvalue d of D per field, and
+///     each field moves by itself, by the convex combination derived there, for ν ≤ s / max d where
+///     |a| ≤ d ≤ s.
+///   - LLF: as both states tend to the uniform one, the two-rarefaction depth `h_RR` tends to
+///     (4c)²/(16g) = h, and so does the plan's ĥ between it and the lesser depth. So λ⁻ and λ⁺ tend
+///     to u − c and u + c, and d = max(|λ⁻|, |λ⁺|) = s for every field.
+///   - HLLE: with b⁻ = min(0, u − c) and b⁺ = max(0, u + c), d = ((b⁺ + b⁻) a − 2 b⁺ b⁻) / (b⁺ −
+///     b⁻), which lies in [|a|, s] for a in [b⁻, b⁺], as derived there, and is s for the faster
+///     gravity wave.
+///   - Both have d = s for the faster gravity wave, |a| = s, so the limit is 1. It is reached: the
+///     data (−1)ⁱ in that field is multiplied by 1 − 2ν in each step, and grows for ν > 1.
+///
+/// Since b* ≥ b, h* ≤ h, and the reconstruction raises neither state's |u| + c. Nothing here is
+/// proven of the nonlinear scheme at a strong shock or a steep bed, where the fan's bound can
+/// exceed s, and a face's own Courant number ν. `reference`'s controls keep every depth positive on
+/// the plan's reference problems at the runs' ν = `crate::thresholds::COURANT_NUMBER` = 0.45
+/// (`crate::shallow_water`), below the limit.
+const fn shallow_water_donor_cell(riemann_solver: &'static str) -> Row {
+    let properties = Properties {
+        system: System::ShallowWater,
+        monotone: false,
+        tvd: false,
+        well_balanced: true,
+        boundaries: &[Boundary::Periodic, Boundary::Outflow],
+        ..M0_ROW.properties
+    };
+    assert!(properties.formal_order == 1, "donor cell is first order");
+    assert!(
+        matches!(properties.method, Method::DonorCellForwardEuler),
+        "the row's method is donor cell with forward Euler",
+    );
+    Row { combination: shallow_water_combination(riemann_solver), properties, courant_limit: 1.0 }
+}
+
+/// The name of the shallow water equations with donor cell, the `riemann_solver` flux and forward
+/// Euler. The system is `Shallow`: in lower case, the name of the example that runs it.
+const fn shallow_water_combination(riemann_solver: &'static str) -> Combination<'static> {
+    assert!(
+        matches!(riemann_solver.as_bytes(), b"hydrostatic LLF" | b"hydrostatic HLLE"),
+        "a shallow water row's Riemann solver is hydrostatic LLF or hydrostatic HLLE",
+    );
+    Combination {
+        system: "Shallow",
+        riemann_solver,
+        boundaries: "periodic and outflow",
+        ..M0_ROW.combination
+    }
+}
+
+/// The row of the shallow water equations over a bed with PLM with `limiter`, the `riemann_solver`
+/// flux (`hydrostatic LLF` or `hydrostatic HLLE`) and `integrator`, on a Cartesian mesh with
+/// periodic or outflow boundaries, named as [`plm`] names advection's. Its Courant limit is ½.
+///
+/// The slopes are those of h, u, v and b, each limited by itself, and the face states that they
+/// give go through [`shallow_water_donor_cell`]'s hydrostatic reconstruction, flux and source, with
+/// its notation.
+///
+/// - **Well balanced.** In a lake at rest the differences of b are those of h negated, and each
+///   limiter is odd, so the slopes of h and b are opposite and η keeps its level at both faces of
+///   every cell. So again h* = η − b* on both sides of a face, the last term of S is 0, and each
+///   stage changes nothing in exact arithmetic, nor does a combination of stages.
+/// - **Formal order 2.** Away from the extrema of smooth data each slope is q′ Δx + O(Δx²), so both
+///   states at a face are its state up to O(Δx²), h* among them, as b* − b is O(Δx²) there, and the
+///   fluxes of h and hv and the dissipation in hu are second order, as [`euler_plm`]'s are. By
+///   [`shallow_water_donor_cell`]'s argument, the pressures and S together leave g h times the
+///   difference of the mean levels ½ (`η_L` + `η_R`) at the cell's two faces. Each mean is the
+///   level at its face plus Δx² times a smooth function, so the difference is Δx ∂η/∂x + O(Δx³). S
+///   is evaluated in every stage, from that stage's own water, so SSP-RK2 and SSP-RK3 are second
+///   and third order in time. The order shortfalls are [`plm`]'s, per limiter, and the measured
+///   ceilings are per limiter, solver and integrator
+///   (`crate::thresholds::ERROR_CEILINGS_SHALLOW_WATER_PLM`).
+/// - **Neither monotone nor TVD,** as [`shallow_water_donor_cell`] says.
+/// - **Courant limit ½, on the linearised system** of [`shallow_water_donor_cell`].
+///   - The bed again adds a term that does not depend on the water: to first order the slope of h
+///     enters the first two terms of S and the last with opposite signs, and drops out, so S is g h
+///     (b*(low) − b*(high)) as there.
+///   - Over a flat bed a forward-Euler stage is, in each field, [`euler_plm`]'s convex combination
+///     of the field's values in four face states, with weights ½ − ½ λ (d ± a) and ½ λ (d ± a), as
+///     that derivation uses only that a cell's average is the mean of its two face states and that
+///     |a| ≤ d ≤ s. So ν ≤ ½ keeps every weight from being negative, and the faster gravity wave,
+///     with d = |a| = s, needs that ν. The TVD bound where one field alone varies, and the lack of
+///     one where several do, carry over as well.
+///   - SSP-RK2 and SSP-RK3 are convex combinations of forward-Euler stages, with SSP coefficient 1,
+///     so a step keeps the bound at the same ν (Gottlieb and Shu 1998). The ½ is what this argument
+///     proves; it is not shown to be sharp for the limited scheme.
+///
+/// The runs step at ν = `crate::thresholds::COURANT_NUMBER` = 0.45, below the limit, where
+/// `reference`'s controls keep every depth positive on the plan's reference problems
+/// (`crate::shallow_water`).
+const fn shallow_water_plm(
+    limiter: Limiter,
+    riemann_solver: &'static str,
+    integrator: SspRungeKutta,
+) -> Row {
+    let method = Method::Plm { limiter, integrator };
+    let donor_cell = shallow_water_donor_cell(riemann_solver);
+    let properties = Properties { formal_order: 2, method, ..donor_cell.properties };
+    assert!(properties.well_balanced, "the slopes of h and b cancel in a lake at rest");
+    assert!(!(properties.tvd || properties.monotone), "no scheme for a system is proven either");
+    let combination = plm_combination(donor_cell.combination, method);
+    Row { combination, properties, courant_limit: 0.5 }
+}
+
 /// A combination that has no row in [`TABLE`]. Its `Display` is the `ERROR` line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MissingRow<'name> {
@@ -584,6 +750,7 @@ mod tests {
     use crate::checks::{Check, boundary_checks, select};
     use crate::contract::{Boundary, Limiter, Method, SspRungeKutta, System};
     use crate::euler::{EulerCheck, exact_checks};
+    use crate::shallow_water::{ShallowWaterCheck, exact_checks as shallow_water_exact_checks};
     use crate::thresholds::{BURGERS_COURANT_NUMBER, COURANT_NUMBER};
 
     /// The M0 combination, as the plan names it.
@@ -632,6 +799,9 @@ mod tests {
 
     /// M2's Riemann solvers for the Euler equations, as the plan names them.
     const EULER_RIEMANN_SOLVERS: [&str; 3] = ["LLF", "HLLE", "HLLC"];
+
+    /// M3's Riemann solvers for the shallow water equations, as the plan names them.
+    const SHALLOW_WATER_RIEMANN_SOLVERS: [&str; 2] = ["hydrostatic LLF", "hydrostatic HLLE"];
 
     /// The one row of `combination`, whose properties [`lookup`] returns.
     fn row_of(combination: &Combination<'_>) -> Row {
@@ -965,12 +1135,12 @@ mod tests {
     // forward Euler and PLM with each limiter under SSP-RK2 or SSP-RK3, each with LLF, HLLE and
     // HLLC, which no other system has. Method: count the Euler rows that use each name, check that
     // each is distinct, that none pairs donor cell with an SSP integrator or PLM with forward
-    // Euler, and that the three systems' rows are the whole table.
+    // Euler, and that the four systems' rows are the whole table.
     #[test]
     fn every_m2_component_has_a_row() {
         let euler = || TABLE.iter().filter(|row| row.combination.system == "Euler");
         assert_eq!(euler().count(), 21, "three donor-cell rows and eighteen PLM rows");
-        assert_eq!(TABLE.len(), 56, "fourteen advection rows, and twenty-one each of M1 and M2");
+        assert_eq!(TABLE.len(), 70, "14 rows of advection, 21 each of M1 and M2, and 14 of M3");
         let uses = |name: &str| {
             euler()
                 .filter(|row| {
@@ -1033,7 +1203,8 @@ mod tests {
         assert_eq!(rows, 21, "every Euler row is read");
     }
 
-    /// One field of the Euler equations linearised about a uniform state of sound speed 1.
+    /// One field of the Euler or the shallow water equations linearised about a uniform state whose
+    /// sound speed or celerity c is 1.
     #[derive(Clone, Copy, Debug)]
     struct Field {
         /// The normal velocity u of the state.
@@ -1055,8 +1226,8 @@ mod tests {
             fields
         }
 
-        /// The dissipation d of the flux of `riemann_solver` on the field, as `euler_donor_cell`'s
-        /// doc comment derives it.
+        /// The dissipation d of the flux of `riemann_solver` on the field, as the doc comments of
+        /// `euler_donor_cell` and `shallow_water_donor_cell` derive it.
         fn dissipation(self, riemann_solver: &str) -> f64 {
             let Self { normal, speed } = self;
             let lower = if normal < 1.0 { normal - 1.0 } else { 0.0 };
@@ -1121,10 +1292,118 @@ mod tests {
         assert_eq!(rows, 21, "every Euler row is read");
     }
 
+    /// The table's shallow water rows, by the system that they claim.
+    fn shallow_water_rows() -> Box<[Row]> {
+        let rows: Box<[Row]> = TABLE
+            .iter()
+            .filter(|row| row.properties.system == System::ShallowWater)
+            .copied()
+            .collect();
+        assert_eq!(rows.len(), 14, "two donor-cell rows and twelve PLM rows");
+        let named = TABLE.iter().filter(|row| row.combination.system == "Shallow").count();
+        assert_eq!(named, rows.len(), "the rows that claim the system are those that name it");
+        rows
+    }
+
+    // Goal: every component of M3's rows appears in a row under the name the plan fixes, and the
+    // table's shallow water rows are the plan's fourteen combinations and no others: donor cell
+    // under forward Euler, of order 1, and PLM with each limiter under SSP-RK2 or SSP-RK3, of order
+    // 2, each with hydrostatic LLF and hydrostatic HLLE, which no other system has. The system is
+    // `Shallow`, whose lower case is the name of its example. Method: look up each combination by
+    // its names, compare its order and its method with those the names say, and count the lookups
+    // against the table's rows.
+    #[test]
+    fn every_m3_component_has_a_row() {
+        let euler = Method::DonorCellForwardEuler;
+        let mut schemes = vec![("donor cell", "forward Euler", euler, 1)];
+        for (reconstruction, limiter) in PLM_LIMITERS {
+            for (integrator, ssp) in SSP_INTEGRATORS {
+                let method = Method::Plm { limiter, integrator: ssp };
+                schemes.push((reconstruction, integrator, method, 2));
+            }
+        }
+        assert_eq!(schemes.len(), 7, "donor cell, and three limiters times two integrators");
+        let mut found = 0;
+        for (reconstruction, integrator, method, order) in schemes {
+            for riemann_solver in SHALLOW_WATER_RIEMANN_SOLVERS {
+                let row = row_of(&Combination {
+                    system: "Shallow",
+                    reconstruction,
+                    riemann_solver,
+                    integrator,
+                    coordinates: "Cartesian",
+                    boundaries: "periodic and outflow",
+                });
+                let Row { combination, properties, .. } = row;
+                assert_eq!(properties.system, System::ShallowWater, "{combination}: its system");
+                assert_eq!(properties.method, method, "{combination}: its method");
+                assert_eq!(properties.formal_order, order, "{combination}: its order");
+                found += 1;
+            }
+        }
+        assert_eq!(shallow_water_rows().len(), found, "the table has no other row of the system");
+        for row in &TABLE {
+            let Row { combination, properties, .. } = row;
+            let hydrostatic = combination.riemann_solver.starts_with("hydrostatic ");
+            let has_a_bed = properties.system == System::ShallowWater;
+            assert_eq!(hydrostatic, has_a_bed, "{combination}: a solver over a bed");
+        }
+    }
+
+    // Goal: every shallow water row claims to keep a lake at rest, runs with both boundaries, and
+    // claims neither TVD nor monotone, which are properties of scalar laws, so no check of the bed
+    // or of a boundary is left out. Method: read the claims of each row and the name of its
+    // boundaries, and the checks they select: the lake at rest, translation invariance for the
+    // periodic boundary, shallow water's own for the outflow one, and no bound on a scalar.
+    #[test]
+    fn every_shallow_water_row_is_well_balanced_and_neither_tvd_nor_monotone() {
+        for Row { combination, properties, .. } in shallow_water_rows() {
+            assert!(properties.well_balanced, "{combination}: it keeps a lake at rest");
+            assert!(!properties.tvd, "{combination}: no system's scheme is proven TVD");
+            assert!(!properties.monotone, "{combination}: nor monotone");
+            let both = [Boundary::Periodic, Boundary::Outflow];
+            assert_eq!(properties.boundaries, both, "{combination}: both boundaries");
+            assert_eq!(combination.boundaries, "periodic and outflow", "{combination}: its name");
+            let method = properties.method;
+            let generic = select(&properties);
+            assert!(generic.contains(&Check::LakeAtRest { method }), "{combination}: the lake");
+            assert!(generic.contains(&Check::Admissible), "{combination}: positive depths");
+            assert!(!generic.contains(&Check::TotalVariation { method }), "{combination}");
+            assert!(!generic.contains(&Check::MaximumPrinciple { method }), "{combination}");
+            let periodic = boundary_checks(&properties);
+            assert_eq!(*periodic, [Check::TranslationInvariance], "{combination}: periodic");
+            let exact = shallow_water_exact_checks(&properties);
+            assert!(exact.contains(&ShallowWaterCheck::Outflow), "{combination}: outflow");
+        }
+    }
+
+    // Goal: each shallow water row's Courant limit is the one its doc comment derives on the
+    // linearised system, so a limit that is too high or too low fails. Method: as
+    // `the_euler_courant_limits_match_their_derivations`, with the same fields at u − c, u and
+    // u + c and c = 1. The bed changes no weight, and between two states over one bed the
+    // hydrostatic solver is the one it is named after, whose dissipation on each field the doc
+    // comment derives to be the same function of u, c and a as Euler's.
+    #[test]
+    fn the_shallow_water_courant_limits_match_their_derivations() {
+        for Row { combination, properties, courant_limit } in shallow_water_rows() {
+            let inner = combination.riemann_solver.strip_prefix("hydrostatic ");
+            let solver = inner.expect("a shallow water row's solver is a hydrostatic one");
+            let limits = limits_of_fields(properties.method, solver);
+            let least = limits
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, |least: f64, limit| if limit < least { limit } else { least });
+            assert_eq!(courant_limit.to_bits(), least.to_bits(), "{combination}: ν ≤ {least}");
+            let expected: f64 = if properties.formal_order == 1 { 1.0 } else { 0.5 };
+            assert_eq!(least.to_bits(), expected.to_bits(), "{combination}: 1 or ½");
+        }
+    }
+
     // Goal: every row's Courant limit lies in (0, 1], and the reference runs of its system step
     // below it, so the checks test each claim where the row makes it: advection at
-    // `COURANT_NUMBER`, below M0b's limits, 1 for donor cell and ½ for PLM, the Euler equations
-    // at the same ν and with the same limits, and Burgers' equation at `BURGERS_COURANT_NUMBER`,
+    // `COURANT_NUMBER`, below M0b's limits, 1 for donor cell and ½ for PLM, the Euler and the
+    // shallow water equations at the same ν and with the same limits, and Burgers' equation at
+    // `BURGERS_COURANT_NUMBER`,
     // below every Burgers row's. Method: compare each row's limit with the runs' ν of its system,
     // and each advection row's with its method's.
     #[test]
