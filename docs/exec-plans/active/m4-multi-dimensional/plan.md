@@ -162,7 +162,9 @@ This is the design that open question 1 recommends.
     makes wait k in its place. A thread with an error marks k too, and goes on to wait k.
   - After wait k, a thread stops if the mark is at most k. It ignores a mark of a later wait: it
     was late to look, and a thread that stopped there would leave the guard waiting for ever.
-  - So every thread makes wait k and none makes wait k + 1. A thread that stops makes no further
+  - The run ends with a closing wait, and a look at the mark, that every thread still running makes
+    after its own work. So the last phase ends in a wait too.
+  - So every thread makes wait k and none makes a later one. A thread that stops makes no further
     wait, its guard included.
 - **No allocation after init.** Prototype on Linux: barrier and atomics allocate nothing in 2000
   exchanges after the first. On other systems the standard library may create a lock on its first
@@ -372,14 +374,16 @@ put a layer into a buffer and take it out.
   says how ghost cells pass between threads, where it now says that the barrier orders phases over
   borrowed blocks; ADR-0038's Enforcement says how the test counts on every thread. Point 2's bans
   stay.
-- **Tests:** each function with 1, 2, 3 and 7 members; a panic in any member ends the run with a
-  panic and no hang, and so do two panics in one phase; no member allocates after the first round.
+- **Tests:** each function with 1, 2, 3 and 7 members; a panic in any member, in the first
+  phase, in a middle one and in the last, ends the run with a panic and no hang; so do two panics
+  in one phase; an error in the last phase reaches all; no member allocates after the first round.
 - **One test forces the late look:** a member passes wait k − 1, another panics in the phase before
   wait k, and only then does the first look at the mark. The wait and the look are two functions
   inside the module, so that the test can put the panic between them. A protocol whose mark has no
-  number hangs there now and then, and passes the other tests.
+  number always hangs in this test, and in a real run only now and then.
 - `mesh` gets `alloc-guard` as a dev-dependency.
-- A test that could hang has a limit of its own, by a named number of rounds, not by a clock.
+- A member blocked in a wait cannot end itself, so a wrong protocol shows as a test that hangs until
+  the test runner's timeout. The PR says how the session saw each test end.
 
 ### m4-shallow-hllc
 
@@ -422,7 +426,10 @@ anchor.
   systems' fluxes, all unsplit.
 - **Negative controls:** PLM that takes the axes one after the other fails the order with van Leer
   and MC; γ or g wrong in the flux fails the ceilings.
-- The error ceiling is also public on averages, for `m4-example`.
+- The error ceiling is also public on averages, for `m4-example`. So is a moved-correctly check of
+  the 3D wave at N = 32, by the ratio that Euler's Riemann problems have,
+  `EULER_MOVED_CORRECTLY_RATIO` = ½; a no-op, at ratio 1, fails it. In a prototype by the local
+  review, the ratio was 0.014 at N = 32 for HLLE with van Leer.
 - **If a row of the table in "Checks" falls below its bound** with the session's own control, the
   session stops and reports it. The profile or the end time must then change, not the bound.
 
@@ -506,8 +513,9 @@ The solver on `mesh::team`.
   `hydrostatic HLLC`.
 - **In the same PR,** the seven finished rows join `combinations::TABLE`, unchanged, and the
   determinism hash gets `shallow-hydrostatic-hllc-dam-break-x`, M3's dam break with a jump in v,
-  with PLM MC and SSP-RK2 (`m4-reference-rows` says why). `every_m3_component_has_a_row` counts the
-  table's rows, so that number goes up by seven.
+  with PLM MC and SSP-RK2 (`m4-reference-rows` says why). `every_m2_component_has_a_row`
+  asserts the length of the whole table, so that number goes up by seven, and so does M3's count of
+  the shallow water rows, if its test has one.
 - The rows go in a commit of their own, since `crates/reference/` is protected.
 
 ### m4-example
@@ -515,8 +523,8 @@ The solver on `mesh::team`.
 - The example `euler` gains the vortex in a plane and the oblique wave in 3D. The example `shallow`
   gains the vortex and the lake over a hill. Each spells out every key.
 - Tests through `solver::cli::execute`, on several blocks and threads: each vortex meets its row's
-  public ceiling; the lake stays at rest; and the 3D wave ends within a tenth of the initial data's
-  L1 distance to the exact averages, which the initial data themselves fail.
+  public ceiling; the lake stays at rest; and the 3D wave, at N = 32, passes the public
+  moved-correctly check.
 - **The determinism hash** gets three problems, each on several blocks and threads. Existing lines
   do not change:
   - `euler-vortex-xy`: PLM MC, HLLC, SSP-RK3, 16 blocks and 3 threads;
