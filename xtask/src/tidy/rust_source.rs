@@ -18,9 +18,9 @@
 //!
 //! - `app()` in `apps/taskui/src/headless.rs` and in `apps/viewer/src/headless.rs`, which call
 //!   gpui's `HeadlessAppContext::with_platform`: `Arc::new(())` coerces to `Arc<dyn AssetSource>`,
-//!   and the renderer factory returns a `Box<dyn PlatformHeadlessRenderer>`. gpui calls both
-//!   values through `dyn`, and `nami_recursion` does not follow a call back from another crate that
-//!   goes through `dyn`, so it would miss a cycle through one;
+//!   and the renderer factory returns a `Box<dyn PlatformHeadlessRenderer>`. gpui calls both values
+//!   through `dyn`, and `nami_recursion` does not follow a call back from another crate that goes
+//!   through `dyn`, so it would miss a cycle through one;
 //! - the solver's hand-written `Debug` impls, whose fields coerce to `&dyn Debug` in core's
 //!   `DebugStruct::field`;
 //! - `register_lints` in `lints/src/lib.rs`, which boxes each lint pass for rustc's `LintStore`.
