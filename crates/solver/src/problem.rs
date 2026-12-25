@@ -1614,9 +1614,10 @@ impl Combination for EulerPlmMcHllcSspRk3 {
 
 /// The largest Courant number of the shallow water equations with donor cell, hydrostatic LLF or
 /// HLLE, and forward Euler: 1, the `courant_limit` of their rows in
-/// `reference::combinations::TABLE`, whose doc comment derives it on the linearised system, over
-/// any bed. Nothing is proven of the nonlinear scheme at a strong shock or a steep bed, where a
-/// step near the limit can leave a depth that is not positive, which stops the run.
+/// `reference::combinations::TABLE`, whose doc comment derives it on the linearised system,
+/// over a bed that differs little from a flat one. Nothing is proven of the nonlinear scheme at a
+/// strong shock or a steep bed, where a step near the limit can leave a depth that is not positive,
+/// which stops the run.
 const COURANT_MAX_SHALLOW_WATER_DONOR_CELL: f64 = 1.0;
 
 /// The largest Courant number of the shallow water equations with PLM, any of the three limiters,

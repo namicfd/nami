@@ -178,7 +178,7 @@ const SCHEMA: [Key; 9] = [
     KEY_GRAVITY,
 ];
 
-/// The end time in each run's configuration. The checks end their runs at t = ½ at the latest,
+/// The end time in each run's configuration. The checks end their runs at t = ¼ at the latest,
 /// before it, and step toward it with [`ShallowWaterScheme::step_toward`]; init reads this one only
 /// to refuse a run that needs too many steps.
 const END_TIME: f64 = 1.0;
@@ -466,8 +466,8 @@ where
             0.25 * (1.0 - from_crest * from_crest)
         })
         .collect();
-    let depth: Box<[f64]> = bed.iter().map(|height| 1.0 - height).collect();
-    let momentum = |velocity: f64| depth.iter().map(|depth| velocity * depth).collect();
+    let depth: Box<[f64]> = bed.iter().map(|bottom| 1.0 - bottom).collect();
+    let momentum = |velocity: f64| depth.iter().map(|height| velocity * height).collect();
     let (normal, transverse) = (momentum(0.5), momentum(0.25));
     let [along_x, along_y] =
         if axis == Axis::AlongX { [normal, transverse] } else { [transverse, normal] };
@@ -495,7 +495,7 @@ where
     let expected: Rows = [depth, along_y, along_x, bed];
     for ((variable, own), other) in ShallowWaterVariable::ALL.iter().zip(&turned).zip(&expected) {
         assert_eq!(own.len(), other.len(), "both runs have the same cells");
-        let same = own.iter().zip(other).all(|(own, other)| own.to_bits() == other.to_bits());
+        let same = own.iter().zip(other).all(|(left, right)| left.to_bits() == right.to_bits());
         assert!(
             same,
             "{type_name}: over a bump, the {variable} along y is not that of the run along x: \
@@ -790,8 +790,9 @@ fn m3_names() -> Vec<CombinationName<'static>> {
 // properties of scalar laws; every row is well balanced, so it runs the lakes at rest; every row
 // has both boundaries, so its translation invariance runs on periodic data and its outflow check on
 // the dam break and its mirror image; and every row runs the checks against the exact solutions:
-// moved correctly, the shock position, and the order and the error ceilings on the smooth waves
-// over a flat bed, the steady flow over a bump and the wave on a slope. The solutions over a bed
+// moved correctly, the shock position, and the order on the smooth waves over a flat bed, the
+// steady flow over a bump and the wave on a slope. PLM's rows have an error ceiling on each of
+// those too, and donor cell's on the shear wave alone. The solutions over a bed
 // that is not flat run along x, so each line is also run over a bump along y, where it must give
 // the bits of the same run along x (`same_over_a_bump_along_y`). This is the test that runs
 // the lines of `combinations_listed`, which `every_entry_of_combinations_is_run_against_its_row`
