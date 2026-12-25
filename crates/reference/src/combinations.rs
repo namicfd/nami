@@ -640,7 +640,8 @@ const fn shallow_water_donor_cell(riemann_solver: &'static str) -> Row {
 }
 
 /// The name of the shallow water equations with donor cell, the `riemann_solver` flux and forward
-/// Euler. The system is `Shallow`: in lower case, the name of the example that runs it.
+/// Euler. The system is `Shallow`: in lower case, the name that the M3 plan fixes for the example
+/// that is to run it (`m3-example`).
 const fn shallow_water_combination(riemann_solver: &'static str) -> Combination<'static> {
     assert!(
         matches!(riemann_solver.as_bytes(), b"hydrostatic LLF" | b"hydrostatic HLLE"),
@@ -1311,9 +1312,9 @@ mod tests {
     // table's shallow water rows are the plan's fourteen combinations and no others: donor cell
     // under forward Euler, of order 1, and PLM with each limiter under SSP-RK2 or SSP-RK3, of order
     // 2, each with hydrostatic LLF and hydrostatic HLLE, which no other system has. The system is
-    // `Shallow`, whose lower case is the name of its example. Method: look up each combination by
-    // its names, compare its order and its method with those the names say, and count the lookups
-    // against the table's rows.
+    // `Shallow`, whose lower case is the name the plan fixes for its example to come. Method: look
+    // up each combination by its names, compare its order and its method with those the names
+    // say, and count the lookups against the table's rows.
     #[test]
     fn every_m3_component_has_a_row() {
         let euler = Method::DonorCellForwardEuler;

@@ -3,8 +3,9 @@
 //! exact averages against a quadrature and their totals, of the Riemann problems and of the smooth
 //! waves; the two solutions over a bed against a quadrature, Bernoulli's relation and the balance
 //! laws, and the reach of the boundaries into the window of the second; every positive control
-//! against every check of its properties, and that of each row of `crate::combinations::TABLE`
-//! against every check of the row's; and each negative control against the check that targets it.
+//! against every check of its properties, and that of each shallow water row of
+//! `crate::combinations::TABLE` against every check of the row's; and each negative control against
+//! the check that targets it.
 
 use std::panic::resume_unwind;
 use std::thread;
