@@ -240,10 +240,17 @@
     {
       "id": "m4-multi-axis",
       "title": "Several active axes in the solver on one block: unsplit fluxes and sources, the time step over all axes, the Courant limit per number of axes, and every Euler and shallow water combination against its checks",
-      "depends_on": ["ghost-nan-fill", "m3-interface-review", "m4-reference-vortex"],
+      "depends_on": [
+        "ghost-nan-fill",
+        "m3-interface-review",
+        "m3-example",
+        "m4-reference-vortex"
+      ],
       "owner_paths": [
         "crates/solver/src/problem.rs",
         "crates/solver/src/time_loop.rs",
+        "crates/solver/src/euler.rs",
+        "crates/solver/src/shallow.rs",
         "crates/solver/tests/multi_axis_reference.rs",
         "crates/solver/tests/no_alloc_after_init.rs"
       ],
@@ -254,6 +261,8 @@
         "solver::multi_axis_reference::a_courant_number_above_the_limit_for_the_axes_is_refused",
         "solver::time_loop::tests::a_step_adds_the_flux_differences_of_every_axis_from_one_state",
         "solver::time_loop::tests::a_run_on_one_axis_allocates_one_pool_of_fluxes",
+        "solver::euler::tests::a_second_active_axis_is_refused_by_name",
+        "solver::shallow::tests::a_second_active_axis_is_refused_by_name",
         "solver::no_alloc_after_init::steps_on_several_axes_do_not_allocate"
       ],
       "passes": false
@@ -303,6 +312,7 @@
       "owner_paths": [
         "crates/reference/src/combinations.rs",
         "crates/solver/src/problem.rs",
+        "crates/solver/src/shallow.rs",
         "crates/solver/examples/shallow.rs",
         "crates/solver/tests",
         "crates/solver/determinism.txt",

@@ -45,7 +45,7 @@ the interface review of M3 asks for.
 | `m3-hydrostatic` | `m4-shallow-hllc` | the solver goes inside `Hydrostatic<R>` |
 | `m3-combinations` | `ghost-nan-fill`, `m4-multi-axis` | they share `time_loop.rs` |
 | `m3-interface-review` | `m4-multi-axis`, and all solver tasks after it | below |
-| `m3-example` | `m4-exact-totals`, and all solver tasks after it | they share `cli.rs` and hashes |
+| `m3-example` | `m4-exact-totals`, `m4-multi-axis`, and all solver tasks after them | they share `cli.rs`, `shallow.rs` and hashes |
 
 **The interface review** ends in an ADR on the traits of an equation system, such as the source
 term's, which M4 calls once per axis. So no task that adds such calls to the solver starts before
@@ -227,10 +227,11 @@ Euler only, since shallow water has no axis z:
   because the update adds the axes in the order x, y, z. There the vortex is checked against its
   exact averages only (question 3);
 - **mirror** along each axis;
-- **uniform flow,** in 3D for Euler and in 2D for shallow water: all cells keep the same bits as
-  each other. Under forward Euler and SSP-RK2 these are the initial ones. SSP-RK3's weights ⅓ and ⅔
-  are rounded, so there each value may move by the bound per stage that M3 derives for a constant
-  bed;
+- **uniform flow,** in 3D for Euler and in 2D for shallow water, stays bitwise as it is, on every
+  row. Every flux difference is exactly 0, so only the integrator's combination could move a value.
+  It is exact for forward Euler and SSP-RK2. SSP-RK3's weights ⅓ and ⅔ are rounded, so it moves some
+  constants by an ulp and returns others exactly. The check uses a state whose conserved values it
+  returns exactly, and asserts that first. Prototype: about half of the states tried are such;
 - **lake at rest over a hill,** with M3's bound per step and active axis.
 
 From `m4-reference-vortex`:
@@ -248,8 +249,6 @@ From `m4-reference-vortex`:
 
   The margin of LLF is thin. The profile was chosen for it: with R = 0.4 and ω = 5, LLF with minmod
   gives 3.34 and fails;
-- **order in 3D** on the oblique wave at N = 16, 32 and 64, for Euler's rows with MC. Prototype:
-  3.90 for an upwind flux;
 - **error ceilings** for order 2 on the vortex, measured by ADR-20261215-2128. Rows of order 1 have
   none: no error term is derived for the vortex, and that ADR does not let theirs be measured. Their
   ceilings in 1D stay. In 2D the embedding check carries them over bit for bit. In 3D the limit is
@@ -265,6 +264,11 @@ From `m4-reference-vortex`:
 passes conservation, rotation in 1D and the embedding. The vortex catches it. Prototype: its finest
 ratio falls to 3.25 or less for van Leer and 2.74 or less for MC, in both systems. A scheme that
 skips an axis fails the embedding along that axis.
+
+**No order is measured in 3D.** The leading error of taking the axes in turn is a sum over pairs of
+axes, and each pair has the vortex in its plane: (x, y) and (y, z) bit for bit, (z, x) against its
+exact averages. A run in 3D on the grids of ADR-20261215-2128, up to N = 256, would cost hours of
+CPU time for each row, by the planner's guess.
 
 ## Rules that bite
 
@@ -297,7 +301,7 @@ m3-hydrostatic ── m4-shallow-hllc
 m3-interface-review ── geometric-source-removal
 tier-tag, m3-combinations ── ghost-nan-fill
 m4-exact-sum, m3-example ── m4-exact-totals
-ghost-nan-fill, m3-interface-review, m4-reference-vortex ── m4-multi-axis
+ghost-nan-fill, m3-interface-review, m3-example, m4-reference-vortex ── m4-multi-axis
 m4-multi-axis, m4-block-exchange, m4-exact-totals ── m4-blocks
 m4-blocks, m4-team ── m4-threads
 m4-threads, m4-shallow-hllc, m4-reference-rows ── m4-shallow-combinations ── m4-example
@@ -357,11 +361,11 @@ is what the style guide asks for under "Ghost cells and buffer bleeds".
   at an assertion on the state. The stage before it filled that face, so without the NaN the run
   would go on. The test asserts on the message, so that an unrelated panic does not pass.
 - **The style guide's rule** carries the tag `[planned:ghost-nan-fill]` once `tier-tag` is on
-  `main`. This task replaces it with a sentence that names the step and its test, and no tag: the
-  guide's table has no tag for a unit test, and the code owner's ruling on
-  [#1297](https://github.com/namicfd/nami/pull/1297) adds none. The task also removes the id's row
-  from `PLANNED` in `xtask/src/tidy/registry.rs`. The ratchet calls that an edit, which the reviewer
-  app's approval settles.
+  `main`: its pull request, [#1297](https://github.com/namicfd/nami/pull/1297), adds the tag and its
+  row in `PLANNED`, in `xtask/src/tidy/registry.rs`. This task removes the row, and replaces the tag
+  with a sentence that names the step and its test. No tag takes its place: the guide's table has
+  none for a unit test, and the code owner's ruling on #1297 adds none. The ratchet calls the
+  removal an edit, which the reviewer app's approval settles.
 
 `m4-blocks` keeps the step in front of the exchange between blocks.
 
@@ -382,6 +386,8 @@ curvilinear coordinates need. It changes no result.
   `face_area` and `cell_volume` alone, with areas that differ, give the flux change and the source
   change computed by hand. It does not compile while the trait asks for `geometric_source`.
 - **The ADR's list of frozen traits** loses the method's row, in the same PR, as its point 1 asks.
+  The ADR is still a draft, on the branch `task/m3-interface-review`. If its path or its points
+  change before it merges, this task follows the merged text.
 - `crates/solver/src/problem.rs` mentions geometric source terms in one comment. `m4-multi-axis`
   owns that file and corrects it.
 
@@ -432,10 +438,13 @@ the number of members, the size of the buffers and the function that every membe
 its index and functions to wait, to agree on a maximum, on a failure and on a sum of limbs, and to
 put a layer into a buffer and take it out.
 
-- **The ADRs,** edited in place (ADR-20261222-1352) by the answer to question 1: ADR-0039, point 2,
-  says how ghost cells pass between threads, where it now says that the barrier orders phases over
-  borrowed blocks; ADR-0038's Enforcement says how the test counts on every thread. Point 2's bans
-  stay.
+- **The ADRs,** edited in place (ADR-20261222-1352):
+  - by the answer to question 1, ADR-0039, point 2, says how ghost cells pass between threads, where
+    it now says that the barrier orders phases over borrowed blocks. Point 2's bans stay;
+  - by this plan's own proposal, ADR-0038's Enforcement says that each thread wraps its own steps in
+    `assert_no_allocations`. That replaces its sentence that M4's plan amends ADR-0014: the counters
+    stay per thread, so ADR-0014 stays as it is. The PR declares it under its Rule changes, and the
+    code owner decides it by approving the PR.
 - **Tests:** each function with 1, 2, 3 and 7 members; a panic in any member, in the first
   phase, in a middle one and in the last, ends the run with a panic and no hang; so do two panics
   in one phase; an error in the last phase reaches all; no member allocates after the first round.
@@ -468,7 +477,7 @@ written once.
   `courant_limit`, which the solver's tests compare with init's refusal.
 - **The policy edits** of questions 2 and 3, in place, as the code owner decided:
   - ADR-0007's row on the convergence order names the polynomial vortex;
-  - ADR-20261215-2128, point 6, gives the grids of runs with several active axes;
+  - ADR-20261215-2128, point 6, gives the grids of the vortex in 2D, N = 32, 64 and 128;
   - ADR-0042, point 4, names the rotations that are bitwise, exactly these: every 1D problem along
     each axis, and a 2D problem from (x, y) to (y, z). It also says that the embedding check
     compares the steps of both runs, where it now says that the test fixes Δt.
@@ -494,7 +503,7 @@ anchor.
   the 3D wave at N = 32, by the ratio that Euler's Riemann problems have,
   `EULER_MOVED_CORRECTLY_RATIO` = ½; a no-op, at ratio 1, fails it. Prototype: 0.014 for
   HLLE with van Leer, and 0.27 for a scheme that skips y or z. So this check does not show that
-  every axis is updated. The embedding and the wave's order in 3D do.
+  every axis is updated. The embedding does.
 - **If a row of the table in "Checks" falls below its bound** with the session's own control, the
   session stops and reports it. The profile or the end time must then change, not the bound.
 
@@ -534,6 +543,11 @@ Several active axes in the solver, on one block.
   the system, beside the directions that `m3-combinations` adds. Advection and Burgers keep
   today's refusal, whose text no longer says "M0". Init refuses a Courant number above the limit
   for the active axes.
+- **The profiles of the examples `euler` and `shallow` vary along one axis,** so the examples
+  refuse several active axes themselves, with a configuration error that names the keys. Today they
+  rely on init's refusal: `solver::euler` asserts that no second axis is active, so without this a
+  configuration error would become a panic. `m4-example` adds the profiles that vary along several
+  axes, and the others keep the refusal.
 - The comment on `Combination::Coordinates` in `problem.rs` no longer names geometric source terms.
 - `crates/solver/tests/multi_axis_reference.rs` (new): the contract over the solver, and every Euler
   and shallow water combination on the checks of its row.
@@ -578,7 +592,7 @@ The solver on `mesh::team`.
 
 - The seven combinations of `m4-reference-rows` in `COMBINATIONS`, each run against its row in 1D
   and 2D, and stepped without allocating. The names follow `m3-combinations`: the solver is
-  `hydrostatic HLLC`.
+  `hydrostatic HLLC`. The example's module, `solver::shallow`, offers them too.
 - **In the same PR,** the seven finished rows join `combinations::TABLE`, unchanged, and the
   determinism hash gets `shallow-hydrostatic-hllc-dam-break-x`, M3's dam break with a jump in v,
   with PLM MC and SSP-RK2 (`m4-reference-rows` says why). `every_m2_component_has_a_row`
