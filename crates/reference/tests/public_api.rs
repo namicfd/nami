@@ -7,7 +7,8 @@ use base::index::CellCount;
 use reference::advection::{Profile, Shape, exact_cell_averages};
 use reference::thresholds::EXACT_AVERAGE_ROUNDING;
 
-// Goal: another crate can build a profile of each shape and evaluate its exact cell averages.
+// Goal: another crate can build a profile of each shape and evaluate its exact cell averages
+// (exact-solution tier).
 // Method: compare with averages worked out by hand. On 8 cells the pulse [0.25, 0.5) fills cells
 // 2 and 3; a rotation of one cell and a shift of two move it along +x to cells 5 and 6, bitwise.
 // On 4 cells the smooth profile's antiderivative 16 (x³/3 − x⁴/2 + x⁵/5) is 53/960 at 1/4 and
