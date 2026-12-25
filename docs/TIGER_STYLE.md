@@ -480,7 +480,7 @@ finite-volume codes, and especially in agent-written ones.
   `release-checked` builds, fill new and scratch buffers with NaN, so that reading a cell that was
   never written trips the finite-state assertion. This is nami's version of TigerStyle's "buffer
   bleed" rule: an under-filled buffer is a silent wrong answer, and it can also break determinism.
-  `[reference:finite-first]`
+  `[planned:ghost-nan-fill]`
 - **Each boundary-condition type has its own reference.** In the literature, boundary conditions were
   where agents were weakest (ADR-0007). `[reference:periodic]`
   `[reference:translation-invariance]` `[reference:outflow]`
