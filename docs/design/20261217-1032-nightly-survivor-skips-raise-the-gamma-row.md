@@ -14,6 +14,8 @@
   4 of ADR-20261215-1734 gave
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, the expect budget has a line of
   its own in CODEOWNERS (ADR-20261222-1353)
+- Changed: 2026-12-25, #1310, ruled by the maintainer: point 3, any other rise needs the code
+  owner's approval, which their approver may give (ADR-0033, point 7)
 
 ## Context
 
@@ -46,7 +48,7 @@ reviewers' instructions, in a comment on pull request #1001.
    nothing to what the row may rise by, and `gamma-reason` fails it.
 3. **No other rise.** A `gamma` row that rises by more or less than the reasoned directives
    its file gains, and any rise of another row, such as `unsafe_code` or a `clippy::` lint,
-   still needs the maintainer (ADR-0006).
+   still needs the code owner's approval (ADR-0006).
 
 ## Enforcement
 

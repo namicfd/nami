@@ -3,11 +3,11 @@
 - Date: 2026-11-28
 - Deciders: maintainer
 - Amends: ADR-0010
-- Summary: On the maintainer's machine, every agent session in a nami checkout runs in a bubblewrap sandbox without the maintainer's credentials, and a tripwire hook denies sessions outside it. The one exception is the code owner's approver (ADR-0033, point 7). Nothing in the repository depends on it. It stops mistakes, not attackers. No agent sessions on macOS until it has an equivalent.
+- Summary: On the maintainer's machine, every session of an agent that works on nami runs in a bubblewrap sandbox without the maintainer's credentials, and a tripwire hook denies sessions outside it. It does not cover the code owner's approver, which the maintainer's own tooling starts outside the sandbox (ADR-0033, point 7). Nothing in the repository depends on it. It stops mistakes, not attackers. No agent sessions on macOS until it has an equivalent.
 - Changed: 2026-12-23, #1178, ruled by the maintainer: point 2, who reviews a committed change to
   what may later run outside the sandbox (ADR-20261222-1353)
-- Changed: 2026-12-25, #1310, ruled by the maintainer: the Summary and point 1, the code
-  owner's approver runs outside the sandbox (ADR-0033, point 7)
+- Changed: 2026-12-25, #1310, ruled by the maintainer: the Summary, points 1 and 2 and
+  Enforcement, the code owner's approver runs outside the sandbox (ADR-0033, point 7)
 
 ## Context
 
@@ -32,7 +32,7 @@ Each of these needs its own hiding, and the next one to turn up would too.
 
 ### 1. In phase 1, every agent session runs in a sandbox
 
-On the maintainer's machine, every Claude Code session in a nami checkout runs inside `nami-claude`, interactive sessions and the orchestrator's agents alike. `nami-claude` is a wrapper that starts `claude` under bubblewrap (`bwrap`):
+On the maintainer's machine, every Claude Code session of an agent that works on nami, in a nami checkout, runs inside `nami-claude`, interactive sessions and the orchestrator's agents alike. `nami-claude` is a wrapper that starts `claude` under bubblewrap (`bwrap`):
 
 - **What the session sees:**
   - an empty `$HOME`;
@@ -56,7 +56,7 @@ On the maintainer's machine, every Claude Code session in a nami checkout runs i
 
 The orchestrator (Paseo) launches agents through a provider that runs the wrapper. A shell alias does the same for terminal sessions.
 
-The code owner's approver is the one exception: the maintainer's own tooling starts it outside the sandbox, and it acts under the maintainer's login for two things only (ADR-0033, point 7).
+This ADR does not cover the code owner's approver: the maintainer's own tooling starts it outside the sandbox, and it acts under the maintainer's login for two things only (ADR-0033, point 7). How that tooling runs it, the tripwire of point 2 included, is part of the setup on the maintainer's machine and is not recorded here.
 
 ### 2. A tripwire denies sessions outside the sandbox
 
@@ -77,7 +77,7 @@ The edit would then run in a later session or command started outside the sandbo
 - the tripwire still denies that later session's tool calls, though not its hooks;
 - a committed change to any of these waits for a review: a code owner's for the settings and a `build.rs`, which are protected paths (ADR-0015), and the reviewer app's for the `justfile` and most of `xtask/`, which have no owner (ADR-20261222-1353).
 
-An uncommitted edit in a checkout is caught by neither. The maintainer starts nami sessions and builds only through the sandbox. Before using a checkout that agents used anywhere else, the maintainer reviews `git status --ignored`. The `--ignored` matters: a globally ignored file such as `.claude/settings.local.json` would otherwise not show.
+An uncommitted edit in a checkout is caught by neither. The maintainer starts nami sessions, but for the approver's (point 1), and builds only through the sandbox. Before using a checkout that agents used anywhere else, the maintainer reviews `git status --ignored`. The `--ignored` matters: a globally ignored file such as `.claude/settings.local.json` would otherwise not show.
 
 ### 3. The repository does not depend on it
 
@@ -110,7 +110,7 @@ bubblewrap exists only on Linux. A macOS machine has neither the sandbox nor the
 
 ## Enforcement
 
-- **On the maintainer's machine:** the tripwire (point 2) denies every tool call of a nami session that runs outside the sandbox.
+- **On the maintainer's machine:** the tripwire (point 2) denies every tool call of a session in a nami checkout that runs outside the sandbox. How the approver is run is not recorded (point 1).
 - **In the repository:** none. By point 3, nothing in the repository can check a setup that lives outside it.
 - **Not enforced:**
   - point 6, no sessions on macOS, which only the maintainer's practice upholds;

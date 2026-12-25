@@ -108,6 +108,7 @@ Two further gaps are specific to agents:
    - **It passes to the maintainer in person:** a product test removed or loosened with nothing
      as strong in its place, reference values and `changes-results`, workflow permissions,
      secrets and triggers, `CODEOWNERS`, settings, and policy choices that no ruling covers.
+     Reference code still needs a human's approval, as before (ADR-0007, point 2).
 
    The maintainer also has an assistant session of their own, which posts under the same login
    what they decided.

@@ -17,7 +17,7 @@ A swarm produces far more PRs than one person can read. OpenAI's harness team me
 
 ### Always requires the code owner's approval
 
-These are enforced through CODEOWNERS and required reviews. The maintainer gives the approval, or their approver does: an agent that passes to the maintainer in person what ADR-0033, point 7, lists, reference values and output changes among it.
+These are enforced through CODEOWNERS and required reviews. The maintainer gives the approval, or their approver does: an agent that passes to the maintainer in person what ADR-0033, point 7, lists, reference values and output changes among it. Reference code still merges only with a human's approval (ADR-0007, point 2): no ruling lets the approver give that one.
 
 - **Guardrails:**
   - `Cargo.toml` (all of them) and `Cargo.lock`;
@@ -64,7 +64,7 @@ Agents act through their own identity, a GitHub App (ADR-0009). This is required
 ## Consequences
 
 - Human attention goes where agents are weakest (references, result changes and what else the approver passes on) and nowhere else.
-- An agent can approve a change to a guardrail that no human has read (ADR-0033, point 7).
+- An agent can approve a change to a guardrail that no human has read, a raise of the expect budget included (ADR-0033, point 7).
 - A subtle bug that changes no output bits and passes every reference can merge unseen. The sampled audits and mutation testing are the defence against that.
 
 ## Alternatives considered
