@@ -34,6 +34,7 @@ then leaves this file alone.
 | `[rustc:<lint>]` | a rustc lint set to `warn` or `deny` in the workspace lint table |
 | `[tidy:<rule-id>]` | a rule of `cargo xtask tidy` (ADR-0006) |
 | `[dylint:<lint>]` | a lint of the project dylint library (ADR-0006) |
+| `[reference:<check>]` | a check of the reference suite, `crates/reference`, by the name that its `ERROR` line prints. `crates/solver/tests/` run it on each combination whose row selects it (ADR-0042) |
 | `[fmt]` | `cargo xtask fmt --check`, with the nightly that `lints/rust-toolchain.toml` pins (ADR-0033) |
 | `[deny]` | `cargo-deny` (ADR-0001) |
 | `[planned:<id>]` | a mechanism that is promised but not built yet; each has a task in `docs/exec-plans/` |
@@ -334,7 +335,7 @@ finite-volume codes, and especially in agent-written ones.
   `ū_i ← ū_i − (Δt/V_i) (A_{i+½} F_{i+½} − A_{i−½} F_{i−½})` (ADR-0035), which on a Cartesian
   grid is `ū_i ← ū_i − (Δt/Δx) (F_{i+½} − F_{i−½})`, with exactly one flux per face, shared by
   its two neighbouring cells. Discrete conservation then holds to round-off, and the references
-  assert it. `[planned:reference-suite]`
+  assert it. `[reference:conservation]`
 
   ```rust excerpt=crates/kernels/src/update.rs
   /// Applies the conservative update `ū_i ← ū_i − (Δt/V_i) (A_{i+½} F_{i+½} − A_{i−½} F_{i−½})`
@@ -448,8 +449,8 @@ finite-volume codes, and especially in agent-written ones.
   value.
 - **No magic tolerances.** Every epsilon is a named constant whose doc comment says where it comes
   from (for example "relative change below round-off for 64-bit pressure"). Test tolerances live in
-  `reference/thresholds.toml`. `f64::EPSILON` is not a tolerance: it is the spacing at 1.0, not
-  at your value. `[tidy:magic-tolerance]` `[planned:thresholds-file]` `[review]`
+  `crates/reference/src/thresholds.rs` (ADR-0042). `f64::EPSILON` is not a tolerance: it is the
+  spacing at 1.0, not at your value. `[tidy:magic-tolerance]` `[review]`
 - **Do not compare floats with `==`** except against exact sentinels or in bitwise determinism
   tests, and say which one it is. `[clippy:float_cmp]` `[review]`
 - **Guard every division by a quantity that can vanish** (density, pressure, wave-speed
@@ -471,7 +472,7 @@ finite-volume codes, and especially in agent-written ones.
   `[planned:floor-activation-count]`
 - **A wave speed must bound the true maximum eigenvalue.** A time-step controller that
   underestimates it is a stability bug even when the tests pass. Assert the bound.
-  `[planned:reference-suite]`
+  `[reference:wave-speed-bound]`
 
 ### Ghost cells and buffer bleeds
 
@@ -479,9 +480,10 @@ finite-volume codes, and especially in agent-written ones.
   `release-checked` builds, fill new and scratch buffers with NaN, so that reading a cell that was
   never written trips the finite-state assertion. This is nami's version of TigerStyle's "buffer
   bleed" rule: an under-filled buffer is a silent wrong answer, and it can also break determinism.
-  `[planned:reference-suite]`
+  `[reference:finite-first]`
 - **Each boundary-condition type has its own reference.** In the literature, boundary conditions were
-  where agents were weakest (ADR-0007). `[planned:reference-suite]`
+  where agents were weakest (ADR-0007). `[reference:periodic]`
+  `[reference:translation-invariance]` `[reference:outflow]`
 
 ## Performance
 
@@ -587,7 +589,7 @@ finite-volume codes, and especially in agent-written ones.
   in numerical code they cite their sources. `[review]`
 - **Say how.** Every test starts with a comment stating its goal and method. For reference tests this
   includes the tier (ADR-0007), the expected order of accuracy and its source. `[tidy:test-goal]`
-  `[planned:tier-tag]`
+  `[tidy:tier-tag]`
 - **Every item has a doc comment that says what its name and type do not.** Private items and
   fields are included, and test code is exempt. "Its title." on `title` adds nothing; say where
   the value comes from, what it means or who reads it. Doc comments put identifiers and formulas
