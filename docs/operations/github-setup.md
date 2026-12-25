@@ -544,7 +544,7 @@ Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-t
 
 ### Using the label
 
-A pull request that changes tests outside the repository's own tools on purpose fails `test integrity`, and its log lists each finding. If you agree with the change, add `changes-tests` to the pull request yourself, then re-run the job: it reads the labels when it runs. A label that an agent or anyone outside `.github/CODEOWNERS` added, or that you removed, lifts nothing.
+A pull request that changes tests outside the repository's own tools on purpose fails `test integrity`, and its log lists each finding. If the change is right, the code owner's approver, who acts under your login, adds `changes-tests` to the pull request (ADR-0033, point 7), then re-runs the job: it reads the labels when it runs. You need not add it in person. A label that `nami-agent[bot]` or anyone else outside `.github/CODEOWNERS` added, or that was removed again, lifts nothing.
 
 ### Check it
 

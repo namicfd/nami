@@ -145,6 +145,6 @@ the switch back ends when the old path is removed (ADR-20261217-0159, point 5). 
 not propose quiet skips, shadow or side-by-side runs, trial periods, extra toggles or an
 expensive check on every PR, and push back, citing ADR-20261204-1959 and ADR-20261205-0442,
 on an agent or reviewer that adds or asks for them. A
-skip or toggle that silences a check, weakens it or skips a test still blocks: never push back
-on that finding. Ask the maintainer only what only they can answer, and never about
-sequencing.
+skip or toggle that silences a check, weakens it or skips a test still blocks unless the PR
+declares it as a loosening (ADR-20261202-1638, point 7): never push back on that finding. Ask
+the maintainer only what only they can answer, and never about sequencing.
