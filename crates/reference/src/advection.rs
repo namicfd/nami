@@ -113,6 +113,7 @@ pub fn exact_cell_averages(profile: Profile, cells: CellCount, shift: f64) -> Bo
     assert!(count <= CELLS_LIMIT, "at most {CELLS_LIMIT} cells, got {count}");
     assert!(shift.abs() <= 1.0, "the shift must be finite and at most 1, got {shift}");
     assert!(profile.rotation < count, "the rotation must be below {count} cells");
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     assert_shape(profile.shape);
     let (whole, fraction) = whole_and_fraction(shift * f64::from(count), count);
     let period = i64::from(count);
@@ -165,6 +166,7 @@ fn whole_and_fraction(value: f64, bound: u32) -> (i64, f64) {
     let limit = i32::try_from(bound).expect("the bound is at most CELLS_LIMIT");
     // The largest whole number not above `value`, by a search over the bounded range: `reference`
     // uses arithmetic only.
+    // #[gamma::skip(expr.decrement, reason = "no value lies below -bound")]
     let whole = (-limit..=limit)
         .rev()
         .find(|&candidate| f64::from(candidate) <= value)
@@ -217,6 +219,7 @@ fn cell_average(shape: Shape, source: u32, fraction: f64, count: u32) -> f64 {
     let left = f64::from(source) - fraction;
     let right = f64::from(source + 1) - fraction;
     let average = match shape {
+        // #[gamma::skip(logical.and_remove_right, relational.gt_to_ge, reason = "both arms agree")]
         Shape::Smooth if source == 0 && fraction > 0.0 => {
             // The cell straddles the wrap: a part of length φ below 1, the rest above 0.
             let below = smooth_mean(Interval { start: (cells - fraction) / cells, end: 1.0 });
@@ -250,6 +253,7 @@ fn smooth_mean(interval: Interval) -> f64 {
     assert!(end <= 1.0, "the interval [{start}, {end}] must end in [0, 1]");
     assert!(start <= end, "the interval [{start}, {end}] must not be reversed");
     let middle = start.midpoint(end);
+    // #[gamma::skip(literal.float_negate, reason = "only its square is read")]
     let half_width = 0.5 * (end - start);
     let product = middle * (1.0 - middle);
     let value = 16.0 * product * product;
@@ -275,7 +279,9 @@ fn overlap(cell: CellEdges, pulse: PulseEdges) -> f64 {
     if right <= start || left >= end {
         return 0.0;
     }
+    // #[gamma::skip(relational.gt_to_ge, reason = "equal ends give 0 too")]
     let outside_left = if start > left { start - left } else { 0.0 };
+    // #[gamma::skip(relational.gt_to_ge, reason = "equal ends give 0 too")]
     let outside_right = if right > end { right - end } else { 0.0 };
     let length = 1.0 - outside_left - outside_right;
     assert!(length >= 0.0, "an overlap must not be negative, got {length}");
@@ -387,6 +393,7 @@ fn assert_doubling(errors: &[(u32, f64)]) {
 /// observed order is at least p − δ, without a logarithm. δ is 0.1, but 0.2 for PLM with minmod
 /// (`crate::thresholds::ORDER_SHORTFALL_MINMOD`).
 fn order_verdict(errors: &[(u32, f64)], formal_order: u8, method: Method) -> Result<(), String> {
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     assert_doubling(errors);
     assert!(formal_order >= 1, "a consistent scheme is at least first order");
     // An exhaustive match: a formal order and method with no ratio here have no check, and fail.
@@ -433,6 +440,7 @@ fn error_ceiling_order_two(cells: u32, motion: Motion, method: Method) -> Option
         (Limiter::MonotonizedCentral, SspRungeKutta::Two) => ERROR_CEILING_PLM_MC_SSP_RK2,
         (Limiter::MonotonizedCentral, SspRungeKutta::Three) => ERROR_CEILING_PLM_MC_SSP_RK3,
     };
+    // #[gamma::skip(literal.float_negate, reason = "only its square is read")]
     let spacing = 1.0 / f64::from(cells);
     let ceiling = coefficient * spacing * spacing;
     assert!(ceiling > 0.0, "the ceiling must be positive, got {ceiling}");
@@ -448,6 +456,7 @@ fn ceiling_verdict(
     method: Method,
 ) -> Result<(), String> {
     let Motion { time, .. } = motion;
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     assert_doubling(errors);
     assert!(time > 0.0, "the runs must end after time 0, at {time}");
     for &(cells, error) in errors {
@@ -524,6 +533,7 @@ pub(crate) fn initial(profile: Profile, cells: u32) -> Initial {
     let Profile { rotation, .. } = profile;
     assert!(cells >= CELLS_COARSEST, "a run has at least {CELLS_COARSEST} cells, not {cells}");
     assert!(rotation < cells, "the rotation {rotation} must be below {cells} cells");
+    // #[gamma::skip(literal.float_to_one, reason = "a shift of 1 is a whole period")]
     Initial::new(exact_cell_averages(profile, CellCount::new(cells), 0.0))
 }
 
@@ -1489,3 +1499,6 @@ mod tests {
         converted
     }
 }
+
+#[cfg(test)]
+mod edge_tests;
