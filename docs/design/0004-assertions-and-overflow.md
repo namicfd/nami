@@ -5,6 +5,8 @@
 - Summary: `assert!` at function boundaries, before loops and once per step. `debug_assert!` only for per-cell checks in kernels. Overflow checks stay on in release.
 - Changed: 2026-12-24, #1266, ruled by the maintainer: Build profiles, the crates of `crates/` are
   at opt-level 1 in dev and test builds.
+- Changed: 2026-12-25, #1283, ruled by the maintainer: Build profiles and Enforcement, CI no
+  longer tests in `release-checked`, by the ruling of 2026-12-24
 
 ## Context
 
@@ -52,7 +54,7 @@ debug-assertions = true
 opt-level = 1
 ```
 
-`release-checked` runs in CI for convergence tests, the seeded simulation and fuzzing, so that expensive checks run at optimised speed.
+`release-checked` runs the expensive checks at optimised speed. No gate builds or tests it: it is for a run by hand (`bazel/README.md`, Commands), above all to find the check behind a failure in `release`, whose messages name this profile.
 
 **The crates of `crates/` are built at opt-level 1 in dev and test builds,** in Cargo (`Cargo.toml`) and in Bazel (`.bazelrc`) alike. Debug assertions and overflow checks stay on, so every check of the dev profile still runs, and no result changes: rustc keeps IEEE semantics at every opt-level (ADR-0005). The reason is the reference suites, which step real solvers: at opt-level 0 the 21 Euler combinations against their rows took 1461 s of CPU time and hit Bazel's limit of 300 s for a test, and at opt-level 1 they take 171 s. The price is the build: a cold one of nami's own crates takes 2.9 times the CPU time, which the maintainer accepted in #1266, because the build and the five suites timed there together fall from 2199 to 768 CPU seconds. All of it was measured with that PR's change on top of `main` at f60980a5. The tools and the apps stay at opt-level 0.
 
@@ -62,7 +64,8 @@ opt-level = 1
 - Tidy (ADR-0006):
   - `debug_assert!` is rejected outside `kernels`.
   - Assertion density: the average per non-trivial function in each crate must be ≥ 2, and any function longer than 10 lines with zero assertions is rejected. These thresholds are initial values, to be tuned when the tidy check is implemented.
-- CI builds and tests both `release` and `release-checked`.
+- CI tests `crates/` and `apps/` in the dev and the `release` profile (ADR-20261222-1807).
+- **No check tests at opt-level 3 with debug assertions.** The maintainer ruled on 2026-12-24 that the part of the gate that did, `test-checked`, goes, because the dev tests, with `crates/` at opt-level 1 since #1266, nearly repeat it: they run the same tests with the same debug assertions and overflow checks. What is lost is a debug assertion that fires only in code compiled at opt-level 3. rustc keeps IEEE semantics at every opt-level (ADR-0005), so it would take a compiler bug or a result that depends on the build. The `release` tests and the determinism hash in `release` still see a wrong result at opt-level 3, but not a debug assertion's failure. Nothing checks that the profile itself still builds.
 
 ## Consequences
 

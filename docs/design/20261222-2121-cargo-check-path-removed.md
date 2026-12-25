@@ -38,6 +38,8 @@
   Bazel. The determinism hash is the Bazel test `//:determinism`. The cargo gate jobs, the job
   `bare metal`, the `justfile` and the stop hook's `just` path are deleted. There is no way back to
   cargo but a revert.
+- Changed: 2026-12-25, #1283, ruled by the maintainer: point 3 and Enforcement, the script has
+  three parts and the macOS gate names the hash (ADR-20261222-1807)
 
 ## Context
 
@@ -69,8 +71,8 @@ ratchet and the nightly's cargo-gamma on cargo for now.
    point 5, in force: a fault in Bazel has no switch back. It is fixed or reverted.
 3. **The determinism hash is a Bazel test.** `//:determinism` runs the canonical problem set twice
    with the examples that Bazel built, and compares both runs with `crates/solver/determinism.txt`.
-   It lies in `//...`, so the stop gate, CI's gate and the macOS gate run it; the macOS gate runs it
-   in the release profile too. `bazel run //:determinism_write` writes the file. The hashes did not
+   It lies in `//...`, so the stop gate and CI's gate run it; the macOS gate names it, in the dev
+   and the release profile. `bazel run //:determinism_write` writes the file. The hashes did not
    change.
 4. **check-pr runs a task's acceptance tests through Bazel.** It runs every Bazel test target that
    may hold a name, in the configuration of the gate's first part, and each must pass. It then
@@ -89,7 +91,7 @@ ratchet and the nightly's cargo-gamma on cargo for now.
 ## Enforcement
 
 - Points 1, 2 and 4: `xtask/tests/workflows.rs`. `ci_gate_runs_check_full` pins the job's `if:`,
-  its step to the letter and the script's four parts;
+  its step to the letter and the script's three parts;
   `ci_gate_checks_the_passes_with_bazel_s_xtask` and
   `ci_gate_checks_the_results_version_increment` pin the two steps after it.
   `xtask/tests/workflow_runners.rs` pins the `runs-on:` line.

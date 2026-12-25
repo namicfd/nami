@@ -10,6 +10,8 @@
   needs no amendment of ADR-20261204-1031.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: Enforcement, the gates run the probe in the
   release profile too
+- Changed: 2026-12-25, #1283, ruled by the maintainer: Enforcement, the gate runs the probe in the
+  dev and release profiles (ADR-20261222-1807)
 
 ## Context
 
@@ -41,9 +43,10 @@ probe's number of values, and later checks need no amendment.
 
 ## Enforcement
 
-The gates run the probe under cargo and Bazel in the dev, release-checked and release profiles.
-The probe with cargo at `-Ctarget-cpu=x86-64` runs in no gate: it is checked by hand. No mechanism
-counts the probe's checks; there is nothing to count against.
+The gate and the macOS job run the probe under Bazel in the dev and release profiles. No gate
+runs it with cargo or in release-checked. The probe with cargo at `-Ctarget-cpu=x86-64` runs in no
+gate: it is checked by hand. No mechanism counts the probe's checks; there is nothing to count
+against.
 
 ## Consequences
 

@@ -11,6 +11,8 @@
 - Changed: 2026-12-24, #1251, ruled by the maintainer: the Summary, Context, points 4 and 5,
   Enforcement and Consequences: no test runs cargo-nextest or a cargo that links, so neither
   cargo-nextest nor `cc` is on a test's `PATH`
+- Changed: 2026-12-25, #1283, ruled by the maintainer: Enforcement, rule 5, which wrappers the
+  macOS gate runs (ADR-20261222-1807)
 
 ## Context
 
@@ -91,8 +93,9 @@ for compiled tests (2026-12-06, on #588).
 - Rule 5: `bazel/xtask.bzl` and `bazel/checks.bzl` pick the host's pinned tools with a `select`
   that fails the build on any system but Linux and macOS, and `bazel/hermetic.sh` fails on any
   system but Linux and Darwin, on a missing base program, and without `--tools`. The macOS Bazel
-  gate (`post-merge.yml`) runs every wrapper on bash 3.2; `xtask/tests/bazel_hermetic.rs` runs
-  them on Linux.
+  gate (`post-merge.yml`) runs `bazel/crate_test.sh` and `bazel/checkout_test.sh` on bash 3.2, but
+  neither `bazel/xtask_test.sh` nor a test that needs the Rust tools, as it runs the product's tests
+  only (ADR-20261222-1807); `xtask/tests/bazel_hermetic.rs` runs them on Linux.
 
 ## Consequences
 

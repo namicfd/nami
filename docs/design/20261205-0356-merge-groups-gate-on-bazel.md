@@ -17,6 +17,8 @@
   it, and a fork's pull request stays on the cargo path. The merge queue then depends on the
   home pool, and deleting the variable is the one fallback for every event.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the merge queue's 60 minutes
+- Changed: 2026-12-25, #1283, ruled by the maintainer: Consequences, what `gate (macOS arm64)`
+  runs (ADR-20261222-1807)
 
 ## Context
 
@@ -143,10 +145,9 @@ pull request, not on ADR-20261204-1959, whose point 8 does not justify a skipped
 - **No CI run takes the cargo gate for this repository's own changes** while the variable is
   set: not the pull request, which ADR-20261204-1907's Consequences counted on, not the merge
   group and not `main`'s push. A failure that only cargo would show, and Bazel would not,
-  shows only after the merge, in `post-merge.yml`'s `gate (macOS arm64)`, which runs `just
-  check-full` on macOS on the newest `main`, not on every push (ADR-20261204-1032), so it can
-  find a failure several merges late; or before the merge in a fork's pull request and in an
-  agent's local `just check` where Bazel is missing.
+  shows only after the merge, in the jobs that still build with cargo (`bazel/README.md`, What
+  stays on cargo). `post-merge.yml`'s `gate (macOS arm64)` is not one of them: it runs the
+  product's tests with Bazel (ADR-20261222-1807, point 4).
 - **Forks' pull requests build colder.** They are the only runs left on the cargo path, and they
   restore the caches that `main`'s pushes saved (ADR-20261204-1236, point 2). While the variable is
   set no push saves `gate-checks`, `gate-tests` or `gate-checked`, so a fork's jobs restore an older
@@ -166,9 +167,10 @@ pull request, not on ADR-20261204-1959, whose point 8 does not justify a skipped
   directly; the maintainer can merge a pull request past the rules with the bypass
   (`docs/operations/github-setup.md`, the Bypass row), so its commit skips the merge queue.
   While the variable is set, its push then runs no gate job on Linux: it is checked by its
-  pull request's own checks, if they ran, by `lints (UI tests)` on the push, by the macOS gate,
-  late and only if no newer push replaces its job, and by the host's cache builder's Bazel run
-  of `main`, which fills the cache and is no CI check. Nothing is built for this.
+  pull request's own checks, if they ran, by `lints (UI tests)` on the push, by the macOS gate's
+  tests of the product, late and only if no newer push replaces its job, and by the host's cache
+  builder's Bazel run of `main`, which fills the cache and is no CI check. Nothing is built for
+  this.
 - **Unset, everything returns to cargo:** pull requests, merge groups and pushes to `main`
   run the cargo path, on the runners ADR-20261204-0829 gives them, and Bazel runs only in the agents' stop hooks, so
   #455's race is open again, as before this ADR. The host's cache builder may go on building

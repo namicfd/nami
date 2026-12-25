@@ -21,6 +21,8 @@
   code owner (ADR-20261222-1353)
 - Changed: 2026-12-24, #1251, ruled by the maintainer: point 7, `bazel/c_tool.sh` no longer runs
   `realpath`
+- Changed: 2026-12-25, #1283, ruled by the maintainer: Evidence, the part `test-checked` is gone
+  (ADR-20261222-1807)
 
 ## Context
 
@@ -316,6 +318,7 @@ The cold time was measured by this ADR's author on 2026-12-04, not on a home slo
 `bazel/check-full.sh --config=ci` with `NAMI_BAZEL_JOBS=6` and an empty `NAMI_BAZEL_CACHE`,
 so every download, toolchain and crate included, on the maintainer's 32-core workstation while
 other sessions kept its load average between 27 and 37. It took 739 s and passed: `check and
-deny` 286 s, `dylint` 185 s and `test-checked` 261 s by Bazel's own count, the rest starting
-Bazel's server. A home slot may be slower; the 45-minute timeout leaves room for that, about
+deny` 286 s, `dylint` 185 s and `test-checked`, a part that the script no longer has
+(ADR-20261222-1807), 261 s by Bazel's own count, the rest starting Bazel's server. A home slot may
+be slower; the 45-minute timeout leaves room for that, about
 3.6 times the measured time.
