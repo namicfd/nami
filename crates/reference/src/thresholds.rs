@@ -992,6 +992,12 @@ pub const SHALLOW_WATER_OUTFLOW_RATIO: f64 = 0.05;
 /// cells cancel, and the two outer ones and the rest count: 2.7 + 7, or 4.9 ε. 8 covers both, and
 /// the rounding of the quadrature they are compared with. The checks compare L1 distances of order
 /// 10⁻⁶ and more, so this bound matters only to the tests of the averages themselves.
+///
+/// This · ε also bounds the rounding of the rule's own means of x²ᵏ over [−1, 1], k ≤ 7, by which
+/// a test holds its nodes and shares. In units of u again: x² errs by 3 of itself, a rounded node's
+/// 2 and the square's 1, so x²ᵏ by 3k and its k − 1 products; the share and its product add 2. So a
+/// term errs by 4k + 1 of itself, for k = 0 by the share's 1 alone, the compensated sum by 2 of the
+/// mean, and 1/(2k + 1), which it is compared with, by 1 of it: (4k + 4)/(2k + 1) ≤ 4, or 2 ε.
 pub const SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING: f64 = 8.0;
 
 /// The rounding bound of the shallow water simple wave's characteristics
@@ -4572,6 +4578,7 @@ mod tests {
     #[test]
     fn the_shallow_water_smooth_bounds_match_their_derivations() {
         m3_smooth_rounding();
+        m3_smooth_moments();
         m3_smooth_foot();
         m3_smooth_quadrature();
     }
@@ -4617,6 +4624,18 @@ mod tests {
         assert!(mean <= 4.9, "the mean errs by {mean} ε");
         assert!(1.5 * mean <= SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING, "the bound covers both");
         assert_eq!(SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING.to_bits(), 8.0_f64.to_bits(), "8");
+    }
+
+    /// The rounding of the quadrature rule's means of x²ᵏ is within
+    /// `SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING` as its doc comment derives.
+    fn m3_smooth_moments() {
+        for half in 0..8_u32 {
+            let term = if half == 0 { 1 } else { 3 * half + (half - 1) + 2 };
+            assert_eq!(term, 4 * half + 1, "the errors of a term, of itself");
+            let mean = f64::from(term + 2 + 1) / f64::from(2 * half + 1);
+            assert!(mean <= 4.0, "the mean of x^{} errs by {mean}", 2 * half);
+            assert!(0.5 * mean <= SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING, "the bound covers it");
+        }
     }
 
     /// The terms of `SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING` add up as its doc comment derives.

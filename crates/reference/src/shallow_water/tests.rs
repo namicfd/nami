@@ -532,9 +532,13 @@ fn plm_properties<L: Slope, I: Stages>() -> Properties {
 }
 
 // Goal: the averages' quadrature rule is the Gauss–Legendre one, exact for every polynomial of
-// degree 15, so a wrong digit of a node or a share is caught. Method: the mean of x^k over [−1, 1]
-// by the rule is 1/(k + 1) for each even k up to 14, eight equations that determine its four nodes
-// and four shares; the odd powers vanish by its symmetry. Each side rounds by less than 8 ε.
+// degree 15 but for rounding, so a node that is wrong by 2·10⁻¹⁴ or more is caught, and a share by
+// 2·10⁻¹⁵ or more. Method: the mean of x^k over [−1, 1] by the rule is 1/(k + 1) for each even k up
+// to 14, eight equations that determine its four nodes and four shares; the odd powers vanish by
+// its symmetry. Each mean is held to 8 ε, of which its rounding takes at most 2. A smaller error
+// may pass: 10⁻¹⁵ in any node does, and 5·10⁻¹⁶ in any share. These figures are for one wrong
+// value, measured once with a prototype of this test. Errors in several can cancel in the means;
+// by the inverse of the equations, linearised at the rule, none above 3·10⁻¹¹ passes.
 #[test]
 fn the_quadrature_rule_is_exact_up_to_degree_fifteen() {
     for half in 0..8_u32 {
