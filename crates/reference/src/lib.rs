@@ -4,15 +4,18 @@
 //! before the feature it tests, and is written by a different agent session from the one
 //! implementing that feature. The modules hold the references of milestone M0
 //! (`docs/exec-plans/active/m0-advection/plan.md`), for Burgers' equation of M1
-//! (`docs/exec-plans/active/m1-burgers/plan.md`) and for the Euler equations of M2
-//! (`docs/exec-plans/active/m2-euler/plan.md`):
+//! (`docs/exec-plans/active/m1-burgers/plan.md`), for the Euler equations of M2
+//! (`docs/exec-plans/active/m2-euler/plan.md`) and, so far the contract and the generic checks
+//! only, for the shallow water equations of M3
+//! (`docs/exec-plans/active/m3-shallow-water/plan.md`):
 //!
 //! - [`thresholds`]: every test tolerance, as a documented constant;
 //! - [`contract`]: one contract per equation system (ADR-0042): the [`contract::Scheme`] trait that
 //!   a scheme of linear advection implements and the [`contract::Problem`] that a check sets up for
 //!   it, Burgers' [`contract::BurgersScheme`] and [`contract::BurgersProblem`], Euler's
-//!   [`contract::EulerScheme`] and [`contract::EulerProblem`], and the [`contract::Properties`]
-//!   that a combination declares;
+//!   [`contract::EulerScheme`] and [`contract::EulerProblem`], shallow water's
+//!   [`contract::ShallowWaterScheme`] and [`contract::ShallowWaterProblem`], and the
+//!   [`contract::Properties`] that a combination declares;
 //! - [`combinations`]: the table of the combinations that the configuration can select, one row
 //!   each with its properties;
 //! - [`checks`]: the generic checks that the declared properties select, from the invariants and

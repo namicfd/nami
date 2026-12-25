@@ -602,7 +602,7 @@ fn finite_and_sized(averages: &[f64], cells: CellCount) -> Result<(), String> {
 
 /// The L1 distance Σ |ūᵢ − v̄ᵢ| Δx over the cells of `window`, of two sets of finite averages
 /// on the same N cells, with a compensated sum.
-fn l1_distance_over(left: &[f64], right: &[f64], window: Window) -> f64 {
+pub(crate) fn l1_distance_over(left: &[f64], right: &[f64], window: Window) -> f64 {
     assert_eq!(left.len(), right.len(), "the averages must be on the same cells");
     let cells = CellCount::from_usize(left.len()).value();
     let Window { first, count } = window;
@@ -659,11 +659,11 @@ fn waves_at_end(problem: RiemannProblem) -> Waves {
 /// A window of whole cells on the periodic line: `count` cells from cell `first` on, wrapping
 /// at N.
 #[derive(Clone, Copy, Debug)]
-struct Window {
+pub(crate) struct Window {
     /// The first cell, below N.
-    first: u32,
+    pub(crate) first: u32,
     /// The number of cells, at most N.
-    count: u32,
+    pub(crate) count: u32,
 }
 
 /// An interval [`start`, `end`) of the line.
