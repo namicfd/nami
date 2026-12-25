@@ -59,7 +59,7 @@
         "reference::shallow_water::tests::reflecting_ghosts_at_either_face_fail_the_outflow_check",
         "reference::shallow_water::tests::the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_state"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-reference-smooth",
