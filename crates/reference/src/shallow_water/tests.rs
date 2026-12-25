@@ -903,21 +903,35 @@ fn fails_the_shear_wave_alone<S: ShallowWaterScheme>(
     assert!(ran, "each run ends, and its error is too large: {failures:?}");
 }
 
+/// Asserts that PLM with `L` and `I` that leaves the transverse momentum as it was fails the checks
+/// on the shear wave alone, of the row with each Riemann solver, and that row's ceiling at every N.
+fn still_plm_fails<L: Slope, I: Stages>() {
+    type StillPlm<L, I, F> = Stepping<StillAcross<Linear<L, I, F>>>;
+    let properties = plm_properties::<L, I>();
+    assert_eq!(properties.formal_order, 2, "PLM is of order 2");
+    fails_the_shear_wave_alone::<StillPlm<L, I, Llf>>(&properties, Llf::SOLVER);
+    fails_the_shear_wave_alone::<StillPlm<L, I, Hlle>>(&properties, Hlle::SOLVER);
+    let shear = SmoothWave::Shear;
+    fails_every_ceiling::<StillPlm<L, I, Llf>>(&properties, &[Llf::SOLVER], shear);
+    fails_every_ceiling::<StillPlm<L, I, Hlle>>(&properties, &[Hlle::SOLVER], shear);
+}
+
 // Goal: the shear wave catches a scheme that never updates hv, which the checks on the Riemann
-// problems may pass (`SHALLOW_WATER_MOVED_CORRECTLY_RATIO`). Method: donor cell with LLF and HLLE,
-// and PLM with minmod, whose order and ceilings are the loosest, under SSP-RK2 with each; the
-// momentum is put back after each step. Each fails the observed order and the ceiling on the shear
-// wave, and none a check on the simple wave, where hv is 0.
+// problems may pass (`SHALLOW_WATER_MOVED_CORRECTLY_RATIO`), in every row. Method: donor cell, and
+// PLM with each limiter and integrator, with LLF and HLLE each; the momentum is put back after each
+// step. Each fails the observed order and the ceiling on the shear wave, PLM the ceiling at every
+// N, and none a check on the simple wave, where hv is 0.
 #[test]
 fn a_scheme_that_leaves_the_transverse_momentum_fails_on_the_shear_wave_alone() {
     type StillDonor<F> = Stepping<StillAcross<Donor<F, AsDeclared>>>;
-    type StillPlm<F> = Stepping<StillAcross<Linear<Minmod, Rk2, F>>>;
     fails_the_shear_wave_alone::<StillDonor<Llf>>(&DONOR_CELL, Llf::SOLVER);
     fails_the_shear_wave_alone::<StillDonor<Hlle>>(&DONOR_CELL, Hlle::SOLVER);
-    let second = plm_properties::<Minmod, Rk2>();
-    assert_eq!(second.formal_order, 2, "PLM is of order 2");
-    fails_the_shear_wave_alone::<StillPlm<Llf>>(&second, Llf::SOLVER);
-    fails_the_shear_wave_alone::<StillPlm<Hlle>>(&second, Hlle::SOLVER);
+    still_plm_fails::<Minmod, Rk2>();
+    still_plm_fails::<Minmod, Rk3>();
+    still_plm_fails::<VanLeer, Rk2>();
+    still_plm_fails::<VanLeer, Rk3>();
+    still_plm_fails::<Central, Rk2>();
+    still_plm_fails::<Central, Rk3>();
 }
 
 /// Asserts that the control `S`, claimed to be of `formal_order` with `method`, fails the observed
