@@ -431,7 +431,9 @@ fn goal_words<'text>(lines: &[&'text str], test_line_index: usize) -> Vec<&'text
     let mut block: Vec<&str> = comment.collect();
     block.reverse();
     let words = block.iter().flat_map(|line| line.split_whitespace());
-    words.map(|word| word.trim_matches(|end: char| !end.is_alphanumeric())).collect()
+    let trimmed = words.map(|word| word.trim_matches(|end: char| !end.is_alphanumeric()));
+    // A line's `//` trims to nothing, and must not part a tier's name that wraps.
+    trimmed.filter(|word| !word.is_empty()).collect()
 }
 
 /// True if two neighbours in `words` are the name of a reference tier and `tier`.
