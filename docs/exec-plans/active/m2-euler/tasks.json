@@ -231,7 +231,7 @@
         "solver::euler_example::shu_osher_runs_to_its_end_time_with_admissible_states",
         "xtask::determinism::tests::the_canonical_set_covers_every_m2_component"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }
