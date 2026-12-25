@@ -15,6 +15,8 @@
   shows, and what it shows no longer.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: Amends, the Context and point 1 cite
   ADR-0022's End to end row
+- Changed: 2026-12-25, #1300, ruled by the maintainer: point 4, what
+  `nami_recursion` does at a call into another crate
 
 ## Context
 
@@ -86,10 +88,10 @@ gathers its evidence is a policy change, so this ADR decides it.
    of its own: an example, a benchmark, or for the probe an integration test. Its only
    dependencies are the library of the crate it is planted in and that crate's dependencies and
    dev-dependencies, and no planting changes them, since nothing is planted in a `src/` or a
-   manifest. So the compiler shows a lint only the case's own crate and those dependencies. A
-   call into another crate, which `nami_recursion` reads as the end of a path, never reaches
-   another planting. A `mod name;` in a case resolves beside its planting, and no module name
-   is `r` and 8 hex digits. The tidy corpus has a test for a case that reads the tree
+   manifest. So the compiler shows a lint only the case's own crate and those dependencies. From
+   a call into another crate, `nami_recursion` goes on only to functions of the case's own crate,
+   never to another planting. A `mod name;` in a case resolves beside its planting, and no module
+   name is `r` and 8 hex digits. The tidy corpus has a test for a case that reads the tree
    (ADR-20261204-1253, point 5); no lint case reads another planting, and none needs such a
    test. A lint that read another planted file from disk is the deliberate kind (ADR-0022,
    point 4). If a shared run ever makes a case report something else, it fails hard as a
