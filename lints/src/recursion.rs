@@ -498,10 +498,10 @@ pub fn check_crate(context: &LateContext<'_>, lint: &'static Lint) {
             ),
             Outcome::Unresolved(stopped_in) => format!(
                 "`{name}` cannot be shown to be free of recursion: the search reached `{}`, \
-                 which calls a trait method on a type nested deeper than the compiler's recursion \
-                 limit, so the impl that runs is not known. Most likely the type grows with \
-                 generic arguments that grow with every call: rewrite the call as a bounded loop \
-                 (ADR-0006)",
+                 which calls a trait method, or a function of another crate that may call one, on \
+                 a type nested deeper than the compiler's recursion limit, so the impl that runs \
+                 is not known. Most likely the type grows with generic arguments that grow with \
+                 every call: rewrite the call as a bounded loop (ADR-0006)",
                 tcx.def_path_str(stopped_in.to_def_id())
             ),
             // The type is not printed: it is what grew too large.

@@ -18,7 +18,7 @@ error: `barer` is recursive: barer -> barer::<Nest<T>>. Rewrite it as a bounded 
 LL | fn barer<T: Marked + Copy>(value: T, depth: u32) -> u32 {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `calls_barer` cannot be shown to be free of recursion: the search reached `barer`, which calls a trait method on a type nested deeper than the compiler's recursion limit, so the impl that runs is not known. Most likely the type grows with generic arguments that grow with every call: rewrite the call as a bounded loop (ADR-0006)
+error: `calls_barer` cannot be shown to be free of recursion: the search reached `barer`, which calls a trait method, or a function of another crate that may call one, on a type nested deeper than the compiler's recursion limit, so the impl that runs is not known. Most likely the type grows with generic arguments that grow with every call: rewrite the call as a bounded loop (ADR-0006)
   --> $DIR/recursion_too_deep.rs:70:1
    |
 LL | fn calls_barer() -> u32 {
@@ -30,7 +30,7 @@ error: `heavier` is recursive: heavier -> heavier::<Nest<T>>. Rewrite it as a bo
 LL | fn heavier<T: Marked + Scale<Unit = u8> + Copy>(value: T, depth: u32) -> u32 {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `calls_heavier` cannot be shown to be free of recursion: the search reached `heavier`, which calls a trait method on a type nested deeper than the compiler's recursion limit, so the impl that runs is not known. Most likely the type grows with generic arguments that grow with every call: rewrite the call as a bounded loop (ADR-0006)
+error: `calls_heavier` cannot be shown to be free of recursion: the search reached `heavier`, which calls a trait method, or a function of another crate that may call one, on a type nested deeper than the compiler's recursion limit, so the impl that runs is not known. Most likely the type grows with generic arguments that grow with every call: rewrite the call as a bounded loop (ADR-0006)
   --> $DIR/recursion_too_deep.rs:116:1
    |
 LL | fn calls_heavier() -> u32 {
