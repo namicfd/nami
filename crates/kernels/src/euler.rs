@@ -184,9 +184,6 @@ impl FaceFrame for EulerPrimitive {
 }
 
 impl Finite for EulerConserved {
-    // The solvers fold it into their flag once per face. Without the attribute, the face loop,
-    // which is compiled in another crate, calls it, and that costs more than the check.
-    #[inline]
     fn is_finite(&self) -> bool {
         self.density.is_finite() & all_finite(self.momentum) & self.energy.is_finite()
     }

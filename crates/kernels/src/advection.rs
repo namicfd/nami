@@ -66,9 +66,6 @@ impl FaceFrame for AdvectionParameters {
 }
 
 impl Finite for Scalar {
-    // The solvers fold it into their flag once per face. Without the attribute, the face loop,
-    // which is compiled in another crate, calls it, and that costs more than the check.
-    #[inline]
     fn is_finite(&self) -> bool {
         self.value.is_finite()
     }
