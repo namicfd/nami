@@ -900,9 +900,9 @@ pub const SHALLOW_WATER_ANCHOR_UNIT: f64 = 1.0e-4;
 ///   squares, 2.52, errs by 2 · 12.5 + 12.5 + 10 + 2.5 = 50, so the guess by 2 · 20 + 3 = 43, below
 ///   that κ. u* errs by δ + ½ h* φ′(h*) + 2S, at most 17 S;
 /// - **the states.** h* errs by κ and hu* by κ + 17 + 1. Inside a fan c = (`u_K` + 2 `c_K` − ξ)/3
-///   errs by 4.7 S, which is at most 2.7 S/c of the largest celerity's own, u by 7.7 S, and a
-///   product of n linear factors by 6n: h by 2 · 4.7 · 2.7 + 13 and hu by 2 · 4.7 · 2.7 + 7.7 + 19.
-///   All are at most 102;
+///   errs by 4.7 S, where S is at most 2.7 times the largest celerity, u by 7.7 S, and a product of
+///   n linear factors by 6n: h by 2 · 4.7 · 2.7 + 13 and hu by 2 · 4.7 · 2.7 + 7.7 + 19. All are at
+///   most 102;
 /// - **the places.** The average is continuous at the ends of a fan, so only the contact, where hv
 ///   alone jumps, and the shocks count. The contact lies within 17 t S + t S + 1 of its place. The
 ///   shock's speed relative to the water ahead of it errs by κ + 6.5 of itself: the ratio of the

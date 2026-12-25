@@ -7,8 +7,8 @@
 //! depth of each side is h* = h − (b* − b), and a cell's normal momentum gains the source ½gh*² at
 //! its high face less that at its low one. Over the flat bed of the Riemann problems h* = h and the
 //! source is 0. It steps at ν Δx / max(|ū| + c) of the averages at the start of each step, the last
-//! shortened to end exactly at the time asked for. The flux is a [`Flux`] marker, written here from
-//! the plan's Numerics:
+//! shortened to end exactly at the time asked for. The flux is a [`Flux`] marker, of those that the
+//! plan's `m3-reference-riemann` names:
 //!
 //! - [`Llf`]: ½ (F(`U_L`) + F(`U_R`)) − ½ s (`U_R` − `U_L`), s = max(|λ⁻|, |λ⁺|);
 //! - [`Hlle`]: (b⁺ F(`U_L`) − b⁻ F(`U_R`) + b⁺ b⁻ (`U_R` − `U_L`)) / (b⁺ − b⁻), with b⁻ = min(0,
@@ -17,10 +17,11 @@
 //! - [`HalfGravity`]: LLF's with half the pressure, which the shock position exists to catch;
 //! - [`Still`]: none, so that the averages stay, which moved correctly exists to catch.
 //!
-//! λ⁻ and λ⁺ are the plan's bounds on the fan, from the chord of φ, widened to hold both states'
-//! ranges ([`FanBounds`]). Every flux is written symmetric under the reflection of a face, (left,
-//! right, u) → (right, left, −u), bit for bit, as the mirror check needs. An [`Ends`] marker makes
-//! the ghost cells at one face those of another boundary, which the outflow check exists to catch.
+//! λ⁻ and λ⁺ are the bounds on the fan of the plan's Numerics, from the chord of φ, widened to hold
+//! both states' ranges ([`FanBounds`]). Every flux is written symmetric under the reflection of a
+//! face, (left, right, u) → (right, left, −u), bit for bit, as the mirror check needs. An [`Ends`]
+//! marker makes the ghost cells at one face those of another boundary, which the outflow check
+//! exists to catch.
 
 use core::marker::PhantomData;
 
