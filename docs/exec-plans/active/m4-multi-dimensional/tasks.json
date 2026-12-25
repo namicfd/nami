@@ -22,10 +22,11 @@
         "crates/kernels/src/system.rs",
         "crates/kernels/src/source.rs",
         "crates/kernels/src/coordinates.rs",
-        "crates/kernels/src/update.rs"
+        "crates/kernels/src/update.rs",
+        "docs/design/20261225-0807-equation-system-interface.md"
       ],
       "acceptance": [
-        "kernels::equation_systems::every_system_passes_the_checks_of_the_interface"
+        "kernels::coordinates::tests::coordinates_need_only_areas_and_volumes"
       ],
       "passes": false
     },

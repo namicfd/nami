@@ -227,7 +227,7 @@ Euler only, since shallow water has no axis z:
   because the update adds the axes in the order x, y, z. There the vortex is checked against its
   exact averages only (question 3);
 - **mirror** along each axis;
-- **uniform flow** stays bitwise as it is, in 3D;
+- **uniform flow** stays bitwise as it is, in 3D for Euler and in 2D for shallow water;
 - **lake at rest over a hill,** with M3's bound per step and active axis.
 
 From `m4-reference-vortex`:
@@ -319,7 +319,7 @@ app's approval; the table names what it needs beyond that.
 | Task | Code owner's approval | Label |
 |---|---|---|
 | `ghost-nan-fill` | yes: `docs/TIGER_STYLE.md` | none |
-| `geometric-source-removal` | only with the label | probably `changes-tests`: it deletes a test |
+| `geometric-source-removal` | yes: the ADR of `m3-interface-review` | probably `changes-tests`: it deletes a test |
 | `m4-morton-keys` | yes: `crates/ndf/Cargo.toml` and `Cargo.lock` | none |
 | `m4-exact-sum` | no | none |
 | `m4-block-tree` | no | none |
@@ -354,9 +354,11 @@ is what the style guide asks for under "Ghost cells and buffer bleeds".
   at an assertion on the state. The stage before it filled that face, so without the NaN the run
   would go on. The test asserts on the message, so that an unrelated panic does not pass.
 - **The style guide's rule** carries the tag `[planned:ghost-nan-fill]` once `tier-tag` is on
-  `main`. This task replaces it with the tag of the built check, of a kind that the guide's table of
-  tags then has, and removes the id's row from `PLANNED` in `xtask/src/tidy/registry.rs`. The
-  ratchet calls that an edit, which the reviewer app's approval settles.
+  `main`. This task replaces it with a sentence that names the step and its test, and no tag: the
+  guide's table has no tag for a unit test, and the code owner's ruling on
+  [#1297](https://github.com/namicfd/nami/pull/1297) adds none. The task also removes the id's row
+  from `PLANNED` in `xtask/src/tidy/registry.rs`. The ratchet calls that an edit, which the reviewer
+  app's approval settles.
 
 `m4-blocks` keeps the step in front of the exchange between blocks.
 
@@ -373,6 +375,10 @@ curvilinear coordinates need. It changes no result.
   `system.rs`, `FaceFrame` stops saying that every implementation uses `Direction`'s permutation of
   three components: shallow water has two. The traits' documentation, in `system.rs` and
   `source.rs`, states what point 3 of the ADR adds to it.
+- **Its test,** `coordinates_need_only_areas_and_volumes`, is new: coordinates that implement
+  `face_area` and `cell_volume` alone, with areas that differ, give the flux change and the source
+  change computed by hand. It does not compile while the trait asks for `geometric_source`.
+- **The ADR's list of frozen traits** loses the method's row, in the same PR, as its point 1 asks.
 - `crates/solver/src/problem.rs` mentions geometric source terms in one comment. `m4-multi-axis`
   owns that file and corrects it.
 
