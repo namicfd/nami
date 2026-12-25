@@ -406,9 +406,10 @@ impl Wave {
     fn state(self, point: f64) -> EulerPrimitive {
         let Self { density: amplitude, first, second } = self;
         assert!(amplitude > -1.0, "the density is positive everywhere");
+        assert!(point >= 0.0, "the position lies in the domain: {point}");
+        assert!(point <= 1.0, "the position lies in the domain: {point}");
         let root = 4.0 * point * (1.0 - point);
         let profile = root * root;
-        assert!(profile >= 0.0, "φ is a square: {profile} at {point}");
         assert!(profile <= 1.0, "φ is at most 1, its value at x = 1/2: {profile} at {point}");
         EulerPrimitive {
             density: 1.0 + amplitude * profile,
@@ -802,12 +803,12 @@ mod tests {
         }
     }
 
-    /// The averages over [`low`, `high`) of φ, φ² and φ³, as the averages of three waves at γ = 3/2
-    /// give them: E = 2 + ½ρ(1 + v²).
-    fn profile_means(low: f64, high: f64) -> [f64; 3] {
+    /// The averages over `cell` of φ, φ² and φ³, as the averages of two waves at γ = 3/2,
+    /// where E = 2 + ½ρ(1 + v²), give them: a = 0 and b = 1 gives φ, and a = b = 1 the others.
+    fn profile_means(cell: Edges) -> [f64; 3] {
         let average = |density: f64, first: f64| {
             let wave = Profile::Wave(Wave { density, first, second: 0.0 });
-            values_of(wave.average(Edges { low, high }, EulerParameters::new(1.5)))
+            values_of(wave.average(cell, EulerParameters::new(1.5)))
         };
         let [_, _, mean, _, sheared] = average(0.0, 1.0);
         let [density, normal, both, _, heated] = average(1.0, 1.0);
@@ -827,7 +828,7 @@ mod tests {
     fn the_averages_of_the_wave_are_its_integrals() {
         let whole = [8.0 / 15.0, 128.0 / 315.0, 1024.0 / 3003.0];
         for (low, high) in [(0.0, 1.0), (0.0, 0.5), (0.5, 1.0)] {
-            for (mean, expected) in profile_means(low, high).into_iter().zip(whole) {
+            for (mean, expected) in profile_means(Edges { low, high }).into_iter().zip(whole) {
                 let distance = (mean - expected).abs();
                 assert!(distance <= 16.0 * f64::EPSILON, "[{low}, {high}): {mean}");
             }
@@ -849,37 +850,55 @@ mod tests {
                 *sum += weight * power;
             }
         }
-        for (mean, sum) in profile_means(low, low + width).into_iter().zip(sums) {
+        let quarter = Edges { low, high: low + width };
+        for (mean, sum) in profile_means(quarter).into_iter().zip(sums) {
             let expected = sum / (3.0 * f64::from(parts));
             assert!((mean - expected).abs() <= 1.0e-9, "{mean}, not {expected}");
         }
     }
 
-    // Goal: on a fine mesh, each amplitude that the problem takes gives cells of positive density,
-    // and small averages of φ are accurate to their own size. Method: the three cells at each end
-    // of the domain with the largest amplitude, whose density is it times the average of φ, against
-    // the integral of 16x² − 32x³ over the cell (the rest is below the tolerance); and the cells
-    // around x = 1/2, where φ is 1 up to rounding, with the smallest amplitude above −1.
+    /// The active axis of a mesh of `cells` cells.
+    fn axis_of(cells: u32) -> AxisGeometry {
+        assert!(cells > 1, "an active axis has at least two cells");
+        AxisGeometry { origin: 0.0, spacing: 1.0 / f64::from(cells) }
+    }
+
+    /// The average density over `cell` of the wave with the amplitude `amplitude` of its density.
+    fn wave_density(amplitude: f64, cell: Edges) -> f64 {
+        let wave = Wave { density: amplitude, first: 0.0, second: 0.0 };
+        Profile::Wave(wave).average(cell, EulerParameters::new(1.4)).density
+    }
+
+    /// Meshes so fine that the difference of an antiderivative loses the average of φ at the ends.
+    const FINE_MESHES: [u32; 3] = [828_807, 2_000_000, 4_194_304];
+
+    // Goal: on a fine mesh, small averages of φ are accurate to their own size, so that no
+    // amplitude gives a cell a negative density. Method: the three cells at each end of the
+    // domain with the largest amplitude, whose density is it times the average of φ, against
+    // the integral of 16x² − 32x³ over the cell (the rest is below the tolerance).
     #[test]
-    fn the_wave_keeps_a_positive_density_on_a_fine_mesh() {
-        let parameters = EulerParameters::new(1.4);
-        for cells in [828_807_u32, 2_000_000, 4_194_304] {
-            let axis = AxisGeometry { origin: 0.0, spacing: 1.0 / f64::from(cells) };
-            let density = |amplitude: f64, cell: u32| {
-                let wave = Profile::Wave(Wave { density: amplitude, first: 0.0, second: 0.0 });
-                wave.average(edges(axis, cell), parameters).density
-            };
-            for (cell, thirds, quarters) in [(0_u32, 1.0, 1.0), (1, 7.0, 15.0), (2, 19.0, 65.0)] {
-                let width = axis.spacing;
+    fn the_wave_s_small_averages_are_accurate_on_a_fine_mesh() {
+        for cells in FINE_MESHES {
+            let axis = axis_of(cells);
+            let width = axis.spacing;
+            for (cell, thirds, quarters) in [(0, 1.0, 1.0), (1, 7.0, 15.0), (2, 19.0, 65.0)] {
                 let expected = width * width * (16.0 / 3.0 * thirds - 8.0 * width * quarters);
-                for place in [cell, cells - 1 - cell] {
-                    let ratio = density(1.0e50, place) / 1.0e50 / expected;
-                    assert!((ratio - 1.0).abs() <= 1.0e-9, "cell {place} of {cells}: {ratio}");
-                }
+                let ratios = [cell, cells - 1 - cell]
+                    .map(|place| wave_density(1.0e50, edges(axis, place)) / 1.0e50 / expected);
+                let accurate = ratios.iter().all(|ratio| (ratio - 1.0).abs() <= 1.0e-9);
+                assert!(accurate, "cell {cell} from each end of {cells}: {ratios:?}");
             }
-            let least = (-1.0_f64).next_up();
-            for cell in cells / 2 - 3..cells / 2 + 3 {
-                let found = density(least, cell);
+        }
+    }
+
+    // Goal: the density stays positive where the smallest amplitude above −1 leaves the least of
+    // it. Method: the cells of a fine mesh around x = 1/2, where φ is 1 up to rounding.
+    #[test]
+    fn the_wave_keeps_a_positive_density_at_the_smallest_amplitude() {
+        let least = (-1.0_f64).next_up();
+        for (cells, middle) in FINE_MESHES.into_iter().zip([414_403, 1_000_000, 2_097_152]) {
+            for cell in middle - 3..middle + 3 {
+                let found = wave_density(least, edges(axis_of(cells), cell));
                 assert!(found > 0.0, "cell {cell} of {cells}: {found}");
                 assert!(found <= 1.0e-9, "φ is near 1 in cell {cell} of {cells}: {found}");
             }

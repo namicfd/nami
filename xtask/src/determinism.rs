@@ -2127,7 +2127,7 @@ mod tests {
             fs::write(file(problem.example), "").expect("the scratch tree is writable");
         }
         assert_eq!(examples_exist(scratch.root(), &PROBLEMS), Ok(()), "every example exists");
-        for example in ["advection", "burgers"] {
+        for example in ["advection", "burgers", "euler"] {
             fs::remove_file(file(example)).expect("the set runs the example, so it was written");
             let error = examples_exist(scratch.root(), &PROBLEMS).expect_err("no such example");
             let missing = format!("crates/solver/examples/{example}.rs does not exist");
