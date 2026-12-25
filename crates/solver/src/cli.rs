@@ -87,6 +87,7 @@ use base::index::{CellCount, CellIndex};
 use base::rows::{AxisExtent, RowPosition, VariableIndex};
 use kernels::advection::Advection;
 use kernels::burgers::Burgers;
+use kernels::euler::Euler;
 use mesh::block::Block;
 use ndf::blocks::{BlockNumber, Key as BlockKey};
 use ndf::error::Error as NdfError;
@@ -245,6 +246,11 @@ impl VariableNames for Advection {
 
 impl VariableNames for Burgers {
     const NAMES: &'static [&'static str] = &["u"];
+}
+
+impl VariableNames for Euler {
+    const NAMES: &'static [&'static str] =
+        &["density", "momentum_x", "momentum_y", "momentum_z", "energy"];
 }
 
 /// The combinations that a problem binary compiles, of which its configuration chooses one at

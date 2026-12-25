@@ -7,8 +7,9 @@
 //! state is (h, u, v, b), and the gravity g is the one parameter.
 //!
 //! **The bed is a variable of the state** whose physical flux is zero, so that it is constant in
-//! time. The force of the bed on the water, S = (0, −g h ∂b/∂x, 0, 0), is no part of the flux. This
-//! module has no source term, so by itself it solves the equations over a flat bed only.
+//! time. The force of the bed on the water, S = (0, −g h ∂b/∂x, 0, 0), is no part of the flux.
+//! [`hydrostatic`] has it, as a source term that balances the fluxes of water at rest. Without that
+//! module's solver and source, this one solves the equations over a flat bed only.
 //!
 //! **Axes.** The velocity has the components x and y, and z is the vertical. The face frame of an x
 //! face is (u, v) and that of a y face (v, u): the cyclic order of ADR-0037 without the component
@@ -124,6 +125,8 @@
 //! **Mirror symmetry.** Under (left, right, u) → (right, left, −u) the bounds change places and
 //! signs bit for bit, except that a bound of zero may keep the sign of its zero: the two sides are
 //! ordered by their depths, and sides of equal depth have the same c.
+
+pub mod hydrostatic;
 
 use core::ops::{Add, Mul, Sub};
 
@@ -338,7 +341,7 @@ impl EquationSystem for ShallowWater {
         debug_assert_admissible(primitive, *parameters);
         let ShallowWaterPrimitive { depth, velocity: [normal, transverse], bed: _ } = primitive;
         let mass = depth * normal;
-        let pressure = 0.5 * parameters.gravity * (depth * depth);
+        let pressure = pressure(depth, *parameters);
         let flux = ShallowWaterConserved {
             depth: mass,
             momentum: [mass * normal + pressure, mass * transverse],
@@ -471,6 +474,15 @@ fn both_finite(vector: [f64; 2]) -> bool {
 fn primitive_unchecked(conserved: ShallowWaterConserved) -> ShallowWaterPrimitive {
     let ShallowWaterConserved { depth, momentum, bed } = conserved;
     ShallowWaterPrimitive { depth, velocity: momentum.map(|component| component / depth), bed }
+}
+
+/// The pressure ½gh² of water of depth `depth`, integrated over the depth.
+///
+/// The physical flux and the source term of [`hydrostatic`] both take it from here, so that their
+/// pressures agree bit for bit. It checks nothing: the source term computes it for a depth that is
+/// not positive too, and drops it.
+fn pressure(depth: f64, parameters: ShallowWaterParameters) -> f64 {
+    0.5 * parameters.gravity * (depth * depth)
 }
 
 /// The square gh of the wave celerity of a state. It checks nothing, so that the admissibility of

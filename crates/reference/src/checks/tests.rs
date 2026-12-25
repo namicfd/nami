@@ -406,17 +406,19 @@ fn a_case_coarser_than_32_cells_is_refused() {
 // (ADR-0007: each boundary type gets its own reference). The guarantee for every variant is not
 // this test but the exhaustive `match` of `boundary_checks`, which fails to compile on a new
 // variant until an arm says what checks it. Outflow is not listed: a scalar law refuses it, and
-// Euler's check of it is not a `Check` (`crate::euler::exact_checks`). Method: the test lists the
-// variants by hand and asserts that each selects at least one check (`boundary_checks` itself
-// asserts that none is generic); its own `match` only reminds whoever adds a variant to list it.
+// Euler's and shallow water's checks of it are not `Check`s (`crate::euler::exact_checks`,
+// `crate::shallow_water::exact_checks`). Method: the test lists the variants by hand and asserts
+// that each selects at least one check (`boundary_checks` itself asserts that none is generic); its
+// own `match` only reminds whoever adds a variant to list it.
 #[test]
 fn each_declared_boundary_has_a_check() {
     let every = [Boundary::Periodic];
     for boundary in every {
         let declared: &'static [Boundary] = match boundary {
             Boundary::Periodic => &[Boundary::Periodic],
-            // Euler's own check, which `crate::euler::exact_checks` selects and `crate::euler`
-            // tests; the scalar laws refuse it (`a_declared_outflow_boundary_is_refused`).
+            // Euler's and shallow water's own check, which the system's `exact_checks` selects and
+            // its module tests; the scalar laws refuse it
+            // (`a_declared_outflow_boundary_is_refused`).
             Boundary::Outflow => &[Boundary::Outflow],
         };
         let properties = Properties { boundaries: declared, ..TABLE[0].properties };
@@ -451,6 +453,7 @@ fn burgers_smooth(cells: u32) -> Initial {
     let averages: Box<[f64]> =
         smooth.averages().iter().map(|average| 1.0 + 0.5 * average).collect();
     assert!(averages.iter().all(|average| *average >= 1.0), "the smooth data is at least 1");
+    assert!(averages.iter().all(|average| *average <= 1.5), "the smooth data is at most 3/2");
     Initial::new(averages)
 }
 
@@ -801,6 +804,10 @@ fn euler_initial(boundary: Boundary, cells: &[Primitive]) -> EulerInitial {
 /// 0 ≤ b ≤ 1, a density, a pressure and each velocity that vary with it.
 fn euler_smooth(cells: u32) -> EulerInitial {
     let smooth = initial(Profile { shape: Shape::Smooth, rotation: 0 }, cells);
+    assert!(
+        smooth.averages().iter().all(|bump| (0.0..=1.0).contains(bump)),
+        "the smooth profile lies in [0, 1]"
+    );
     let states: Box<[Primitive]> = smooth
         .averages()
         .iter()
@@ -1084,6 +1091,10 @@ fn shallow_initial(boundary: Boundary, cells: &[Water]) -> ShallowWaterInitial {
 fn shallow_smooth(cells: u32) -> ShallowWaterInitial {
     let profile = |rotation: u32| initial(Profile { shape: Shape::Smooth, rotation }, cells);
     let (smooth, moved) = (profile(0), profile(cells.div_euclid(4)));
+    assert!(
+        smooth.averages().iter().all(|bump| (0.0..=1.0).contains(bump)),
+        "the smooth profile lies in [0, 1]"
+    );
     let water: Box<[Water]> = smooth
         .averages()
         .iter()

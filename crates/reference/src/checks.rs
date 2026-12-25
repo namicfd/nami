@@ -43,12 +43,13 @@
 //! The checks that compare with an exact solution come with the system's references, and set up
 //! their own runs: moved correctly, the observed order and the error ceiling for linear
 //! advection (`crate::advection`, which also runs every check a combination's properties imply),
-//! and Burgers' and Euler's own (`crate::burgers`, `crate::euler`).
+//! and Burgers', Euler's and shallow water's own (`crate::burgers`, `crate::euler`,
+//! `crate::shallow_water`).
 //! The boundary checks follow from the declared boundary types and the system
 //! ([`boundary_checks`]): translation invariance, written once (`symmetry`), and for advection
 //! also the periodic check against its exact solution (`crate::advection`). An outflow boundary,
-//! which only an Euler row can declare so far, selects a check of Euler's own
-//! (`crate::euler::exact_checks`).
+//! which the scalar laws do not have, selects a check of the system's own
+//! (`crate::euler::exact_checks`, `crate::shallow_water::exact_checks`).
 //! The self-tests below prove each generic check on a bad scheme that fails it (`schemes`,
 //! `godunov`, `rusanov`, `hydrostatic`), on upwind, which passes every check for advection, on
 //! Godunov's method, which passes every check for Burgers, on Rusanov's, which passes every check
@@ -426,14 +427,15 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
 /// correctly already holds each Riemann problem, each with a wave at x = 0, against its exact
 /// solution (`crate::burgers`). Euler's and shallow water's get translation invariance alone.
 ///
-/// Euler's outflow boundary selects no [`Check`]: its check compares with the exact Riemann
-/// solution, so it is one of Euler's own, `crate::euler::EulerCheck::Outflow`, which
-/// `crate::euler::exact_checks` selects for every row that declares the boundary.
+/// Euler's and shallow water's outflow boundary selects no [`Check`]: its check compares with the
+/// exact Riemann solution, so it is one of the system's own, `crate::euler::EulerCheck::Outflow`
+/// or `crate::shallow_water::ShallowWaterCheck::Outflow`, which the system's `exact_checks` selects
+/// for every row that declares the boundary.
 ///
 /// # Panics
 ///
-/// If a scalar law or shallow water declares an outflow boundary, which has no check there, so
-/// that none goes unchecked.
+/// If a scalar law declares an outflow boundary, which has no check there, so that none goes
+/// unchecked.
 #[must_use]
 pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
     let selected: Box<[Check]> = properties
@@ -447,11 +449,8 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
                 (Boundary::Periodic, System::Burgers | System::Euler | System::ShallowWater) => {
                     &[Check::TranslationInvariance]
                 }
-                (Boundary::Outflow, System::Euler) => &[],
-                (
-                    Boundary::Outflow,
-                    system @ (System::Advection | System::Burgers | System::ShallowWater),
-                ) => {
+                (Boundary::Outflow, System::Euler | System::ShallowWater) => &[],
+                (Boundary::Outflow, system @ (System::Advection | System::Burgers)) => {
                     unreachable!("ERROR properties: no check of an outflow boundary for {system}")
                 }
             }

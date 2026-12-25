@@ -310,6 +310,27 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
 - Move `clippy_utils` to the revision that matches the nightly, and port the lints' source to
   that nightly's compiler API. #309 names three call sites on `nightly-2026-10-01`; the lints
   written since may add more.
+- **Bazel moves with them** (#1294). `--config=dylint` takes its compiler from `MODULE.bazel`, not
+  from `lints/rust-toolchain.toml`, and `clippy_utils` from `lints/Cargo.lock`, so moving one side
+  alone breaks the gate's dylint step. In `MODULE.bazel` the port moves the nightly's version, the
+  rustfmt version, the sha256 of its `rustc-dev` archives, the tests' rustup toolchains and
+  `DYLINT_TOOLCHAIN`, and `MODULE.bazel.lock` follows. `lints/BUILD.bazel` names the lint library
+  after the nightly. In `bazel/dylint/`, `out_dir/extra_symbols.rs` is generated again for it
+  (`bazel/README.md`, Pins), the comment in `BUILD.bazel` names it, and `dylint.bzl` and
+  `Cargo.lock` change only if the driver, or gpui under the aspect, needs it.
+  `MODULE.bazel`, `MODULE.bazel.lock`, `bazel/dylint/Cargo.lock` and, in `lints/`, `Cargo.toml`,
+  `Cargo.lock` and `rust-toolchain.toml` are protected, so they go in a commit of their own.
+- **Six more files name the skip of the two apps,** besides `xtask/src/dylint.rs`, the two check
+  scripts and `bazel/README.md` (below), and change with it. In `xtask/tests/workflows.rs`,
+  `ci_gate_runs_check_full` pins the dylint line of `bazel/check-full.sh`, and in
+  `xtask/tests/crate_graph.rs`, `dylint_lints_the_product_and_nothing_else` takes `taskui` and
+  `viewer` out of the linted packages. In both only that exclusion goes, and the tests then require
+  that both apps are linted: no other assertion is dropped or loosened. In `.bazelrc`, the comment
+  on `--config=dylint` names the two apps as left out. In `lints/src/lib.rs`, the crate doc says
+  that the gate's dylint step builds every member but the two apps, and that its lints never see
+  `taskui`: both go. `AGENTS.md` and `.claude/agents/tigerstyle-reviewer.md` each state the skip in
+  one sentence. The port drops only the exception of `taskui` and `viewer` from it, which fixes
+  #1298. Both files are protected.
 - **No lint is weakened.** Every report a lint makes on `main`'s UI cases is still made. #309
   lists the reports the new trait solver loses: `nami_recursion`'s in `recursion_growth`
   (`calls_nest`) and `recursion_drop_growth` (`start_climb`, `main`), and `unbounded_for`'s at
