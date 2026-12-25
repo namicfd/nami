@@ -11,6 +11,8 @@
   and with `doc-tag` but for two kinds of tag
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `xtask/` and `lints/` have no
   owner but for a few files (ADR-20261222-1353)
+- Changed: 2026-12-25, #1297, ruled by the approval of this pull request: point 4, the tag
+  `[reference:<check>]`, since the reference suite now exists
 
 ## Context
 
@@ -55,10 +57,11 @@ Adding a ban is one row and two fixtures. Bans are matched on tokens, so they al
 | `[clippy:<lint>]` | the lint is `warn` or `deny` in the workspace lint table (`clippy:pedantic` for lints of that group) |
 | `[rustc:<lint>]` | likewise, in the rustc table |
 | `[dylint:<lint>]` | the lint is declared in `lints/src/` at `Deny`, because `just dylint` does not deny warnings |
+| `[reference:<check>]` | nothing: that the reference suite, `crates/reference`, has a check of this name is left to review (ADR-20261223-0701) |
 | `[planned:<id>]` | the id is in the registry's table of planned mechanisms |
 | `[compiler]`, `[fmt]`, `[deny]`, `[review]` | the form is valid |
 
-A tag may claim only what the tooling does today. The tags `[hook]` and `[reference]` are gone: hooks give feedback and enforce nothing, and the reference suite does not exist yet.
+A tag may claim only what the tooling does today. There is no tag `[hook]`, since hooks give feedback and enforce nothing. `[reference:<check>]` names one check of the reference suite, by the name that its `ERROR` line prints, so that a rule claims that check and not the suite as a whole.
 
 This also stands in for the lint-table snapshot of ADR-0006: a lint that the style guide names cannot be removed or set to `allow` without tidy failing.
 
