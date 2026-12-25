@@ -166,7 +166,7 @@ fn whole_and_fraction(value: f64, bound: u32) -> (i64, f64) {
     let limit = i32::try_from(bound).expect("the bound is at most CELLS_LIMIT");
     // The largest whole number not above `value`, by a search over the bounded range: `reference`
     // uses arithmetic only.
-    // #[gamma::skip(expr.decrement, reason = "no value lies below the bound")]
+    // #[gamma::skip(expr.decrement, reason = "no value lies below -bound")]
     let whole = (-limit..=limit)
         .rev()
         .find(|&candidate| f64::from(candidate) <= value)

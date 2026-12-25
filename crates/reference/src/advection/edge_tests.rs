@@ -24,7 +24,7 @@ const M0_METHOD: Method = Method::DonorCellForwardEuler;
 /// The motion of the smooth runs, a = 1 to t = 1/4.
 const MOTION: Motion = Motion { speed: 1.0, time: SMOOTH.time };
 
-/// The exact averages of the unmoved pulse [`start`, `end`) at `shift`, on 8 cells.
+/// The exact averages of `pulse`, with no rotation, at `shift`, on 8 cells.
 fn pulse_averages(pulse: Shape, shift: f64) -> Box<[f64]> {
     assert!(matches!(pulse, Shape::Pulse { .. }), "the averages are of a pulse");
     let averages =
@@ -276,7 +276,7 @@ impl Scheme for Lagging {
 }
 
 // Goal: the check of moved correctly takes its ceiling K |s| Δx at the shift of the run itself,
-// s = ±0.3. Method: a scheme that moves the pulse 0.24 of the 0.3, at an L1 distance of 0.12 from
+// s = 0.3. Method: a scheme that moves the pulse 0.24 of the 0.3, at an L1 distance of 0.12 from
 // the exact pulse. That is within ½ of the initial distance 0.3, and 0.12² = 0.0144 is within
 // 3.3 · 0.3/64 ≈ 0.0155 at N = 64 but above 3.3 · 0.3/128 ≈ 0.0077 at N = 128, where the check
 // must fail; a shift off by one period, 0.7 or 1.3 in magnitude, would pass it there too.
