@@ -402,21 +402,21 @@ fn the_macos_jobs_cover_every_gpui_app_and_what_it_builds_from() {
 }
 
 /// The macOS gate's steps that check, in order and to the letter: the product's tests and the
-/// determinism hash in the `dev` profile, clippy on the apps with items that the Linux gate never
-/// compiles, and the same tests and hash in the `release` profile (ADR-20261222-1807).
+/// determinism hash in the `dev` profile, then in the `release` profile, and last clippy on the
+/// apps with items that the Linux gate never compiles (ADR-20261222-1807).
 const MACOS_CHECKS: [[&str; 2]; 3] = [
     [
         "- name: The product's tests and the determinism hash, dev profile",
         "run: bazel/bazel.sh test --config=ci //crates/... //apps/... //:determinism",
     ],
     [
-        "- name: Clippy on the apps with code that only macOS compiles",
-        "run: bazel/bazel.sh build --config=ci --config=clippy //apps/taskui/... //apps/viewer/...",
-    ],
-    [
         "- name: The product's tests and the determinism hash, release profile",
         "run: bazel/bazel.sh test --config=ci --config=release //crates/... //apps/... \
          //:determinism",
+    ],
+    [
+        "- name: Clippy on the apps with code that only macOS compiles",
+        "run: bazel/bazel.sh build --config=ci --config=clippy //apps/taskui/... //apps/viewer/...",
     ],
 ];
 
@@ -428,7 +428,7 @@ fn macos_checks(job: &Job) -> [usize; 3] {
         assert_eq!(step_at(job, line), [name, run], "only a name and the command");
         line
     });
-    assert!(lines.is_sorted(), "`dev`, clippy, then `release`: {:?}", job.lines);
+    assert!(lines.is_sorted(), "`dev`, `release`, then clippy: {:?}", job.lines);
     lines
 }
 
@@ -448,12 +448,12 @@ fn the_macos_gate_runs_the_product_s_tests_and_only_main_pushes_save_its_cache()
     assert_unconditional(&job, &["continue-on-error"]);
     assert_eq!(check_conditions(&job, &[SAVE_CONDITION]), Ok(()), "only a save is conditional");
     let prepare = job.position("- uses: ./.github/actions/bazel-macos");
-    let [dev, _, release] = macos_checks(&job);
+    let [dev, _, clippy] = macos_checks(&job);
     assert!(prepare < dev, "the setup before the gate: {:?}", job.lines);
     let runs = job.lines.iter().filter(|line| line.contains("bazel/")).count();
     assert_eq!(runs, MACOS_CHECKS.len(), "no other command of Bazel's: {:?}", job.lines);
     let size = job.position("- name: The Bazel disk cache's size");
-    assert!(release < size, "the size after the gate: {:?}", job.lines);
+    assert!(clippy < size, "the size after the gate: {:?}", job.lines);
     let budget = job.position("- name: The Bazel disk cache to save is within its budget of 5 GiB");
     assert!(size < budget, "the budget after the size: {:?}", job.lines);
     let limit = job.position("budget=$((5 * 1024 * 1024))");
@@ -1123,7 +1123,7 @@ fn post_merge_compares_the_macos_hash() {
 /// Bazel, in a step that nothing can skip.
 fn assert_macos_runs_the_release_hash() {
     let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
-    let [_, _, release] = macos_checks(&job);
+    let [_, release, _] = macos_checks(&job);
     assert_eq!(condition_at(&job, release), None, "the step has no condition");
 }
 

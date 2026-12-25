@@ -371,8 +371,9 @@ real tree and runs each test in a process of its own. It and `checkout_test.sh` 
 target, so they need no `cpio`. A declared file whose link points nowhere fails the copy, naming
 the file, rather than going missing from it.
 
-The wrappers and `bazel/hermetic.sh` run on Linux and on the macOS jobs' aarch64 macOS, whose
-bash is 3.2 and whose tools are BSD's. So they keep to what both have: no `mapfile`, `${x^^}`,
+The wrappers and `bazel/hermetic.sh` work on Linux and on the macOS jobs' aarch64 macOS, where CI
+runs `crate_test.sh` and `checkout_test.sh` but not `xtask_test.sh` or `deny_test.sh`. macOS's
+bash is 3.2 and its tools are BSD's. So they keep to what both have: no `mapfile`, `${x^^}`,
 `sed -z`, `xargs -r` or `cp --parents`, every step that can fail a simple command (bash 3.2
 applies `set -e` to nothing else), and an array that may be empty expanded as
 `${a[@]+"${a[@]}"}`. BSD `xargs -I` replaces at most 255 bytes, so a test name longer than that

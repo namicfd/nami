@@ -14,7 +14,7 @@ def checkout_test(name, data, args, size = "medium"):
         data: the files of the checkout the command reads, the root markers included.
         args: the xtask command and its arguments.
         size: Bazel's test size. `medium` stops a test after 300 s; `small` stops it after 60 s,
-            which tidy's sources part can exceed on a loaded macOS runner.
+            which tidy's sources part can exceed on a loaded machine.
     """
     sh_test(
         name = name,
