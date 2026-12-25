@@ -25,6 +25,9 @@
         "lints/BUILD.bazel",
         "MODULE.bazel",
         "MODULE.bazel.lock",
+        ".bazelrc",
+        "xtask/tests/workflows.rs",
+        "xtask/tests/crate_graph.rs",
         "apps/viewer/src",
         "apps/viewer/tests",
         "docs/exec-plans/active/viewer/tasks.json"

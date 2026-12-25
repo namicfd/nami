@@ -318,8 +318,15 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
   after the nightly. In `bazel/dylint/`, `out_dir/extra_symbols.rs` is generated again for it
   (`bazel/README.md`, Pins), the comment in `BUILD.bazel` names it, and `dylint.bzl` and
   `Cargo.lock` change only if the driver, or gpui under the aspect, needs it.
-  `MODULE.bazel`, `MODULE.bazel.lock` and `bazel/dylint/Cargo.lock` are protected, so they go in a
-  commit of their own.
+  `MODULE.bazel`, `MODULE.bazel.lock`, `bazel/dylint/Cargo.lock` and, in `lints/`, `Cargo.toml`,
+  `Cargo.lock` and `rust-toolchain.toml` are protected, so they go in a commit of their own.
+- **Three more files name the skip of the two apps** (#1294), and change with it. In
+  `xtask/tests/workflows.rs`, `ci_gate_runs_check_full` pins the dylint line of
+  `bazel/check-full.sh`, and in `xtask/tests/crate_graph.rs`,
+  `dylint_lints_the_product_and_nothing_else` takes `taskui` and `viewer` out of the linted
+  packages. In both only that exclusion goes, and the tests then require that both apps are linted:
+  no other assertion is dropped or loosened. In `.bazelrc`, the comment on `--config=dylint` names
+  the two apps as left out.
 - **No lint is weakened.** Every report a lint makes on `main`'s UI cases is still made. #309
   lists the reports the new trait solver loses: `nami_recursion`'s in `recursion_growth`
   (`calls_nest`) and `recursion_drop_growth` (`start_climb`, `main`), and `unbounded_for`'s at
