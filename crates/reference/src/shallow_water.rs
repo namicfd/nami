@@ -1,14 +1,15 @@
-//! Exact cell averages of the Riemann problems of the shallow water equations, and the checks
-//! against them (ADR-0007).
+//! Exact cell averages of the Riemann problems and of the smooth waves ([`smooth`]) of the shallow
+//! water equations, and the checks against them (ADR-0007).
 //!
-//! The problems are those of `docs/exec-plans/active/m3-shallow-water/plan.md` (The references),
-//! each a [`RiemannProblem`]: two states of water over the flat bed b = 0 on [0, 1], with g = 9.8,
-//! parted at x₀, with outflow boundaries, run until its end time, before any wave reaches a
-//! boundary. Each [`Run`] steps at the Courant number `crate::thresholds::COURANT_NUMBER`.
+//! The Riemann problems are those of `docs/exec-plans/active/m3-shallow-water/plan.md` (The
+//! references), each a [`RiemannProblem`]: two states of water over the flat bed b = 0 on [0, 1],
+//! with g = 9.8, parted at x₀, with outflow boundaries, run until its end time, before any wave
+//! reaches a boundary. Each [`Run`] steps at the Courant number
+//! `crate::thresholds::COURANT_NUMBER`.
 //!
 //! The exact averages are computed with arithmetic only (`exact`). Their anchor is Tables 10 to 12
 //! of Toro, Müller and Siviglia (arXiv:2005.04898): the star states and the outer wave speeds of
-//! five tests, four of which are problems here. The checks against them, each a
+//! five tests, four of which are problems here. The checks against the averages, each a
 //! [`ShallowWaterCheck`] that fails with one `ERROR` line:
 //!
 //! - **moved correctly:** on every problem at N = 32, 64 and 128, the L1 distance to the exact
@@ -26,7 +27,10 @@
 //!   distance to it. The shock leaves through the face at x = 1, and its mirror image through the
 //!   one at x = 0, so each face has a shock to pass.
 //!
-//! The Riemann problems have no measured L1 ceiling and no rate bound (the plan's open question 7).
+//! The observed order and the error ceiling are checked on smooth waves of their own ([`smooth`]).
+//! So the checks of a row against exact solutions are those of [`exact_checks`] and of
+//! [`smooth::smooth_checks`]. The Riemann problems have no measured L1 ceiling and no rate bound
+//! (the plan's open question 7).
 //!
 //! Moved correctly is also public on averages, [`moved_correctly_on_averages`], so that a test can
 //! apply it to a program's own output of one of these runs.
@@ -36,20 +40,25 @@
 //! boundary checks, which [`checks`] lists, run on [`cases`].
 
 pub(crate) mod exact;
+pub mod smooth;
+pub(crate) mod waves;
 
 #[cfg(test)]
 pub(crate) mod controls;
+#[cfg(test)]
+pub(crate) mod plm;
 
 use core::fmt;
 
 use base::index::CellCount;
 use exact::{GRAVITY, Riemann, Solution, State, component, exact_cell_averages};
+use smooth::SmoothWave;
 
 use crate::checks::invariants::sum_compensated;
 use crate::checks::shallow_water::SteppedShallowWater;
 use crate::checks::{Case, Check, boundary_checks, run as run_to_end, select};
 use crate::contract::{
-    Axis, Boundary, Courant, Properties, ShallowWaterInitial, ShallowWaterProblem,
+    Axis, Boundary, Courant, Method, Properties, ShallowWaterInitial, ShallowWaterProblem,
     ShallowWaterScheme, ShallowWaterVariable, System, shallow_water_row,
 };
 use crate::thresholds::{
@@ -347,6 +356,16 @@ pub fn checks(properties: &Properties) -> Box<[Check]> {
     all
 }
 
+/// The Riemann solver of a shallow water row, between the states of hydrostatic reconstruction,
+/// which picks its error ceilings ([`smooth`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RiemannSolver {
+    /// Local Lax–Friedrichs, with the larger magnitude of the two bounds on the fan.
+    Llf,
+    /// HLLE, with the bounds on the fan.
+    Hlle,
+}
+
 /// A check of a shallow water scheme against the exact solution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ShallowWaterCheck {
@@ -357,6 +376,26 @@ pub enum ShallowWaterCheck {
     /// The dam break and its mirror image are near the exact solution on the whole line once their
     /// shock and the head of their rarefaction have left through the outflow boundaries.
     Outflow,
+    /// On a smooth wave, the error falls as fast as the formal order claims, up to δ.
+    Order {
+        /// The wave.
+        wave: SmoothWave,
+        /// The formal order the row claims.
+        formal_order: u8,
+        /// The scheme's family, which sets δ.
+        method: Method,
+    },
+    /// On a smooth wave, the error is under the row's ceiling.
+    ErrorCeiling {
+        /// The wave.
+        wave: SmoothWave,
+        /// The formal order the row claims.
+        formal_order: u8,
+        /// The scheme's family.
+        method: Method,
+        /// The Riemann solver, which with the method picks the ceiling.
+        solver: RiemannSolver,
+    },
 }
 
 impl ShallowWaterCheck {
@@ -367,6 +406,8 @@ impl ShallowWaterCheck {
             Self::MovedCorrectly => "moved-correctly",
             Self::ShockPosition => "shock-position",
             Self::Outflow => "outflow",
+            Self::Order { .. } => "order",
+            Self::ErrorCeiling { .. } => "error-ceiling",
         };
         assert!(
             name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-'),
@@ -375,13 +416,24 @@ impl ShallowWaterCheck {
         name
     }
 
+    /// The smooth wave whose runs the check reads, if it reads any.
+    fn wave(self) -> Option<SmoothWave> {
+        match self {
+            Self::Order { wave, .. } | Self::ErrorCeiling { wave, .. } => Some(wave),
+            Self::MovedCorrectly | Self::ShockPosition | Self::Outflow => None,
+        }
+    }
+
     /// The problems whose runs, each a [`Run`], the check reads. Outflow has runs of its own
-    /// ([`Flow::past_the_ends`]).
+    /// ([`Flow::past_the_ends`]), and so have the checks on the smooth waves
+    /// ([`smooth::SmoothRun`]).
     fn problems(self) -> &'static [RiemannProblem] {
         let problems: &[RiemannProblem] = match self {
             Self::MovedCorrectly => &RiemannProblem::ALL,
             Self::ShockPosition => &ISOLATED_SHOCKS,
-            Self::Outflow => unreachable!("{self} reads runs of its own"),
+            Self::Outflow | Self::Order { .. } | Self::ErrorCeiling { .. } => {
+                unreachable!("{self} reads runs of its own")
+            }
         };
         assert!(!problems.is_empty(), "{self} runs at least one problem");
         problems
@@ -411,7 +463,7 @@ impl fmt::Display for ShallowWaterFailure {
 }
 
 /// The checks against the exact Riemann solutions that a shallow water row's `properties` select:
-/// all three, for every row.
+/// all three, for every row. Those on the smooth waves are [`smooth::smooth_checks`]'s.
 ///
 /// # Panics
 ///
@@ -462,6 +514,9 @@ pub fn run_exact_check<S: ShallowWaterScheme>(
     match check {
         ShallowWaterCheck::MovedCorrectly | ShallowWaterCheck::ShockPosition => riemann::<S>(check),
         ShallowWaterCheck::Outflow => outflow::<S>(),
+        ShallowWaterCheck::Order { .. } | ShallowWaterCheck::ErrorCeiling { .. } => {
+            smooth::run_smooth_check::<S>(check, &mut None)
+        }
     }
 }
 
@@ -499,7 +554,11 @@ pub(crate) fn verdict(
             flow.near_exact(cells, averages, SHALLOW_WATER_MOVED_CORRECTLY_RATIO)
         }
         ShallowWaterCheck::ShockPosition => shock_position(run.problem, averages),
-        ShallowWaterCheck::Outflow => unreachable!("{check} reads runs of its own"),
+        ShallowWaterCheck::Outflow
+        | ShallowWaterCheck::Order { .. }
+        | ShallowWaterCheck::ErrorCeiling { .. } => {
+            unreachable!("{check} reads runs of its own")
+        }
     });
     if let Err(message) = &outcome {
         assert!(!message.contains('\n'), "a failure is one line: {message}");
