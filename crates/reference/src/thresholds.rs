@@ -3,8 +3,9 @@
 //! Tolerances live here and nowhere else. Each constant's doc comment derives its value from
 //! theory or cites its source, and never takes it from the output of the code under test.
 //! ADR-20261215-2128 allows two exceptions: the order-2 error ceilings `ERROR_CEILING_PLM_*`,
-//! `ERROR_CEILING_BURGERS_PLM_*` and [`ERROR_CEILINGS_EULER_PLM`], which have no derivation and are
-//! measured from `reference`'s own independent PLM controls, and minmod's order shortfall
+//! `ERROR_CEILING_BURGERS_PLM_*`, [`ERROR_CEILINGS_EULER_PLM`] and
+//! [`ERROR_CEILINGS_SHALLOW_WATER_PLM`], which have no derivation and are measured from
+//! `reference`'s own independent PLM controls, and minmod's order shortfall
 //! [`ORDER_SHORTFALL_MINMOD`], which is set from minmod's measured ratios. The tests below pin
 //! each value, recompute the derivations that have one and re-measure the measured ones. The
 //! values serve the reference runs of milestones M0 (ADR-0035) and M0b, and M0's plan's "How
@@ -28,7 +29,9 @@
 //! bound the size of the fluxes LLF and HLLE, and count the roundings of the bed's source term. Of
 //! the `SHALLOW_WATER_*` constants, `SHALLOW_WATER_ANCHOR_UNIT` and those named for the exact
 //! averages, moved correctly, the shock position and outflow serve the checks against the exact
-//! Riemann solutions (`crate::shallow_water`).
+//! Riemann solutions (`crate::shallow_water`), and `SHALLOW_WATER_SMOOTH_*`,
+//! `SHALLOW_WATER_SIMPLE_WAVE_*` and `SHALLOW_WATER_SHEAR_*` those on the smooth waves
+//! (`crate::shallow_water::smooth`).
 //!
 //! Notation: ε is `f64::EPSILON` (2⁻⁵²) and u = ε/2 is the unit round-off, the largest relative
 //! error of one rounding. ν is the Courant number, t the end time. FVM is R. J. `LeVeque`'s
@@ -40,6 +43,7 @@
 
 use crate::contract::{Limiter, SspRungeKutta};
 use crate::euler::RiemannSolver;
+use crate::shallow_water::RiemannSolver as WaterSolver;
 
 /// The Courant number ν of the reference runs: Δt = ν Δx / |a|.
 ///
@@ -97,10 +101,11 @@ pub const ERROR_RATIO_RESIDUAL_TOLERANCE: f64 = 1280.0 * f64::EPSILON;
 /// The factor on the first-order error ceiling: the L1 error at time t is at most this times
 /// t D ‖u₀″‖₁.
 ///
-/// The order-1 ceilings of Burgers' equation and of the Euler equations are this times their own
-/// derived leading errors. It is also the margin of every measured order-2 ceiling
-/// (`ERROR_CEILING_PLM_*`, `ERROR_CEILING_BURGERS_PLM_*` and [`ERROR_CEILINGS_EULER_PLM`]) over its
-/// control's largest error, and the tolerance on either side within which the self-tests hold the
+/// The order-1 ceilings of Burgers' equation, of the Euler equations and of the shallow water
+/// equations are this times their own derived leading errors. It is also the margin of every
+/// measured order-2 ceiling (`ERROR_CEILING_PLM_*`, `ERROR_CEILING_BURGERS_PLM_*`,
+/// [`ERROR_CEILINGS_EULER_PLM`] and [`ERROR_CEILINGS_SHALLOW_WATER_PLM`]) over its control's
+/// largest error, and the tolerance on either side within which the self-tests hold the
 /// controls to the derived errors of donor cell and of Fromm's scheme.
 /// [`MOVED_CORRECTLY_CEILING_COEFFICIENT`] holds its square.
 ///
@@ -931,8 +936,8 @@ pub const SHALLOW_WATER_EXACT_AVERAGE_ROUNDING: f64 = 128.0;
 /// [`EULER_MOVED_CORRECTLY_RATIO`] does for Euler.
 ///
 /// It does not show that a scheme updates hv: a donor-cell control that never does passes, on the
-/// sheared dam break at 0.297 at most, measured once with a prototype and held by no test. The M3
-/// plan's shear wave is to judge that.
+/// sheared dam break at 0.297 at most, measured once with a prototype and held by no test. The
+/// observed order on the shear wave judges that (`crate::shallow_water::smooth`).
 pub const SHALLOW_WATER_MOVED_CORRECTLY_RATIO: f64 = 0.5;
 
 /// The largest distance, in cells, between the position of a shock that moves right as the
@@ -961,6 +966,259 @@ pub const SHALLOW_WATER_SHOCK_POSITION_TOLERANCE: f64 = 0.75;
 /// since the reflected wave is part of their limit. 0.05 separates them by a factor of 3.9 or more
 /// on each side.
 pub const SHALLOW_WATER_OUTFLOW_RATIO: f64 = 0.05;
+
+/// The rounding bound of the exact cell averages of the smooth shallow water waves
+/// (`crate::shallow_water::smooth`).
+///
+/// Each is within this · N · ε of the exact average on N cells, N a power of two and at least 4, up
+/// to t = ¼, and their mean within this · ε of the total. In units of u, with U one of h, hu and
+/// hv, which are at most (9/8)²/g < 0.13 on the simple wave and 1/g < 0.103 on the shear wave, and
+/// J = 1 + t b φ′ ≤ 1.29, so that |U J| ≤ 0.167:
+///
+/// - the feet of the simple wave. Its speed 1 + ⅜ φ is that of the Euler equations' simple wave,
+///   and so are its feet, which err by at most 8 ([`EULER_SMOOTH_AVERAGE_ROUNDING`]). The two feet
+///   move the cell's integral by 2 · 8 · 0.167 < 2.7, and the average by 2.7 N. The shear wave's
+///   are exact;
+/// - the places of the nodes in a piece, which err by at most 3: the piece's start by 1, its length
+///   and the node's share of it by ½ in all, the product by ⅛, and the sum by 1. The slope of U J
+///   is at most 0.51, h's 2c c′/g · 1.29 + 0.13 · 3, which makes 1.6;
+/// - the values at a node. y (1 − y) errs by ⅜, φ by 3½, c by 1.5 and h by 0.6, u by 0.9 and hu by
+///   0.3, and hv = φ/g by 0.6. J, 1 + 3 y (1 − y)(1 − 2y), errs by 3.5. So U J errs by 0.6 · 1.29
+///   + 0.13 · 3.5 + 0.17 < 1.5;
+/// - the shares of the sixteen nodes, their products and their sum, 18 of 0.167, and the pieces'
+///   lengths, products and sum, 5 of it: 3.9.
+///
+/// So an average errs by at most 2.7 N + 7, below 2.3 N ε at N ≥ 4. In the mean the feet between
+/// cells cancel, and the two outer ones and the rest count: 2.7 + 7, or 4.9 ε. 8 covers both, and
+/// the rounding of the quadrature they are compared with. The checks compare L1 distances of order
+/// 10⁻⁶ and more, so this bound matters only to the tests of the averages themselves.
+pub const SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING: f64 = 8.0;
+
+/// The rounding bound of the shallow water simple wave's characteristics
+/// (`crate::shallow_water::smooth`).
+///
+/// A computed foot ξ satisfies ξ + t s = x within this · ε, for x in [0, 1] and t = 0, ⅛ or ¼,
+/// whose product with s is exact. As [`EULER_SIMPLE_WAVE_FOOT_ROUNDING`], in units of u: the foot
+/// lies within 8 of the true one, and the left side has the slope J ≤ 1.29 in ξ, which gives 10.4.
+/// Evaluating it adds t ≤ ¼ of the error of s and one rounding, less than 5, for each of the two
+/// forms of s that the tests take:
+///
+/// - s = 1 + ⅜ φ, the speed that the bisection solves with, errs by 4.1;
+/// - s = u + c of the water, with c = 1 + 2 (y (1 − y))² and u = 2 (c − 1), errs by 11.4: y by 1,
+///   so y (1 − y) by 2.25, its square by 1.2 and c by 3.4, which u + c takes three times, and the
+///   rounding of the sum.
+///
+/// In all less than 16 u, or 8 ε. A speed with a wrong bump, ¼ φ say, misses x by up to 1/32.
+pub const SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING: f64 = 8.0;
+
+/// The coefficient K of the quadrature test of the shallow water simple wave's averages
+/// (`crate::shallow_water::smooth`).
+///
+/// Composite Simpson with step h over a cell errs by at most K h⁴ on the average of each conserved
+/// variable. It is derived as [`EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT`] is, from the same
+/// characteristics: the derivatives of θ(x) = φ(ξ(x)) are at most 4.33, 89, 2332 and 93 500. With
+/// c = 1 + θ/8 the depth is h = c²/g and hu = 2 c² (c − 1)/g = (θ/4 + θ²/16 + θ³/256)/g, whose
+/// coefficients are positive, so their derivatives are largest at the crest, θ = 1. The bound of
+/// ∂⁴(hu)/∂x⁴ is the larger, 4686, and that of h is 2889.
+///
+/// 4686 / 180 < 26.04, and 26.1 rounds that up.
+pub const SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT: f64 = 26.1;
+
+/// The coefficient of the leading L1 error of donor cell with LLF and forward Euler on the shear
+/// wave at t = ¼, summed over the four variables (`crate::shallow_water::smooth`).
+///
+/// The error is about this · Δx, and the order-1 ceiling is [`ERROR_CEILING_FACTOR`] times it, one
+/// per flux.
+///
+/// Derived, not measured. Every scheme here keeps h = 1/g and u = ½ on the wave in exact
+/// arithmetic, so it advects v with the flux h (½ u (`v_L` + `v_R`) − ½ D (`v_R` − `v_L`)), D its
+/// dissipation on a jump of v. Its modified equation is M0's ([`ERROR_CEILING_FACTOR`]; FVM §8.6):
+/// ½ D Δx from the flux, less the ½ Δt u² of forward Euler, Δt = ν Δx / s with s = |u| + c = 3/2,
+/// gives `v_t` + u `v_x` = β Δx `v_xx`, β = ½ (D − ν u²/s). s is uniform, so β is constant, and the
+/// error of v at time t is t β Δx v₀″, moved by u t. v₀ is M0's profile, whose ‖v₀″‖₁ is
+/// [`SMOOTH_CURVATURE_L1_NORM`], and only hv = v/g errs. So the coefficient is t β ‖v₀″‖₁ / g.
+///
+/// LLF has D = |u| + c = 3/2: at a jump of v alone the bounds on the fan are u ± c. So β = 0.7125,
+/// and the value is ¼ · 0.7125 · (64√3/9) / 9.8, rounded to nine decimals.
+///
+/// `reference`'s donor-cell control (`crate::shallow_water`) measures 0.951, 0.975 and 0.988 of it
+/// at N = 64, 128 and 256, and with twice β 1.806, 1.901 and 1.950, so [`ERROR_CEILING_FACTOR`]
+/// passes the first and fails the second at every N.
+pub const SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF: f64 = 0.223_870_513;
+
+/// The coefficient of the leading L1 error of donor cell with HLLE and forward Euler on the shear
+/// wave at t = ¼, derived as [`SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF`] is.
+///
+/// HLLE has D = max(|u|, c) = 1: with b⁻ = u − c = −½ and b⁺ = u + c = 3/2 its flux dissipates
+/// ((b⁺ + b⁻) u − 2 b⁺ b⁻)/(b⁺ − b⁻) = c. So β = 0.4625.
+///
+/// The control measures 0.968, 0.984 and 0.992 of it at N = 64, 128 and 256, and with twice β
+/// 1.873, 1.935 and 1.968.
+pub const SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE: f64 = 0.145_319_456;
+
+/// The leading term of Fromm's L1 error with SSP-RK2 on the shear wave at t = ¼, summed over the
+/// four variables, as the coefficient of Δx² (`crate::shallow_water::smooth`).
+///
+/// The error is about this · Δx² with each of LLF and HLLE. It anchors the PLM controls that
+/// [`ERROR_CEILINGS_SHALLOW_WATER_PLM`] is measured from (ADR-20261215-2128, rule 3).
+///
+/// With Fromm's slope on h, u, v and b the scheme keeps h and u uniform too, and v = hv/h is read
+/// from the averages without an error, so it advects v as in [`FROMM_ERROR_COEFFICIENT_SSP_RK2`]:
+/// the error of v is t u Δx² (1/12 + μ²/6) v₀‴, moved by u t, with the Courant number μ = ν u/s =
+/// 0.15 of the speed u, s = |u| + c = 3/2. The flux's dissipation does not enter: Fromm's two face
+/// states differ by −¼ Δx³ v‴, so ½ D times that adds an error only at Δx³. ‖v₀‴‖₁ is
+/// [`SMOOTH_THIRD_DERIVATIVE_L1_NORM`], and only hv = v/g errs: ¼ · ½ · 96 (1/12 + μ²/6)/g =
+/// (1 + 2μ²)/g = 1.045/9.8, rounded to nine decimals.
+///
+/// The controls measure 1.00 to 1.12 of it for N = 64 to 256 and both fluxes. No such term is known
+/// for the simple wave, so its ceilings rest on this anchor of the code that its controls share
+/// with the shear wave's.
+pub const SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2: f64 = 0.106_632_653;
+
+/// The leading term of Fromm's L1 error with SSP-RK3 on the shear wave at t = ¼, as the
+/// coefficient of Δx².
+///
+/// As [`SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2`], but SSP-RK3's time error is of a
+/// higher order, which leaves the spatial term, ¼ · ½ · 96/12/g = 1/g, rounded to nine decimals.
+/// The controls measure 1.00 to 1.13 of it.
+pub const SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK3: f64 = 0.102_040_816;
+
+/// The measured error ceilings of one shallow water PLM row on the two smooth waves over a flat
+/// bed, each as the coefficient of Δx².
+#[derive(Clone, Copy, Debug)]
+pub struct ShallowWaterCeilings {
+    /// The row's limiter.
+    pub limiter: Limiter,
+    /// The row's Riemann solver.
+    pub solver: WaterSolver,
+    /// The row's integrator.
+    pub integrator: SspRungeKutta,
+    /// The ceiling on the shear wave.
+    pub shear: f64,
+    /// The ceiling on the simple wave.
+    pub simple: f64,
+}
+
+/// The error ceilings of the 12 shallow water PLM rows on the smooth waves at t = ¼, as
+/// coefficients of Δx².
+///
+/// Every L1 error on N = 64, 128 and 256, summed over the four variables, is at most its
+/// coefficient · Δx².
+///
+/// Measured, as [`ERROR_CEILING_PLM_MINMOD_SSP_RK2`] is for advection (ADR-20261215-2128):
+/// [`ERROR_CEILING_FACTOR`] times the largest error · N² of `reference`'s own PLM control with the
+/// row's limiter, Riemann solver and integrator (`crate::shallow_water`, written independently of
+/// `kernels`), over those resolutions at [`COURANT_NUMBER`], rounded up to three decimals. So
+/// each fails the control with twice its error. The control with Fromm's slope is held to
+/// [`SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2`] and its like by the same code, with each
+/// flux.
+///
+/// The controls' largest errors · N² were:
+///
+/// | Limiter | Solver | Integrator | Shear wave | Simple wave |
+/// |---|---|---|---|---|
+/// | minmod | LLF | SSP-RK2 | 2.1626 | 1.0295 |
+/// | minmod | LLF | SSP-RK3 | 2.1613 | 0.9957 |
+/// | minmod | HLLE | SSP-RK2 | 1.4537 | 1.0295 |
+/// | minmod | HLLE | SSP-RK3 | 1.4524 | 0.9957 |
+/// | van Leer | LLF | SSP-RK2 | 0.6119 | 0.4473 |
+/// | van Leer | LLF | SSP-RK3 | 0.6069 | 0.3899 |
+/// | van Leer | HLLE | SSP-RK2 | 0.4653 | 0.4473 |
+/// | van Leer | HLLE | SSP-RK3 | 0.4602 | 0.3899 |
+/// | MC | LLF | SSP-RK2 | 0.2592 | 0.3357 |
+/// | MC | LLF | SSP-RK3 | 0.2538 | 0.2644 |
+/// | MC | HLLE | SSP-RK2 | 0.2481 | 0.3331 |
+/// | MC | HLLE | SSP-RK3 | 0.2436 | 0.2643 |
+///
+/// Provenance: measured on 2026-12-25, and re-measured on every run by
+/// `the_shallow_water_measured_ceilings_match_their_controls`, which fails if a control's error
+/// moves a rounded value.
+pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
+    ShallowWaterCeilings {
+        limiter: Limiter::Minmod,
+        solver: WaterSolver::Llf,
+        integrator: SspRungeKutta::Two,
+        shear: 3.244,
+        simple: 1.545,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::Minmod,
+        solver: WaterSolver::Llf,
+        integrator: SspRungeKutta::Three,
+        shear: 3.243,
+        simple: 1.494,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::Minmod,
+        solver: WaterSolver::Hlle,
+        integrator: SspRungeKutta::Two,
+        shear: 2.181,
+        simple: 1.545,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::Minmod,
+        solver: WaterSolver::Hlle,
+        integrator: SspRungeKutta::Three,
+        shear: 2.179,
+        simple: 1.494,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::VanLeer,
+        solver: WaterSolver::Llf,
+        integrator: SspRungeKutta::Two,
+        shear: 0.918,
+        simple: 0.671,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::VanLeer,
+        solver: WaterSolver::Llf,
+        integrator: SspRungeKutta::Three,
+        shear: 0.911,
+        simple: 0.585,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::VanLeer,
+        solver: WaterSolver::Hlle,
+        integrator: SspRungeKutta::Two,
+        shear: 0.698,
+        simple: 0.671,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::VanLeer,
+        solver: WaterSolver::Hlle,
+        integrator: SspRungeKutta::Three,
+        shear: 0.691,
+        simple: 0.585,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: WaterSolver::Llf,
+        integrator: SspRungeKutta::Two,
+        shear: 0.389,
+        simple: 0.504,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: WaterSolver::Llf,
+        integrator: SspRungeKutta::Three,
+        shear: 0.381,
+        simple: 0.397,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: WaterSolver::Hlle,
+        integrator: SspRungeKutta::Two,
+        shear: 0.373,
+        simple: 0.5,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: WaterSolver::Hlle,
+        integrator: SspRungeKutta::Three,
+        shear: 0.366,
+        simple: 0.397,
+    },
+];
 
 /// The rounding bound of the exact cell averages of the Euler equations' Riemann problems
 /// (`crate::euler`).
@@ -1711,8 +1969,9 @@ mod tests {
         ERROR_CEILING_PLM_MC_SSP_RK2, ERROR_CEILING_PLM_MC_SSP_RK3,
         ERROR_CEILING_PLM_MINMOD_SSP_RK2, ERROR_CEILING_PLM_MINMOD_SSP_RK3,
         ERROR_CEILING_PLM_VAN_LEER_SSP_RK2, ERROR_CEILING_PLM_VAN_LEER_SSP_RK3,
-        ERROR_CEILINGS_EULER_PLM, ERROR_RATIO_FIRST_ORDER, ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE,
-        ERROR_RATIO_RESIDUAL_TOLERANCE, ERROR_RATIO_SECOND_ORDER, ERROR_RATIO_SECOND_ORDER_MINMOD,
+        ERROR_CEILINGS_EULER_PLM, ERROR_CEILINGS_SHALLOW_WATER_PLM, ERROR_RATIO_FIRST_ORDER,
+        ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE, ERROR_RATIO_RESIDUAL_TOLERANCE,
+        ERROR_RATIO_SECOND_ORDER, ERROR_RATIO_SECOND_ORDER_MINMOD,
         ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE, EULER_ENTROPY_ERROR_COEFFICIENT_HLLC,
         EULER_ENTROPY_ERROR_COEFFICIENT_HLLE, EULER_ENTROPY_ERROR_COEFFICIENT_LLF,
         EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2,
@@ -1727,9 +1986,13 @@ mod tests {
         SHALLOW_WATER_ANCHOR_UNIT, SHALLOW_WATER_BED_ROUNDING,
         SHALLOW_WATER_EXACT_AVERAGE_ROUNDING, SHALLOW_WATER_LAKE_ROUNDING,
         SHALLOW_WATER_MOVED_CORRECTLY_RATIO, SHALLOW_WATER_OUTFLOW_RATIO,
-        SHALLOW_WATER_SHOCK_POSITION_TOLERANCE, SHALLOW_WATER_SPEED_ROUNDING,
-        SMOOTH_CURVATURE_L1_NORM, SMOOTH_THIRD_DERIVATIVE_L1_NORM, STEP_COUNT_ROUNDING,
-        STEP_RULE_ROUNDING,
+        SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE, SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF,
+        SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2,
+        SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK3,
+        SHALLOW_WATER_SHOCK_POSITION_TOLERANCE, SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING,
+        SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT, SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING,
+        SHALLOW_WATER_SPEED_ROUNDING, SMOOTH_CURVATURE_L1_NORM, SMOOTH_THIRD_DERIVATIVE_L1_NORM,
+        STEP_COUNT_ROUNDING, STEP_RULE_ROUNDING, ShallowWaterCeilings,
     };
     use crate::advection::{RESOLUTIONS_ORDER_TWO, smooth_errors};
     use crate::burgers::controls::{
@@ -1760,12 +2023,16 @@ mod tests {
         shock_errors,
     };
     use crate::shallow_water::controls::{
-        DonorCell as WaterCell, Godunov as WaterGodunov, HalfGravity, Hlle as WaterHlle,
-        Llf as WaterLlf, Still,
+        DonorCell as WaterCell, DoubleDissipation as WaterDoubled, Godunov as WaterGodunov,
+        HalfGravity, Hlle as WaterHlle, Llf as WaterLlf, Solver as WaterFlux, Still,
     };
     use crate::shallow_water::exact::{
         GRAVITY, Riemann as WaterRiemann, Side as WaterSide, Solution as WaterSolution,
         State as WaterState,
+    };
+    use crate::shallow_water::plm::Plm as WaterPlm;
+    use crate::shallow_water::smooth::{
+        SmoothWave as WaterWave, smooth_errors as water_smooth_errors,
     };
     use crate::shallow_water::{
         Flow as WaterFlow, ISOLATED_SHOCKS as WATER_SHOCKS, RESOLUTIONS as WATER_RESOLUTIONS,
@@ -1773,9 +2040,11 @@ mod tests {
     };
 
     /// Every threshold with its name, for the checks that apply to all of them. Every `pub const`
-    /// of this file belongs in this list, but the table [`ERROR_CEILINGS_EULER_PLM`], whose every
-    /// value `the_euler_measured_ceilings_match_their_controls` checks.
-    const THRESHOLDS: [(&str, f64); 85] = [
+    /// of this file belongs in this list, but the tables [`ERROR_CEILINGS_EULER_PLM`] and
+    /// [`ERROR_CEILINGS_SHALLOW_WATER_PLM`], whose every value
+    /// `the_euler_measured_ceilings_match_their_controls` and
+    /// `the_shallow_water_measured_ceilings_match_their_controls` check.
+    const THRESHOLDS: [(&str, f64); 92] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("BURGERS_COURANT_NUMBER", BURGERS_COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
@@ -1909,6 +2178,22 @@ mod tests {
         ("SHALLOW_WATER_MOVED_CORRECTLY_RATIO", SHALLOW_WATER_MOVED_CORRECTLY_RATIO),
         ("SHALLOW_WATER_SHOCK_POSITION_TOLERANCE", SHALLOW_WATER_SHOCK_POSITION_TOLERANCE),
         ("SHALLOW_WATER_OUTFLOW_RATIO", SHALLOW_WATER_OUTFLOW_RATIO),
+        ("SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING", SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING),
+        ("SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING", SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING),
+        (
+            "SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT",
+            SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT,
+        ),
+        ("SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF", SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF),
+        ("SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE", SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE),
+        (
+            "SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2",
+            SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2,
+        ),
+        (
+            "SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK3",
+            SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK3,
+        ),
     ];
 
     /// The end times of the reference runs, as fractions: t = 1/4 (order) and t = 3/10 (pulse).
@@ -4124,5 +4409,255 @@ mod tests {
             assert!(derived <= ERROR_CEILING_FACTOR * measured, "{measured} over {derived} / 1.5");
         }
         assert!(second > third, "SSP-RK2's time error adds to Fromm's: {second} > {third}");
+    }
+
+    /// Asserts that every one of `ratios`, a control's errors over the leading ones derived for
+    /// them, is within [`ERROR_CEILING_FACTOR`] of 1 either way.
+    fn holds_to_the_derived(ratios: &[f64], name: &str) {
+        assert!(!ratios.is_empty(), "{name} has runs");
+        for ratio in ratios {
+            assert!(*ratio <= ERROR_CEILING_FACTOR, "{name} is under the factor: {ratio}");
+            assert!(ratio * ERROR_CEILING_FACTOR >= 1.0, "{name} is not too accurate: {ratio}");
+        }
+    }
+
+    // Goal: the order-1 ceilings of the shear wave are derived, so an edited value, and a control
+    // that has not the error derived for its flux, fail. Method: each coefficient is t β ‖v₀″‖₁ / g
+    // rounded to nine decimals, with β from the flux's bounds on the wave's fan; the donor-cell
+    // control with each flux is within [`ERROR_CEILING_FACTOR`] of it either way at N = 64, 128 and
+    // 256, and with twice β above that factor.
+    #[test]
+    fn the_shallow_water_order_one_ceilings_match_their_derivation() {
+        let (normal, celerity) = (0.5_f64, 1.0_f64);
+        let speed = normal + celerity;
+        let (lower, upper) = (normal - celerity, speed);
+        let hlle = ((upper + lower) * normal - 2.0 * upper * lower) / (upper - lower);
+        assert_eq!(hlle.to_bits(), larger(normal, celerity).to_bits(), "HLLE has D = max(u, c)");
+        for (dissipation, coefficient) in [
+            (speed, SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF),
+            (hlle, SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE),
+        ] {
+            let diffusion = 0.5 * (dissipation - COURANT_NUMBER * (normal * normal) / speed);
+            let derived = 0.25 * diffusion * SMOOTH_CURVATURE_L1_NORM / GRAVITY;
+            assert!(
+                rounded_to_nine_decimals(coefficient, derived),
+                "{coefficient} must be {derived} to nine decimals",
+            );
+        }
+        water_donor_cell::<WaterLlf>(SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF);
+        water_donor_cell::<WaterHlle>(SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE);
+    }
+
+    /// The donor-cell control with the flux `F` is held to the derived `coefficient` on the shear
+    /// wave, and twice its dissipation is above [`ERROR_CEILING_FACTOR`] times it at every N.
+    fn water_donor_cell<F: WaterFlux>(coefficient: f64) {
+        assert!(coefficient > 0.0, "donor cell errs");
+        let ratios = |errors: Result<[(u32, f64); 3], String>| {
+            let found = errors.unwrap_or_else(|message| panic!("the runs are finite: {message}"));
+            found.map(|(cells, error)| error * f64::from(cells) / coefficient)
+        };
+        let own = ratios(water_smooth_errors::<WaterCell<F>>(WaterWave::Shear));
+        holds_to_the_derived(&own, &format!("donor cell with {:?}", F::SOLVER));
+        let doubled = water_smooth_errors::<WaterCell<WaterDoubled<F>>>(WaterWave::Shear);
+        for ratio in ratios(doubled) {
+            assert!(ratio > ERROR_CEILING_FACTOR, "{:?}, twice β is over: {ratio}", F::SOLVER);
+            assert!(ratio <= 2.0, "{:?}, and at most twice the error: {ratio}", F::SOLVER);
+        }
+    }
+
+    // Goal: the PLM controls, from which the measured ceilings come, are anchored to theory
+    // (ADR-20261215-2128, rule 3): with Fromm's slope their leading error on the shear wave is
+    // derived. Method: the two coefficients recomputed to nine decimals; and the error · N² of the
+    // control with Fromm's slope, each flux and each integrator, at each of N = 64, 128 and 256,
+    // within a factor 1.5 of its coefficient either way, SSP-RK2's the larger, as its time error
+    // predicts.
+    #[test]
+    fn the_shallow_water_fromm_controls_match_their_leading_terms() {
+        let courant = COURANT_NUMBER * 0.5 / 1.5;
+        let size = 0.25 * 0.5 * SMOOTH_THIRD_DERIVATIVE_L1_NORM / GRAVITY;
+        for (recorded, derived) in [
+            (
+                SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2,
+                size * (1.0 / 12.0 + courant * courant / 6.0),
+            ),
+            (SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK3, size / 12.0),
+        ] {
+            let rounded = rounded_to_nine_decimals(recorded, derived);
+            assert!(rounded, "{recorded} must be {derived} to nine decimals");
+        }
+        water_fromm::<WaterLlf>();
+        water_fromm::<WaterHlle>();
+    }
+
+    /// The controls with Fromm's slope and the flux `F` are held to Fromm's derived errors on the
+    /// shear wave.
+    fn water_fromm<F: WaterFlux>() {
+        let second = water_scaled_errors::<WaterPlm<Fromm, Rk2, F>>(WaterWave::Shear);
+        let third = water_scaled_errors::<WaterPlm<Fromm, Rk3, F>>(WaterWave::Shear);
+        let ratios = |scaled: [f64; 3], derived: f64| scaled.map(|error| error / derived);
+        let name = |order: u32| format!("Fromm with {:?} and SSP-RK{order}", F::SOLVER);
+        let two = ratios(second, SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2);
+        let three = ratios(third, SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK3);
+        holds_to_the_derived(&two, &name(2));
+        holds_to_the_derived(&three, &name(3));
+        for (larger_one, smaller_one) in second.into_iter().zip(third) {
+            assert!(larger_one > smaller_one, "SSP-RK2's time error adds to Fromm's");
+        }
+    }
+
+    /// The error · N² of the shallow water control `S` on `wave` at N = 64, 128 and 256.
+    fn water_scaled_errors<S: ShallowWaterScheme>(wave: WaterWave) -> [f64; 3] {
+        let errors = water_smooth_errors::<S>(wave)
+            .unwrap_or_else(|message| panic!("the control's runs are finite: {message}"));
+        assert!(errors.is_sorted_by(|(_, coarse), (_, fine)| coarse > fine), "the error falls");
+        let scaled = errors.map(|(cells, error)| error * f64::from(cells) * f64::from(cells));
+        assert!(scaled.iter().all(|error| *error > 0.0), "the control errs");
+        scaled
+    }
+
+    // Goal: each measured shallow water ceiling is what ADR-20261215-2128 records: 1.5 times the
+    // largest error · N² of `reference`'s own control with the row's limiter, Riemann solver and
+    // integrator on each smooth wave at N = 64, 128 and 256, rounded up to three decimals, so a
+    // change to a control or a constant fails. Method: re-measure each control, and compare the
+    // rounded value bitwise with the one row of the table.
+    #[test]
+    fn the_shallow_water_measured_ceilings_match_their_controls() {
+        let mut differing = Vec::new();
+        water_ceilings::<Minmod, Rk2>(&mut differing);
+        water_ceilings::<Minmod, Rk3>(&mut differing);
+        water_ceilings::<VanLeer, Rk2>(&mut differing);
+        water_ceilings::<VanLeer, Rk3>(&mut differing);
+        water_ceilings::<Central, Rk2>(&mut differing);
+        water_ceilings::<Central, Rk3>(&mut differing);
+        assert!(differing.is_empty(), "the recorded ceilings differ:\n{}", differing.join("\n"));
+    }
+
+    /// Re-measures the ceilings of PLM with `L` and `I` with each Riemann solver, and adds a line
+    /// to `differing` for each that is not the recorded one.
+    fn water_ceilings<L: Slope, I: Stages>(differing: &mut Vec<String>) {
+        water_row_ceilings::<L, I, WaterLlf>(differing);
+        water_row_ceilings::<L, I, WaterHlle>(differing);
+        assert!(differing.len() <= 24, "12 rows on two waves");
+    }
+
+    /// Re-measures the ceilings of PLM with `L`, `I` and `F` on the two waves.
+    fn water_row_ceilings<L: Slope, I: Stages, F: WaterFlux>(differing: &mut Vec<String>) {
+        let limiter = L::LIMITER.expect("a row's limiter");
+        let (solver, integrator) = (F::SOLVER, I::INTEGRATOR);
+        let mut rows = ERROR_CEILINGS_SHALLOW_WATER_PLM.iter().filter(|row| {
+            row.limiter == limiter && row.solver == solver && row.integrator == integrator
+        });
+        let row = rows.next().expect("every control has a row");
+        assert!(rows.next().is_none(), "{limiter:?}, {solver:?}, {integrator:?} has one row");
+        let ShallowWaterCeilings { shear, simple, .. } = *row;
+        for (wave, recorded) in WaterWave::ALL.into_iter().zip([shear, simple]) {
+            let scaled = water_scaled_errors::<WaterPlm<L, I, F>>(wave);
+            let largest = scaled.into_iter().fold(0.0, larger);
+            let ceiling = (ERROR_CEILING_FACTOR * largest * 1000.0).ceil() / 1000.0;
+            assert!(ceiling >= ERROR_CEILING_FACTOR * largest, "rounded up");
+            let fromm = SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2;
+            assert!(ceiling > fromm, "a limiter's ceiling is above Fromm's leading error");
+            if ceiling.to_bits() != recorded.to_bits() {
+                differing.push(format!(
+                    "{limiter:?} {solver:?} {integrator:?} {wave:?} {largest:.6} {ceiling:.3}"
+                ));
+            }
+        }
+    }
+
+    // Goal: the bounds that the tests of the smooth shallow water waves' averages compare with have
+    // the values that their doc comments derive, so an edited value or count fails. Method: redo
+    // the counts from their terms, in units of u, and the quadrature's from the derivatives of θ
+    // and of the polynomials in it.
+    #[test]
+    fn the_shallow_water_smooth_bounds_match_their_derivations() {
+        m3_smooth_rounding();
+        m3_smooth_foot();
+        m3_smooth_quadrature();
+    }
+
+    /// The terms of `SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING` add up as its doc comment derives.
+    fn m3_smooth_rounding() {
+        let (stretch, slope) = (3.0 / 32.0, 3.08_f64);
+        assert!(256.0 < 27.0 * (slope * slope), "|φ′| ≤ 16√3/9 < {slope}");
+        let most = 1.0 + stretch * slope;
+        assert!(most <= 1.29, "J ≤ 1.29");
+        let crest = 1.125_f64;
+        let depth = crest * crest / GRAVITY;
+        assert!(larger(depth, GRAVITY.recip()) <= 0.13, "h is at most {depth}");
+        assert!(depth * 0.25 <= GRAVITY.recip(), "hu is below hv's largest");
+        let size = depth * most;
+        assert!(size <= 0.167, "|U J| is at most {size}");
+        let feet = 2.0 * 8.0 * 0.167;
+        assert!(feet <= 2.7, "the two feet move the integral by {feet}");
+        let place = 1.0 + 0.5 + 0.125 + 1.0;
+        assert!(place <= 3.0, "a node lies {place} off");
+        let steepest = 2.0 * crest * (slope / 8.0) / GRAVITY * 1.29 + 0.13 * stretch * 32.0;
+        assert!(steepest <= 0.51, "the slope of U J is at most {steepest}");
+        // y (1 − y), φ, c, h, u, hu, hv and J.
+        let parabola = 0.25 + 0.125;
+        let profile = 16.0 * (2.0 * 0.25 * parabola + 0.03125);
+        assert!(profile <= 3.5, "φ errs by {profile}");
+        let celerity = profile / 8.0 + 1.0;
+        let water = (2.0 * crest * celerity + 1.0) / GRAVITY + 0.125;
+        assert!(water <= 0.6, "h errs by {water}");
+        let normal = profile / 4.0;
+        let along = 0.13 * normal + 0.25 * water + 0.032;
+        assert!(along <= 0.3, "hu errs by {along}");
+        let across = 3.5 / GRAVITY + 0.2;
+        assert!(across <= 0.6, "hv errs by {across}");
+        let jacobian = 3.0 * (parabola + 0.25 + 0.2) + 1.0;
+        assert!(jacobian <= 3.5, "J errs by {jacobian}");
+        let value = 0.6 * 1.29 + 0.13 * 3.5 + 0.17;
+        assert!(value <= 1.5, "U J errs by {value}");
+        let rest = 3.0 * 0.51 + value + (18.0 + 5.0) * 0.167;
+        assert!(rest <= 7.0, "all but the feet move an average by {rest}");
+        let (average, mean) = (f64::midpoint(2.7, rest / 4.0), f64::midpoint(2.7, rest));
+        assert!(average <= 2.3, "an average errs by {average} N ε");
+        assert!(mean <= 4.9, "the mean errs by {mean} ε");
+        assert!(1.5 * mean <= SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING, "the bound covers both");
+        assert_eq!(SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING.to_bits(), 8.0_f64.to_bits(), "8");
+    }
+
+    /// The terms of `SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING` add up as its doc comment derives.
+    fn m3_smooth_foot() {
+        // Both y and 1 − y err by 1, and y (1 − y) ≤ ¼ rounds; c − 1 is twice its square.
+        let parabola = 1.0 + 1.0 + 0.25;
+        let square = 2.0 * 0.25 * parabola + 0.0625;
+        assert!(square <= 1.2, "φ/16 errs by {square}");
+        let speed = 3.0 * (2.0 * square + 1.0) + 1.0;
+        assert!(speed <= 11.4, "u + c errs by {speed}");
+        for form in [4.1, speed] {
+            let evaluated = 0.25 * form + 1.0;
+            assert!(evaluated <= 5.0, "evaluating ξ + t s errs by {evaluated}");
+        }
+        let residual = 8.0 * 1.29 + 5.0;
+        let bound = SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING;
+        assert!(residual <= 2.0 * bound, "a foot misses by {residual}");
+        assert_eq!(bound.to_bits(), 8.0_f64.to_bits(), "8");
+    }
+
+    /// `SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT` covers Simpson's term of h and hu, and
+    /// rounds the larger up by less than 1 %.
+    fn m3_smooth_quadrature() {
+        // The bounds of the derivatives of θ that `m2_smooth_quadrature` recomputes, for the same
+        // characteristics.
+        let [first, second, third, last] = [4.33, 89.0, 2332.0, 93_500.0_f64];
+        // The derivatives at θ = 1 of g h = (1 + θ/8)² and of g hu = θ/4 + θ²/16 + θ³/256.
+        let depth = [0.25 + 2.0 / 64.0, 2.0 / 64.0, 0.0];
+        let momentum = [0.25 + 0.125 + 3.0 / 256.0, 0.125 + 6.0 / 256.0, 6.0 / 256.0];
+        let bounds = [depth, momentum].map(|[one, two, three]| {
+            let mixed = 4.0 * first * third + 3.0 * (second * second);
+            (one * last + two * mixed + 6.0 * three * (first * first) * second) / GRAVITY
+        });
+        let [of_depth, of_momentum] = bounds;
+        assert!(of_depth <= 2889.0, "∂⁴h/∂x⁴ is at most {of_depth}");
+        assert!(of_momentum <= 4686.0, "∂⁴(hu)/∂x⁴ is at most {of_momentum}");
+        assert!(of_depth < of_momentum, "the larger is hu's");
+        let most = of_momentum / 180.0;
+        let recorded = SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT;
+        assert_eq!(recorded.to_bits(), 26.1_f64.to_bits(), "26.1");
+        assert!(most <= recorded, "K covers Simpson's term, {most}");
+        assert!(1.01 * most >= recorded, "and no more than 1 % beyond it");
     }
 }

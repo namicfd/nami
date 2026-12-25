@@ -1,30 +1,49 @@
 //! The self-tests of `crate::shallow_water`: the star states and the outer wave speeds against the
 //! published tables, and the dam break against Stoker's polynomial; the iteration's limit; the
-//! exact averages against a quadrature and their totals; every positive control against every check
-//! of its properties; and each negative control against the check that targets it.
+//! exact averages against a quadrature and their totals, of the Riemann problems and of the smooth
+//! waves; every positive control against every check of its properties; and each negative control
+//! against the check that targets it.
+
+use std::panic::resume_unwind;
+use std::thread;
 
 use base::index::CellCount;
 
-use super::controls::{DonorCell, Face, Flux, Godunov, HalfGravity, Hlle, Llf, Still};
+use super::controls::{
+    Donor, DonorCell, DoubleDissipation, Face, Flux, Godunov, HalfGravity, Hlle, Llf, Solver,
+    Stepping, Still, StillAcross,
+};
 use super::exact::{
     GRAVITY, Riemann, STAR_ITERATIONS_MAX, Solution, State, component, exact_cell_averages,
     exact_flux, rarefaction_depth, star_depth,
 };
+use super::plm::{Linear, Plm};
+use super::smooth::{
+    END_TIME, SmoothRun, SmoothWave, ceiling_verdict, check_shallow_water_smooth,
+    error_ceiling_on_averages, smooth_checks,
+};
+use super::waves::{NODES, exact_smooth_averages};
 use super::{
-    Flow, ISOLATED_SHOCKS, RESOLUTIONS, RiemannProblem, Run, ShallowWaterCheck,
+    Flow, ISOLATED_SHOCKS, RESOLUTIONS, RiemannProblem, RiemannSolver, Run, ShallowWaterCheck,
     ShallowWaterFailure, cases, check_shallow_water_exact, checks, exact_checks,
     moved_correctly_on_averages, outflow_verdict, run_exact_check, verdict,
 };
+use crate::burgers::exact::{FOOT_ITERATIONS, Point, Smooth, foot};
 use crate::checks::euler::square_root;
 use crate::checks::invariants::sum_compensated;
+use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
 use crate::checks::{Check, run_shallow_water_checks};
 use crate::contract::{
     Boundary, Method, Properties, ShallowWaterScheme, ShallowWaterVariable, System,
     shallow_water_row,
 };
-use crate::euler::controls::{Ends, ReflectingHigh, ReflectingLow};
+use crate::euler::controls::{AsDeclared, Ends, ReflectingHigh, ReflectingLow};
 use crate::euler::exact::{Piece, larger};
-use crate::thresholds::{SHALLOW_WATER_ANCHOR_UNIT, SHALLOW_WATER_EXACT_AVERAGE_ROUNDING};
+use crate::thresholds::{
+    SHALLOW_WATER_ANCHOR_UNIT, SHALLOW_WATER_EXACT_AVERAGE_ROUNDING,
+    SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING, SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT,
+    SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING,
+};
 
 /// The properties of a donor-cell shallow water row, which runs with both boundary types and keeps
 /// a lake at rest.
@@ -501,5 +520,507 @@ fn the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_state
             let not_a_number = [&*broken, along_x, along_y, bed];
             assert!(moved_correctly_on_averages(run, not_a_number).is_err(), "a depth is NaN");
         }
+    }
+}
+
+/// The properties of a PLM shallow water row with the slope `L` and the integrator `I` that runs
+/// with both boundary types and keeps a lake at rest.
+fn plm_properties<L: Slope, I: Stages>() -> Properties {
+    let method = method_of::<L, I>();
+    assert!(matches!(method, Method::Plm { .. }), "{method} is PLM");
+    Properties { formal_order: 2, method, ..DONOR_CELL }
+}
+
+// Goal: the averages' quadrature rule is the Gauss–Legendre one, exact for every polynomial of
+// degree 15, so a wrong digit of a node or a share is caught. Method: the mean of x^k over [−1, 1]
+// by the rule is 1/(k + 1) for each even k up to 14, eight equations that determine its four nodes
+// and four shares; the odd powers vanish by its symmetry. Each side rounds by less than 8 ε.
+#[test]
+fn the_quadrature_rule_is_exact_up_to_degree_fifteen() {
+    for half in 0..8_u32 {
+        let mean = sum_compensated(NODES.into_iter().map(|(node, share)| {
+            let power: f64 = (0..half).map(|_| node * node).product();
+            2.0 * share * power
+        }));
+        let exact = f64::from(2 * half + 1).recip();
+        let error = (mean - exact).abs();
+        let allowed = SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING * f64::EPSILON;
+        assert!(error <= allowed, "the mean of x^{} is {mean}, not {exact}", 2 * half);
+    }
+    assert!(NODES.is_sorted_by(|(one, _), (other, _)| one < other), "the nodes increase");
+    assert!(NODES.iter().all(|(node, _)| (0.0..1.0).contains(node)), "and lie inside");
+}
+
+// Goal: the averages of the shear wave are those of the initial profile, moved by t/2, so a wrong
+// profile, velocity or shift is caught. Method: on N = 64, 128 and 256 cells the averages at t = ¼
+// are the initial ones N/8 cells to the left, bit for bit; and the initial ones are 1/g, ½/g and
+// 1/g times the mean of φ, from the antiderivative of φ in closed form, which shares no code with
+// the quadrature. The antiderivative's rounding, two differences of at most 11 u each times N, as
+// `BURGERS_EXACT_AVERAGE_ROUNDING` counts it, is below 1.2 N ε once divided by g.
+#[test]
+fn the_shear_wave_averages_are_the_translated_profile() {
+    let bits = |row: &[f64]| -> Vec<u64> { row.iter().map(|q| q.to_bits()).collect() };
+    let profile = Smooth { offset: 0.0, bump: 1.0 };
+    for (count, eighth) in [(64, 8), (128, 16), (256, 32)] {
+        assert_eq!(8 * eighth, count, "t = ¼ moves the profile by an eighth of the cells");
+        let cells = CellCount::new(count);
+        let [initial, moved] =
+            [0.0, END_TIME].map(|time| exact_smooth_averages(SmoothWave::Shear, cells, time));
+        for (before, after) in initial.iter().zip(&moved) {
+            let mut expected = bits(before);
+            expected.rotate_right(CellCount::new(eighth).to_usize());
+            assert_eq!(bits(after), expected, "N = {count}: moved by an eighth");
+        }
+        let scale = f64::from(count);
+        let allowed = SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING * scale * f64::EPSILON;
+        let primitive = |edge: u32| {
+            if edge == count {
+                profile.mass()
+            } else {
+                profile.antiderivative(f64::from(edge) / scale)
+            }
+        };
+        let means: Box<[f64]> =
+            (0..count).map(|cell| scale * (primitive(cell + 1) - primitive(cell))).collect();
+        assert!(means.iter().all(|mean| (0.0..=1.0).contains(mean)), "φ lies in [0, 1]");
+        // g h, g hu, g hv and g b, each a constant plus a multiple of the mean of φ.
+        let forms = [(1.0, 0.0), (0.5, 0.0), (0.0, 1.0), (0.0, 0.0)];
+        for (row, (constant, multiple)) in initial.iter().zip(forms) {
+            assert_eq!(row.len(), means.len(), "one average per cell");
+            for (found, mean) in row.iter().zip(&means) {
+                let error = (found - (constant + multiple * mean) / GRAVITY).abs();
+                assert!(error <= allowed, "N = {count}: {found}, off by {error:e}");
+            }
+        }
+    }
+}
+
+// Goal: the feet of the simple wave's characteristics converge within their named limit and with
+// room, and are feet. Method: at every edge of every N the bisection of a bracket of t b = 3/32
+// takes at most 47 steps to 2⁻⁵⁰, below the limit of 64; the foot satisfies ξ + t s(ξ) = x within
+// `SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING` ε. The shear wave, of a uniform speed, takes no step,
+// and its feet are x − t/2.
+#[test]
+fn the_simple_wave_feet_converge_within_their_iteration_limit() {
+    const { assert!(FOOT_ITERATIONS >= 47 + 16, "the limit leaves room") };
+    let mut most = 0;
+    for cells in super::smooth::RESOLUTIONS {
+        for edge in 0..=cells {
+            let position = f64::from(edge) / f64::from(cells);
+            let point = Point { position, time: END_TIME };
+            let speed = SmoothWave::Simple.speed();
+            let found = foot(speed, point, FOOT_ITERATIONS);
+            let reached = found.position + END_TIME * speed.value(found.position);
+            let error = (reached - position).abs();
+            let allowed = SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING * f64::EPSILON;
+            assert!(error <= allowed, "x = {position}: the foot misses by {error:e}");
+            most = most.max(found.iterations);
+            let straight = foot(SmoothWave::Shear.speed(), point, FOOT_ITERATIONS);
+            assert_eq!(straight.iterations, 0, "a uniform speed needs no step");
+            let expected = position - 0.5 * END_TIME;
+            assert_eq!(straight.position.to_bits(), expected.to_bits(), "x − t/2");
+        }
+    }
+    assert!(most <= 47, "the feet take {most} steps");
+    assert!(most >= 40, "and are bisected: {most} steps");
+}
+
+// Goal: the bisection's convergence assertion fires for the simple wave, so a limit that is too
+// small cannot pass unnoticed (AGENTS.md, non-negotiable 1). Method: ten steps, which leave a
+// bracket of 3/32 · 2⁻¹⁰.
+#[test]
+#[should_panic(expected = "converged within 10 iterations")]
+fn the_simple_wave_bisection_fails_its_assertion_with_too_few_iterations() {
+    let point = Point { position: 0.5, time: END_TIME };
+    let found = foot(SmoothWave::Simple.speed(), point, 10);
+    assert!(found.iterations <= 10, "unreachable: the bisection must be refused");
+}
+
+/// The conserved variables of the simple wave at `point`, sampled along the characteristic through
+/// it: c = 1 + φ(ξ)/8, u = 2 (c − 1) and h = c²/g.
+///
+/// It asserts that the water at the foot ξ carries its state to `point` at its own speed u + c, so
+/// a wrong speed in `SmoothWave`, which the bisection solves with, fails here.
+fn sampled_simple_wave(point: Point) -> [f64; 4] {
+    let start = foot(SmoothWave::Simple.speed(), point, FOOT_ITERATIONS);
+    let within = start.position.rem_euclid(1.0);
+    let product = within * (1.0 - within);
+    let celerity = 1.0 + 2.0 * (product * product);
+    assert!((1.0..=1.125).contains(&celerity), "c = {celerity} lies in [1, 9/8]");
+    let velocity = 2.0 * (celerity - 1.0);
+    let reached = start.position + point.time * (velocity + celerity);
+    let error = (reached - point.position).abs();
+    let allowed = SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING * f64::EPSILON;
+    assert!(error <= allowed, "{point:?}: u + c carries the foot elsewhere, off by {error:e}");
+    State { depth: celerity * celerity / GRAVITY, velocity: [velocity, 0.0] }.conserved()
+}
+
+/// One cell of a grid on [0, 1).
+#[derive(Clone, Copy, Debug)]
+struct GridCell {
+    /// Its index.
+    index: u32,
+    /// The number of cells N.
+    count: u32,
+}
+
+// Goal: the averages of the simple wave are those of the solution that its characteristics carry,
+// so a wrong profile, speed, foot, Jacobian or node is caught. Method: on every cell of N = 64, 128
+// and 256 at t = 0, ⅛ and ¼, composite Simpson in x with step h = Δx/32 on the solution sampled
+// along the characteristics of speed u + c, whose error is at most
+// `SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT` h⁴ (the kink, at x = t, lies on a cell edge);
+// and the totals, which the periodic wave keeps, are those of the initial polynomials in φ, from
+// its moments 8/15, 128/315 and 1024/3003.
+#[test]
+fn simple_wave_averages_match_a_quadrature_of_the_characteristic_solution() {
+    let [first, second, third] = [8.0 / 15.0, 128.0 / 315.0, 1024.0 / 3003.0_f64];
+    let depth = 1.0 + first / 4.0 + second / 64.0;
+    let momentum = first / 4.0 + second / 16.0 + third / 256.0;
+    let totals = [depth / GRAVITY, momentum / GRAVITY, 0.0, 0.0];
+    for count in super::smooth::RESOLUTIONS {
+        for time in [0.0, 0.5 * END_TIME, END_TIME] {
+            let averages = exact_smooth_averages(SmoothWave::Simple, CellCount::new(count), time);
+            for index in 0..count {
+                matches_simpson(&averages, GridCell { index, count }, time);
+            }
+            for (row, total) in averages.iter().zip(totals) {
+                let mean = sum_compensated(row.iter().copied()) / f64::from(count);
+                assert!(
+                    (mean - total).abs() <= SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING * f64::EPSILON,
+                    "N = {count}, t = {time}: the total {mean} is {total}",
+                );
+            }
+        }
+    }
+}
+
+/// Asserts that the simple wave's `averages` at `time` in `cell` are the composite Simpson rule on
+/// 32 intervals of the sampled solution.
+fn matches_simpson(averages: &[Box<[f64]>; 4], cell: GridCell, time: f64) {
+    let nodes = 32.0 * f64::from(cell.count);
+    let mut quadrature = [0.0; 4];
+    for node in 0..=32_u32 {
+        let weight = match node {
+            0 | 32 => 1.0,
+            inner if inner.is_multiple_of(2) => 2.0,
+            _ => 4.0,
+        };
+        let position = f64::from(32 * cell.index + node) / nodes;
+        let sampled = sampled_simple_wave(Point { position, time });
+        for (total, part) in quadrature.iter_mut().zip(sampled) {
+            *total += weight / 96.0 * part;
+        }
+    }
+    let step = nodes.recip();
+    assert!(quadrature[0] * GRAVITY >= 0.999, "the weights add up to 1, and c is at least 1");
+    let simpson = SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT * (step * step) * (step * step);
+    let rounding = SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING * f64::from(cell.count) * f64::EPSILON;
+    let allowed = simpson + rounding;
+    for (row, expected) in averages.iter().zip(quadrature) {
+        let found = row[CellCount::new(cell.index).to_usize()];
+        let error = (found - expected).abs();
+        assert!(
+            error <= allowed,
+            "{cell:?}, t = {time}: {found} is {expected}, off by {error:e}, more than {allowed:e}",
+        );
+    }
+}
+
+/// Asserts that the control `S` with `properties` and `solver` passes every check they select: the
+/// generic and the boundary ones, the lake at rest among them where they claim it, those against
+/// the exact Riemann solutions, and those on the smooth waves.
+fn passes_every_smooth_check<S: ShallowWaterScheme>(
+    properties: &Properties,
+    solver: RiemannSolver,
+) {
+    let ceilings = if properties.formal_order == 1 { 1 } else { 2 };
+    let selected = smooth_checks(properties, solver);
+    assert_eq!(selected.len(), 2 + ceilings, "the order on two waves, and the ceilings");
+    let report = run_shallow_water_checks::<S>(&checks(properties), &cases());
+    let exact = check_shallow_water_exact::<S>(properties);
+    let smooth = check_shallow_water_smooth::<S>(properties, solver);
+    let lines: Vec<String> = report
+        .failures()
+        .iter()
+        .map(ToString::to_string)
+        .chain(exact.iter().chain(&smooth).map(ToString::to_string))
+        .collect();
+    let method = properties.method;
+    assert!(lines.is_empty(), "{method} with {solver:?} fails:\n{}", lines.join("\n"));
+}
+
+/// Runs the donor-cell controls against every check of their properties. Godunov's flux dissipates
+/// less than HLLE's on the shear wave, whose ceiling it runs under, and claims no lake at rest
+/// (`every_riemann_control_passes_every_check_of_its_properties`).
+fn donor_cell_passes() {
+    assert_eq!(DONOR_CELL.formal_order, 1, "donor cell is of order 1");
+    passes_every_smooth_check::<DonorCell<Llf>>(&DONOR_CELL, Llf::SOLVER);
+    passes_every_smooth_check::<DonorCell<Hlle>>(&DONOR_CELL, Hlle::SOLVER);
+    let unclaimed = Properties { well_balanced: false, ..DONOR_CELL };
+    passes_every_smooth_check::<DonorCell<Godunov>>(&unclaimed, Hlle::SOLVER);
+}
+
+/// Runs the controls of PLM with `L` and `I`, one per Riemann solver, against every check of their
+/// properties.
+fn plm_passes<L: Slope, I: Stages>() {
+    let properties = plm_properties::<L, I>();
+    assert!(properties.well_balanced, "the controls keep a lake at rest");
+    passes_every_smooth_check::<Plm<L, I, Llf>>(&properties, Llf::SOLVER);
+    passes_every_smooth_check::<Plm<L, I, Hlle>>(&properties, Hlle::SOLVER);
+}
+
+// Goal: every check that a row of order 1 or 2 runs passes a correct scheme, so a ceiling, an order
+// or a margin that fails everything is caught, and the controls keep every depth positive on every
+// problem. Method: donor cell with LLF, HLLE and Godunov's flux, and PLM with each limiter and each
+// of LLF and HLLE under SSP-RK2 and SSP-RK3, each against every check that its properties select:
+// the generic and the boundary ones, the lake at rest, those against the exact Riemann solutions,
+// and those on the smooth waves. The controls share nothing and each is deterministic, so a thread
+// for donor cell and one for each limiter and integrator change the test's time alone.
+#[test]
+fn every_smooth_control_passes_every_check_of_its_properties() {
+    let finished = thread::scope(|scope| {
+        let running = [
+            scope.spawn(donor_cell_passes),
+            scope.spawn(plm_passes::<Minmod, Rk2>),
+            scope.spawn(plm_passes::<Minmod, Rk3>),
+            scope.spawn(plm_passes::<VanLeer, Rk2>),
+            scope.spawn(plm_passes::<VanLeer, Rk3>),
+            scope.spawn(plm_passes::<Central, Rk2>),
+            scope.spawn(plm_passes::<Central, Rk3>),
+        ];
+        running
+            .into_iter()
+            .map(|family| family.join().unwrap_or_else(|failure| resume_unwind(failure)))
+            .count()
+    });
+    assert_eq!(finished, 7, "every family ran to its end");
+}
+
+/// The averages of the control `S` at the end of `run`, one row per variable.
+fn smooth_averages_of<S: ShallowWaterScheme>(run: SmoothRun) -> [Box<[f64]>; 4] {
+    let averages = run.evolve::<S>().unwrap_or_else(|message| panic!("a control fails: {message}"));
+    assert_eq!(averages.len(), 4 * run.cells().to_usize(), "four averages per cell");
+    ShallowWaterVariable::ALL.map(|variable| shallow_water_row(&averages, variable).into())
+}
+
+/// Asserts that the ceilings of the rows with `properties` and each of `solvers` on `wave` fail the
+/// control `S` at every N, with an `ERROR` line that names the check and the run.
+fn fails_every_ceiling<S: ShallowWaterScheme>(
+    properties: &Properties,
+    solvers: &[RiemannSolver],
+    wave: SmoothWave,
+) {
+    let (formal_order, method) = (properties.formal_order, properties.method);
+    assert!(!solvers.is_empty(), "at least one row");
+    for cells in super::smooth::RESOLUTIONS {
+        let run = SmoothRun::new(wave, cells);
+        let averages = smooth_averages_of::<S>(run);
+        for solver in solvers.iter().copied() {
+            let check = ShallowWaterCheck::ErrorCeiling { wave, formal_order, method, solver };
+            assert!(smooth_checks(properties, solver).contains(&check), "the row selects {check}");
+            let failure = ceiling_verdict(check, run, averages.each_ref().map(|row| &**row))
+                .expect_err("the negative control is above the ceiling at every N");
+            let line = failure.to_string();
+            let prefix = format!("ERROR error-ceiling: {}, N = {cells}", wave.label());
+            assert!(line.starts_with(&prefix), "the line names the check and the run: {line}");
+            assert!(line.contains("above the ceiling"), "and why it fails: {line}");
+        }
+    }
+}
+
+/// Asserts that twice the dissipation of the flux `F` fails its row's ceiling at every N, through
+/// the entry that a row's checks run too, which passes the flux as it is.
+fn doubled_fails<F: Solver>() {
+    type Doubled<F> = DonorCell<DoubleDissipation<F>>;
+    let (wave, solver) = (SmoothWave::Shear, F::SOLVER);
+    fails_every_ceiling::<Doubled<F>>(&DONOR_CELL, &[solver], wave);
+    let Properties { formal_order, method, .. } = DONOR_CELL;
+    let check = ShallowWaterCheck::ErrorCeiling { wave, formal_order, method, solver };
+    let failure = run_exact_check::<Doubled<F>>(check).expect_err("twice the dissipation fails");
+    assert_eq!(failure.check, check, "it fails as itself: {failure}");
+    assert_eq!(run_exact_check::<DonorCell<F>>(check), Ok(()), "{solver:?} itself passes");
+}
+
+// Goal: each derived order-1 ceiling catches a scheme that converges at the right order with too
+// large an error (ADR-0007). Method: donor cell with twice the dissipation β of each flux's
+// modified equation fails the shear wave's ceiling at N = 64, 128 and 256, and the flux itself
+// passes.
+#[test]
+fn twice_the_dissipation_fails_each_order_one_ceiling() {
+    doubled_fails::<Llf>();
+    doubled_fails::<Hlle>();
+    let selected = smooth_checks(&DONOR_CELL, RiemannSolver::Llf);
+    let ceilings = selected.iter().filter(|check| check.name() == "error-ceiling").count();
+    assert_eq!(ceilings, 1, "order 1 has a ceiling on the shear wave alone");
+}
+
+/// Asserts that PLM with `L` and `I` and half the gravity in its flux fails the simple wave's
+/// ceiling of the row with each Riemann solver.
+fn half_gravity_fails<L: Slope, I: Stages>() {
+    let properties = plm_properties::<L, I>();
+    assert_eq!(properties.formal_order, 2, "PLM is of order 2");
+    let solvers = [RiemannSolver::Llf, RiemannSolver::Hlle];
+    fails_every_ceiling::<Plm<L, I, HalfGravity>>(&properties, &solvers, SmoothWave::Simple);
+}
+
+// Goal: the simple wave's ceilings catch a scheme of the wrong gravity, which conserves and
+// converges, to the wrong solution (the plan, `m3-reference-smooth`, Negative controls). Method:
+// PLM with half the pressure in its flux, with each limiter and integrator, fails the ceiling of
+// the row with each Riemann solver at every N; the controls of the problem's gravity pass them
+// (`every_smooth_control_passes_every_check_of_its_properties`).
+#[test]
+fn a_control_with_half_the_gravity_fails_the_simple_wave_ceilings() {
+    half_gravity_fails::<Minmod, Rk2>();
+    half_gravity_fails::<Minmod, Rk3>();
+    half_gravity_fails::<VanLeer, Rk2>();
+    half_gravity_fails::<VanLeer, Rk3>();
+    half_gravity_fails::<Central, Rk2>();
+    half_gravity_fails::<Central, Rk3>();
+    let face = Face {
+        left: State { depth: 1.0, velocity: [0.0; 2] },
+        right: State { depth: 1.0, velocity: [0.0; 2] },
+    };
+    let [whole, half] = [Llf::flux(&face)[1], HalfGravity::flux(&face)[1]];
+    assert_eq!(half.to_bits(), (0.5 * whole).to_bits(), "still water pushes half as hard");
+}
+
+/// Asserts that the control `S`, which leaves the transverse momentum as it was, fails every check
+/// on the shear wave that a row with `properties` and `solver` runs, and no other on the smooth
+/// waves.
+fn fails_the_shear_wave_alone<S: ShallowWaterScheme>(
+    properties: &Properties,
+    solver: RiemannSolver,
+) {
+    let selected = smooth_checks(properties, solver);
+    let expected: Vec<ShallowWaterCheck> =
+        selected.iter().copied().filter(|check| check.wave() == Some(SmoothWave::Shear)).collect();
+    assert_eq!(expected.len(), 2, "the order, and a ceiling");
+    assert!(selected.len() > expected.len(), "the simple wave has checks that must pass");
+    let failures = check_shallow_water_smooth::<S>(properties, solver);
+    let failed: Vec<ShallowWaterCheck> = failures.iter().map(|failure| failure.check).collect();
+    assert_eq!(failed, expected, "{} with {solver:?}: {failures:?}", properties.method);
+    let ran = failures.iter().all(|failure| failure.message.contains("L1 error"));
+    assert!(ran, "each run ends, and its error is too large: {failures:?}");
+}
+
+// Goal: the shear wave catches a scheme that never updates hv, which the checks on the Riemann
+// problems may pass (`SHALLOW_WATER_MOVED_CORRECTLY_RATIO`). Method: donor cell with LLF and HLLE,
+// and PLM with minmod, whose order and ceilings are the loosest, under SSP-RK2 with each; the
+// momentum is put back after each step. Each fails the observed order and the ceiling on the shear
+// wave, and none a check on the simple wave, where hv is 0.
+#[test]
+fn a_scheme_that_leaves_the_transverse_momentum_fails_on_the_shear_wave_alone() {
+    type StillDonor<F> = Stepping<StillAcross<Donor<F, AsDeclared>>>;
+    type StillPlm<F> = Stepping<StillAcross<Linear<Minmod, Rk2, F>>>;
+    fails_the_shear_wave_alone::<StillDonor<Llf>>(&DONOR_CELL, Llf::SOLVER);
+    fails_the_shear_wave_alone::<StillDonor<Hlle>>(&DONOR_CELL, Hlle::SOLVER);
+    let second = plm_properties::<Minmod, Rk2>();
+    assert_eq!(second.formal_order, 2, "PLM is of order 2");
+    fails_the_shear_wave_alone::<StillPlm<Llf>>(&second, Llf::SOLVER);
+    fails_the_shear_wave_alone::<StillPlm<Hlle>>(&second, Hlle::SOLVER);
+}
+
+/// Asserts that the control `S`, claimed to be of `formal_order` with `method`, fails the observed
+/// order on `wave`, with an `ERROR` line that names the wave.
+fn fails_the_order<S: ShallowWaterScheme>(wave: SmoothWave, formal_order: u8, method: Method) {
+    let check = ShallowWaterCheck::Order { wave, formal_order, method };
+    let failure = run_exact_check::<S>(check).expect_err("a scheme below its claimed order fails");
+    assert_eq!(failure.check, check, "it fails as itself: {failure}");
+    let line = failure.to_string();
+    let prefix = format!("ERROR order: {}: L1 errors", wave.label());
+    assert!(line.starts_with(&prefix), "the line names the check and the wave: {line}");
+}
+
+// Goal: the observed-order check catches a scheme below the order it claims, with each of its three
+// ratios: first order's, minmod's second order's and the other limiters' second order's. Method: on
+// each wave the no-op, of order 0, fails a first-order claim, and donor cell with HLLE, of order 1,
+// a second-order claim with minmod, van Leer and MC. And PLM with minmod, whose shortfall δ is the
+// larger, fails MC's claim on the shear wave, which tells the two second-order ratios apart. The
+// controls pass their own claims (`every_smooth_control_passes_every_check_of_its_properties`).
+#[test]
+fn a_scheme_below_its_claimed_order_fails_the_order_check() {
+    for wave in SmoothWave::ALL {
+        fails_the_order::<DonorCell<Still>>(wave, 1, Method::DonorCellForwardEuler);
+        fails_the_order::<DonorCell<Hlle>>(wave, 2, method_of::<Minmod, Rk2>());
+        fails_the_order::<DonorCell<Hlle>>(wave, 2, method_of::<VanLeer, Rk2>());
+        fails_the_order::<DonorCell<Hlle>>(wave, 2, method_of::<Central, Rk3>());
+    }
+    let central = method_of::<Central, Rk2>();
+    fails_the_order::<Plm<Minmod, Rk2, Llf>>(SmoothWave::Shear, 2, central);
+    assert_ne!(central, method_of::<Minmod, Rk2>(), "MC's claim is not minmod's");
+}
+
+// Goal: a claimed order with no observed-order reference fails, rather than passing unchecked.
+// Method: order 3 for PLM with MC and SSP-RK3, and order 2 for donor cell, each fail the check on
+// every wave with the message that names the missing reference.
+#[test]
+fn an_order_without_a_reference_fails() {
+    let claims = [(3, method_of::<Central, Rk3>()), (2, Method::DonorCellForwardEuler)];
+    for wave in SmoothWave::ALL {
+        for (formal_order, method) in claims {
+            let check = ShallowWaterCheck::Order { wave, formal_order, method };
+            let failure = run_exact_check::<DonorCell<Hlle>>(check)
+                .expect_err("an order without a reference fails");
+            assert_eq!(failure.check, check, "{failure}");
+            let line = failure.to_string();
+            assert!(line.contains("no observed-order reference"), "the line says why: {line}");
+        }
+    }
+}
+
+// Goal: a shallow water row that declares no periodic boundary is refused, not left without the
+// checks on the smooth waves. Method: an outflow row; the selection panics.
+#[test]
+#[should_panic(expected = "ERROR properties: a shallow water row declares periodic boundaries")]
+fn a_shallow_water_row_without_periodic_boundaries_is_refused() {
+    let outflow = Properties { boundaries: &[Boundary::Outflow], ..DONOR_CELL };
+    let selected = smooth_checks(&outflow, RiemannSolver::Llf);
+    assert!(selected.is_empty(), "unreachable: the row must be refused");
+}
+
+/// Asserts that the public ceiling of the row with `properties` and `solver` passes the averages
+/// of `S` on `run`, and fails them with a depth missing.
+fn public_ceiling_passes<S: ShallowWaterScheme>(
+    properties: &Properties,
+    solver: RiemannSolver,
+    run: SmoothRun,
+) {
+    let averages = smooth_averages_of::<S>(run);
+    let rows = averages.each_ref().map(|row| &**row);
+    let judge = |given: [&[f64]; 4]| error_ceiling_on_averages(properties, solver, run, given);
+    assert_eq!(judge(rows), Ok(()), "{run:?}");
+    let [depth, along_x, along_y, bed] = rows;
+    assert!(judge([&depth[1..], along_x, along_y, bed]).is_err(), "{run:?}: a depth is missing");
+}
+
+// Goal: the public error ceiling judges a program's own output as the check judges a scheme's: it
+// passes a correct run, and fails one with a wrong amplitude, one with an average missing, and a
+// wave for which the row has no ceiling. Method: donor cell and PLM with HLLE pass at every N; the
+// exact shear wave with its bump of v a quarter too high fails.
+#[test]
+fn the_public_error_ceiling_passes_a_control_and_fails_a_wrong_amplitude() {
+    let second = plm_properties::<VanLeer, Rk2>();
+    let solver = RiemannSolver::Hlle;
+    for cells in super::smooth::RESOLUTIONS {
+        let run = SmoothRun::new(SmoothWave::Shear, cells);
+        public_ceiling_passes::<DonorCell<Hlle>>(&DONOR_CELL, solver, run);
+        for wave in SmoothWave::ALL {
+            let each = SmoothRun::new(wave, cells);
+            public_ceiling_passes::<Plm<VanLeer, Rk2, Hlle>>(&second, solver, each);
+        }
+        let [depth, along_x, along_y, bed] = run.exact();
+        let across: Box<[f64]> = along_y.iter().map(|own| 1.25 * own).collect();
+        let wrong = [&*depth, &*along_x, &*across, &*bed];
+        for properties in [&DONOR_CELL, &second] {
+            let failure = error_ceiling_on_averages(properties, solver, run, wrong)
+                .expect_err("a quarter more amplitude is above the ceiling");
+            assert_eq!(failure.check.name(), "error-ceiling", "it fails as itself: {failure}");
+        }
+        let simple = SmoothRun::new(SmoothWave::Simple, cells);
+        let truth = simple.exact();
+        let rows = truth.each_ref().map(|row| &**row);
+        let none = error_ceiling_on_averages(&DONOR_CELL, solver, simple, rows)
+            .expect_err("order 1 has no ceiling on the simple wave");
+        assert!(none.message.contains("no error ceiling"), "it says so: {none}");
     }
 }

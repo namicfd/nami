@@ -1,14 +1,18 @@
 //! The donor-cell controls of the shallow water checks against the exact solution, positive ones
-//! and ones with a wrong flux or wrong ghost cells, written in `reference` independently of
-//! `kernels` (the M3 plan, `m3-reference-riemann`).
+//! and ones with a wrong flux, wrong ghost cells or twice the dissipation, written in `reference`
+//! independently of `kernels` (the M3 plan, `m3-reference-riemann` and `m3-reference-smooth`).
 //!
-//! [`DonorCell`] is donor cell with forward Euler and hydrostatic reconstruction, as
-//! `crate::checks::hydrostatic` describes it: at a face the bed is b* = max(`b_L`, `b_R`), the
-//! depth of each side is h* = h − (b* − b), and a cell's normal momentum gains the source ½gh*² at
-//! its high face less that at its low one. Over the flat bed of the Riemann problems h* = h and the
-//! source is 0. It steps at ν Δx / max(|ū| + c) of the averages at the start of each step, the last
-//! shortened to end exactly at the time asked for. The flux is a [`Flux`] marker, of those that the
-//! plan's `m3-reference-riemann` names:
+//! A control is an [`Update`] in a [`Stepping`], which steps at ν Δx / max(|ū| + c) of the averages
+//! at the start of each step, the last shortened to end exactly at the time asked for. The PLM
+//! controls (`super::plm`) are updates of their own, and share [`advance`], a forward-Euler step
+//! with hydrostatic reconstruction from the water at the two faces of each cell: at a face the bed
+//! is b* = max(`b_L`, `b_R`), the depth of each side is h* = h − (b* − b), and a cell's normal
+//! momentum gains the source (½gh*² at its high face − that at its low one) − ½g (`h_hi` + `h_lo`)
+//! ((`h_hi` + `b_hi`) − (`h_lo` + `b_lo`)). In [`DonorCell`], donor cell with forward Euler, a cell
+//! has the same water at both faces, and the second term is 0. Over a flat bed h* = h, and the
+//! source is 0 but for rounding.
+//!
+//! The flux is a [`Flux`] marker, of those that the plan's `m3-reference-riemann` names:
 //!
 //! - [`Llf`]: ½ (F(`U_L`) + F(`U_R`)) − ½ s (`U_R` − `U_L`), s = max(|λ⁻|, |λ⁺|);
 //! - [`Hlle`]: (b⁺ F(`U_L`) − b⁻ F(`U_R`) + b⁺ b⁻ (`U_R` − `U_L`)) / (b⁺ − b⁻), with b⁻ = min(0,
@@ -21,12 +25,16 @@
 //! both states' ranges ([`FanBounds`]). Every flux is written symmetric under the reflection of a
 //! face, (left, right, u) → (right, left, −u), bit for bit, as the mirror check needs. An [`Ends`]
 //! marker makes the ghost cells at one face those of another boundary, which the outflow check
-//! exists to catch.
+//! exists to catch. [`DoubleDissipation`] gives a flux twice the dissipation of its modified
+//! equation on the shear wave, which the order-1 error ceilings exist to catch. [`StillAcross`] is
+//! an update that leaves the transverse momentum as it was, which the checks on the shear wave
+//! exist to catch.
 
 use core::marker::PhantomData;
 
 use base::index::CellCount;
 
+use super::RiemannSolver;
 use super::exact::{GRAVITY, Side, State, exact_flux, rarefaction_depth};
 use crate::checks::euler::square_root;
 use crate::checks::schemes::cells_along;
@@ -57,11 +65,51 @@ pub(crate) struct FanBounds {
     pub(crate) upper: f64,
 }
 
+/// The water on one side of a face: its state and the height of the bed under it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Water {
+    /// The state.
+    pub(crate) state: State,
+    /// The height b of the bed.
+    pub(crate) bed: f64,
+}
+
+/// The water of a cell at its two faces.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CellFaces {
+    /// The water at the low face.
+    pub(crate) low: Water,
+    /// The water at the high face.
+    pub(crate) high: Water,
+}
+
+impl CellFaces {
+    /// The force of the bed on the cell between its `low` and `high` faces, in units of a flux
+    /// difference: S of the plan's Numerics (The source term).
+    fn source(&self, low: &Face, high: &Face) -> f64 {
+        let (first, last) = (self.low, self.high);
+        let rise = (last.state.depth + last.bed) - (first.state.depth + first.bed);
+        let centred = 0.5 * GRAVITY * (last.state.depth + first.state.depth) * rise;
+        assert!(centred.is_finite(), "the force of a finite slope is finite");
+        let source = (high.left.pressure() - low.right.pressure()) - centred;
+        assert!(source.is_finite(), "the source of admissible states is finite");
+        source
+    }
+}
+
 impl Face {
-    /// The face between `states` over their `beds`, as hydrostatic reconstruction has it: each side
-    /// loses the depth that lies below the higher bed.
-    fn over_one_bed(states: [State; 2], beds: [f64; 2]) -> Self {
-        let ([left, right], [bed_left, bed_right]) = (states, beds);
+    /// The mean normal velocity of the two states, u where it is uniform.
+    fn normal(&self) -> f64 {
+        let normal = f64::midpoint(self.left.velocity[0], self.right.velocity[0]);
+        assert!(normal.is_finite(), "the velocity {normal} is finite");
+        normal
+    }
+
+    /// The face between the water `before` and `after` it, as hydrostatic reconstruction has it:
+    /// each side loses the depth that lies below the higher bed.
+    fn over_one_bed(before: Water, after: Water) -> Self {
+        let Water { state: left, bed: bed_left } = before;
+        let Water { state: right, bed: bed_right } = after;
         let bed = larger(bed_left, bed_right);
         let above = |state: State, own: f64| State { depth: state.depth - (bed - own), ..state };
         let face = Self { left: above(left, bed_left), right: above(right, bed_right) };
@@ -139,6 +187,22 @@ fn combine(face: &Face, [first, second, third]: [f64; 3]) -> [f64; 4] {
 pub(crate) trait Flux {
     /// The flux at `face`.
     fn flux(face: &Face) -> [f64; 4];
+
+    /// The flux at `face` in a stage of `ratio` = Δt / Δx, which only [`DoubleDissipation`] reads.
+    fn flux_in_step(face: &Face, ratio: f64) -> [f64; 4] {
+        assert!(ratio > 0.0, "a step moves time forward");
+        Self::flux(face)
+    }
+}
+
+/// A flux that a shallow water row can declare, by its Riemann solver.
+pub(crate) trait Solver: Flux {
+    /// The Riemann solver.
+    const SOLVER: RiemannSolver;
+
+    /// The dissipation D of the flux on a jump of v alone: where h and u are uniform the flux is
+    /// ½ (F(`U_L`) + F(`U_R`)) − ½ D (`U_R` − `U_L`).
+    fn shear_dissipation(face: &Face) -> f64;
 }
 
 /// Marks local Lax–Friedrichs.
@@ -154,6 +218,17 @@ impl Flux for Llf {
     }
 }
 
+impl Solver for Llf {
+    const SOLVER: RiemannSolver = RiemannSolver::Llf;
+
+    fn shear_dissipation(face: &Face) -> f64 {
+        let FanBounds { lower, upper } = face.bounds();
+        let speed = larger(lower.abs(), upper.abs());
+        assert!(speed > face.normal().abs(), "LLF dissipates more than upwind does");
+        speed
+    }
+}
+
 /// Marks HLLE.
 #[derive(Debug)]
 pub(crate) struct Hlle;
@@ -166,6 +241,51 @@ impl Flux for Hlle {
         assert!(width > 0.0, "the bounds hold a celerity on some side of 0");
         assert!(width.is_finite(), "the bounds are finite");
         combine(face, [upper / width, -lower / width, upper * lower / width])
+    }
+}
+
+impl Solver for Hlle {
+    const SOLVER: RiemannSolver = RiemannSolver::Hlle;
+
+    /// It is ((b⁺ + b⁻) u − 2 b⁺ b⁻)/(b⁺ − b⁻), from the flux with F(`U_R`) − F(`U_L`) =
+    /// u (`U_R` − `U_L`).
+    fn shear_dissipation(face: &Face) -> f64 {
+        let bounds = face.bounds();
+        let (lower, upper) = (smaller(0.0, bounds.lower), larger(0.0, bounds.upper));
+        assert!(lower < upper, "the bounds hold a celerity on some side of 0");
+        let dissipation =
+            ((upper + lower) * face.normal() - 2.0 * (upper * lower)) / (upper - lower);
+        assert!(dissipation > 0.0, "HLLE dissipates on water that moves");
+        dissipation
+    }
+}
+
+/// Marks the flux `F` with twice the dissipation of its modified equation on the shear wave.
+///
+/// Donor cell with forward Euler there obeys `v_t` + u `v_x` = Δx ∂x(β `v_x`), β = ½ (D − λ u²)
+/// with λ = Δt / Δx (`crate::thresholds::SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF`). Taking β
+/// (`U_R` − `U_L`) more from the flux doubles it.
+#[derive(Debug)]
+pub(crate) struct DoubleDissipation<F> {
+    /// The flux whose dissipation is doubled.
+    flux: PhantomData<F>,
+}
+
+impl<F: Solver> Flux for DoubleDissipation<F> {
+    fn flux(face: &Face) -> [f64; 4] {
+        F::flux(face)
+    }
+
+    fn flux_in_step(face: &Face, ratio: f64) -> [f64; 4] {
+        assert!(ratio > 0.0, "a step moves time forward");
+        let normal = face.normal();
+        let added = 0.5 * (F::shear_dissipation(face) - ratio * (normal * normal));
+        assert!(added > 0.0, "a stable scheme dissipates");
+        let (before, after) = (face.left.conserved(), face.right.conserved());
+        let flux = F::flux(face);
+        let doubled = [0, 1, 2, 3].map(|part| flux[part] - added * (after[part] - before[part]));
+        assert!(doubled.iter().all(|part| part.is_finite()), "a finite flux stays finite");
+        doubled
     }
 }
 
@@ -208,13 +328,104 @@ impl Flux for Still {
     }
 }
 
-/// Donor cell with forward Euler, hydrostatic reconstruction, the flux `F` and the ghost cells `E`.
-#[derive(Debug)]
-pub(crate) struct DonorCell<F, E = AsDeclared> {
-    /// The averages of the four variables in the face frame, with one ghost cell at each end.
-    padded: [Box<[f64]>; 4],
+/// The averages of the four variables in the face frame of a problem, with ghost cells at both
+/// ends.
+#[derive(Clone, Debug)]
+pub(crate) struct Rows {
+    /// The averages, one row per variable.
+    pub(crate) padded: [Box<[f64]>; 4],
+    /// The ghost cells at each end.
+    ghosts: CellCount,
     /// The boundary at both ends.
     boundary: Boundary,
+}
+
+impl Rows {
+    /// The initial averages of `problem` with `ghosts` ghost cells at each end, not yet filled.
+    fn new(problem: &ShallowWaterProblem<'_>, ghosts: CellCount) -> Self {
+        assert!(ghosts.value() >= 1, "a face reads a cell on each side");
+        assert!(problem.cells().value() >= 3, "a row has at least three cells");
+        let padded = ShallowWaterVariable::in_frame(problem.axis()).map(|variable| {
+            let mut row = vec![0.0; problem.cells().to_usize() + 2 * ghosts.to_usize()];
+            let interior = ghosts.to_usize()..ghosts.to_usize() + problem.cells().to_usize();
+            row[interior].copy_from_slice(problem.initial().averages(variable));
+            row.into_boxed_slice()
+        });
+        Self { padded, ghosts, boundary: problem.boundary() }
+    }
+
+    /// Fills the ghost cells of every row as the problem's boundary asks.
+    pub(crate) fn fill_ghosts(&mut self) {
+        assert!(self.ghosts.value() >= 1, "a row has ghost cells to fill");
+        assert!(self.padded.iter().all(|row| row.len() >= 5), "three cells and two ghosts");
+        for row in &mut self.padded {
+            self.boundary.fill_ghosts(row, self.ghosts);
+        }
+    }
+
+    /// The water of every cell, the ghost cells included, asserting each depth positive.
+    pub(crate) fn water(&self) -> Box<[Water]> {
+        let [depths, normals, transverses, beds] = &self.padded;
+        let water: Box<[Water]> = depths
+            .iter()
+            .zip(normals.iter().zip(transverses).zip(beds))
+            .map(|(&depth, ((normal, transverse), &bed))| {
+                assert!(depth > 0.0, "the scheme steps from positive depths, not {depth}");
+                Water {
+                    state: State { depth, velocity: [normal / depth, transverse / depth] },
+                    bed,
+                }
+            })
+            .collect();
+        assert_eq!(water.len(), depths.len(), "every cell and ghost has its water");
+        water
+    }
+
+    /// The cells of `row`, one of the four, without its ghost cells.
+    fn interior<'row>(&self, row: &'row [f64]) -> &'row [f64] {
+        assert_eq!(row.len(), self.padded[0].len(), "every variable has the same cells");
+        &row[self.ghosts.to_usize()..row.len() - self.ghosts.to_usize()]
+    }
+}
+
+/// One forward-Euler step of `rows` in flux-difference form with the flux `F`, hydrostatic
+/// reconstruction and `ratio` = Δt / Δx, from `cells`, the water at the faces of each cell and of
+/// one ghost cell at each end.
+pub(crate) fn advance<F: Flux>(rows: &mut Rows, cells: &[CellFaces], ratio: f64) {
+    assert!(ratio > 0.0, "a step moves time forward");
+    let first = rows.ghosts.to_usize();
+    assert_eq!(cells.len() + 2 * first, rows.padded[0].len() + 2, "one ghost cell at each end");
+    let faces: Box<[Face]> = cells
+        .iter()
+        .zip(cells.iter().skip(1))
+        .map(|(before, after)| Face::over_one_bed(before.high, after.low))
+        .collect();
+    let fluxes: Box<[[f64; 4]]> = faces.iter().map(|face| F::flux_in_step(face, ratio)).collect();
+    let sides = faces.iter().zip(&fluxes);
+    let inner = cells.iter().skip(1).zip(sides.clone().zip(sides.skip(1)));
+    for (cell, (water, ((low, inflow), (high, outflow)))) in (first..).zip(inner) {
+        let forces = [0.0, water.source(low, high), 0.0, 0.0];
+        for (part, row) in rows.padded.iter_mut().enumerate() {
+            row[cell] -= ratio * (outflow[part] - inflow[part] - forces[part]);
+        }
+    }
+    let finite = rows.padded.iter().flatten().all(|average| average.is_finite());
+    assert!(finite, "a step from admissible states leaves finite averages");
+}
+
+/// How a scheme advances its averages by one step, chosen at compile time.
+pub(crate) trait Update {
+    /// The ghost cells it reads at each end.
+    const GHOSTS: u32;
+    /// One step of `ratio` = Δt / Δx.
+    fn step(rows: &mut Rows, ratio: f64);
+}
+
+/// The update `U` as a scheme of shallow water's contract.
+#[derive(Debug)]
+pub(crate) struct Stepping<U> {
+    /// The averages in the face frame.
+    rows: Rows,
     /// The Courant number ν.
     courant: f64,
     /// The axis the row lies along.
@@ -225,42 +436,33 @@ pub(crate) struct DonorCell<F, E = AsDeclared> {
     steps: u32,
     /// The wave-speed bound of the last step.
     wave_speed: f64,
-    /// The flux and the ghost cells.
-    choice: PhantomData<(F, E)>,
+    /// The update.
+    update: PhantomData<U>,
 }
 
-impl<F: Flux, E: Ends> ShallowWaterScheme for DonorCell<F, E> {
+impl<U: Update> ShallowWaterScheme for Stepping<U> {
     fn new(problem: &ShallowWaterProblem<'_>) -> Self {
         assert_eq!(problem.gravity().to_bits(), GRAVITY.to_bits(), "the controls' g is 9.8");
         assert!(problem.courant() <= 0.5, "the controls keep to ν ≤ ½");
-        let cells = problem.cells().to_usize();
-        let padded = ShallowWaterVariable::in_frame(problem.axis()).map(|variable| {
-            let mut row = vec![0.0; cells + 2];
-            row[1..=cells].copy_from_slice(problem.initial().averages(variable));
-            row.into_boxed_slice()
-        });
         Self {
-            padded,
-            boundary: problem.boundary(),
+            rows: Rows::new(problem, CellCount::new(U::GHOSTS)),
             courant: problem.courant(),
             axis: problem.axis(),
             time: 0.0,
             steps: 0,
             wave_speed: 0.0,
-            choice: PhantomData,
+            update: PhantomData,
         }
     }
 
     fn step_toward(&mut self, time: f64) {
         assert!(time > self.time, "a step is taken toward a later time");
-        for row in &mut self.padded {
-            self.boundary.fill_ghosts(row, CellCount::new(1));
-        }
-        self.replace_ghosts();
-        let states = self.states();
-        let speeds: Box<[f64]> = states[1..states.len() - 1]
+        self.rows.fill_ghosts();
+        let water = self.rows.water();
+        let first = CellCount::new(U::GHOSTS).to_usize();
+        let speeds: Box<[f64]> = water[first..water.len() - first]
             .iter()
-            .map(|state| state.velocity[0].abs() + state.celerity())
+            .map(|Water { state, .. }| state.velocity[0].abs() + state.celerity())
             .collect();
         self.wave_speed = largest_magnitude(&speeds);
         assert!(self.wave_speed > 0.0, "water has a celerity, so its step is finite");
@@ -270,17 +472,18 @@ impl<F: Flux, E: Ends> ShallowWaterScheme for DonorCell<F, E> {
         let last = remaining <= full;
         let step = if last { remaining } else { full };
         assert!(step > 0.0, "a step moves time forward, not by {step}");
-        self.update(&states, step * cells);
+        U::step(&mut self.rows, step * cells);
         self.time = if last { time } else { self.time + step };
         self.steps += 1;
     }
 
     fn cell_averages(&self, variable: ShallowWaterVariable) -> &[f64] {
         let frame = ShallowWaterVariable::in_frame(self.axis);
-        let found = frame.iter().zip(&self.padded).find(|(held, _)| **held == variable);
+        let found = frame.iter().zip(&self.rows.padded).find(|(held, _)| **held == variable);
         let (_, row) = found.expect("the frame holds every variable");
-        assert!(row.len() >= 5, "a row holds three cells and two ghosts");
-        &row[1..row.len() - 1]
+        let interior = self.rows.interior(row);
+        assert!(interior.len() >= 3, "a row has at least three cells");
+        interior
     }
 
     fn cells_along(&self, axis: Axis) -> CellCount {
@@ -300,63 +503,67 @@ impl<F: Flux, E: Ends> ShallowWaterScheme for DonorCell<F, E> {
     }
 }
 
-impl<F: Flux, E: Ends> DonorCell<F, E> {
-    /// Makes the ghost cell at one end the one that `E` asks for.
-    fn replace_ghosts(&mut self) {
-        let last = self.padded[0].len() - 2;
-        assert!(last >= 3, "a row has at least three cells");
-        let (ghost, beside, across) = match E::GHOSTS {
-            Ghosts::AsDeclared => return,
-            Ghosts::Reflecting(End::Low) | Ghosts::Periodic(End::Low) => (0, 1, last),
-            Ghosts::Reflecting(End::High) | Ghosts::Periodic(End::High) => (last + 1, last, 1),
-        };
-        let wall = matches!(E::GHOSTS, Ghosts::Reflecting(_));
-        assert_eq!(self.boundary, Boundary::Outflow, "a wrong end stands for an outflow one");
-        for row in &mut self.padded {
-            row[ghost] = if wall { row[beside] } else { row[across] };
-        }
-        if wall {
-            self.padded[1][ghost] = -self.padded[1][beside];
-        }
-    }
+/// The donor-cell update with the flux `F` and the ghost cells `E`.
+#[derive(Debug)]
+pub(crate) struct Donor<F, E> {
+    /// The flux and the ghost cells.
+    choice: PhantomData<(F, E)>,
+}
 
-    /// The states of every cell, the ghost cells included, asserting each depth positive.
-    fn states(&self) -> Box<[State]> {
-        let [depths, normals, transverses, _] = &self.padded;
-        let states: Box<[State]> = depths
-            .iter()
-            .zip(normals.iter().zip(transverses))
-            .map(|(&depth, (normal, transverse))| {
-                assert!(depth > 0.0, "the scheme steps from positive depths, not {depth}");
-                State { depth, velocity: [normal / depth, transverse / depth] }
-            })
-            .collect();
-        assert_eq!(states.len(), depths.len(), "every cell and ghost has a state");
-        states
-    }
+/// Donor cell with forward Euler, hydrostatic reconstruction, the flux `F` and the ghost cells `E`.
+pub(crate) type DonorCell<F, E = AsDeclared> = Stepping<Donor<F, E>>;
 
-    /// One forward-Euler step in flux-difference form from `states`, the ghost cells included, with
-    /// `ratio` = Δt / Δx.
-    fn update(&mut self, states: &[State], ratio: f64) {
+impl<F: Flux, E: Ends> Update for Donor<F, E> {
+    const GHOSTS: u32 = 1;
+
+    fn step(rows: &mut Rows, ratio: f64) {
+        rows.fill_ghosts();
+        replace_ghosts(rows, E::GHOSTS);
+        let water = rows.water();
+        let cells: Box<[CellFaces]> =
+            water.iter().map(|&own| CellFaces { low: own, high: own }).collect();
+        assert_eq!(cells.len(), rows.padded[0].len(), "every cell and ghost has two faces");
+        advance::<F>(rows, &cells, ratio);
+    }
+}
+
+/// Makes the ghost cell at one end of `rows` the one that `ghosts` asks for.
+fn replace_ghosts(rows: &mut Rows, ghosts: Ghosts) {
+    let last = rows.padded[0].len() - 2;
+    assert!(last >= 3, "a row has at least three cells");
+    let (ghost, beside, across) = match ghosts {
+        Ghosts::AsDeclared => return,
+        Ghosts::Reflecting(End::Low) | Ghosts::Periodic(End::Low) => (0, 1, last),
+        Ghosts::Reflecting(End::High) | Ghosts::Periodic(End::High) => (last + 1, last, 1),
+    };
+    let wall = matches!(ghosts, Ghosts::Reflecting(_));
+    assert_eq!(rows.boundary, Boundary::Outflow, "a wrong end stands for an outflow one");
+    for row in &mut rows.padded {
+        row[ghost] = if wall { row[beside] } else { row[across] };
+    }
+    if wall {
+        rows.padded[1][ghost] = -rows.padded[1][beside];
+    }
+}
+
+/// The update `U`, but for the transverse momentum hv, which each step leaves as it was.
+///
+/// Its water moves, and keeps its transverse momentum in place, so the shear wave's profile of hv
+/// stays where it started.
+#[derive(Debug)]
+pub(crate) struct StillAcross<U> {
+    /// The update that moves h, hu and b.
+    update: PhantomData<U>,
+}
+
+impl<U: Update> Update for StillAcross<U> {
+    const GHOSTS: u32 = U::GHOSTS;
+
+    fn step(rows: &mut Rows, ratio: f64) {
         assert!(ratio > 0.0, "a step moves time forward");
-        let cells = states.iter().zip(&self.padded[3]);
-        let faces: Box<[Face]> = cells
-            .clone()
-            .zip(cells.skip(1))
-            .map(|((&left, &bed_left), (&right, &bed_right))| {
-                Face::over_one_bed([left, right], [bed_left, bed_right])
-            })
-            .collect();
-        assert_eq!(faces.len(), states.len() - 1, "one face between each two cells");
-        let fluxes: Box<[[f64; 4]]> = faces.iter().map(F::flux).collect();
-        for (cell, (face, flux)) in (1..).zip(faces.windows(2).zip(fluxes.windows(2))) {
-            let source = face[1].left.pressure() - face[0].right.pressure();
-            let forces = [0.0, source, 0.0, 0.0];
-            for (part, row) in self.padded.iter_mut().enumerate() {
-                row[cell] -= ratio * (flux[1][part] - flux[0][part] - forces[part]);
-            }
-        }
-        let finite = self.padded.iter().flatten().all(|average| average.is_finite());
-        assert!(finite, "a step from admissible states leaves finite averages");
+        let [_, _, transverse, _] = rows.padded.clone();
+        U::step(rows, ratio);
+        assert_eq!(transverse.len(), rows.padded[2].len(), "a step keeps the cells of hv");
+        rows.padded[2] = transverse;
     }
 }
