@@ -57,6 +57,11 @@
 //! one of these is subnormal or the pressures are more than about 10⁷⁸ apart (`fan`, Where the run
 //! stops).
 //!
+//! Below that the flux itself can be too large, such as the energy flux u(E + p) at ρ = 1 and p =
+//! 10²¹⁰ for a speed near that of sound. `flux_physical` returns it as it is, as
+//! `conserved_from_primitive` does its result, and the Riemann solvers' flag stops the run with a
+//! message that names the cell and this cause (`crate::riemann`, A flux that is not finite).
+//!
 //! **Mirror symmetry.** Under (left, right, u) → (right, left, −u) the bounds change places and
 //! signs bit for bit, except that a bound of zero may keep the sign of its zero.
 
@@ -250,6 +255,9 @@ impl EquationSystem for Euler {
     }
 
     /// The momentum is ρ times the velocity, and E = p/(γ − 1) + ½ρ|v|².
+    ///
+    /// A result too large for an `f64` is returned as it is, not finite. Each solver that adds it
+    /// to its flux folds that into its flag (`crate::riemann`, A flux that is not finite).
     fn conserved_from_primitive(
         primitive: EulerPrimitive,
         parameters: &EulerParameters,
@@ -258,28 +266,27 @@ impl EquationSystem for Euler {
         let EulerPrimitive { density, velocity, pressure } = primitive;
         // The division is by a positive number, since γ > 1.
         let internal = pressure / (parameters.gamma - 1.0);
-        let conserved = EulerConserved {
+        EulerConserved {
             density,
             momentum: velocity.map(|component| density * component),
             energy: internal + 0.5 * density * speed_squared(velocity),
-        };
-        debug_assert!(conserved.is_finite(), "the conserved Euler state must be finite");
-        conserved
+        }
     }
 
     /// F·n = (ρu, ρu² + p, ρuv, ρuw, u(E + p)).
+    ///
+    /// It is not finite where it is too large for an `f64`, and always where E is. The solvers fold
+    /// that into their flag (`crate::riemann`, A flux that is not finite).
     fn flux_physical(primitive: EulerPrimitive, parameters: &EulerParameters) -> EulerConserved {
         let EulerPrimitive { density, velocity, pressure } = primitive;
         let [normal, transverse_first, transverse_second] = velocity;
         let energy = Self::conserved_from_primitive(primitive, parameters).energy;
         let mass = density * normal;
-        let flux = EulerConserved {
+        EulerConserved {
             density: mass,
             momentum: [mass * normal + pressure, mass * transverse_first, mass * transverse_second],
             energy: normal * (energy + pressure),
-        };
-        debug_assert!(flux.is_finite(), "the Euler flux must be finite");
-        flux
+        }
     }
 
     /// The bound is |u| + c, the larger magnitude of the ends of the signal range, bit for bit.
