@@ -78,6 +78,9 @@ either system.
     case, is found by whoever runs it there. Agents' sessions run on Linux only (ADR-0032);
   - `//bazel:bare_metal`, which builds for `x86_64-unknown-none` on either system. The gate still
     builds it before every merge (ADR-20261217-0827).
+- **A failure on macOS hides the steps after it.** `bazel/check-full.sh` runs every part whatever
+  failed before; the macOS job's steps stop at the first failure. So when the dev tests fail, the
+  release tests and clippy report nothing until that is fixed. The job is red either way.
 - **`task-model` is linked into the three apps.** Its own tests are not in the release part. The
   apps' tests, which run its code, stay in the release part.
 - **`//bazel:bare_metal` is built in the dev profile only.** It checks product code: that `base`

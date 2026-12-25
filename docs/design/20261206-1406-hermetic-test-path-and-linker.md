@@ -94,8 +94,8 @@ for compiled tests (2026-12-06, on #588).
   that fails the build on any system but Linux and macOS, and `bazel/hermetic.sh` fails on any
   system but Linux and Darwin, on a missing base program, and without `--tools`. The macOS Bazel
   gate (`post-merge.yml`) runs `bazel/crate_test.sh` and `bazel/checkout_test.sh` on bash 3.2, but
-  neither `bazel/xtask_test.sh` nor a test that needs the Rust tools, as it runs the product's tests
-  only (ADR-20261222-1807); `xtask/tests/bazel_hermetic.rs` runs them on Linux.
+  not `bazel/xtask_test.sh` or `bazel/deny/deny_test.sh`, as it runs only the product's tests and
+  the determinism hash (ADR-20261222-1807); `xtask/tests/bazel_hermetic.rs` runs them on Linux.
 
 ## Consequences
 

@@ -58,12 +58,13 @@ jobs:
       # which ADR-0005 rules out.
       - name: The product's tests and the determinism hash, dev profile
         run: bazel/bazel.sh test --config=ci //crates/... //apps/... //:determinism
-      # The Linux gate never compiles the items of these two apps under `not(target_os = "linux")`.
-      # Clippy denies warnings, rustc's too, and reuses the dependencies that the step above built.
-      - name: Clippy on the apps with code that only macOS compiles
-        run: bazel/bazel.sh build --config=ci --config=clippy //apps/taskui/... //apps/viewer/...
       - name: The product's tests and the determinism hash, release profile
         run: bazel/bazel.sh test --config=ci --config=release //crates/... //apps/... //:determinism
+      # The Linux gate never compiles the items of these two apps under `not(target_os = "linux")`.
+      # Clippy denies warnings, rustc's too, and reuses the dependencies that the `dev` step built.
+      # Last, so that a lint on an app hides no result of the tests.
+      - name: Clippy on the apps with code that only macOS compiles
+        run: bazel/bazel.sh build --config=ci --config=clippy //apps/taskui/... //apps/viewer/...
       # The disk cache's size after the gate, in the job's summary on every run whose gate
       # passes (ADR-20261205-1214, point 10).
       - name: The Bazel disk cache's size
