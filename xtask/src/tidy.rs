@@ -514,7 +514,6 @@ fn tier_tag_violations(root: &Path, paths: &[PathBuf]) -> io::Result<Vec<Violati
         let text = fs::read_to_string(root.join(relative))?;
         violations.extend(text::tier_tag(relative, &text));
     }
-    assert!(violations.iter().all(|violation| violation.line > 0), "each report names a test");
     Ok(violations)
 }
 

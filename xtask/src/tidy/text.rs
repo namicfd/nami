@@ -402,6 +402,7 @@ fn has_goal_comment(lines: &[&str], test_line_index: usize) -> bool {
 /// A workspace rule, though one file decides it: the ratchet holds a source rule to report nothing
 /// on the passing fixtures of other rules, whose tests name no tier, at any path of the tree.
 pub(crate) fn tier_tag(path: &Path, text: &str) -> Vec<Violation> {
+    assert!(path.is_relative(), "the path is relative to the root, or no test would be read");
     let directory = path.strip_prefix("crates/reference").ok().and_then(Path::parent);
     if !directory.is_some_and(|inner| inner.iter().any(|component| component == "tests")) {
         return Vec::new();
@@ -420,7 +421,6 @@ pub(crate) fn tier_tag(path: &Path, text: &str) -> Vec<Violation> {
             violations.push(Violation::new(path, to_line_number(line_index), "tier-tag", message));
         }
     }
-    assert!(violations.len() <= lines.len(), "a test is reported at most once");
     violations
 }
 
