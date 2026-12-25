@@ -5,8 +5,7 @@
 //! implementing that feature. The modules hold the references of milestone M0
 //! (`docs/exec-plans/active/m0-advection/plan.md`), for Burgers' equation of M1
 //! (`docs/exec-plans/active/m1-burgers/plan.md`), for the Euler equations of M2
-//! (`docs/exec-plans/active/m2-euler/plan.md`) and, so far without the steady flow over a bump and
-//! the wave on a slope, for the shallow water equations of M3
+//! (`docs/exec-plans/active/m2-euler/plan.md`) and for the shallow water equations of M3
 //! (`docs/exec-plans/active/m3-shallow-water/plan.md`):
 //!
 //! - [`thresholds`]: every test tolerance, as a documented constant;
@@ -35,8 +34,10 @@
 //!   correctly, the shock position and the outflow boundary on Riemann problems, and the observed
 //!   order and the error ceiling on the smooth waves;
 //! - [`shallow_water`]: the exact solution of the Riemann problem of the shallow water equations
-//!   over a flat bed and its cell averages for five problems, and the checks against them of
-//!   milestone M3: moved correctly, the shock position and the outflow boundary.
+//!   over a flat bed and its cell averages for five problems, the exact cell averages of two smooth
+//!   waves over a flat bed and of two solutions over a bed that is not flat, and the checks against
+//!   them of milestone M3: moved correctly, the shock position and the outflow boundary on Riemann
+//!   problems, and the observed order and, where one is recorded, the error ceiling on the others.
 //!
 //! Manufactured solutions and reference data are planned to live here too. Every reference is to be
 //! anchored to something outside the agent swarm, such as published tables (Toro), generated source

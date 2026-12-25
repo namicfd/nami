@@ -1,5 +1,5 @@
 //! The exact cell averages of the smooth waves of the shallow water equations over a flat bed (the
-//! M3 plan, The references, Problems).
+//! M3 plan, The references, Problems), from which `super::bed` makes those of the wave on a slope.
 //!
 //! On each wave every primitive variable is a function of φ(ξ) = 16 y² (1 − y)², y the part of ξ in
 //! its period, and keeps its value along the characteristic x = ξ + t s(ξ) at the speed
@@ -20,6 +20,7 @@
 
 use base::index::CellCount;
 
+use super::bed::{slope_averages, steady_averages};
 use super::exact::{GRAVITY, State, component};
 use super::smooth::SmoothWave;
 use crate::burgers::exact::{FOOT_ITERATIONS, Point, Smooth, foot};
@@ -51,11 +52,27 @@ pub(crate) const NODES: [(f64, f64); 4] = [
 
 /// An interval of ξ, or of its part y in a period.
 #[derive(Clone, Copy, Debug)]
-struct Part {
+pub(super) struct Part {
     /// The left end.
-    start: f64,
+    pub(super) start: f64,
     /// The right end.
-    end: f64,
+    pub(super) end: f64,
+}
+
+/// The means of the four `values` of a place over `part`, by the rule of [`NODES`].
+pub(super) fn mean_over<V: Fn(f64) -> [f64; 4]>(part: Part, values: V) -> [f64; 4] {
+    let Part { start, end } = part;
+    assert!(start < end, "the part [{start}, {end}] has a length");
+    let mut means = [0.0; 4];
+    let nodes = NODES.into_iter().flat_map(|(node, share)| [(-node, share), (node, share)]);
+    for (node, share) in nodes {
+        let place = start + (end - start) * f64::midpoint(1.0, node);
+        for (total, value) in means.iter_mut().zip(values(place)) {
+            *total += share * value;
+        }
+    }
+    assert!(means.iter().all(|mean| mean.is_finite()), "finite values have a mean");
+    means
 }
 
 /// The time t, a type of its own so that it cannot be swapped with N.
@@ -69,6 +86,7 @@ impl SmoothWave {
         let speed = match self {
             Self::Shear => Smooth { offset: SHEAR_VELOCITY, bump: 0.0 },
             Self::Simple => Smooth { offset: 1.0, bump: 3.0 * CELERITY_BUMP },
+            Self::Steady | Self::Slope => unreachable!("{self:?} is not a wave over a flat bed"),
         };
         let (least, _) = speed.range();
         assert!(least > 0.0, "every characteristic moves right");
@@ -86,6 +104,7 @@ impl SmoothWave {
                 let depth = celerity * celerity / GRAVITY;
                 State { depth, velocity: [2.0 * CELERITY_BUMP * profile, 0.0] }
             }
+            Self::Steady | Self::Slope => unreachable!("{self:?} is not a wave over a flat bed"),
         };
         assert!(state.depth > 0.0, "the waves have water");
         state
@@ -99,19 +118,12 @@ impl SmoothWave {
         assert!(end <= 1.0, "and ends in it, not at {end}");
         // Here φ = 16 (y (1 − y))² and φ′ = 32 y (1 − y)(1 − 2y).
         let stretch = 32.0 * (time * self.speed().bump);
-        let mut means = [0.0; 4];
-        let nodes = NODES.into_iter().flat_map(|(node, share)| [(-node, share), (node, share)]);
-        for (node, share) in nodes {
-            let place = start + (end - start) * f64::midpoint(1.0, node);
+        mean_over(part, |place| {
             let product = place * (1.0 - place);
             let jacobian = 1.0 + stretch * (product * (1.0 - 2.0 * place));
             assert!(jacobian > 0.7, "the wave has not broken: J = {jacobian}");
-            let values = self.state(16.0 * (product * product)).conserved();
-            for (total, value) in means.iter_mut().zip(values) {
-                *total += share * (value * jacobian);
-            }
-        }
-        means
+            self.state(16.0 * (product * product)).conserved().map(|value| value * jacobian)
+        })
     }
 
     /// The averages of the conserved variables over the `cell` whose edges' characteristics start
@@ -140,11 +152,11 @@ impl SmoothWave {
 }
 
 /// The exact cell averages of `wave` at `time` on `cells` cells, cell i over [i/N, (i + 1)/N): the
-/// four variables in the order of [`ShallowWaterVariable::ALL`], for a problem along x over the bed
-/// b = 0.
+/// four variables in the order of [`ShallowWaterVariable::ALL`], for a problem along x.
 ///
 /// N is a power of two, from 4 to [`CELLS_LIMIT`], and `time` lies in [0, ¼], for which the
-/// rounding is bounded and before the simple wave breaks.
+/// rounding is bounded and before the simple wave breaks. `super::bed` asks more of both for its
+/// two solutions.
 pub(crate) fn exact_smooth_averages(
     wave: SmoothWave,
     cells: CellCount,
@@ -155,6 +167,20 @@ pub(crate) fn exact_smooth_averages(
     assert!(count >= 4, "the rounding bound needs at least 4 cells, got {count}");
     assert!(count.is_power_of_two(), "the cell edges must be exact: N = {count}");
     assert!(count <= CELLS_LIMIT, "at most {CELLS_LIMIT} cells, got {count}");
+    let averages = match wave {
+        SmoothWave::Shear | SmoothWave::Simple => flat_averages(wave, count, time),
+        SmoothWave::Steady => steady_averages(cells),
+        SmoothWave::Slope => slope_averages(cells, time),
+    };
+    assert_eq!(averages.len(), cells.to_usize(), "one average per cell");
+    ShallowWaterVariable::ALL
+        .map(|variable| averages.iter().map(|average| component(*average, variable)).collect())
+}
+
+/// The averages of `wave`, one over a flat bed, on `count` cells at `time`.
+pub(super) fn flat_averages(wave: SmoothWave, count: u32, time: f64) -> Box<[[f64; 4]]> {
+    assert!(count > 0, "a grid has cells");
+    assert!(time >= 0.0, "the wave is known from t = 0 on, not at {time}");
     let (speed, scale) = (wave.speed(), f64::from(count));
     let feet: Box<[f64]> = (0..=count)
         .map(|edge| {
@@ -162,14 +188,11 @@ pub(crate) fn exact_smooth_averages(
             foot(speed, point, FOOT_ITERATIONS).position
         })
         .collect();
-    let averages: Box<[[f64; 4]]> = feet
-        .windows(2)
+    assert!(feet.is_sorted(), "the feet keep the order of the edges");
+    feet.windows(2)
         .map(|pair| {
             let &[start, end] = pair else { unreachable!("a window of two holds two feet") };
             wave.average(Part { start, end }, scale, Time(time))
         })
-        .collect();
-    assert_eq!(averages.len(), cells.to_usize(), "one average per cell");
-    ShallowWaterVariable::ALL
-        .map(|variable| averages.iter().map(|average| component(*average, variable)).collect())
+        .collect()
 }
