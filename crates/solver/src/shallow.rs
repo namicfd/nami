@@ -718,9 +718,9 @@ mod tests {
     }
 
     // Goal: no dam that the problem takes overflows a flux, and the bounds on its waves stay near
-    // the ranges' ends (`STATE_MAX`). Method: both solvers'
-    // flux between every pair of states at the ends of the ranges, for the least and the largest
-    // gravity, is finite and passes the solver's checks.
+    // the ranges' ends (`STATE_MAX`). Method: between every pair of states at the ends of the
+    // ranges, for the least and the largest gravity, those bounds are at most 4 `STATE_MAX`, and
+    // both solvers' flux is finite and passes the solver's checks.
     #[test]
     fn the_fluxes_are_finite_at_the_ends_of_the_ranges() {
         let depths = [STATE_MIN, STATE_MAX];
