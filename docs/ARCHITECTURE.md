@@ -133,8 +133,8 @@ fixed guards against both.
 - **Equation systems, in order:** linear advection, Burgers, Euler, shallow water, ideal MHD.
   - Burgers and shallow water are not on the path to MHD. They exist to get the abstractions
     right, because an interface designed from one example is a guess.
-  - The four systems before MHD differ in their number of variables (1, 1, 5 and 3 in the 3D
-    data model), in nonlinearity, and in having source terms.
+  - The four systems before MHD differ in their number of variables (1, 1, 5 and 4 in the 3D
+    data model, the bed of shallow water included), in nonlinearity, and in having source terms.
   - Shallow water includes bathymetry and is well-balanced (lake at rest), which tests the
     source-term interface the way a hydrostatic atmosphere will in Euler and MHD. Wet/dry fronts
     are deferred.
@@ -303,6 +303,12 @@ combination of extension points in Rust types. The runtime configuration sets on
 - nami's own test suite instantiates every supported combination, which is how "every selectable
   combination is verified" (§ 3.3) is achieved.
 
+**Four systems use these interfaces,** and
+[ADR-20261225-0807](design/20261225-0807-equation-system-interface.md) reviewed them. It lists the
+frozen traits of the equation-system point and what every system must do. A pull request that
+changes one of them edits that ADR. One test, `crates/kernels/tests/equation_systems.rs`, runs the
+same checks on every system.
+
 **The extension points:**
 
 - **Equation system.** A trait with associated types `Conserved` and `Primitive` (named-field
@@ -310,15 +316,24 @@ combination of extension points in Rust types. The runtime configuration sets on
   - conversion between conserved and primitive variables;
   - the physical flux along a face normal;
   - the largest signal speed, a guaranteed upper bound that is asserted.
+
+  A variable that is constant in time, such as the bed of shallow water, is a variable of the
+  conserved state with zero flux.
+- **Admissible states.** A small trait, implemented per system: which states are physical, such as
+  those of positive density, and which variable makes a state inadmissible. The solver never changes
+  such a state, and stops when a step or a stage is about to read it. No check sees the state that a
+  run ends with.
 - **Wave-speed bounds.** A small trait, implemented per system: the smallest and largest signal
   speeds of the Riemann fan, given the left and right states. These are guaranteed bounds
-  (§ 3.2).
+  (§ 3.2). It also gives the range of one state's signal speeds, which the solvers check the bounds
+  against.
 - **The face frame.** Riemann solvers only see states rotated into the face's frame, normal
   component first.
   - On structured grids the rotation is an exact permutation: it decides which row is loaded as
     the normal velocity, and costs nothing. The transverse components follow in cyclic order
     (for an x face y, z; for a y face z, x; for a z face x, y), so a problem rotated by a cyclic
-    permutation of the axes gives the same bits (§ 7.4).
+    permutation of the axes gives the same bits (§ 7.4). Shallow water has two components, x and
+    y, and no z face.
   - Unstructured grids add a general rotation later. Every Riemann solver works there unchanged,
     but those results are not bitwise rotation-invariant.
   - For MHD, the face fills the normal magnetic field from the face-centred field; it is not
@@ -336,17 +351,24 @@ combination of extension points in Rust types. The runtime configuration sets on
   covers forward Euler, SSP-RK2 and SSP-RK3, RK4, SSP-RK(5,4) and VL2, whose first stage is donor
   cell with half a step. Implicit-explicit methods and super-time-stepping get their own drivers
   when they come.
-- **Coordinates.** A trait for face areas, cell volumes and geometric source terms. The Cartesian
-  version returns constants, which fold away, and its update is written per direction as
-  (Δt/Δxₐ) times the flux difference, because the compiler does not fold A/V into 1/Δx and the
-  two round differently (§ 7.4). The curvilinear versions read arrays precomputed per block at
-  init.
-- **Source terms.** A trait, composed statically as a tuple, for example
-  `(Gravity, PassiveScalars)`, and applied in a fixed order every stage.
+- **Coordinates.** A trait for face areas and cell volumes. Curvilinear coordinates also have
+  geometric source terms, whose interface M6 designs. The Cartesian version returns constants, which
+  fold away, and its update is written per direction as (Δt/Δxₐ) times the flux difference, because
+  the compiler does not fold A/V into 1/Δx and the two round differently (§ 7.4). The curvilinear
+  versions read arrays precomputed per block at init.
+- **Source terms.** Added in every stage, after the fluxes.
+  - `SourceTerm` is for a source that balances a flux difference, as that of the bed does. It is
+    called once per cell and sweep, with the states at the cell's two faces, and gives the source in
+    units of a flux difference.
+  - A source given as a density, such as friction or a user's source, needs the cell's own state,
+    its position or the time, and acts once per cell. It gets a trait of its own with the first plan
+    that has one.
+  - Several sources compose statically as a tuple, applied in a fixed order. That comes with the
+    second one.
 - **Boundary conditions.** Chosen per block face at init, and dispatched once per face per stage
   with a `match`, never per cell. User boundary conditions come from the problem crate.
 
-**How this list maps onto § 2's.** Wave-speed bounds and the eigenvector trait are parts of the
+**How this list maps onto § 2's.** Wave-speed bounds, admissible states and the eigenvector trait are parts of the
 equation-system point, split into small traits, not new extension points. The equation of state
 belongs to the equation system: M2's γ-law lives in Euler's parameters, and a trait of its own
 comes with the second adiabatic one (the M2 plan, open question 2). Refinement criteria stay an
