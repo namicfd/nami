@@ -100,8 +100,10 @@ constant of the reconstruction, `GHOST_WIDTH`. (ADR-0037, point 2,
 
 ## init
 
-`Solver::init`: validating the configuration, allocating all memory and setting the initial
-conditions. Nothing allocates after it. (ADR-0003, ADR-0038, point 4)
+The part of a run before its first step: validating the configuration, allocating all memory and
+setting the initial conditions. Nothing allocates after it. It is `Solver::init`, and in a problem
+binary `Run::init`, which calls it and allocates what the outputs need. (ADR-0003, ADR-0038,
+point 4, `crates/solver/src/cli.rs`)
 
 ## interior cell
 
@@ -110,8 +112,9 @@ ADR-20261217-0001, point 3)
 
 ## kernel
 
-A numerical function of the crate `kernels`, such as a reconstruction, a flux or an update. It is
-`no_std`, allocates nothing and works on rows. (ADR-0003, ADR-0043)
+A numerical function of the crate `kernels`, which is `no_std` and allocates nothing. A
+reconstruction or an update works on rows. The physics of one face, such as a Riemann solver, takes
+named states and is called in a loop over a row. (ADR-0003, ADR-0043, points 2 and 3)
 
 ## limiter
 
@@ -169,8 +172,8 @@ What gives the numerical flux at one face from the states on its two sides.
 
 ## row
 
-The cells of a block along x at one (j, k), contiguous in memory. Kernels loop over rows, whatever
-the direction of the sweep. (ADR-0043, `base::rows`)
+The cells of a block along x at one (j, k), contiguous in memory. The loops over cells and
+faces run along rows, whatever the direction of the sweep. (ADR-0043, `base::rows`)
 
 ## row stencil
 
