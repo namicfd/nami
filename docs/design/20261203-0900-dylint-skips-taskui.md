@@ -15,6 +15,7 @@
   the list also names `viewer` (ADR-20261217-0002)
 - Changed: 2026-12-23, #1149, ruled by the maintainer: Enforcement of point 1, the name of the test,
   which now also pins the tools (ADR-20261223-0701)
+- Changed: 2026-12-25, #1306, ruled by the maintainer: Enforcement, the skip has ended
 
 ## Context
 
@@ -61,6 +62,10 @@ the rules as written here by approving its pull request (ADR-20261129-1613).
    lints it with clippy and the workspace lints, and tidy checks it under the tooling scope.
 
 ## Enforcement
+
+The skip has ended, as point 3 says: `lints-nightly-port` (#1306) moved the lints to a nightly that
+builds gpui, and `xtask::dylint::tests::the_lints_run_on_the_apps` now pins that only the tools are
+skipped. The lines below describe the time before.
 
 - Point 1: `SKIPPED` in `xtask/src/dylint.rs` names the skipped members, and the command passes
   `--workspace` and one `--exclude <name>` for each. The test
