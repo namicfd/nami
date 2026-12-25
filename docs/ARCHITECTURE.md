@@ -320,8 +320,9 @@ same checks on every system.
   A variable that is constant in time, such as the bed of shallow water, is a variable of the
   conserved state with zero flux.
 - **Admissible states.** A small trait, implemented per system: which states are physical, such as
-  those of positive density, and which variable makes a state inadmissible. The solver stops at
-  such a state and never changes it.
+  those of positive density, and which variable makes a state inadmissible. The solver never changes
+  such a state, and stops when a step or a stage is about to read it. No check sees the state that a
+  run ends with.
 - **Wave-speed bounds.** A small trait, implemented per system: the smallest and largest signal
   speeds of the Riemann fan, given the left and right states. These are guaranteed bounds
   (§ 3.2). It also gives the range of one state's signal speeds, which the solvers check the bounds

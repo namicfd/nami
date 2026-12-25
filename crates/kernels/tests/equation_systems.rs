@@ -11,7 +11,7 @@
 //!   The unit tests of each system compare them with values computed by hand;
 //! - a signal range that misses a characteristic speed, or bounds that hold the ranges of both
 //!   states and not a shock between them. The unit tests of each system compare the bounds with
-//!   exact fans, and `reference` runs every combination;
+//!   exact fans, and the solver's reference tests run every combination;
 //! - a face frame that puts a wrong component first, both ways. The unit tests compare it with
 //!   permutations written out by hand.
 //!
