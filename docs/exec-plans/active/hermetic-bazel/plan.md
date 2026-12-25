@@ -557,7 +557,8 @@ that is also run on short planted texts, one per banned form, each of which must
 - **`no_test_is_tagged_no_remote` passes from the start:** `hermetic-rust-tools` removed the
   `*_rustup` targets before this task began.
 - **The tests that read text run on macOS too:** `bazel_hermetic`'s Linux-only gate now covers
-  only the wrappers' tests, which fake Linux's pinned trees.
+  only the wrappers' tests, which fake Linux's pinned trees. Since #1283 no CI job runs either
+  on macOS (ADR-20261222-1807).
 
 ### taskui-task-model
 

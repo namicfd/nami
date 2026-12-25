@@ -113,7 +113,7 @@ it an empty `PATH`, or the base's for a doc test, whose runner needs `env` and `
 (ADR-20261206-1406), and as `TMPDIR` a symbolic link, `tmp`, to a fresh, empty directory,
 `real-tmp`, both below `TEST_TMPDIR`, in place of the client's, which Bazel sets outside the
 test's key (ADR-20261217-0423). So a test that compares a path below `TMPDIR` with the same path
-resolved fails before the merge, not only on macOS. A doc test's runner gives its examples
+resolved fails on Linux too, before the merge. A doc test's runner gives its examples
 `TEST_TMPDIR` as their `TMPDIR` (it is described under taskui's doc test below), so the wrapper
 sets a doc test's `TEST_TMPDIR` to the same link. The
 compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
@@ -416,7 +416,8 @@ or a pin changes:
 `unit_test_tree` runs those that read the whole checkout, and `unit_test_documents` the others
 that read `docs/`, `AGENTS.md` or `.claude/`. `xtask/tests/bazel_hermetic.rs`
 tests the wrappers themselves, on Linux, with fake trees and links to only base programs on
-`PATH`. On Linux and macOS it also holds the guard of ADR-20261207-0215,
+`PATH`. On both systems, though CI runs it on Linux only, it also holds the guard of
+ADR-20261207-0215,
 `no_test_reads_the_host_environment`: no rule, flag or tag lets a test read the host's
 environment or leave the sandbox, `.bazelrc`'s `--test_tag_filters=-run_by_wrapper` stays, and
 every test runs through one of the wrappers. Its data is the whole checkout (`//:checkout`),

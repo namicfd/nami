@@ -270,7 +270,8 @@ hermetic_tools_env() {
   mkdir -p "$rustup_home/toolchains" "$scratch/cargo-home" "$scratch/real-tmp" "$TEST_TMPDIR/home"
   # TMPDIR is a symbolic link to a real directory, as on macOS, where it lies below /var, a link
   # to /private/var: a test that compares a path below TMPDIR with the same path resolved, such
-  # as a shell's $PWD, fails here too, not only after the merge on macOS.
+  # as a shell's $PWD, fails on Linux too. For xtask's tests that is the only place in CI, as no
+  # macOS job runs them (ADR-20261222-1807).
   ln -s "$scratch/real-tmp" "$scratch/tmp"
   for toolchain in "$toolchains"/toolchains/*; do
     ln -sfn "$toolchain" "$rustup_home/toolchains/${toolchain##*/}"
