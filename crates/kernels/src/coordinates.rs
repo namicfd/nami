@@ -69,6 +69,31 @@ pub trait Coordinates {
         change_by_areas([area_low, area_high], time_step_over_volume, fluxes)
     }
 
+    /// The change that a source term (`crate::source`) makes to the average of `cell` over the time
+    /// step, which the update adds: `(Δt/V_i) S`, with S in units of the flux difference
+    /// `A_{i+½} F_{i+½} − A_{i−½} F_{i−½}` that [`Coordinates::flux_change`] multiplies by the
+    /// same factor.
+    ///
+    /// Both forms of `flux_change` have the factor `Δt/V_i`, since Cartesian's volume is `Δxₐ`, so
+    /// a source that equals a cell's flux difference changes the cell by the same bits as those
+    /// fluxes do in Cartesian coordinates. Coordinates that write their flux change with another
+    /// factor write this one with it too.
+    ///
+    /// Its checks are as `flux_change`'s: `debug_assert!` per cell, and folded into
+    /// [`CheckedChange::checks_pass`], which the update asserts once per row in every build
+    /// (ADR-20261215-1518).
+    fn source_change(
+        &self,
+        direction: Direction,
+        cell: CellPosition,
+        source: CellSource,
+    ) -> CheckedChange {
+        let time_step_over_volume = source.time_step / self.cell_volume(direction, cell);
+        debug_assert!(time_step_over_volume > 0.0, "Δt/V must be positive: {cell:?}");
+        debug_assert!(time_step_over_volume.is_finite(), "Δt/V must be finite: {cell:?}");
+        change_by_volume(time_step_over_volume, source)
+    }
+
     /// The geometric source term `S_geom` of the system `E` in `cell`, for the state `primitive`
     /// there in the global frame: the rate that the update adds as `Δt S_geom`. `None` where the
     /// coordinates have no such term.
@@ -84,8 +109,8 @@ pub trait Coordinates {
     ) -> Option<E::Conserved>;
 }
 
-/// The change that the fluxes make to one cell's average, and whether the coordinates' checks
-/// held in that cell.
+/// The change that the fluxes or a source make to one cell's average, and whether the coordinates'
+/// checks held in that cell.
 ///
 /// The flag is computed without a branch, so the update's loop over a row can still vectorise.
 /// The update folds the flags of a row's cells with `&` and asserts the result once per row, in
@@ -93,11 +118,13 @@ pub trait Coordinates {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use = "the flag must be asserted for the row (ADR-20261215-1518)"]
 pub struct CheckedChange {
-    /// The change that the update subtracts from the cell's average.
+    /// The change to the cell's average: the update subtracts that of the fluxes and adds that of
+    /// a source.
     pub change: f64,
     /// True when the coordinates' checks held in the cell. For the default
     /// [`Coordinates::flux_change`]: both face areas and Δt/V positive and finite; for
-    /// Cartesian's: Δt/Δx positive and finite.
+    /// Cartesian's: Δt/Δx positive and finite; for [`Coordinates::source_change`]: Δt/V positive
+    /// and finite.
     pub checks_pass: bool,
 }
 
@@ -145,6 +172,18 @@ fn change_by_length(time_step_over_length: f64, fluxes: CellFluxes) -> CheckedCh
     CheckedChange { change, checks_pass: all_positive_and_finite([time_step_over_length]) }
 }
 
+/// The change of the default [`Coordinates::source_change`], `(Δt/V) S`, from Δt/V, with the flag
+/// of its check: that Δt/V is positive and finite.
+///
+/// It has no `debug_assert!` on Δt/V, so that a test can see the flag false; `source_change`
+/// asserts it first, per cell, in checked builds (ADR-20261215-1518).
+fn change_by_volume(time_step_over_volume: f64, source: CellSource) -> CheckedChange {
+    debug_assert!(source.source.is_finite(), "the update asserts the source finite first");
+    debug_assert!(source.time_step.is_finite(), "the update asserts the time step finite first");
+    let change = time_step_over_volume * source.source;
+    CheckedChange { change, checks_pass: all_positive_and_finite([time_step_over_volume]) }
+}
+
 /// The fluxes at a cell's two faces normal to a sweep, and the time step they act over.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CellFluxes {
@@ -152,6 +191,15 @@ pub struct CellFluxes {
     pub flux_low: f64,
     /// The flux at the face on the side of higher i, j or k.
     pub flux_high: f64,
+    /// The time step `Δt`: positive and finite.
+    pub time_step: f64,
+}
+
+/// The source of one variable in a cell, and the time step it acts over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellSource {
+    /// The source S in units of a flux difference, with the sign of the right-hand side.
+    pub source: f64,
     /// The time step `Δt`: positive and finite.
     pub time_step: f64,
 }
@@ -258,8 +306,8 @@ mod tests {
     use base::rows::RowPosition;
 
     use super::{
-        Cartesian, CellFluxes, CellPosition, Coordinates, all_positive_and_finite, change_by_areas,
-        change_by_length,
+        Cartesian, CellFluxes, CellPosition, CellSource, Coordinates, all_positive_and_finite,
+        change_by_areas, change_by_length, change_by_volume,
     };
     use crate::advection::{Advection, AdvectionParameters, Scalar};
     use crate::system::{Direction, EquationSystem};
@@ -316,6 +364,54 @@ mod tests {
         ) -> Option<E::Conserved> {
             self.0.geometric_source::<E>(cell, primitive, parameters)
         }
+    }
+
+    // Goal: a source changes a cell by `(Δt/V) S`, with the volume along the sweep. In Cartesian
+    // coordinates that has the bits of the change of fluxes whose difference is S, so that a source
+    // that equals the flux difference balances it exactly. Method: Δt/V = 0.25, 0.5 and 2 with
+    // S = 3, by hand; then inexact spacings, where Δt S / Δx and S / (Δx/Δt) round differently
+    // from (Δt/Δx) S for some direction, which the test asserts.
+    #[test]
+    fn a_source_changes_a_cell_by_the_factor_of_the_flux_difference() {
+        let cell = position([5, 1, 0]);
+        let exact = Cartesian::new([2.0, 1.0, 0.25]);
+        let source = CellSource { source: 3.0, time_step: 0.5 };
+        for (direction, expected) in Direction::ALL.into_iter().zip([0.75_f64, 1.5, 6.0]) {
+            let found = exact.source_change(direction, cell, source);
+            assert_eq!(found.change.to_bits(), expected.to_bits(), "(Δt/Δx) S, {direction:?}");
+            assert!(found.checks_pass, "Δt/Δx is positive and finite, {direction:?}");
+        }
+        let spacing = [0.1, 0.3, 0.7];
+        let inexact = Cartesian::new(spacing);
+        let (difference, time_step) = (0.37, 0.045);
+        let mut others_differ = [false; 2];
+        for (direction, length) in Direction::ALL.into_iter().zip(spacing) {
+            let source = CellSource { source: difference, time_step };
+            let fluxes = CellFluxes { flux_low: 0.0, flux_high: difference, time_step };
+            let by_source = inexact.source_change(direction, cell, source);
+            let by_fluxes = inexact.flux_change(direction, cell, fluxes);
+            assert_eq!(by_source.change.to_bits(), by_fluxes.change.to_bits(), "{direction:?}");
+            let others: [f64; 2] =
+                [time_step * difference / length, difference / (length / time_step)];
+            for (differs, other) in others_differ.iter_mut().zip(others) {
+                *differs |= other.to_bits() != by_source.change.to_bits();
+            }
+        }
+        assert_eq!(others_differ, [true; 2], "the data tell the orders of operations apart");
+    }
+
+    // Goal: the flag of a source's change is false for a factor Δt/V that is zero, negative, NaN or
+    // infinite, and true for a positive finite one. It comes from `change_by_volume`, which
+    // `source_change` calls after its `debug_assert!`s.
+    #[test]
+    fn the_source_change_flag_checks_the_factor() {
+        let source = CellSource { source: 3.0, time_step: 0.5 };
+        for wrong in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(!change_by_volume(wrong, source).checks_pass, "Δt/V = {wrong}");
+        }
+        let right = change_by_volume(0.5, source);
+        assert!(right.checks_pass, "Δt/V = 0.5");
+        assert_eq!(right.change.to_bits(), 1.5_f64.to_bits(), "0.5 × 3");
     }
 
     // Goal: the flag that the update asserts once per row in every build (ADR-20261215-1518) is
