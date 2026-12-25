@@ -714,7 +714,7 @@ mod tests {
 
     // Goal: each value of the configuration sets its own part of the state it is named after.
     // Method: averages of a cell on each side of the jump, for values that all differ, whose
-    // conserved variables are whole numbers at γ = 3/2: E = 2p + ½ρ|v|².
+    // conserved variables are exact in `f64` at γ = 3/2: E = 2p + ½ρ|v|².
     #[test]
     fn the_configuration_sets_both_states_and_the_jump() {
         let (parameters, profile) = read(&[]).expect("the problem takes the text's values");
@@ -759,7 +759,8 @@ mod tests {
     }
 
     // Goal: the problem refuses each value outside its range with an error that names its key, not
-    // a panic, whichever profile the configuration chooses, and takes the ends of each range.
+    // a panic, whichever profile the configuration chooses, and takes the ends of each closed range
+    // and values inside the open ones.
     #[test]
     fn the_problem_refuses_each_value_out_of_its_range() {
         let positive = [KEY_LEFT_DENSITY, KEY_LEFT_PRESSURE, KEY_RIGHT_DENSITY, KEY_RIGHT_PRESSURE];
@@ -892,7 +893,7 @@ mod tests {
     }
 
     // Goal: the density stays positive where the smallest amplitude above −1 leaves the least of
-    // it. Method: the cells of a fine mesh around x = 1/2, where φ is 1 up to rounding.
+    // it. Method: the cells of a fine mesh around x = 1/2, where φ is within 1e-9 of 1.
     #[test]
     fn the_wave_keeps_a_positive_density_at_the_smallest_amplitude() {
         let least = (-1.0_f64).next_up();
@@ -907,8 +908,9 @@ mod tests {
 
     // Goal: Shu and Osher's averages are those of the module doc's formula: the left state to
     // x = 0.1, and ahead of it a gas at rest whose density is 1 + 0.2 sin(50x − 25). Method: the
-    // state behind, bit for bit; the density in narrow cells at a crest, a trough and a zero of the
-    // sine, where its average is near the value there; and the cell that holds the jump.
+    // density behind, bit for bit, and its momentum and energy up to rounding; the density in
+    // narrow cells at a crest, a trough and a zero of the sine, where its average is near the
+    // value there; and the cell that holds the jump.
     #[test]
     fn shu_and_osher_s_averages_are_the_formula_s() {
         let parameters = EulerParameters::new(1.4);
