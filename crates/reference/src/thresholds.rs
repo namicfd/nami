@@ -848,11 +848,14 @@ pub const SHALLOW_WATER_BED_ROUNDING: f64 = 2.0 * f64::EPSILON;
 /// **What the later steps make of it.** An error is carried on by the step linearised about the
 /// lake. Summed over the steps, and over the errors of all the cells, each with the sign that hurts
 /// most, the build-up of donor cell's step is at most 7.4 per step for donor cell's errors, 13.9
-/// for SSP-RK2's and 17.1 for SSP-RK3's, over the bump of half the level and the step of 3/7 of it.
+/// for SSP-RK2's and 17.1 for SSP-RK3's, over the bump of half the level and the step of 3/7 of it,
+/// which are the check's two beds under the lower of their two levels.
 /// `m3_margins_match_their_derivations` computes those, at N = 32 and 64 for 2N steps. At N = 128,
 /// the check's finest grid, the same computation, done once and too slow for that test, gives 7.6,
-/// 14.2 and 17.6. Beside them the initial depth η₀ − b rounds once, which grows to at most 1.4, and
-/// the check's own sum h + b once. So donor cell stays below 7.6 n + 2.4 ≤ 12 n.
+/// 14.2 and 17.6. Under the higher level, 1, the errors build up less: computed once at N = 32, 64
+/// and 128, to at most 7.0, 13.2 and 16.5. Beside them the initial depth η₀ − b rounds once, which
+/// grows to at most 1.4, and the check's own sum h + b once. So donor cell stays below 7.6 n + 2.4
+/// ≤ 12 n.
 ///
 /// PLM's own step is not linear, since its limiter is not, and no proof and no test here bounds how
 /// it carries errors on: that it builds them up to at most 3/2 of what donor cell's does is an
@@ -2341,9 +2344,10 @@ mod tests {
         sums
     }
 
-    /// How far errors reach in the first 2N steps over `bed` on N = `cells` cells, by the
-    /// donor-cell step A linearised about the lake: for each k < 2N and each row of Aᵏ, the
-    /// sums of its entries' magnitudes in the columns of e and in those of q.
+    /// How far errors reach in the first 2N steps over `bed` on N = `cells` cells, under the lower
+    /// of its levels in `LAKES`, by the donor-cell step A linearised about the lake: for each k <
+    /// 2N and each row of Aᵏ, the sums of its entries' magnitudes in the columns of e and in
+    /// those of q.
     fn m3_reaches(bed: LakeBed, cells: u32) -> Vec<Vec<[f64; 2]>> {
         let levels = LAKES.iter().filter(|lake| lake.bed == bed).map(|lake| lake.level);
         let level = levels.fold(1.0, smaller);

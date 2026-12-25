@@ -47,7 +47,8 @@
 //! The boundary checks follow from the declared boundary types and the system
 //! ([`boundary_checks`]): translation invariance, written once (`symmetry`), and for advection
 //! also the periodic check against its exact solution (`crate::advection`). An outflow boundary,
-//! which only Euler has, selects a check of Euler's own (`crate::euler::exact_checks`).
+//! which only an Euler row can declare so far, selects a check of Euler's own
+//! (`crate::euler::exact_checks`).
 //! The self-tests below prove each generic check on a bad scheme that fails it (`schemes`,
 //! `godunov`, `rusanov`, `hydrostatic`), on upwind, which passes every check for advection, on
 //! Godunov's method, which passes every check for Burgers, on Rusanov's, which passes every check
@@ -107,7 +108,9 @@ pub enum Check {
     Admissible,
     /// The total Σ Ū Δx of each conserved variable changes, beside what flows in at the ends, by
     /// no more than the round-off of the steps taken, which the system and the method's stages
-    /// set. Shallow water's normal momentum is held over a flat bed only, and its bed in each cell.
+    /// set. Two kinds of total are not held, both of shallow water over a bed that is not flat: the
+    /// normal momentum of every run, and all four totals of an outflow run. The bed is held in each
+    /// cell of every run.
     Conservation {
         /// The scheme's family, which sets the round-off per step.
         method: Method,

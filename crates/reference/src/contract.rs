@@ -1154,6 +1154,8 @@ pub trait ShallowWaterScheme {
 
     /// The largest signal speed the scheme used in its last step: its wave-speed bound, which
     /// must be at least max(|ū| + c) of the averages that step started from, up to round-off.
+    /// Before the first step it is finite, such as 0, since the checks also read it of a run that
+    /// has taken none.
     fn wave_speed_max(&self) -> f64;
 }
 
