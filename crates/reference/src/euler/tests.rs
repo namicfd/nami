@@ -50,6 +50,7 @@ const DONOR_CELL: Properties = Properties {
     formal_order: 1,
     monotone: false,
     tvd: false,
+    well_balanced: false,
     method: Method::DonorCellForwardEuler,
     boundaries: &[Boundary::Periodic, Boundary::Outflow],
 };

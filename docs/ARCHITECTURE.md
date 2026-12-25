@@ -627,9 +627,9 @@ combinations, multi-D, AMR and ranks.
 | Advection | Exact solution |
 | Burgers | Exact Riemann solution; Rankine–Hugoniot shock speeds |
 | Euler | Toro's published star states for tests 1–5 (ADR-0007) |
-| Shallow water | Exact dam-break solution; lake at rest preserved to a few ULP, with the threshold in `reference` (ADR-0007) |
+| Shallow water | Exact dam-break solution; lake at rest preserved to a few ULP a step, with the threshold in `reference` (ADR-0007); for its source term, the exact steady flow over a bump and the exact wave on a uniform slope |
 | MHD | Published Ryu–Jones Riemann problems; linear waves with analytic eigenvectors, against Athena++'s published error thresholds |
-| Source terms, curvilinear coordinates, diffusion | Manufactured solutions generated with SymPy (ADR-0007) |
+| Other source terms, curvilinear coordinates, diffusion | Manufactured solutions generated with SymPy (ADR-0007) |
 
 ### 7.3 Reference data from PyClaw and from Athena++
 
@@ -656,7 +656,8 @@ regenerate it, as for PyClaw.
   gives identical bits for cell-centred schemes. The face frame is an exact permutation with the
   transverse components in cyclic order (§ 4(b)), and cell-level norms such as |v|² and |B|² add
   their squared components in an order that no permutation changes, such as smallest first.
-  Without that, `(u²+v²)+w²` and `(w²+u²)+v²` round differently.
+  Without that, `(u²+v²)+w²` and `(w²+u²)+v²` round differently. Shallow water is rotated
+  between x and y only, since z is its vertical.
 - **Constrained transport** is left out of these two tests until M5's plan shows how they hold.
   Writing the corner formula as the 1D field plus terms that are exactly zero needs data uniform
   in y and z, and a Riemann solver whose electric field for equal left and right states is
