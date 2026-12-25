@@ -11,6 +11,7 @@ use kernels::coordinates::Cartesian;
 use kernels::integrator::{FORWARD_EULER, Table};
 use kernels::reconstruct::DonorCell;
 use kernels::riemann::LocalLaxFriedrichs;
+use kernels::source::NoSource;
 use mesh::block::BlockMut;
 use solver::config::{Config, Input, Key, Kind};
 use solver::problem::{AdvectionDonorCellLlf, Boundary, Combination, Problem};
@@ -52,6 +53,7 @@ impl Combination for OpenDonorCellLlf {
     type Coordinates = Cartesian;
     type Reconstruction = DonorCell;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic, Boundary::Outflow];
