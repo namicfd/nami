@@ -28,6 +28,8 @@
         ".bazelrc",
         "xtask/tests/workflows.rs",
         "xtask/tests/crate_graph.rs",
+        "AGENTS.md",
+        ".claude/agents/tigerstyle-reviewer.md",
         "apps/viewer/src",
         "apps/viewer/tests",
         "docs/exec-plans/active/viewer/tasks.json"
