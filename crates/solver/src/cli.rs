@@ -88,6 +88,7 @@ use base::rows::{AxisExtent, RowPosition, VariableIndex};
 use kernels::advection::Advection;
 use kernels::burgers::Burgers;
 use kernels::euler::Euler;
+use kernels::shallow_water::ShallowWater;
 use mesh::block::Block;
 use ndf::blocks::{BlockNumber, Key as BlockKey};
 use ndf::error::Error as NdfError;
@@ -251,6 +252,11 @@ impl VariableNames for Burgers {
 impl VariableNames for Euler {
     const NAMES: &'static [&'static str] =
         &["density", "momentum_x", "momentum_y", "momentum_z", "energy"];
+}
+
+impl VariableNames for ShallowWater {
+    /// The depth, the momenta along x and y, and the height of the bed.
+    const NAMES: &'static [&'static str] = &["h", "hu", "hv", "b"];
 }
 
 /// The combinations that a problem binary compiles, of which its configuration chooses one at

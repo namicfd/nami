@@ -1,10 +1,10 @@
 //! `cargo xtask determinism`: the determinism hash of the canonical problem set (ADR-0005).
 //!
 //! The command runs each problem of [`PROBLEMS`] with the example problem binary that it names,
-//! `advection`, `burgers` or `euler` (`crates/solver/examples/<name>.rs`), then runs the whole set
-//! a second time, and hashes the outputs of each run. nami has no random numbers: a problem's
-//! configuration is its seed, so the second run is the same-seed rerun, and it must give the
-//! same bits. It then compares the hashes with [`HASHES_FILE`], which the gate on Linux
+//! `advection`, `burgers`, `euler` or `shallow` (`crates/solver/examples/<name>.rs`), then runs the
+//! whole set a second time, and hashes the outputs of each run. nami has no random numbers: a
+//! problem's configuration is its seed, so the second run is the same-seed rerun, and it must give
+//! the same bits. It then compares the hashes with [`HASHES_FILE`], which the gate on Linux
 //! (`x86_64`) checked when the commit merged; on macOS (`aarch64`) the same comparison is the
 //! cross-platform one (ADR-0005, Enforcement). With `--write`, after the rerun, it writes the
 //! hashes to that file instead.
@@ -119,8 +119,8 @@ pub struct Problem {
 }
 
 /// The canonical problem set: the example `advection` along each axis, with both profiles,
-/// speeds of either sign and several Courant numbers, and the examples `burgers` and `euler`, each
-/// with a few outputs.
+/// speeds of either sign and several Courant numbers, and the examples `burgers`, `euler` and
+/// `shallow`, each with a few outputs.
 ///
 /// The pulse with a negative speed runs along x as well as y, so that a change confined to
 /// the pulse profile or a negative speed along x changes a hash too.
@@ -140,14 +140,21 @@ pub struct Problem {
 /// `crates/solver/tests/burgers_example.rs` holds copies of their configurations, and checks
 /// their last outputs against `reference`: change both together.
 ///
-/// The last four run the Euler equations, a system of five variables, whose state a `cos` or a
+/// The next four run the Euler equations, a system of five variables, whose state a `cos` or a
 /// logarithm of `libm` can change. Three have outflow boundaries: Sod's shock tube with HLLC, which
 /// M2 adds; Toro's test 2, which reaches a near vacuum, with HLLE; and Shu and Osher's problem,
 /// whose initial averages take a cosine, with HLLC and SSP-RK3. The fourth is the periodic shear
 /// wave with LLF, along y, so that the momenta are turned into the frame of the axis. The solver's
 /// test file `crates/solver/tests/euler_example.rs` holds copies of their configurations, as
 /// `burgers_example.rs` does of Burgers': change both together.
-pub const PROBLEMS: [Problem; 17] = [
+///
+/// The last three run the shallow water equations over a bed, whose source term M3 adds, as the
+/// M3 plan asks (`docs/exec-plans/active/m3-shallow-water/plan.md`, `m3-example`): a dam break with
+/// hydrostatic HLLE, whose transverse velocities jump, so that hv is not zero; the lake at rest
+/// over a bump with hydrostatic LLF and SSP-RK3; and the steady flow over a bump with donor cell.
+/// The solver's test file `crates/solver/tests/shallow_example.rs` holds copies of their
+/// configurations: change both together.
+pub const PROBLEMS: [Problem; 20] = [
     Problem {
         name: "advection-smooth-x",
         example: "advection",
@@ -418,6 +425,57 @@ pub const PROBLEMS: [Problem; 17] = [
                         right_density = 0.125\nright_u = 0.0\nright_v = 0.0\nright_w = 0.0\n\
                         right_pressure = 0.1\n\
                         wave_density = 0.5\nwave_v = 0.25\nwave_w = -0.125\n",
+    },
+    Problem {
+        name: "shallow-hydrostatic-hlle-dam-break-x",
+        example: "shallow",
+        configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"outflow\"\n\
+                        [time]\ncourant = 0.45\nend = 0.1\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.05\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM MC\"\n\
+                        riemann_solver = \"hydrostatic HLLE\"\n\
+                        integrator = \"SSP-RK2\"\n\
+                        [shallow]\ngravity = 9.8\nprofile = \"dam break\"\njump = 0.5\n\
+                        left_depth = 1.0\nleft_u = 0.0\nleft_v = 0.5\n\
+                        right_depth = 0.7\nright_u = 0.0\nright_v = -0.25\n",
+    },
+    Problem {
+        name: "shallow-hydrostatic-llf-lake-x",
+        example: "shallow",
+        configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
+                        [time]\ncourant = 0.45\nend = 0.25\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.125\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM van Leer\"\n\
+                        riemann_solver = \"hydrostatic LLF\"\n\
+                        integrator = \"SSP-RK3\"\n\
+                        [shallow]\ngravity = 9.8\nprofile = \"lake over a bump\"\njump = 0.5\n\
+                        left_depth = 1.0\nleft_u = 0.0\nleft_v = 0.5\n\
+                        right_depth = 0.7\nright_u = 0.0\nright_v = -0.25\n",
+    },
+    Problem {
+        name: "shallow-steady-flow-x",
+        example: "shallow",
+        configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
+                        boundary = \"periodic\"\n\
+                        [time]\ncourant = 0.45\nend = 0.25\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output.restart]\nkind = \"checkpoint\"\n\
+                        time_interval = 0.125\n\
+                        [output.log]\nkind = \"scalars\"\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\n\
+                        riemann_solver = \"hydrostatic HLLE\"\n\
+                        integrator = \"forward Euler\"\n\
+                        [shallow]\ngravity = 9.8\nprofile = \"steady flow\"\njump = 0.5\n\
+                        left_depth = 1.0\nleft_u = 0.0\nleft_v = 0.5\n\
+                        right_depth = 0.7\nright_u = 0.0\nright_v = -0.25\n",
     },
 ];
 
@@ -2339,6 +2397,61 @@ mod tests {
         let turned = shear.expect("the shear wave is a canonical problem").configuration;
         assert!(turned.contains("\ncells_y = 64\n"), "the shear wave runs along y");
         assert!(turned.contains("\nwave_v = 0.25\nwave_w = -0.125\n"), "it has both velocities");
+    }
+
+    // Goal: the canonical set runs what M3 adds, so that the determinism hash covers it: the
+    // shallow water equations with each hydrostatic solver in a problem named after it, over a
+    // bed that is not flat both at rest and under moving water, whose source term is not zero, and
+    // with a transverse velocity. Each problem has the profile and the scheme of the M3 plan
+    // (`m3-example`). Method: read the configuration of each problem.
+    #[test]
+    fn the_canonical_set_covers_every_m3_component() {
+        let m3_problems = [
+            (
+                "shallow-hydrostatic-hlle-dam-break-",
+                ["PLM MC", "hydrostatic HLLE", "SSP-RK2"],
+                "outflow",
+                "profile = \"dam break\"\n",
+            ),
+            (
+                "shallow-hydrostatic-llf-lake-",
+                ["PLM van Leer", "hydrostatic LLF", "SSP-RK3"],
+                "periodic",
+                "profile = \"lake over a bump\"\n",
+            ),
+            (
+                "shallow-steady-flow-",
+                ["donor cell", "hydrostatic HLLE", "forward Euler"],
+                "periodic",
+                "profile = \"steady flow\"\n",
+            ),
+        ];
+        for (prefix, scheme, boundary, profile) in m3_problems {
+            let named: Vec<&Problem> =
+                PROBLEMS.iter().filter(|problem| problem.name.starts_with(prefix)).collect();
+            let [problem] = named[..] else {
+                panic!("one problem is named `{prefix}...`, not {}", named.len());
+            };
+            assert_eq!(problem.example, "shallow", "{} runs shallow water", problem.name);
+            assert_eq!(scheme_of(problem), scheme, "{}: its scheme", problem.name);
+            let line = format!("\nboundary = \"{boundary}\"\n");
+            assert!(problem.configuration.contains(&line), "{}: its boundaries", problem.name);
+            let table = problem.configuration.split_once("\n[shallow]\n").map(|(_, table)| table);
+            let held = table.expect("a problem of the example sets its keys");
+            assert!(held.contains(profile), "{}: its profile: {held}", problem.name);
+        }
+        let shallow = PROBLEMS.iter().filter(|problem| problem.example == "shallow");
+        assert_eq!(
+            shallow.count(),
+            m3_problems.len(),
+            "every problem of the example is listed above"
+        );
+        let is_dam_break =
+            |problem: &&Problem| problem.name.starts_with("shallow-hydrostatic-hlle-dam-break-");
+        let dam_break = PROBLEMS.iter().find(is_dam_break).expect("the dam break is canonical");
+        for value in ["\nleft_v = 0.5\n", "\nright_v = -0.25\n"] {
+            assert!(dam_break.configuration.contains(value), "the dam break has {value:?}");
+        }
     }
 
     /// The scheme components that the rows of the systems beyond advection choose and no advection
