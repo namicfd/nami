@@ -48,7 +48,7 @@ error: `Odd` holds values of its own type, so dropping one recurses through the 
 LL | struct Odd {
    | ^^^^^^^^^^
 
-error: `Grow` cannot be shown not to hold itself: its fields hold more than 2000 types. If they grow with its generic arguments, it holds ever larger versions of itself, and dropping one recurses (ADR-0006)
+error: `Grow` cannot be shown not to hold itself: its fields hold more than 5000 types. If they grow with its generic arguments, it holds ever larger versions of itself, and dropping one recurses (ADR-0006)
   --> $DIR/recursion_drop_glue.rs:99:1
    |
 LL | struct Grow<T> {

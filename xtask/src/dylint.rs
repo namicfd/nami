@@ -7,11 +7,9 @@
 //! `DYLINT_RUSTFLAGS`. This command puts a fingerprint of the lint library into that variable,
 //! so that a changed library makes cargo check every crate again (ADR-0018).
 //!
-//! The members that [`SKIPPED`] names are left out by name: the lints' nightly cannot build
-//! gpui, which `taskui` and `viewer` depend on, until the lints move to a nightly that can
-//! (ADR-20261203-0900, ADR-20261217-0002, point 4). Every other member is linted, under `apps/` or
-//! not, but the repository's own tools, which are held to a baseline without these lints
-//! (ADR-20261223-0701). `--exclude` only stops cargo from selecting a member: cargo still runs the
+//! The members that [`SKIPPED`] names are left out by name: the repository's own tools, which are
+//! held to a baseline without these lints (ADR-20261223-0701). Every other member is linted, under
+//! `apps/` or not. `--exclude` only stops cargo from selecting a member: cargo still runs the
 //! dylint driver on one that a linted member depends on. With cargo-dylint's `--no-deps`, the
 //! driver loads the lints only for a package that cargo selected, for which it sets
 //! `CARGO_PRIMARY_PACKAGE`; a linted member is selected, so it is linted also where another
@@ -51,10 +49,9 @@ pub(crate) const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 /// Prime of the 64-bit FNV-1a hash.
 const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
 
-/// The workspace members that the dylint lints skip, by package name, and only these: `taskui`
-/// and `viewer` need a crate that the lints' nightly cannot build (ADR-20261203-0900,
-/// ADR-20261217-0002, point 4), and the others are tools (ADR-20261223-0701).
-pub const SKIPPED: [&str; 5] = ["agent-token", "task-model", "taskui", "viewer", "xtask"];
+/// The workspace members that the dylint lints skip, by package name, and only these: the
+/// repository's own tools (ADR-20261223-0701).
+pub const SKIPPED: [&str; 3] = ["agent-token", "task-model", "xtask"];
 
 /// The option of `cargo check` that makes the check of the workspace incremental, whatever the
 /// user's cargo configuration says.
@@ -282,12 +279,11 @@ mod tests {
         assert_ne!(before, after);
     }
 
-    // Goal: the lints skip `taskui`, `viewer` and the tools, by their names, and nothing else: in
-    // a workspace with them, another member under `apps/` and one under `crates/`, the other two
-    // are linted, and the command is pinned word for word (ADR-20261203-0900, ADR-20261217-0002,
-    // point 4, ADR-20261223-0701).
+    // Goal: the lints run on every member under `apps/`, the gpui apps included, and on one under
+    // `crates/`, and skip the tools, by their names, and nothing else. The command is pinned word
+    // for word (ADR-20261203-0900, point 3, ADR-20261223-0701).
     #[test]
-    fn the_lints_skip_only_the_tools_taskui_and_viewer() {
+    fn the_lints_run_on_the_apps() {
         let members = [
             ("kernels", "crates/kernels"),
             ("taskui", "apps/taskui"),
@@ -298,12 +294,15 @@ mod tests {
             ("agent-token", "xtask/agent-token"),
         ];
         let command = arguments();
-        assert_eq!(linted(&command, &members), ["kernels", "viewer-core"], "{command:?}");
-        let skipped = ["agent-token", "task-model", "taskui", "viewer", "xtask"];
-        assert_eq!(SKIPPED, skipped, "only the tools, taskui and viewer are skipped");
+        assert_eq!(
+            linted(&command, &members),
+            ["kernels", "taskui", "viewer", "viewer-core"],
+            "{command:?}"
+        );
+        assert_eq!(SKIPPED, ["agent-token", "task-model", "xtask"], "only the tools are skipped");
         let expected = "dylint --all --no-deps -- --workspace --exclude agent-token \
-                        --exclude task-model --exclude taskui --exclude viewer --exclude xtask \
-                        --all-targets --keep-going --locked --config build.incremental=true";
+                        --exclude task-model --exclude xtask --all-targets --keep-going \
+                        --locked --config build.incremental=true";
         assert_eq!(command.join(" "), expected, "the command cargo runs");
     }
 

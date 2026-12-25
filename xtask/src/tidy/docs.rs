@@ -535,9 +535,29 @@ const ABSENT_PATHS: &[AbsentPath] = &[
         reason: "planned with the runner (ADR-0012)",
     },
     AbsentPath {
+        path: "lints/src/build.rs",
+        cited_in: CitedIn::Records,
+        reason: "the made-up build script of an example in ADR-20261205-1758",
+    },
+    AbsentPath {
+        path: "lints/src/generated_indirection.rs",
+        cited_in: CitedIn::Records,
+        reason: "removed with its lint (ADR-20261223-0701)",
+    },
+    AbsentPath {
         path: "lints/target",
         cited_in: CitedIn::Everywhere,
         reason: "the lint library's build output",
+    },
+    AbsentPath {
+        path: "lints/ui/generated_indirection.rs",
+        cited_in: CitedIn::Records,
+        reason: "removed with its lint (ADR-20261223-0701)",
+    },
+    AbsentPath {
+        path: "lints/ui/generated_indirection_test.rs",
+        cited_in: CitedIn::Records,
+        reason: "removed with its lint (ADR-20261223-0701)",
     },
     AbsentPath {
         path: "xtask/agent-token.sh",

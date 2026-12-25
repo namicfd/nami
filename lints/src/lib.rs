@@ -13,9 +13,8 @@
 //!
 //! What every lint misses: the repository's own tools, which the gate does not lint
 //! (ADR-20261223-0701), and code that the gate does not compile. A gate's dylint step builds every
-//! member under `crates/` and `apps/` but `taskui` and `viewer`, which the lints' nightly cannot
-//! build, for the host it runs on and with no feature: `cargo_package` passes rustc none. So its
-//! lints never see `taskui`, nor an item under a `cfg` that this build does not set.
+//! member under `crates/` and `apps/` for the host it runs on and with no feature: `cargo_package`
+//! passes rustc none. So its lints never see an item under a `cfg` that this build does not set.
 //! The gate runs on Linux only, so an item under `#[cfg(target_os = "macos")]`, or for any other
 //! target, is never seen.
 //! Tidy's `cargo-feature` refuses features, since no gate builds any.
@@ -25,16 +24,21 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+extern crate rustc_attr_ir;
 extern crate rustc_data_structures;
 extern crate rustc_hir;
+extern crate rustc_infer;
 extern crate rustc_lint;
 extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
+extern crate rustc_structures;
+extern crate rustc_trait_selection;
 
 mod float_reduction;
 mod recursion;
 mod same_type_params;
+mod solver;
 mod unbounded_for;
 mod underscore_must_use;
 mod usize_alias;
@@ -369,6 +373,15 @@ fn ui_cases() {
     if let Err(panic) = run {
         std::panic::resume_unwind(panic);
     }
+}
+
+// Goal: the lints' nightly has `str::trim_prefix` stable, which `gpui_macros` calls, so that it
+// can build the gpui apps and the lints run on them. On a nightly where the method is unstable,
+// this does not compile.
+#[test]
+fn the_nightly_has_str_trim_prefix() {
+    assert_eq!("gpui_macros".trim_prefix("gpui_"), "macros", "the prefix is removed");
+    assert_eq!("macros".trim_prefix("gpui_"), "macros", "a string without the prefix is kept");
 }
 
 /// The cases of `ui/` that the `ui_cases` test compiles again in a package's `tests/`

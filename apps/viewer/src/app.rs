@@ -343,7 +343,7 @@ mod tests {
     use crate::headless::WindowSize;
     use crate::views::compare::Comparison;
     use crate::views::profile::testing::{Change, Scratch};
-    use crate::views::scalars::testing::ScalarsFile;
+    use crate::views::scalars::testing::{LongRun, ScalarsFile};
     use crate::views::spacetime::Diagram;
 
     // Goal: a scene fills the window below the switcher's bar, and a window with no room for it
@@ -454,7 +454,7 @@ mod tests {
             run: scratch.run("one"),
             other: Some(scratch.run("two")),
         };
-        let file = ScalarsFile::long("app-columns", 20_000, 12_345);
+        let file = ScalarsFile::long("app-columns", LongRun { count: 20_000, spike: 12_345 });
         let diagram =
             Diagram { output: "field".into(), variable: "u".into(), run: scratch.run("one") };
         for (action, points, pixels) in [

@@ -815,16 +815,11 @@ fn ci_gate_runs_check_full() {
     let parts: Vec<&str> = script.lines().filter(|line| line.starts_with("run ")).collect();
     let expected = [
         "run check \"check and deny\" test //... //bazel:bare_metal --config=check \"$@\"",
-        "run dylint \"dylint\" build --config=dylint \"$@\" -- \\",
+        "run dylint \"dylint\" build --config=dylint \"$@\" -- //crates/... //apps/... \
+         //lints:clippy",
         "run test-release \"test-release\" test //crates/... //apps/... --config=release \"$@\"",
     ];
     assert_eq!(parts, expected, "bazel/check-full.sh runs its three parts");
-    let linted =
-        "\n  //crates/... //apps/... -//apps/taskui/... -//apps/viewer/... //lints:clippy\n";
-    assert!(
-        script.contains(linted),
-        "of the product, the dylint part leaves out only the apps with gpui"
-    );
     let failing = "\nif [[ ${#failed[@]} -gt 0 ]]; then\n  echo \"check-full: failed: \
                    ${failed[*]}\" >&2\n  exit 1\nfi\n";
     assert!(script.contains(failing), "a failed part fails the script");

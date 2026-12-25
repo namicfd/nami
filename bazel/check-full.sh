@@ -57,10 +57,7 @@ run() {
 # //bazel:bare_metal is in `//...`, but named too: a pattern skips a target that is incompatible
 # with its platform, and a target named explicitly fails instead. It is CI's bare-metal build.
 run check "check and deny" test //... //bazel:bare_metal --config=check "$@"
-# taskui and viewer are left out: gpui does not build on the nightly. viewer-core, which has no
-# gpui, is linted.
-run dylint "dylint" build --config=dylint "$@" -- \
-  //crates/... //apps/... -//apps/taskui/... -//apps/viewer/... //lints:clippy
+run dylint "dylint" build --config=dylint "$@" -- //crates/... //apps/... //lints:clippy
 run test-release "test-release" test //crates/... //apps/... --config=release "$@"
 
 if [[ ${#failed[@]} -gt 0 ]]; then

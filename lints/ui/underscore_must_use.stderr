@@ -69,13 +69,13 @@ LL |     let _formatted = write!(buffer, "{}", 5);
 error: `_bound` binds a value of the `#[must_use]` type `std::result::Result<u32, std::string::String>` to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:39:9
    |
+LL | macro_rules! bind_fallible {
+LL |     () => {
 LL |         let _bound = fallible();
    |         ^^^^^^^^^^^^^^^^^^^^^^^^
 ...
 LL |     bind_fallible!();
    |     ---------------- in this macro invocation
-   |
-   = note: this error originates in the macro `bind_fallible` (in Nightly b$DIRlds, run with -Z macro-backtrace for more info)
 
 error: aborting due to 12 previous errors
 
