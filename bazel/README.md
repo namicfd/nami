@@ -47,7 +47,7 @@ The configs are in `.bazelrc`.
 | Tests | `bazel test //...` |
 | Tests, release-checked | `bazel test //crates/... //apps/... --config=release-checked` |
 | Tests, release | `bazel test //crates/... //apps/... --config=release` |
-| dylint | `bazel build --config=dylint -- //crates/... //apps/... -//apps/taskui/... -//apps/viewer/...` |
+| dylint | `bazel build --config=dylint -- //crates/... //apps/...` |
 | cargo deny | `bazel test //:deny_workspace //:deny_apps` |
 | The bare-metal build | `bazel build //bazel:bare_metal` |
 | The determinism hash | `bazel test //:determinism`; `bazel run //:determinism_write` writes the file |
@@ -404,7 +404,7 @@ or a pin changes:
     http, ftp and imap helpers, which load libcurl, are left out, so git over those fails;
   - rustup 1.29.3 (`@rustup`, `@rustup_macos`) and its proxies (`cargo`, `rustc`, `rustfmt`,
     `cargo-clippy` and the rest), over a rustup home whose only toolchains are the two that
-    rules_rust pins for the host, 1.100.0 (the default) and nightly-2026-08-20
+    rules_rust pins for the host, 1.100.0 (the default) and nightly-2026-10-15
     (`@rustup_toolchains`, `@rustup_toolchains_macos`, `bazel/rust_tools.bzl`). rustup cannot
     install another: `RUSTUP_AUTO_INSTALL=0`, and its download addresses do not resolve.
 
@@ -426,12 +426,10 @@ Starlark file, script or workflow without an edit of `xtask/BUILD.bazel`.
 `--config=dylint` runs `lints/` through an aspect on the targets that the command names. The gate
 names `//crates/...` and `//apps/...` only: the tools have a baseline without these lints
 (ADR-20261223-0701). The aspect (`bazel/dylint/dylint.bzl`) is rules_rust's clippy aspect with
-the dylint driver in clippy's place. The whole build switches to nightly-2026-08-20 with
+the dylint driver in clippy's place. The whole build switches to nightly-2026-10-15 with
 rustc-dev, because the driver is that nightly's rustc. The library is an input of every check, so
 a lint change reruns all of them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018).
-taskui and viewer are left out (`-//apps/taskui/... -//apps/viewer/...`), since gpui does not
-build on the nightly;
-viewer-core, which has no gpui, is linted.
+The nightly is one that builds gpui, so taskui and viewer are linted too.
 
 `--config=dylint` also passes `-Dwarnings` to clippy, so that `//lints:clippy`, which
 `bazel/check.sh` and `bazel/check-full.sh` build in their dylint step, runs clippy on the
