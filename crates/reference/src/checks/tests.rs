@@ -451,6 +451,7 @@ fn burgers_smooth(cells: u32) -> Initial {
     let averages: Box<[f64]> =
         smooth.averages().iter().map(|average| 1.0 + 0.5 * average).collect();
     assert!(averages.iter().all(|average| *average >= 1.0), "the smooth data is at least 1");
+    assert!(averages.iter().all(|average| *average <= 1.5), "the smooth data is at most 3/2");
     Initial::new(averages)
 }
 
@@ -801,6 +802,10 @@ fn euler_initial(boundary: Boundary, cells: &[Primitive]) -> EulerInitial {
 /// 0 ≤ b ≤ 1, a density, a pressure and each velocity that vary with it.
 fn euler_smooth(cells: u32) -> EulerInitial {
     let smooth = initial(Profile { shape: Shape::Smooth, rotation: 0 }, cells);
+    assert!(
+        smooth.averages().iter().all(|bump| (0.0..=1.0).contains(bump)),
+        "the smooth profile lies in [0, 1]"
+    );
     let states: Box<[Primitive]> = smooth
         .averages()
         .iter()
@@ -1084,6 +1089,10 @@ fn shallow_initial(boundary: Boundary, cells: &[Water]) -> ShallowWaterInitial {
 fn shallow_smooth(cells: u32) -> ShallowWaterInitial {
     let profile = |rotation: u32| initial(Profile { shape: Shape::Smooth, rotation }, cells);
     let (smooth, moved) = (profile(0), profile(cells.div_euclid(4)));
+    assert!(
+        smooth.averages().iter().all(|bump| (0.0..=1.0).contains(bump)),
+        "the smooth profile lies in [0, 1]"
+    );
     let water: Box<[Water]> = smooth
         .averages()
         .iter()
