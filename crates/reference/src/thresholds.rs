@@ -997,8 +997,9 @@ pub const SHALLOW_WATER_OUTFLOW_RATIO: f64 = 0.05;
 /// It covers the averages of the solutions over a bed that is not flat too, at N ≥ 64. The wave on
 /// a slope adds ¼ of the average of h to that of hu, which makes 1.25 (2.7 N + 7) and two roundings
 /// of at most 0.1, below 1.8 N ε. The edges of the steady flow's cells are exact, so only the
-/// terms that do not grow with N remain. The checks compare L1 distances of order
-/// 10⁻⁶ and more, so this bound matters only to the tests of the averages themselves.
+/// terms that do not grow with N remain. The checks compare L1 distances above 7 · 10⁻⁸, the
+/// smallest those of MC on the steady flow at N = 256, where this bound is below 5 · 10⁻¹³. So it
+/// matters only to the tests of the averages themselves.
 ///
 /// This · ε also bounds the rounding of the rule's own means of x²ᵏ over [−1, 1], k ≤ 7, by which
 /// a test holds its nodes and shares. In units of u again: x² errs by 3 of itself, a rounded node's
