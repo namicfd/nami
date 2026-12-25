@@ -274,8 +274,9 @@ const TYPES_PER_NAME_MAX: usize = 32;
 
 /// Upper bound on the types that one dropped value holds, itself included, so that the walk ends
 /// whatever the type. The search instantiates a function that calls itself with a growing
-/// generic argument with ever larger types, so a value it drops can hold ever more types.
-const DROPPED_TYPES_MAX: usize = 2_000;
+/// generic argument with ever larger types, so a value it drops can hold ever more types. A value
+/// of gpui's, such as its `Window`, holds more than 2,000 (ADR-20261225-0901).
+const DROPPED_TYPES_MAX: usize = 5_000;
 
 /// Upper bound on the `Box`es peeled off a value called through `FnOnce::call_once`. A value
 /// boxed deeper than this counts as dropped when it is called, so the search fails closed.
