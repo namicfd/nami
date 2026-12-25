@@ -92,10 +92,11 @@ fn failure(arguments: &[&Path]) -> (Option<i32>, String) {
     (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
-// Goal: whatever `viewer run` cannot read, do or write ends it with exit code 1 and one message
-// that says what failed, not with a panic. Method: a script that is missing; then an output
-// directory that is a file, a slider without a run, and directories in the place of a step's
-// files, removed one by one, so that each run stops at the next file: state, text, then PNG.
+// Goal: a script that `viewer run` cannot read or do, and a directory or a file that it cannot
+// write, end it with exit code 1 and a message that says what failed, not with a panic. Method: a
+// script that is missing; then an output directory that is a file, a slider without a run, and
+// directories in the place of a step's files, removed one by one, so that each run stops at the
+// next file: state, text, then PNG.
 #[test]
 fn a_run_that_cannot_go_on_says_why() {
     let scratch = directory("failures");
@@ -133,7 +134,7 @@ fn a_run_that_cannot_go_on_says_why() {
 }
 
 // Goal: a state that does not render ends the run with exit code 1 and the reason. Method: a
-// window wider than any texture that a renderer makes. Linux only: elsewhere another renderer
+// window wider than the largest texture of Linux's renderer. Linux only: elsewhere another renderer
 // draws, whose limits this does not check.
 #[cfg(target_os = "linux")]
 #[test]

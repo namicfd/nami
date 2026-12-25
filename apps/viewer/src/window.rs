@@ -305,8 +305,9 @@ impl Render for AppView {
     }
 }
 
-/// The tests of the view and its window. Some render, which macOS does only on the main thread, so
-/// the module is not compiled there; the others need no renderer.
+/// Tests of the view and its window. Some render, which macOS does only on the main thread, so the
+/// module is not compiled there. The others need no renderer, but macOS does not run them either;
+/// those in `platform_tests` it does.
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use anyhow::Result;
@@ -492,8 +493,8 @@ mod tests {
     }
 }
 
-/// The tests of the window that need only gpui's test platform and no renderer, so that they run on
-/// macOS too.
+/// Tests of the window that need only gpui's test platform and no renderer, and run on macOS too.
+/// Some others that need no renderer are in `tests`, which macOS does not compile.
 #[cfg(test)]
 mod platform_tests {
     use std::cell::Cell;
@@ -561,11 +562,12 @@ mod platform_tests {
         assert_eq!(fitted.expect("the window is open"), expected, "the display's size");
     }
 
-    // Goal: an export in the script that `viewer open` runs lands at its path from the current
-    // directory. Method: export to a path that climbs from there to the root, and down to the
-    // test's directory.
+    // Goal: an export in the script that `viewer open` runs lands at its relative path, with no
+    // directory of the app's own put before it. Method: export to a path that climbs from the
+    // current directory to the root, and down to the test's directory. A path taken from a
+    // directory above the current one would land there too, so this does not tell the two apart.
     #[test]
-    fn an_export_before_the_window_is_relative_to_the_current_directory() {
+    fn an_export_before_the_window_lands_at_its_relative_path() {
         let scratch = Scratch::new("window-export");
         let file = PathBuf::from(&*scratch.run("plot.svg"));
         let below = file.strip_prefix("/").expect("the test's directory has an absolute path");
@@ -593,12 +595,13 @@ mod platform_tests {
         }
     }
 
-    // Goal: the slider follows the mouse only while the left button is held in a drag that began
-    // on it, and only that button's release ends the drag. Method: press on the track, and move
-    // with no button held, as after a release that the window never heard of; let the right button
-    // go, and move with the left one held; then let that go, and move with it held again.
+    // Goal: in a drag that began on the slider, it follows the mouse while the left button is held
+    // and not while none is, and that button's release ends the drag, but not the right one's.
+    // Method: press on the track, and move with no button held, as after a release that the
+    // window never heard of; let the right button go, and move with the left one held; then let
+    // that go, and move with it held again.
     #[test]
-    fn only_the_left_button_ends_a_drag() {
+    fn the_left_button_ends_a_drag_and_the_right_does_not() {
         let scratch = Scratch::new("window-release");
         let (window, mut context) = slider_window(&scratch);
         let row = px(f32::from(BAR_HEIGHT) + f32::from(SLIDER_HEIGHT) / 2.0);

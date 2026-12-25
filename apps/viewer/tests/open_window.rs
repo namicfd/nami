@@ -28,8 +28,8 @@ fn open_without_a_wayland_display_exits_with_the_error() {
     assert!(messages.starts_with("viewer: WAYLAND_DISPLAY is not set"), "{messages}");
 }
 
-// Goal: `viewer open` runs the script it is given, and one that cannot be read ends it with the
-// reason and exit code 1, not with a panic. Method: name a script that does not exist, without a
+// Goal: a script that `viewer open` cannot read ends it with the reason and exit code 1, not with
+// a panic, before it looks for a display. Method: name a script that does not exist, without a
 // Wayland display, whose refusal would come next.
 #[test]
 fn open_with_a_missing_script_exits_with_the_error() {
