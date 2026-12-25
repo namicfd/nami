@@ -40,11 +40,13 @@
 //! a speed near that of sound from a pressure of about 1e205, far below where its bounds do. The
 //! solver then returns a flux that is not finite with a false flag, in every build, so that the
 //! row's assertion names the cell and the cause, as for a fan without bounds. A `debug_assert!` at
-//! the face would stop the run before that. So the solvers have none on their flux, and
-//! `Euler::flux_physical` has none either. A checked build of LLF and HLLE returns before it
-//! converts a state whose physical flux is not finite, since `conserved_from_primitive` asserts
-//! that its result is finite. The other systems still assert at the face that their physical flux
-//! is finite, so there a checked build stops without naming the cell, and a release build names it.
+//! the face would stop the run before that. So LLF, HLLE and HLLC have none on their flux, and
+//! Euler's `flux_physical` and `conserved_from_primitive` have none on their results.
+//!
+//! The other systems still assert at the face that their physical flux is finite, so there a
+//! checked build stops without naming the cell. A release build names it with LLF and HLLE, but not
+//! with the exact solver for Burgers, whose flag does not hold that its flux is finite: there the
+//! update's check of the fluxes stops the run.
 
 use crate::math;
 use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds, Zero};
@@ -165,10 +167,6 @@ fn flux_flagged<E: WaveSpeedBounds>(
     let Sides { left, right } = sides;
     let flux_left = E::flux_physical(left, parameters);
     let flux_right = E::flux_physical(right, parameters);
-    // Neither addend can make the sum finite again (module doc, A flux that is not finite).
-    if cfg!(debug_assertions) && !(flux_left.is_finite() & flux_right.is_finite()) {
-        return CheckedFlux { flux: flux_left + flux_right, checks_pass: false };
-    }
     let state_left = E::conserved_from_primitive(left, parameters);
     let state_right = E::conserved_from_primitive(right, parameters);
     let flux = (flux_left + flux_right) * 0.5 - (state_right - state_left) * (0.5 * speed);
@@ -329,10 +327,6 @@ fn hlle_flagged<E: WaveSpeedBounds>(
     let Sides { left, right } = sides;
     let flux_left = E::flux_physical(left, parameters);
     let flux_right = E::flux_physical(right, parameters);
-    // Neither addend can make the sum finite again (module doc, A flux that is not finite).
-    if cfg!(debug_assertions) && !(flux_left.is_finite() & flux_right.is_finite()) {
-        return CheckedFlux { flux: flux_left + flux_right, checks_pass: false };
-    }
     let state_left = E::conserved_from_primitive(left, parameters);
     let state_right = E::conserved_from_primitive(right, parameters);
     let flux = (flux_left * weight_left + flux_right * weight_right)

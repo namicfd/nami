@@ -37,14 +37,13 @@
 //! `S* − S_L = (p_L − p_R + ρ_L (u_L − S_L)² + ρ_R (S_R − u_R)(u_R − S_L)) / (m_R − m_L)
 //! ≥ ((1 + γ) p_L + (γ − 1) p_R) / (m_R − m_L) > 0`, and the mirror image gives `S_R − S* > 0`.
 //!
-//! So a false flag means a wrong bound, a state that is not admissible, or a fan that rounding or
-//! overflow loses, such as one whose sound speeds are about 1e−16 of the velocity. It is false
+//! So a false flag means a wrong bound, a state that is not admissible, a flux too large for an
+//! `f64`, or a fan that rounding or overflow loses, such as one whose sound speeds are about 1e−16
+//! of the velocity, or one whose star density is too large for an `f64`. It is false
 //! too where Euler has no finite bounds on the fan ([`SignalSpeeds::UNBOUNDED`]), as LLF's and
 //! HLLE's are (`crate::riemann`).
 
-use crate::euler::{
-    Euler, EulerConserved, EulerParameters, EulerPrimitive, conserved_or_overflowed,
-};
+use crate::euler::{Euler, EulerConserved, EulerParameters, EulerPrimitive};
 use crate::riemann::{CheckedFlux, RiemannSolver, bounded_or_still};
 use crate::system::{AdmissibleStates, EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds};
 
@@ -72,9 +71,10 @@ impl RiemannSolver<Euler> for Hllc {
         }
         let fan = Fan::new(speeds, Sides { left, right });
         let flux = fan.flux(*parameters);
-        // A checked build leaves such a flux to the row's assertion, which names the cell
-        // (`crate::riemann`, A flux that is not finite). The checks below can fail there too.
-        if cfg!(debug_assertions) && !flux.is_finite() {
+        // A checked build leaves what is not finite to the row's assertion, which names the cell
+        // (`crate::riemann`, A flux that is not finite). The star density on the side that does not
+        // hold the face can overflow where the flux does not.
+        if cfg!(debug_assertions) && !(flux.is_finite() & fan.is_finite()) {
             return CheckedFlux { flux, checks_pass: false };
         }
         debug_assert!(fan.left.speed <= fan.contact, "the contact must not be left of the fan");
@@ -104,7 +104,8 @@ struct Sides {
 /// The three waves of HLLC's fan and the face states outside it.
 ///
 /// [`Fan::new`] and [`Fan::checks_pass`] have no `debug_assert!` on the solver's checks, so that a
-/// test can see the flag false; [`Hllc::flux`] asserts them first, per face, in checked builds.
+/// test can see the flag false; [`Hllc::flux`] asserts them per face in checked builds, where the
+/// flux, the contact and the star densities are finite, before it computes the flag.
 /// The exception is a normal velocity that is not finite, which a checked build stops wherever it
 /// is read.
 #[derive(Clone, Copy)]
@@ -152,6 +153,15 @@ impl Fan {
         let density_right = is_density(right.star_density(contact));
         let held = held_left & held_right;
         admissible_left & admissible_right & held & density_left & density_right
+    }
+
+    /// True if the speed of the contact and both star densities are finite. Where it is false, so
+    /// is [`Fan::checks_pass`].
+    fn is_finite(self) -> bool {
+        let Self { left, right, contact } = self;
+        let density_left = left.star_density(contact);
+        let density_right = right.star_density(contact);
+        contact.is_finite() & density_left.is_finite() & density_right.is_finite()
     }
 
     /// The flux of the state that holds the face, and at a contact that stands still the average
@@ -204,7 +214,7 @@ impl OuterWave {
         let EulerPrimitive { density, velocity, pressure } = self.ahead;
         debug_assert!(density > 0.0, "the energy per mass divides by a positive density");
         let [normal, transverse_first, transverse_second] = velocity;
-        let state = conserved_or_overflowed(self.ahead, parameters);
+        let state = Euler::conserved_from_primitive(self.ahead, &parameters);
         let star_density = self.star_density(contact);
         let work = (contact - normal) * (contact + pressure / self.mass_swept());
         let star = EulerConserved {
@@ -500,6 +510,26 @@ mod tests {
         assert!(!flag_at_rest(seven_to_one, shifted), "a contact inside, a density of −1");
         let four_to_one = Pressures { left: 4.0, right: 1.0 };
         assert!(!flag_at_rest(four_to_one, shifted), "a contact at the end, no finite density");
+    }
+
+    // Goal: a star density too large for an `f64` clears the flag in every build, with no panic,
+    // also where the flux is finite because the other side holds the face. Method: two gases at
+    // rest of density 1.5e308 at γ = 7/5, with a pressure of 1e304 on the left and 1e300 on the
+    // right. The contact moves right, so the face holds the left star state. The shock
+    // compresses the right gas by about 1.56, to a density of 2.3e308. In the mirror image it
+    // is the left one.
+    #[test]
+    fn a_star_density_too_large_for_an_f64_clears_the_flag() {
+        let parameters = EulerParameters::new(DIATOMIC);
+        let pushing = state(1.5e308, [0.0; 3], 1.0e304);
+        let pushed = state(1.5e308, [0.0; 3], 1.0e300);
+        for (left, right) in [(pushing, pushed), (pushed, pushing)] {
+            let speeds = Euler::signal_speeds(left, right, &parameters);
+            assert!(speeds.lower.is_finite() & speeds.upper.is_finite(), "the bounds: {speeds:?}");
+            let face = Hllc::flux(left, right, &parameters);
+            assert!(values(face.flux).into_iter().all(f64::is_finite), "{:?}", face.flux);
+            assert!(!face.checks_pass, "{left:?}, {right:?}: the flag");
+        }
     }
 
     // Goal: a face state that is not admissible clears the flag, on either side. Method: outer

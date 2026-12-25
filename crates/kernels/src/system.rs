@@ -86,7 +86,7 @@ pub trait FaceFrame: Copy {
 /// A state whose components can be checked to be finite.
 ///
 /// Every conserved state implements it, and so every flux, so that a generic Riemann solver can
-/// assert that its flux is finite (ADR-0004, Pair assertions across boundaries).
+/// fold into its flag that its flux is finite (ADR-0004, Pair assertions across boundaries).
 pub trait Finite {
     /// Returns true if every component is finite.
     fn is_finite(&self) -> bool;
@@ -131,7 +131,8 @@ pub trait EquationSystem {
         parameters: &Self::Parameters,
     ) -> Self::Primitive;
 
-    /// The conserved variables of a primitive state.
+    /// The conserved variables of a primitive state. A system may return those that are too large
+    /// for an `f64` as they are, not finite, as [`EquationSystem::flux_physical`] may.
     fn conserved_from_primitive(
         primitive: Self::Primitive,
         parameters: &Self::Parameters,

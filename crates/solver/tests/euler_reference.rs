@@ -787,7 +787,7 @@ const DRAIN: f64 = 16.0;
 
 /// HLLE, with [`DRAIN`] added to the energy flux at each face whose left state is denser than
 /// [`DRAINED_ABOVE`]. It stands in for a scheme whose step leaves a negative pressure. The flag is
-/// HLLE's, which does not look at the flux.
+/// HLLE's, of the flux without the drain.
 #[derive(Debug)]
 struct Draining;
 

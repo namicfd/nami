@@ -27,16 +27,17 @@
 //! **What catches a value that is not finite.** The kernels assert, in release builds too, that
 //! every row they write is finite: the reconstruction its face states, the register combination
 //! S1 and S2, and the update the new state. The fluxes are asserted on both sides of the
-//! boundary (ADR-0004): the Riemann solver asserts each flux it returns, in builds with debug
-//! assertions, and the update asserts, in every build, that the rows of fluxes it reads are
-//! finite. A value that a step makes non-finite from finite data, such as a flux that
-//! overflows, therefore stops the run with a panic in the first of those assertions that sees
-//! it; NaN is always a bug (ADR-0005). A wrong wave-speed bound gives a finite wrong flux,
-//! which those checks pass, so the face loops also assert once per row, in every build, the
-//! flag into which the Riemann solver folds its checks on the bounds at each face
-//! (ADR-20261215-1518). Where that flag is false because a system has no finite bounds, such as
-//! Euler where two streams collide too fast for an `f64`, the message names the cell and that
-//! cause. The update asserts once per row the flag into which the
+//! boundary (ADR-0004): LLF, HLLE and HLLC fold into the flag that they return at each face that
+//! their flux is finite, the exact solver for Burgers asserts it in builds with debug assertions,
+//! and the update asserts, in every build, that the rows of fluxes it reads are finite. A value
+//! that a step makes non-finite from finite data, such as a flux that overflows, therefore stops
+//! the run with a panic in the first of those assertions that sees it; NaN is always a bug
+//! (ADR-0005). The face loops assert the solvers' flags once per row, in every build
+//! (ADR-20261215-1518). Their checks on the bounds are in them too, since a wrong wave-speed bound
+//! gives a finite wrong flux, which the other checks pass. The message names the cell above the
+//! first face whose flag is false, and says so where the cause is that a system has no finite
+//! bounds, such as Euler where two streams collide too fast for an `f64`, or that the flux is not
+//! finite. The update asserts once per row the flag into which the
 //! coordinates fold their checks on each cell's areas, volume and time step
 //! (ADR-20261211-1515). A source term's checks in each cell are folded and asserted the same way,
 //! and the update asserts in every build that the source is finite. The per-block backstop checks
@@ -1447,55 +1448,60 @@ struct RowChecksFailed {
     direction: Direction,
     /// The row whose faces were computed.
     row: RowPosition,
-    /// The first face of the row whose fan has no finite bounds or whose flux is not finite, if
-    /// one of these is the cause: the cell above the face, counted from the block's first interior
-    /// cell along x, y and z. The last face of a sweep has the first ghost cell above it.
-    overflowed: Option<([u32; 3], Overflow)>,
+    /// The first face of the row whose flag is false: the cell above the face, counted from the
+    /// block's first interior cell along x, y and z. The last face of a sweep has the first ghost
+    /// cell above it.
+    above: [u32; 3],
+    /// Why that face failed.
+    cause: FaceFailure,
 }
 
-/// What is too large for an `f64` at a face that failed the Riemann solver's checks.
+/// Why a face failed the Riemann solver's checks.
 #[derive(Clone, Copy, Debug)]
-enum Overflow {
+enum FaceFailure {
     /// The fan has no finite bounds (`SignalSpeeds::UNBOUNDED`).
     Bounds,
-    /// The bounds are finite, and the solver's flux is not.
+    /// The fan has finite bounds, and the solver's flux is not finite.
     Flux,
+    /// The bounds and the flux are finite, and another of the solver's checks failed.
+    Check,
 }
 
 impl fmt::Display for RowChecksFailed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { direction, row, overflowed } = self;
+        let Self { direction, row, above, cause } = self;
+        let [along_x, along_y, along_z] = above;
         write!(
             f,
-            "a face failed the Riemann solver's checks in the {direction:?} sweep, row {row:?}, ",
+            "a face failed the Riemann solver's checks in the {direction:?} sweep, row {row:?}, at \
+             the low face of cell ({along_x}, {along_y}, {along_z}): ",
         )?;
-        if let Some(([along_x, along_y, along_z], _)) = overflowed {
-            write!(f, "at the low face of cell ({along_x}, {along_y}, {along_z}): ")?;
-        }
-        match overflowed {
-            Some((_, Overflow::Bounds)) => write!(
+        match cause {
+            FaceFailure::Bounds => write!(
                 f,
                 "no finite f64 bounds are known for the waves between the states on its two \
                  sides: they collide too fast, their pressures are too far apart, or a pressure \
                  or a sound speed is too large or too small",
             ),
-            Some((_, Overflow::Flux)) => write!(
+            FaceFailure::Flux => write!(
                 f,
                 "the flux between the states on its two sides is not finite: a state or a speed \
-                 there is too large for the flux to fit in an f64, or rounding loses the waves",
+                 there is too large for the flux to fit in an f64",
             ),
-            None => write!(
+            FaceFailure::Check => write!(
                 f,
-                "such as a wave-speed bound below a state's signal speed; a checked build \
-                 (`release-checked`) names the check",
+                "its bounds and its flux are finite, and another check failed, such as that of a \
+                 wave-speed bound below a state's signal speed, which a checked build \
+                 (`release-checked`) names, or that of a contact speed or a density between the \
+                 waves that overflow or rounding makes infinite",
             ),
         }
     }
 }
 
 /// Why the faces of `row` at the positions `span` along x failed the Riemann solver's checks: it
-/// looks for a face whose fan has no finite bounds or whose flux is not finite. It runs only when
-/// the row's flag is false, after the solver has returned at each of these faces.
+/// calls the solver again at each face, up to the first whose flag is false. It runs only when the
+/// row's flag is false, after the solver has returned at each of these faces.
 fn row_checks_failed<C: Combination>(
     faces: &FaceStates<'_>,
     row: RowPosition,
@@ -1506,7 +1512,7 @@ fn row_checks_failed<C: Combination>(
     let (left_rows, right_rows) = (faces.left.as_rows(), faces.right.as_rows());
     let extents = left_rows.shape().extents();
     assert_eq!(right_rows.shape().extents(), extents, "the face states have one shape");
-    let overflowed = span.map(CellIndex::new).find_map(|along_x| {
+    let failed = span.map(CellIndex::new).find_map(|along_x| {
         let cell = CellPosition { row, along_x };
         let left = SystemOf::<C>::primitive_load(|index| gather(left_rows, index, cell))
             .to_face_frame(frame.direction);
@@ -1514,19 +1520,23 @@ fn row_checks_failed<C: Combination>(
             .to_face_frame(frame.direction);
         let speeds = SystemOf::<C>::signal_speeds(left, right, &frame.face);
         let checked = <C::Riemann as RiemannSolver<SystemOf<C>>>::flux(left, right, &frame.face);
-        let overflow = match (speeds.is_unbounded(), checked.flux.is_finite()) {
-            (true, _) => Overflow::Bounds,
-            (false, false) => Overflow::Flux,
-            (false, true) => return None,
+        if checked.checks_pass {
+            return None;
+        }
+        let cause = match (speeds.is_unbounded(), checked.flux.is_finite()) {
+            (true, _) => FaceFailure::Bounds,
+            (false, false) => FaceFailure::Flux,
+            (false, true) => FaceFailure::Check,
         };
         let above = [
             along_x.value() - extents.row.ghosts.value(),
             row.along_y.value() - extents.along_y.ghosts.value(),
             row.along_z.value() - extents.along_z.ghosts.value(),
         ];
-        Some((above, overflow))
+        Some((above, cause))
     });
-    RowChecksFailed { direction: frame.direction, row, overflowed }
+    let (above, cause) = failed.expect("a row whose flag is false has a face whose flag is false");
+    RowChecksFailed { direction: frame.direction, row, above, cause }
 }
 
 /// The fluxes at the faces along x of every interior row: the reconstruction within each row,
@@ -2333,6 +2343,29 @@ mod tests {
     #[test]
     #[should_panic(expected = "a face failed the Riemann solver's checks in the AlongZ sweep")]
     fn a_face_that_fails_its_checks_stops_the_row_across_rows() {
+        let averages = flagged_step(Direction::AlongZ, 8.0);
+        unreachable!("the step must panic, not give {averages:?}");
+    }
+
+    // Goal: the message names the cell above a face whose bounds and flux are finite too, and says
+    // that another check failed. The face is the one after the third cell: the fourth's low face.
+    #[test]
+    #[should_panic(
+        expected = "at the low face of cell (3, 0, 0): its bounds and its flux are finite, and \
+                    another check failed"
+    )]
+    fn a_face_that_fails_its_checks_is_named_along_x() {
+        let averages = flagged_step(Direction::AlongX, 8.0);
+        unreachable!("the step must panic, not give {averages:?}");
+    }
+
+    // Goal: the same in a sweep across rows, along z, where the row gives the cell's place.
+    #[test]
+    #[should_panic(
+        expected = "at the low face of cell (0, 0, 3): its bounds and its flux are finite, and \
+                    another check failed"
+    )]
+    fn a_face_that_fails_its_checks_is_named_across_rows() {
         let averages = flagged_step(Direction::AlongZ, 8.0);
         unreachable!("the step must panic, not give {averages:?}");
     }
