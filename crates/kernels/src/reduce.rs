@@ -68,7 +68,7 @@ pub fn sum_compensated(values: &[f64]) -> f64 {
 
 /// Returns true if every value is finite: neither NaN nor infinite.
 ///
-/// This is the per-pencil backstop of ADR-0004: assert it once after a kernel's loop, not per
+/// This is the per-row backstop of ADR-0004: assert it once after a kernel's loop, not per
 /// cell. It visits every value without an early exit, so the compiler can vectorise it.
 #[must_use]
 pub fn all_finite(values: &[f64]) -> bool {

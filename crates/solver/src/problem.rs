@@ -4,8 +4,7 @@
 //! combination as a type that implements [`Combination`], lists the keys of its configuration,
 //! turns the configuration into the equation system's parameters and its own settings, and sets
 //! the initial conditions from them. Each combination lists the boundary conditions that a run may
-//! choose, of those that nami has ([`Boundary`]). User boundary conditions and source terms come
-//! later.
+//! choose, of those that nami has ([`Boundary`]). User boundary conditions come later.
 //!
 //! Two small traits tie the extension points of `kernels` to the solver:
 //!
@@ -50,6 +49,7 @@ use kernels::integrator::{FORWARD_EULER, SSP_RK2, SSP_RK3, Table};
 use kernels::limiter::{Minmod, MonotonizedCentral, VanLeer};
 use kernels::reconstruct::{DonorCell, Plm, Reconstruction};
 use kernels::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
+use kernels::source::{NoSource, SourceTerm};
 use kernels::system::{AdmissibleStates, EquationSystem, WaveSpeedBounds};
 use mesh::block::{BlockMut, Geometry};
 
@@ -70,6 +70,10 @@ pub trait Combination {
     type Reconstruction: Reconstruction;
     /// The numerical flux at a face.
     type Riemann: RiemannSolver<Self::System>;
+    /// The source term, which the solver adds in every stage. [`NoSource`] where there is none: the
+    /// solver then allocates nothing for it and skips it. It has no default, so that each
+    /// combination states its own.
+    type Source: SourceTerm<Self::System>;
     /// The face areas, cell volumes and geometric source terms.
     type Coordinates: BlockCoordinates;
     /// The boundary conditions that a run may choose, at least one: those of the combination's row
@@ -513,6 +517,7 @@ impl Combination for AdvectionDonorCellLlf {
     type Coordinates = Cartesian;
     type Reconstruction = DonorCell;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -529,6 +534,7 @@ impl Combination for AdvectionDonorCellHlle {
     type Coordinates = Cartesian;
     type Reconstruction = DonorCell;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -545,6 +551,7 @@ impl Combination for AdvectionPlmMinmodLlfSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -561,6 +568,7 @@ impl Combination for AdvectionPlmMinmodLlfSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -577,6 +585,7 @@ impl Combination for AdvectionPlmMinmodHlleSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -593,6 +602,7 @@ impl Combination for AdvectionPlmMinmodHlleSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -609,6 +619,7 @@ impl Combination for AdvectionPlmVanLeerLlfSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -625,6 +636,7 @@ impl Combination for AdvectionPlmVanLeerLlfSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -641,6 +653,7 @@ impl Combination for AdvectionPlmVanLeerHlleSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -657,6 +670,7 @@ impl Combination for AdvectionPlmVanLeerHlleSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -673,6 +687,7 @@ impl Combination for AdvectionPlmMcLlfSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -689,6 +704,7 @@ impl Combination for AdvectionPlmMcLlfSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -705,6 +721,7 @@ impl Combination for AdvectionPlmMcHlleSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -721,6 +738,7 @@ impl Combination for AdvectionPlmMcHlleSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Advection;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -771,6 +789,7 @@ impl Combination for BurgersDonorCellLlf {
     type Coordinates = Cartesian;
     type Reconstruction = DonorCell;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -787,6 +806,7 @@ impl Combination for BurgersDonorCellHlle {
     type Coordinates = Cartesian;
     type Reconstruction = DonorCell;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -803,6 +823,7 @@ impl Combination for BurgersDonorCellExact {
     type Coordinates = Cartesian;
     type Reconstruction = DonorCell;
     type Riemann = ExactBurgers;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -819,6 +840,7 @@ impl Combination for BurgersPlmMinmodLlfSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -835,6 +857,7 @@ impl Combination for BurgersPlmMinmodLlfSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -851,6 +874,7 @@ impl Combination for BurgersPlmMinmodHlleSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -867,6 +891,7 @@ impl Combination for BurgersPlmMinmodHlleSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -883,6 +908,7 @@ impl Combination for BurgersPlmMinmodExactSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = ExactBurgers;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -899,6 +925,7 @@ impl Combination for BurgersPlmMinmodExactSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = ExactBurgers;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -915,6 +942,7 @@ impl Combination for BurgersPlmVanLeerLlfSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -931,6 +959,7 @@ impl Combination for BurgersPlmVanLeerLlfSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -947,6 +976,7 @@ impl Combination for BurgersPlmVanLeerHlleSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -963,6 +993,7 @@ impl Combination for BurgersPlmVanLeerHlleSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -979,6 +1010,7 @@ impl Combination for BurgersPlmVanLeerExactSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = ExactBurgers;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -995,6 +1027,7 @@ impl Combination for BurgersPlmVanLeerExactSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = ExactBurgers;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -1011,6 +1044,7 @@ impl Combination for BurgersPlmMcLlfSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -1027,6 +1061,7 @@ impl Combination for BurgersPlmMcLlfSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -1043,6 +1078,7 @@ impl Combination for BurgersPlmMcHlleSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -1059,6 +1095,7 @@ impl Combination for BurgersPlmMcHlleSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -1075,6 +1112,7 @@ impl Combination for BurgersPlmMcExactSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = ExactBurgers;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -1091,6 +1129,7 @@ impl Combination for BurgersPlmMcExactSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = ExactBurgers;
+    type Source = NoSource;
     type System = Burgers;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC;
@@ -1126,6 +1165,7 @@ impl Combination for EulerDonorCellLlf {
     type Coordinates = Cartesian;
     type Reconstruction = DonorCell;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1142,6 +1182,7 @@ impl Combination for EulerDonorCellHlle {
     type Coordinates = Cartesian;
     type Reconstruction = DonorCell;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1158,6 +1199,7 @@ impl Combination for EulerDonorCellHllc {
     type Coordinates = Cartesian;
     type Reconstruction = DonorCell;
     type Riemann = Hllc;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1174,6 +1216,7 @@ impl Combination for EulerPlmMinmodLlfSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1190,6 +1233,7 @@ impl Combination for EulerPlmMinmodLlfSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1206,6 +1250,7 @@ impl Combination for EulerPlmMinmodHlleSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1222,6 +1267,7 @@ impl Combination for EulerPlmMinmodHlleSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1238,6 +1284,7 @@ impl Combination for EulerPlmMinmodHllcSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = Hllc;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1254,6 +1301,7 @@ impl Combination for EulerPlmMinmodHllcSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<Minmod>;
     type Riemann = Hllc;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1270,6 +1318,7 @@ impl Combination for EulerPlmVanLeerLlfSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1286,6 +1335,7 @@ impl Combination for EulerPlmVanLeerLlfSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1302,6 +1352,7 @@ impl Combination for EulerPlmVanLeerHlleSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1318,6 +1369,7 @@ impl Combination for EulerPlmVanLeerHlleSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1334,6 +1386,7 @@ impl Combination for EulerPlmVanLeerHllcSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = Hllc;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1350,6 +1403,7 @@ impl Combination for EulerPlmVanLeerHllcSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<VanLeer>;
     type Riemann = Hllc;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1366,6 +1420,7 @@ impl Combination for EulerPlmMcLlfSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1382,6 +1437,7 @@ impl Combination for EulerPlmMcLlfSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = LocalLaxFriedrichs;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1398,6 +1454,7 @@ impl Combination for EulerPlmMcHlleSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1414,6 +1471,7 @@ impl Combination for EulerPlmMcHlleSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = Hlle;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1430,6 +1488,7 @@ impl Combination for EulerPlmMcHllcSspRk2 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = Hllc;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;
@@ -1446,6 +1505,7 @@ impl Combination for EulerPlmMcHllcSspRk3 {
     type Coordinates = Cartesian;
     type Reconstruction = Plm<MonotonizedCentral>;
     type Riemann = Hllc;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = BOUNDARIES_PERIODIC_OUTFLOW;

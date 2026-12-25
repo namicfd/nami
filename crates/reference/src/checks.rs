@@ -4,8 +4,9 @@
 //! them. Each check runs a scheme on every [`Case`] it is given, at every resolution of the
 //! case, and fails with one `ERROR` line (ADR-0007, Rules for writing references). A scheme of
 //! linear advection implements [`Scheme`] and runs with both signs of the speed ([`SPEEDS`]); a
-//! scheme of Burgers' equation implements [`BurgersScheme`] and one of the Euler equations
-//! [`EulerScheme`], and the checks drive both one step at a time. A correct scheme of a 1D
+//! scheme of Burgers' equation implements [`BurgersScheme`], one of the Euler equations
+//! [`EulerScheme`] and one of the shallow water equations [`ShallowWaterScheme`], and the checks
+//! drive these three one step at a time. A correct scheme of a 1D
 //! conservation law passes the generic checks that its properties select, and they show whether a
 //! given scheme does; what they compare with is the scheme's own runs and the problem's data (the
 //! step count's bounds, |a|, the initial averages, the largest |ū| or |ū| + c of each state a step
@@ -13,38 +14,47 @@
 //!
 //! - **finite first:** every value a run produces is finite, so that no comparison passes on a NaN
 //!   (`invariants`);
-//! - **admissible** for Euler: every state a run produces has ρ > 0 and p > 0 (`euler`);
+//! - **admissible** for Euler and shallow water: every state a run produces has ρ > 0 and p > 0
+//!   (`euler`), or h > 0 (`shallow_water`);
 //! - **conservation,** **maximum principle,** **total variation** and **wave-speed bound**: the
 //!   invariants tier of ADR-0007 (`invariants`, and `steps` for the wave-speed bound of Burgers and
-//!   Euler, which is checked in every step), the round-off margins of the first three set by the
-//!   system and the scheme's method. The maximum principle and the total variation are only for
-//!   scalar laws, and a claim of either for Euler is refused ([`select`]);
-//! - **step count** for advection (`invariants`), and the **step rule** for Burgers and Euler,
-//!   whose steps change with the state (`steps`);
+//!   Euler and shallow water, which is checked in every step), the round-off margins of the first
+//!   three set by the system and the scheme's method. The maximum principle and the total variation
+//!   are only for scalar laws, and a claim of either for a system is refused ([`select`]). Shallow
+//!   water's conservation also holds the bed to its height in every cell (`shallow_water`);
+//! - **step count** for advection (`invariants`), and the **step rule** for Burgers, Euler and
+//!   shallow water, whose steps change with the state (`steps`);
+//! - **lake at rest** for a shallow water scheme that claims to be well balanced (`lake`), also of
+//!   the invariants tier;
 //! - **entropy decay** for a monotone Burgers scheme (`burgers`), also of the invariants tier;
 //! - **determinism,** **mirror symmetry** and **rotation:** the symmetry and determinism tier, all
 //!   bitwise (`symmetry`). Advection's mirror image reverses the speed; Burgers' negates the data,
-//!   since −u(1 − x, t) solves Burgers' equation when u(x, t) does; Euler's negates the normal
-//!   momentum alone.
+//!   since −u(1 − x, t) solves Burgers' equation when u(x, t) does; Euler's and shallow water's
+//!   negate the normal momentum alone. Shallow water rotates between x and y only, since z is its
+//!   vertical.
 //!
 //! Each check that several systems share is written once for them, over the crate-private contract
 //! traits (`contracts`, `steps`), but for the wave-speed bound, of which advection has its own.
-//! Each system has its own runner: [`run_check`] for advection, [`run_burgers_check`] for Burgers
-//! and [`run_euler_check`] for Euler. In a report of several checks ([`run_checks`] and its like),
-//! the checks that need only what a finished run along x left behind, or what was read of its
-//! steps, share that run (`Shared`).
+//! Each system has its own runner: [`run_check`] for advection, [`run_burgers_check`] for Burgers,
+//! [`run_euler_check`] for Euler and [`run_shallow_water_check`] for shallow water. In a report of
+//! several checks ([`run_checks`] and its like), the checks that need only what a finished run
+//! along x left behind, or what was read of its steps, share that run (`Shared`).
 //!
 //! The checks that compare with an exact solution come with the system's references, and set up
 //! their own runs: moved correctly, the observed order and the error ceiling for linear
 //! advection (`crate::advection`, which also runs every check a combination's properties imply),
-//! and Burgers' and Euler's own (`crate::burgers`, `crate::euler`).
+//! and Burgers', Euler's and shallow water's own (`crate::burgers`, `crate::euler`,
+//! `crate::shallow_water`).
 //! The boundary checks follow from the declared boundary types and the system
 //! ([`boundary_checks`]): translation invariance, written once (`symmetry`), and for advection
 //! also the periodic check against its exact solution (`crate::advection`). An outflow boundary,
-//! which only Euler has, selects a check of Euler's own (`crate::euler::exact_checks`).
+//! which the scalar laws do not have, selects a check of the system's own
+//! (`crate::euler::exact_checks`, `crate::shallow_water::exact_checks`).
 //! The self-tests below prove each generic check on a bad scheme that fails it (`schemes`,
-//! `godunov`, `rusanov`), on upwind, which passes every check for advection, on Godunov's method,
-//! which passes every check for Burgers, and on Rusanov's, which passes every check for Euler.
+//! `godunov`, `rusanov`, `hydrostatic`), on upwind, which passes every check for advection, on
+//! Godunov's method, which passes every check for Burgers, on Rusanov's, which passes every check
+//! for Euler, and on Rusanov's with hydrostatic reconstruction, which passes every check for
+//! shallow water.
 //! The shift scheme, upwind at ν = 1, passes every generic check
 //! but the step count, whose limit it breaks by stepping at ν = 1. `crate::advection` proves the
 //! rest.
@@ -54,13 +64,17 @@ pub(crate) mod contracts;
 pub(crate) mod euler;
 #[cfg(test)]
 pub(crate) mod godunov;
+#[cfg(test)]
+pub(crate) mod hydrostatic;
 pub(crate) mod invariants;
+pub(crate) mod lake;
 #[cfg(test)]
 pub(crate) mod plm;
 #[cfg(test)]
 pub(crate) mod rusanov;
 #[cfg(test)]
 pub(crate) mod schemes;
+pub(crate) mod shallow_water;
 pub(crate) mod steps;
 pub(crate) mod symmetry;
 
@@ -70,11 +84,12 @@ use base::index::CellCount;
 
 use self::contracts::{Advected, Contract, Stepped, Total};
 use self::euler::SteppedEuler;
+use self::shallow_water::SteppedShallowWater;
 use self::steps::Stride;
 use crate::advection;
 use crate::contract::{
     Axis, Boundary, BurgersScheme, EulerInitial, EulerScheme, Initial, InitialAverages, Method,
-    Problem, Properties, Scheme, System,
+    Problem, Properties, Scheme, ShallowWaterInitial, ShallowWaterScheme, System,
 };
 
 /// The speeds of every run: |a| = 1, both signs, as the thresholds assume (`crate::thresholds`).
@@ -86,14 +101,17 @@ pub const CELLS_COARSEST: u32 = 32;
 /// A check that properties can select.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Check {
-    /// Every cell average and the wave-speed bound of every run are finite, and for Burgers and
-    /// Euler the time of every step.
+    /// Every cell average and the wave-speed bound of every run are finite, and for Burgers, Euler
+    /// and shallow water the time of every step.
     Finite,
-    /// Every cell average of every state has a density and a pressure above 0. For Euler.
+    /// Every cell average of every state has a density and a pressure above 0 for Euler, and a
+    /// depth above 0 for shallow water.
     Admissible,
     /// The total Σ Ū Δx of each conserved variable changes, beside what flows in at the ends, by
     /// no more than the round-off of the steps taken, which the system and the method's stages
-    /// set.
+    /// set. Two kinds of total are not held, both of shallow water over a bed that is not flat: the
+    /// normal momentum of every run, and all four totals of an outflow run. The bed is held in each
+    /// cell of every run.
     Conservation {
         /// The scheme's family, which sets the round-off per step.
         method: Method,
@@ -104,17 +122,17 @@ pub enum Check {
     /// Each step of a run but the last is ν Δx / s, with s the largest signal speed of the state
     /// it starts from, max |ū| or max(|ū| + c), up to round-off from both sides; the last ends
     /// exactly at the time asked for and is no longer; and the scheme counts the steps it takes.
-    /// For Burgers and Euler.
+    /// For Burgers, Euler and shallow water.
     StepRule,
     /// Two runs of the same problem agree bitwise.
     Determinism,
     /// The problem reflected about x = ½ gives the reflected averages, bitwise: with the speed
     /// reversed for advection, with the data negated and the averages compared negated for
-    /// Burgers, and with only the normal momentum so for Euler.
+    /// Burgers, and with only the normal momentum so for Euler and shallow water.
     MirrorSymmetry,
     /// The problem along x, y and z gives the same averages, bitwise, on a scheme that reports
-    /// its N cells along the problem's axis and one along each other axis. Euler's momentum turns
-    /// with the axes.
+    /// its N cells along the problem's axis and one along each other axis. The momentum of Euler
+    /// and of shallow water turns with the axes, shallow water's between x and y only.
     Rotation,
     /// No average leaves the range of the initial data by more than round-off.
     MaximumPrinciple {
@@ -129,8 +147,14 @@ pub enum Check {
     },
     /// The scheme's wave-speed bound is at least the true largest wave speed: |a| for advection,
     /// and in each step the largest signal speed of the state the step starts from, |ū| for
-    /// Burgers and |ū| + c for Euler.
+    /// Burgers and |ū| + c for Euler and shallow water.
     WaveSpeedBound,
+    /// Still water with a level surface over a bed that is not flat stays at rest, up to round-off
+    /// that grows with the steps. For a shallow water scheme that claims to be well balanced.
+    LakeAtRest {
+        /// The scheme's family, which sets the round-off per step.
+        method: Method,
+    },
     /// The entropy Σ ½ ū² Δx of a Burgers run grows by no more than round-off in any step, and
     /// never exceeds the initial entropy by more than round-off, as a monotone scheme's does not
     /// grow at all in exact arithmetic (Crandall and Majda 1980).
@@ -169,26 +193,28 @@ impl Check {
     /// report lists them.
     ///
     /// The systems share all but a few: advection's steps are held to their count, and those of
-    /// Burgers and Euler to the step rule. Burgers adds entropy decay. Euler adds admissible
-    /// states and has no maximum principle and no total variation to bound.
+    /// the others to the step rule. Burgers adds entropy decay. Euler and shallow water add
+    /// admissible states and have no maximum principle and no total variation to bound. Shallow
+    /// water adds the lake at rest.
     #[must_use]
     pub fn generic(system: System, method: Method) -> Box<[Self]> {
         let states: &[Self] = match system {
             System::Advection | System::Burgers => &[],
-            System::Euler => &[Self::Admissible],
+            System::Euler | System::ShallowWater => &[Self::Admissible],
         };
         let steps = match system {
             System::Advection => Self::StepCount,
-            System::Burgers | System::Euler => Self::StepRule,
+            System::Burgers | System::Euler | System::ShallowWater => Self::StepRule,
         };
         let scalar: &[Self] = match system {
             System::Advection | System::Burgers => {
                 &[Self::MaximumPrinciple { method }, Self::TotalVariation { method }]
             }
-            System::Euler => &[],
+            System::Euler | System::ShallowWater => &[],
         };
-        let entropy: &[Self] = match system {
+        let own: &[Self] = match system {
             System::Burgers => &[Self::EntropyDecay { method }],
+            System::ShallowWater => &[Self::LakeAtRest { method }],
             System::Advection | System::Euler => &[],
         };
         let shared = [
@@ -198,7 +224,7 @@ impl Check {
             Self::MirrorSymmetry,
             Self::Rotation,
         ];
-        let checks = [&[Self::Finite], states, &shared, scalar, &[Self::WaveSpeedBound], entropy]
+        let checks = [&[Self::Finite], states, &shared, scalar, &[Self::WaveSpeedBound], own]
             .concat()
             .into_boxed_slice();
         assert_eq!(checks.first(), Some(&Self::Finite), "finite first runs first");
@@ -227,6 +253,7 @@ impl Check {
             Self::TotalVariation { .. } => "total-variation",
             Self::WaveSpeedBound => "wave-speed-bound",
             Self::EntropyDecay { .. } => "entropy-decay",
+            Self::LakeAtRest { .. } => "lake-at-rest",
             Self::MovedCorrectly => "moved-correctly",
             Self::Order { .. } => "order",
             Self::ErrorCeiling { .. } => "error-ceiling",
@@ -251,7 +278,7 @@ impl fmt::Display for Check {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     /// The check that failed. A value that is not finite fails [`Check::Finite`] whichever check
-    /// ran, and an Euler state that is not admissible [`Check::Admissible`].
+    /// ran, and an Euler or shallow water state that is not admissible [`Check::Admissible`].
     pub check: Check,
     /// The run and the values that failed it, on one line.
     pub message: String,
@@ -265,7 +292,7 @@ impl fmt::Display for Failure {
 
 /// The initial data of one profile at every resolution, and the time each run ends at.
 ///
-/// The data is a scalar law's [`Initial`], or [`EulerInitial`].
+/// The data is a scalar law's [`Initial`], [`EulerInitial`] or [`ShallowWaterInitial`].
 #[derive(Clone, Debug)]
 pub struct Case<I = Initial> {
     /// The profile's name in an `ERROR` line, such as `pulse`.
@@ -342,6 +369,9 @@ impl<I: InitialAverages> Case<I> {
 /// law. So a system of several variables that claims to be TVD or monotone is refused, with an
 /// `ERROR` line, rather than left without the checks it claims.
 ///
+/// A shallow water scheme that claims to be well balanced also keeps a lake at rest. No other
+/// system has a bed, so such a claim for one is refused alike.
+///
 /// Two claims of a scalar law are refused too. A monotone scheme is TVD (Harten 1983), so a
 /// monotone claim without TVD is inconsistent. A monotone scheme is at most first order (Harten,
 /// Hyman and Lax, Comm. Pure Appl. Math. 29, 1976), so properties that claim both are refused.
@@ -353,6 +383,10 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
         variables == 1 || !(properties.tvd || properties.monotone),
         "ERROR properties: {system} has {variables} variables, and no scheme for a system is \
          proven TVD or monotone, so a row for it claims neither",
+    );
+    assert!(
+        system == System::ShallowWater || !properties.well_balanced,
+        "ERROR properties: {system} has no bed, so a row for it cannot claim to be well balanced",
     );
     assert!(
         !properties.monotone || properties.tvd,
@@ -369,7 +403,10 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
             let bounds_variation =
                 matches!(check, Check::MaximumPrinciple { .. } | Check::TotalVariation { .. });
             let decays_entropy = matches!(check, Check::EntropyDecay { .. });
-            (!bounds_variation || properties.tvd) && (!decays_entropy || properties.monotone)
+            let keeps_lakes = matches!(check, Check::LakeAtRest { .. });
+            (!bounds_variation || properties.tvd)
+                && (!decays_entropy || properties.monotone)
+                && (!keeps_lakes || properties.well_balanced)
         })
         .collect();
     assert!(selected.contains(&Check::Finite), "every selection checks finite values first");
@@ -388,11 +425,12 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
 /// Linear advection's also gets the periodic check, its pulse moved across x = 0 against its
 /// exact shift (`crate::advection`). Burgers' gets no such check of its own, since its moved
 /// correctly already holds each Riemann problem, each with a wave at x = 0, against its exact
-/// solution (`crate::burgers`). Euler's gets translation invariance alone.
+/// solution (`crate::burgers`). Euler's and shallow water's get translation invariance alone.
 ///
-/// Euler's outflow boundary selects no [`Check`]: its check compares with the exact Riemann
-/// solution, so it is one of Euler's own, `crate::euler::EulerCheck::Outflow`, which
-/// `crate::euler::exact_checks` selects for every row that declares the boundary.
+/// Euler's and shallow water's outflow boundary selects no [`Check`]: its check compares with the
+/// exact Riemann solution, so it is one of the system's own, `crate::euler::EulerCheck::Outflow`
+/// or `crate::shallow_water::ShallowWaterCheck::Outflow`, which the system's `exact_checks` selects
+/// for every row that declares the boundary.
 ///
 /// # Panics
 ///
@@ -408,10 +446,10 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
                 (Boundary::Periodic, System::Advection) => {
                     &[Check::Periodic, Check::TranslationInvariance]
                 }
-                (Boundary::Periodic, System::Burgers | System::Euler) => {
+                (Boundary::Periodic, System::Burgers | System::Euler | System::ShallowWater) => {
                     &[Check::TranslationInvariance]
                 }
-                (Boundary::Outflow, System::Euler) => &[],
+                (Boundary::Outflow, System::Euler | System::ShallowWater) => &[],
                 (Boundary::Outflow, system @ (System::Advection | System::Burgers)) => {
                     unreachable!("ERROR properties: no check of an outflow boundary for {system}")
                 }
@@ -436,8 +474,8 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
 ///
 /// # Panics
 ///
-/// If `check` is one of the other systems' own: [`Check::Admissible`], [`Check::StepRule`] or
-/// [`Check::EntropyDecay`].
+/// If `check` is one of the other systems' own: [`Check::Admissible`], [`Check::StepRule`],
+/// [`Check::EntropyDecay`] or [`Check::LakeAtRest`].
 ///
 /// # Errors
 ///
@@ -469,7 +507,10 @@ fn run_check_sharing<S: Scheme>(
         | Check::MaximumPrinciple { .. }
         | Check::TotalVariation { .. }
         | Check::TranslationInvariance => run_shared::<Advected<S>>(check, cases, shared),
-        Check::Admissible | Check::StepRule | Check::EntropyDecay { .. } => {
+        Check::Admissible
+        | Check::StepRule
+        | Check::EntropyDecay { .. }
+        | Check::LakeAtRest { .. } => {
             unreachable!("{check} is not a check of linear advection")
         }
     };
@@ -482,7 +523,8 @@ fn run_check_sharing<S: Scheme>(
 /// # Panics
 ///
 /// If `check` is one of linear advection's own, the step count and the checks against its exact
-/// solution, the periodic check included, or Euler's [`Check::Admissible`].
+/// solution, the periodic check included, or another system's: [`Check::Admissible`] or
+/// [`Check::LakeAtRest`].
 ///
 /// # Errors
 ///
@@ -512,6 +554,7 @@ fn run_burgers_check_sharing<S: BurgersScheme>(
         | Check::TotalVariation { .. }
         | Check::TranslationInvariance => run_shared::<Stepped<S>>(check, cases, shared),
         Check::Admissible
+        | Check::LakeAtRest { .. }
         | Check::StepCount
         | Check::MovedCorrectly
         | Check::Order { .. }
@@ -528,8 +571,8 @@ fn run_burgers_check_sharing<S: BurgersScheme>(
 ///
 /// # Panics
 ///
-/// If `check` is not one of Euler's: a check of the scalar laws alone, or one against an exact
-/// solution. If [`Check::TranslationInvariance`] gets no periodic case.
+/// If `check` is not one of Euler's: a check of the scalar laws alone, one against an exact
+/// solution, or [`Check::LakeAtRest`]. If [`Check::TranslationInvariance`] gets no periodic case.
 ///
 /// # Errors
 ///
@@ -563,10 +606,65 @@ fn run_euler_check_sharing<S: EulerScheme>(
         | Check::MaximumPrinciple { .. }
         | Check::TotalVariation { .. }
         | Check::EntropyDecay { .. }
+        | Check::LakeAtRest { .. }
         | Check::MovedCorrectly
         | Check::Order { .. }
         | Check::ErrorCeiling { .. }
         | Check::Periodic => unreachable!("{check} is not a check of the Euler equations"),
+    };
+    verified(check, outcome)
+}
+
+/// Runs `check` on the shallow water scheme type `S` for every case and resolution, stopping at
+/// its first failure.
+///
+/// [`Check::LakeAtRest`] sets up its own runs and does not read `cases`.
+///
+/// # Panics
+///
+/// If `check` is not one of shallow water's: a check of the scalar laws alone, or one against an
+/// exact solution. If [`Check::TranslationInvariance`] gets no periodic case, or
+/// [`Check::Conservation`] none but outflow runs over beds that are not flat.
+///
+/// # Errors
+///
+/// The [`Failure`] of the first run that fails the check; [`Check::Finite`] if a run produced a
+/// value that is not finite, or [`Check::Admissible`] if one produced a depth h ≤ 0.
+pub fn run_shallow_water_check<S: ShallowWaterScheme>(
+    check: Check,
+    cases: &[Case<ShallowWaterInitial>],
+) -> Result<(), Failure> {
+    run_shallow_water_check_sharing::<S>(check, cases, &mut Shared::new(cases, 1))
+}
+
+/// [`run_shallow_water_check`], with the runs that the report's checks share.
+fn run_shallow_water_check_sharing<S: ShallowWaterScheme>(
+    check: Check,
+    cases: &[Case<ShallowWaterInitial>],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
+    assert!(!cases.is_empty(), "{check} runs on at least one case");
+    let outcome = match check {
+        Check::Admissible => shallow_water::admissible::<S>(cases, shared),
+        Check::Conservation { method } => shallow_water::conservation::<S>(cases, method, shared),
+        Check::LakeAtRest { method } => lake::at_rest::<S>(method),
+        Check::StepRule => steps::step_rule::<SteppedShallowWater<S>>(cases, shared),
+        Check::WaveSpeedBound => steps::wave_speed_bound::<SteppedShallowWater<S>>(cases, shared),
+        Check::Finite
+        | Check::Determinism
+        | Check::MirrorSymmetry
+        | Check::Rotation
+        | Check::TranslationInvariance => {
+            run_shared::<SteppedShallowWater<S>>(check, cases, shared)
+        }
+        Check::StepCount
+        | Check::MaximumPrinciple { .. }
+        | Check::TotalVariation { .. }
+        | Check::EntropyDecay { .. }
+        | Check::MovedCorrectly
+        | Check::Order { .. }
+        | Check::ErrorCeiling { .. }
+        | Check::Periodic => unreachable!("{check} is not a check of the shallow water equations"),
     };
     verified(check, outcome)
 }
@@ -598,6 +696,7 @@ fn run_shared<C: Contract>(
         | Check::StepRule
         | Check::WaveSpeedBound
         | Check::EntropyDecay { .. }
+        | Check::LakeAtRest { .. }
         | Check::MovedCorrectly
         | Check::Order { .. }
         | Check::ErrorCeiling { .. }
@@ -707,6 +806,23 @@ pub fn run_euler_checks<S: EulerScheme>(checks: &[Check], cases: &[Case<EulerIni
     let failures: Box<[Failure]> = checks
         .iter()
         .filter_map(|check| run_euler_check_sharing::<S>(*check, cases, &mut shared).err())
+        .collect();
+    Report { failures }
+}
+
+/// Runs each of `checks` on the shallow water scheme type `S` for every case, and reports every
+/// failure.
+#[must_use]
+pub fn run_shallow_water_checks<S: ShallowWaterScheme>(
+    checks: &[Check],
+    cases: &[Case<ShallowWaterInitial>],
+) -> Report {
+    assert!(!checks.is_empty(), "a report runs at least one check");
+    assert!(!cases.is_empty(), "a report runs at least one case");
+    let mut shared = Shared::new(cases, 1);
+    let failures: Box<[Failure]> = checks
+        .iter()
+        .filter_map(|check| run_shallow_water_check_sharing::<S>(*check, cases, &mut shared).err())
         .collect();
     Report { failures }
 }
@@ -844,7 +960,7 @@ pub(crate) fn describe(problem: &Problem<'_>, label: &str) -> String {
 }
 
 /// Calls `body` for every case, initial resolution and run of the contract `C` along x (both
-/// signs of the speed for advection, one run for Burgers and Euler), with the run's place among
+/// signs of the speed for advection, one run for each other system), with the run's place among
 /// the `shared` ones ([`finished`]), stopping at the first failure.
 pub(crate) fn each_run<C, F>(
     cases: &[Case<C::Initial>],

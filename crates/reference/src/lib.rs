@@ -4,15 +4,18 @@
 //! before the feature it tests, and is written by a different agent session from the one
 //! implementing that feature. The modules hold the references of milestone M0
 //! (`docs/exec-plans/active/m0-advection/plan.md`), for Burgers' equation of M1
-//! (`docs/exec-plans/active/m1-burgers/plan.md`) and for the Euler equations of M2
-//! (`docs/exec-plans/active/m2-euler/plan.md`):
+//! (`docs/exec-plans/active/m1-burgers/plan.md`), for the Euler equations of M2
+//! (`docs/exec-plans/active/m2-euler/plan.md`) and, so far without the steady flow over a bump and
+//! the wave on a slope, for the shallow water equations of M3
+//! (`docs/exec-plans/active/m3-shallow-water/plan.md`):
 //!
 //! - [`thresholds`]: every test tolerance, as a documented constant;
 //! - [`contract`]: one contract per equation system (ADR-0042): the [`contract::Scheme`] trait that
 //!   a scheme of linear advection implements and the [`contract::Problem`] that a check sets up for
 //!   it, Burgers' [`contract::BurgersScheme`] and [`contract::BurgersProblem`], Euler's
-//!   [`contract::EulerScheme`] and [`contract::EulerProblem`], and the [`contract::Properties`]
-//!   that a combination declares;
+//!   [`contract::EulerScheme`] and [`contract::EulerProblem`], shallow water's
+//!   [`contract::ShallowWaterScheme`] and [`contract::ShallowWaterProblem`], and the
+//!   [`contract::Properties`] that a combination declares;
 //! - [`combinations`]: the table of the combinations that the configuration can select, one row
 //!   each with its properties;
 //! - [`checks`]: the generic checks that the declared properties select, from the invariants and
@@ -30,7 +33,10 @@
 //!   averages for seven problems, five of them Toro's tests, the exact cell averages of three
 //!   smooth waves ([`euler::smooth`]), and the checks against them of milestone M2: moved
 //!   correctly, the shock position and the outflow boundary on Riemann problems, and the observed
-//!   order and the error ceiling on the smooth waves.
+//!   order and the error ceiling on the smooth waves;
+//! - [`shallow_water`]: the exact solution of the Riemann problem of the shallow water equations
+//!   over a flat bed and its cell averages for five problems, and the checks against them of
+//!   milestone M3: moved correctly, the shock position and the outflow boundary.
 //!
 //! Manufactured solutions and reference data are planned to live here too. Every reference is to be
 //! anchored to something outside the agent swarm, such as published tables (Toro), generated source
@@ -53,4 +59,5 @@ pub mod checks;
 pub mod combinations;
 pub mod contract;
 pub mod euler;
+pub mod shallow_water;
 pub mod thresholds;

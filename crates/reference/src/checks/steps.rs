@@ -1,9 +1,10 @@
 //! The checks that read every step of a run, for the systems whose speed is their state's: the
 //! step rule and the wave-speed bound (ADR-0007, the invariants tier).
 //!
-//! The signal speed of Burgers' equation is |u| and that of the Euler equations |u| + c, so the
-//! time step ν Δx / s, with s the largest over the cells, and the true largest wave speed change
-//! from step to step. These checks judge the steps of a run that is driven one step at a time
+//! The signal speed of Burgers' equation is |u| and that of the Euler and of the shallow water
+//! equations |u| + c, each with its own c, so the time step ν Δx / s, with s the largest over the
+//! cells, and the true largest wave speed change from step to step. These checks judge the steps of
+//! a run that is driven one step at a time
 //! ([`Stepwise::step`]): the report's shared run if a check has finished it (`super::Shared`), else
 //! one of their own. They judge each step by the state it starts from, which the driver reads
 //! before the step, never by what the scheme reports about it. They are written once, over
@@ -23,7 +24,7 @@ pub(crate) const STEP_LIMIT: u32 = 1 << 20;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Stride {
     /// The largest signal speed s of the averages the step started from: the true largest wave
-    /// speed, max |ū| for Burgers and max(|ū| + c) for Euler.
+    /// speed, max |ū| for Burgers and max(|ū| + c) for Euler and shallow water.
     pub(crate) speed: f64,
     /// How far below `speed` a correct scheme's own value of it may lie by round-off: 0 for
     /// Burgers, whose maximum is exact.
@@ -57,8 +58,8 @@ pub(crate) trait Stepwise: Contract {
     /// # Errors
     ///
     /// A [`Check::Finite`] failure, naming `check` and the run `context`, if an average, the time
-    /// or the wave-speed bound after the step is not finite; for Euler, a [`Check::Admissible`]
-    /// one if a cell is not admissible.
+    /// or the wave-speed bound after the step is not finite; for Euler and shallow water, a
+    /// [`Check::Admissible`] one if a cell is not admissible.
     fn step(&mut self, time: f64, check: Check, context: &str) -> Result<Stride, Failure>;
 
     /// The scheme's time, finite: [`Stepwise::step`] fails a time that is not.
@@ -201,10 +202,10 @@ fn judge_strides<C: Stepwise>(
 
 /// Each step but the last is ν Δx / s of the state it starts from, τ = ν / (N s), with s its
 /// largest signal speed, within 4ε (τ + t) from both sides, with t the time it ends at
-/// (`crate::thresholds::STEP_RULE_ROUNDING`), and for Euler the round-off of s beside it
-/// ([`Stride::full_slack`]). The last ends exactly at the end time and is at most as much longer
-/// than τ. Every step advances the time and none passes the end, the scheme counts each step it
-/// takes once, and the run reaches the end time.
+/// (`crate::thresholds::STEP_RULE_ROUNDING`), and for Euler and shallow water the round-off of s
+/// beside it ([`Stride::full_slack`]). The last ends exactly at the end time and is at most as much
+/// longer than τ. Every step advances the time and none passes the end, the scheme counts each step
+/// it takes once, and the run reaches the end time.
 ///
 /// The lower bound catches a step shorter than the rule, which would raise the step count, and
 /// with it the margins that grow with the count; the upper bound a step longer than the CFL
@@ -271,7 +272,8 @@ fn stride_verdict(stride: Stride, end_time: f64, speed: &str) -> Result<(), Stri
 
 /// In each step, the scheme's wave-speed bound is at least the largest signal speed of the state
 /// the step starts from, which `reference` reads from the averages before the step: exactly for
-/// Burgers, and up to the round-off of that speed for Euler ([`Stride::speed_slack`]).
+/// Burgers, and up to the round-off of that speed for Euler and shallow water
+/// ([`Stride::speed_slack`]).
 pub(super) fn wave_speed_bound<C: Stepwise>(
     cases: &[Case<C::Initial>],
     shared: &mut Shared,

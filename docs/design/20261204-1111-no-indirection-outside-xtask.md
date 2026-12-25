@@ -9,6 +9,8 @@
   in tidy's exception table, each of which an ADR names.
 - Changed: 2026-12-22, #1113, ruled by the maintainer: the first item of Consequences names
   both exceptions, and the rule's module doc for a limit that this ADR did not count
+- Changed: 2026-12-25, #1300, ruled by the maintainer: the first item of
+  Consequences, why the lint would miss a cycle through one of the exceptions
 
 ## Context
 
@@ -86,9 +88,10 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   of `xtask/src/tidy/rust_source.rs`, such as a `dyn` that only a coercion introduces. In
   `#[cfg(test)]` modules, which `cargo xtask dylint` checks too (`--all-targets`), the gap stays
   open. The two exceptions, in `apps/taskui` (point 4) and `apps/viewer` (ADR-20261222-0904),
-  each hand a `dyn` value to gpui, which calls it; a cycle through one would cross crates, which
-  the lint does not follow in any case. Dylint skips `taskui` and `viewer` until the lints move
-  to a newer nightly (ADR-20261203-0900, ADR-20261217-0002, point 4).
+  each hand a `dyn` value to gpui, which calls it; the lint would miss a cycle through one,
+  because it does not follow a call back from another crate that goes through `dyn`. Dylint skips
+  `taskui` and `viewer` until the lints move to a newer nightly (ADR-20261203-0900,
+  ADR-20261217-0002, point 4).
 - **Known gap: `xtask`.** Cycles through `dyn Trait` and stored function pointers in `xtask` are
   still missed by `nami_recursion`, whose module doc lists them as known gaps. `xtask` holds 57
   such types outside `#[cfg(test)]` modules (2026-12-04). The code owner chose this scope.

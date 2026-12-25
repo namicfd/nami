@@ -12,13 +12,13 @@
 
 use base::index::CellCount;
 
-use super::contracts::{Contract, Reading, Total, Variable};
+use super::contracts::{Contract, Reading, Total, Variable, far_cells_of, reach_per_step};
 use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive_through};
 use super::symmetry::Comparison;
 use super::{Case, Check, Failure, Shared, each_run, finished};
 use crate::contract::{
-    Axis, Boundary, Courant, EulerInitial, EulerProblem, EulerScheme, EulerVariable, Method,
-    System, euler_row, pressure,
+    Axis, Boundary, Courant, EulerInitial, EulerProblem, EulerScheme, EulerVariable, System,
+    euler_row, pressure,
 };
 use crate::thresholds::{COURANT_NUMBER, EULER_SPEED_ROUNDING};
 
@@ -246,32 +246,11 @@ fn inadmissible_cell(averages: &[f64], axis: Axis, gamma: f64) -> Option<String>
     })
 }
 
-/// The number of cells at each end of the axis, the lesser of the two, that hold the same
-/// averages as the end cell, bit for bit, in every variable: the far states.
+/// The cells at each end of the axis that hold the far state ([`far_cells_of`]).
 fn far_cells(averages: &[f64]) -> u32 {
-    let cells = cells_in_frame(averages, Axis::AlongX);
-    let bits = |cell: &[f64; 5]| cell.map(f64::to_bits);
-    let (Some(first), Some(last)) = (cells.first(), cells.last()) else {
-        unreachable!("a run has at least one cell")
-    };
-    let low = cells.iter().take_while(|cell| bits(cell) == bits(first)).count();
-    let high = cells.iter().rev().take_while(|cell| bits(cell) == bits(last)).count();
-    let far = CellCount::from_usize(if low < high { low } else { high }).value();
+    let far = far_cells_of(averages, System::Euler);
     assert!(far >= 1, "the end cell holds its own averages");
     far
-}
-
-/// The cells that data can cross in one step of `method`: per stage one for donor cell, whose face
-/// flux reads the cell on each side, and two for PLM, whose slopes read one cell more.
-fn reach_per_step(method: Method) -> u32 {
-    let reach = match method {
-        Method::DonorCellForwardEuler => 1,
-        Method::Plm { .. } => 2,
-    };
-    let crossed = reach * u32::from(method.stages());
-    assert!(crossed >= 1, "a step reads the neighbouring cells");
-    assert!(crossed <= 6, "two cells in each of at most three stages");
-    crossed
 }
 
 /// The averages of `scheme`, the five variables in the order of [`EulerVariable::ALL`].
@@ -533,7 +512,10 @@ impl<S: EulerScheme> Contract for SteppedEuler<S> {
         assert!(energy > 0.0, "a gas has energy");
         let totals = scales.iter().zip(self.filling);
         totals
-            .map(|(scale, rate)| Total { scale: cells * scale, inflow: cells * (time * rate) })
+            .map(|(scale, rate)| Total {
+                scale: cells * scale,
+                inflow: Some(cells * (time * rate)),
+            })
             .collect()
     }
 }

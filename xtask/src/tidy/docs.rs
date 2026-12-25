@@ -212,11 +212,13 @@ pub(crate) fn check_adr_number(
 /// comes before the first line.
 ///
 /// The style guide's own rule, `review-ratchet`, is reported from here too, with frontmatter or
-/// without.
+/// without, and so is `glossary`, the rule of `docs/glossary.md`.
 pub(crate) fn check_markdown_title(relative: &Path, text: &str) -> Vec<Violation> {
     assert!(relative.is_relative(), "the path is relative to the root");
     if has_frontmatter(text) {
-        return review_ratchet(relative, text);
+        let mut violations = review_ratchet(relative, text);
+        violations.extend(check_glossary(relative, text));
+        return violations;
     }
     let is_fixture = text.lines().next().and_then(super::fixture_virtual_path).is_some();
     let first = if is_fixture { 2 } else { 1 };
@@ -237,7 +239,76 @@ pub(crate) fn check_markdown_title(relative: &Path, text: &str) -> Vec<Violation
         violations.push(Violation::new(relative, number, "markdown-title", message));
     }
     violations.extend(review_ratchet(relative, text));
+    violations.extend(check_glossary(relative, text));
     violations
+}
+
+/// An entry of the glossary: a heading `## <term>` and the text below it.
+struct GlossaryEntry {
+    /// The number of the heading's line, from 1.
+    line: u32,
+    /// The term in lower case, as the entries are compared.
+    term: String,
+    /// Whether text stands below the heading, before the next one.
+    is_defined: bool,
+}
+
+/// The rule `glossary` (`TIGER_STYLE.md`, Naming): `docs/glossary.md` has one entry per term, each
+/// with a definition, in alphabetical order. The row of the rule says how an entry is read.
+fn check_glossary(relative: &Path, text: &str) -> Vec<Violation> {
+    assert!(relative.is_relative(), "the path is relative to the root");
+    if relative != Path::new("docs/glossary.md") {
+        return Vec::new();
+    }
+    let entries = glossary_entries(text);
+    let mut violations = Vec::new();
+    if entries.is_empty() {
+        let message = "the glossary defines no term; write each one as a heading `## <term>` with \
+                       its definition below (TIGER_STYLE.md, Naming)";
+        violations.push(Violation::new(relative, 0, "glossary", message));
+    }
+    for (index, entry) in entries.iter().enumerate() {
+        let term = &entry.term;
+        let mut report = |message: String| {
+            violations.push(Violation::new(relative, entry.line, "glossary", message));
+        };
+        if !entry.is_defined {
+            report(format!(
+                "`{term}` has no definition; write its one meaning below the heading, and where \
+                 it is written down (TIGER_STYLE.md, Naming)"
+            ));
+        }
+        let mut earlier = entries.iter().take(index);
+        if let Some(first) = earlier.clone().find(|other| other.term == *term) {
+            report(format!(
+                "`{term}` is already defined at line {}; a word has one meaning, so keep one \
+                 entry (TIGER_STYLE.md, Naming)",
+                first.line
+            ));
+        } else if let Some(previous) = earlier.next_back().filter(|other| other.term > *term) {
+            report(format!(
+                "`{term}` stands after `{}`; move the entry to its place in alphabetical order \
+                 (TIGER_STYLE.md, Naming)",
+                previous.term
+            ));
+        }
+    }
+    violations
+}
+
+/// The entries of the glossary `text`, in the order of their lines.
+fn glossary_entries(text: &str) -> Vec<GlossaryEntry> {
+    let mut entries: Vec<GlossaryEntry> = Vec::new();
+    for (line, number) in text.lines().zip(1_u32..) {
+        if let Some(heading) = line.strip_prefix("## ") {
+            let term = heading.trim().to_lowercase();
+            entries.push(GlossaryEntry { line: number, term, is_defined: false });
+        } else if let Some(entry) = entries.last_mut() {
+            entry.is_defined |= !line.trim().is_empty() && !line.starts_with('#');
+        }
+    }
+    assert!(entries.is_sorted_by_key(|entry| entry.line), "the lines are read in order");
+    entries
 }
 
 /// The rule `review-ratchet` (ADR-0033, point 10): the style guide has at most as many `[review]`
@@ -456,11 +527,6 @@ const ABSENT_PATHS: &[AbsentPath] = &[
         path: "docs/design/index",
         cited_in: CitedIn::Records,
         reason: "an alternative that ADR-20261201-1517 turned down",
-    },
-    AbsentPath {
-        path: "docs/glossary.md",
-        cited_in: CitedIn::Everywhere,
-        reason: "planned: the row `glossary` of `registry::PLANNED`",
     },
     AbsentPath { path: "docs/learnings", cited_in: CitedIn::Records, reason: "retired (ADR-0021)" },
     AbsentPath {
@@ -1458,6 +1524,38 @@ mod tests {
         assert_eq!(tag_count, first, "the firing fixture holds one tag more than is allowed");
         let explained = format!("# A\n\n{}\n## B\n", "`[review]`\n".repeat(first));
         assert_eq!(check(style_guide, &explained), Vec::new(), "before the first section");
+    }
+
+    // Goal: the glossary defines each term once, in alphabetical order, whatever the case of its
+    // letters. A second entry, one out of place, one without a definition and a glossary without
+    // entries are each reported, and other documents are not read. Method: the lines reported,
+    // and what the messages name.
+    #[test]
+    fn glossary_defines_each_term_once() {
+        let check = |text: &str| {
+            let found = super::check_markdown_title(Path::new("docs/glossary.md"), text);
+            assert_eq!(rules(&found), vec!["glossary"; found.len()], "one rule");
+            found
+        };
+        let lines = |text: &str| -> Vec<u32> { check(text).iter().map(|one| one.line).collect() };
+        let good = "# G\n\nProse.\n\n## block\n\nA.\n\n## block face\n\nB.\n\n## Flux\n\nC.\n";
+        assert_eq!(lines(good), Vec::<u32>::new(), "sorted, each once, whatever the case");
+        let twice = check("# G\n\n## cell\nA.\n## Cell\nB.\n");
+        assert_eq!(twice.len(), 1, "a second entry is one report: {twice:?}");
+        assert_eq!(twice[0].line, 5, "the second entry is the one reported");
+        assert!(twice[0].message.contains("already defined at line 3"), "{}", twice[0].message);
+        assert_eq!(lines("# G\n\n## a\nA.\n## b\nB.\n## a\nA.\n"), [7], "apart, still twice");
+        let unsorted = check("# G\n\n## row\nA.\n## block\nB.\n## cell\nC.\n");
+        assert_eq!(unsorted.len(), 1, "only the entry out of place: {unsorted:?}");
+        assert_eq!(unsorted[0].line, 5, "the entry after a later term");
+        assert!(unsorted[0].message.contains("`block` stands after `row`"), "names both");
+        assert_eq!(lines("# G\n\n## a\n\n## b\n### c\n\n## d\nD.\n"), [3, 5], "no definition");
+        assert_eq!(lines("# G\n\n## a\n"), [3], "no definition at the end");
+        assert_eq!(lines("# G\n\nProse.\n"), [0], "no entry");
+        let after_frontmatter = "---\nname: g\n---\n\n# G\n\n## b\nB.\n## a\nA.\n";
+        assert_eq!(lines(after_frontmatter), [9], "frontmatter exempts from `markdown-title` only");
+        let other = super::check_markdown_title(Path::new("docs/a.md"), "# A\n\n## b\n## a\n");
+        assert_eq!(other, Vec::new(), "another document");
     }
 
     // Goal: a directory lists as sorted relative paths, and a missing directory is an error.

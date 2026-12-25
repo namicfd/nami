@@ -699,8 +699,8 @@ Its description says `Part of #545`.
 - **No mold.** `bazel/bazel.sh` no longer adds `-fuse-ld=mold` where the machine has it:
   with `-B` and `PATH` into the tree, which holds no mold, the flag would fail every link.
   Bazel's link actions run the pinned binutils' `ld`.
-- **Known limit:** the wrapper runs the base's `env` and `bash` (and `realpath`, until #1251), which
-  load libraries of the host's, as every wrapper in `bazel/` does.
+- **Known limit:** the wrapper runs the base's `bash` (and `realpath`, until #1251, and `env`, until
+  #1256), which loads libraries of the host's, as every wrapper in `bazel/` does.
 - **C compiles pass Bazel's header check:** the wrapper gives gcc its own and the sysroot's
   header directories by paths below the execution root (`-nostdinc`, `-idirafter`), after
   the caller's, and the toolchain declares them (`cxx_builtin_include_directories`), so that a

@@ -9,11 +9,11 @@ use core::ops::{Index, IndexMut};
 // Widening u32 to usize must be lossless on every target nami supports.
 const _: () = assert!(usize::BITS >= 32, "usize must hold every u32 index");
 
-/// Position of a cell in a field or pencil, counted from zero.
+/// Position of a cell in a field or row, counted from zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CellIndex(u32);
 
-/// Number of cells in a field or pencil.
+/// Number of cells in a field or row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CellCount(u32);
 
@@ -108,6 +108,15 @@ impl CellCount {
 }
 
 /// Read-only view of per-cell values, indexed by [`CellIndex`].
+///
+/// ```
+/// use base::index::{CellCount, CellIndex, CellSlice};
+///
+/// let depths = [1.0, 2.0, 4.0];
+/// let view = CellSlice::new(&depths);
+/// assert_eq!(view.count(), CellCount::new(3), "one value per cell");
+/// assert_eq!(view[CellIndex::new(2)], 4.0, "the third cell's value");
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct CellSlice<'a, T> {
     /// The borrowed values, one per cell: the value of cell `i` is at position `i`.
@@ -142,7 +151,7 @@ impl<'a, T> CellSlice<'a, T> {
         CellCount::from_usize(self.values.len())
     }
 
-    /// Returns the underlying contiguous slice, for pencil sweeps (ADR-0003).
+    /// Returns the underlying contiguous slice, for loops over rows (ADR-0003, ADR-0043).
     #[must_use]
     pub fn as_slice(&self) -> &'a [T] {
         self.values
@@ -164,7 +173,7 @@ impl<'a, T> CellSliceMut<'a, T> {
         CellCount::from_usize(self.values.len())
     }
 
-    /// Returns the underlying contiguous slice, for pencil sweeps (ADR-0003).
+    /// Returns the underlying contiguous slice, for loops over rows (ADR-0003, ADR-0043).
     #[must_use]
     pub fn as_mut_slice(&mut self) -> &mut [T] {
         self.values
@@ -280,8 +289,8 @@ mod tests {
         let _: f64 = view[CellIndex::new(2)];
     }
 
-    // Goal: both views hand out every value in order as one contiguous slice, meant for
-    // pencil sweeps (ADR-0003), and the mutable view counts its cells as the read-only one does.
+    // Goal: both views hand out every value in order as one contiguous slice, meant for loops over
+    // rows (ADR-0003, ADR-0043), and the mutable view counts its cells as the read-only one does.
     #[test]
     fn views_expose_every_cell() {
         let mut values = [1_u32, 2, 3];

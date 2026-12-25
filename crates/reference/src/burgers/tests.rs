@@ -38,6 +38,7 @@ const DONOR_CELL: Properties = Properties {
     formal_order: 1,
     monotone: true,
     tvd: true,
+    well_balanced: false,
     method: Method::DonorCellForwardEuler,
     boundaries: &[Boundary::Periodic],
 };
@@ -291,6 +292,7 @@ fn plm_properties<L: Slope, I: Stages>() -> Properties {
         formal_order: 2,
         monotone: false,
         tvd: true,
+        well_balanced: false,
         method,
         boundaries: &[Boundary::Periodic],
     }
