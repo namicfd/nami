@@ -4,7 +4,8 @@
 - Deciders: maintainer
 - Summary: `nami_recursion` reports a function that drops a value whose type holds more than 5,000
   types (`DROPPED_TYPES_MAX`), and a type whose fields hold more, up from 2,000: one limit for all
-  crates and apps.
+  crates and apps. The same constant bounds the places reached through an argument passed to a
+  function of another crate, so that bound rises from 2,000 to 5,000 too.
 
 ## Context
 
@@ -12,6 +13,13 @@
 runs. The walk is bounded, because the types can grow with every call of a function that calls itself
 with a growing generic argument. A value past the bound is reported: the lint has not shown that
 its drop is free of recursion. No ADR recorded the bound, which was 2,000.
+
+The same constant bounds a second walk, `passed_drops`. A function of another crate may drop what
+an argument passed to it reaches, so the lint walks the places that the argument reaches, also
+through references, raw pointers and `UnsafeCell`s. A place is a type together with how it is
+reached: owned, mutable or shared. So one type can count more than once, and a type that is only
+referenced counts too. A call whose argument reaches as many places as the limit, or more, is
+reported.
 
 The task `lints-nightly-port` makes the dylint lints run on `apps/taskui` and `apps/viewer`, which
 use gpui. gpui's own types, such as `Window`, hold more than 2,000 types, so the lint made 112
@@ -23,12 +31,18 @@ The maintainer ruled on 2026-12-25, in
 2,000 to 5,000, one limit for all crates and apps, recorded in a policy ADR in this PR. Accepted
 loss: a finite type that holds 2,000 to 5,000 types is no longer reported for its size."
 
+The ruling does not mention the second walk. That its bound rises too is part of the loosening that
+this ADR proposes, and the maintainer decides on it by approving the pull request
+(ADR-20261129-1613).
+
 ## Decision
 
-1. **`DROPPED_TYPES_MAX` in `lints/src/recursion.rs` is 5,000.**
+1. **`DROPPED_TYPES_MAX` in `lints/src/recursion.rs` is 5,000,** for the types that a value or a
+   type holds and for the places that a passed argument reaches.
 2. **There is one limit for all crates and apps.** No crate or app has a limit of its own, and none
    is exempt.
-3. **The walk still fails closed.** A value or a type past the limit is reported, as before.
+3. **Both walks still fail closed.** A value, a type or an argument past the limit is reported, as
+   before.
 
 ## Enforcement
 
@@ -41,6 +55,11 @@ changes.
 - **This loosens the lint.** The accepted loss: a finite type that holds 2,000 to 5,000 types is no
   longer reported for its size. The walk of such a type now finishes, so what the lint finds in it
   is reported: a type that holds itself, or a `Drop` impl that leads back to the function.
+- **It loosens the bound on passed arguments too.** The accepted loss there: a call that passes an
+  argument to a function of another crate is no longer reported for the number of places that the
+  argument reaches, if that is at least 2,000 and less than 5,000. That holds even if no type among
+  them holds 2,000 types. The walk of such an argument now finishes, so a `Drop` impl in it that
+  leads back to the function is reported.
 - A type that grows without end passes any limit, so it is still reported.
 - `main` in `lints/ui/recursion_drop_growth.rs` is still reported, but for another callee. The
   search goes by depth, and `widen` now reaches the limit deeper than `climb` reaches a type that
