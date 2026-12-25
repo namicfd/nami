@@ -966,7 +966,8 @@ fn fails_the_order<S: ShallowWaterScheme>(wave: SmoothWave, formal_order: u8, me
 // `a_scheme_that_changes_nothing_fails_on_the_slope_alone` has the one without either. And PLM with
 // minmod, whose shortfall δ is the larger, fails MC's claim on the shear wave, which tells the two
 // second-order ratios apart. The controls pass their own claims
-// (`every_smooth_control_passes_every_check_of_its_properties`).
+// (`every_smooth_control_passes_every_check_of_its_properties` and
+// `every_bed_control_passes_every_check_of_its_properties`).
 #[test]
 fn a_scheme_below_its_claimed_order_fails_the_order_check() {
     for wave in SmoothWave::ALL {
