@@ -227,9 +227,10 @@ Euler only, since shallow water has no axis z:
   because the update adds the axes in the order x, y, z. There the vortex is checked against its
   exact averages only (question 3);
 - **mirror** along each axis;
-- **uniform flow,** in 3D for Euler and in 2D for shallow water: all cells keep the same bits as each
-  other. Under forward Euler and SSP-RK2 these are the initial ones. SSP-RK3's weights ⅓ and ⅔ are
-  rounded, so there each value may move by the bound per stage that M3 derives for a constant bed;
+- **uniform flow,** in 3D for Euler and in 2D for shallow water: all cells keep the same bits as
+  each other. Under forward Euler and SSP-RK2 these are the initial ones. SSP-RK3's weights ⅓ and ⅔
+  are rounded, so there each value may move by the bound per stage that M3 derives for a constant
+  bed;
 - **lake at rest over a hill,** with M3's bound per step and active axis.
 
 From `m4-reference-vortex`:
