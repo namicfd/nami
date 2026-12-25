@@ -437,8 +437,8 @@ pub struct Solver<P: Problem> {
     /// The face fluxes along the active direction, of every block, at the position of the cell
     /// above each face.
     fluxes: Pool,
-    /// The source of every cell of every block, in units of a flux difference. `None` for a
-    /// combination without a source term.
+    /// The source of every interior cell of every block, in units of a flux difference. `None` for
+    /// a combination without a source term.
     sources: Option<Pool>,
     /// The scratch arrays of the flux phase.
     scratch: Scratch,
@@ -1700,6 +1700,7 @@ fn sources_apply<C: Combination>(
 ) {
     assert!(time_step > 0.0, "a source's time step is positive");
     assert_eq!(sources.layout(), state.layout(), "the sources have the state's layout");
+    assert_eq!(sources.taken(), state.taken(), "a block of sources per block of the state");
     for ((_, mut block), (_, source_block)) in state.blocks_mut().zip(sources.blocks()) {
         let coordinates = C::Coordinates::of_block(&block.geometry());
         let layout = block.layout();

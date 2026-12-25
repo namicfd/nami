@@ -59,6 +59,11 @@ pub struct CheckedSource<Conserved> {
 }
 
 /// A source term of the equation system `E`.
+///
+/// It sees the states at a cell's faces and the system's parameters, and not the cell's length, its
+/// position or the time. So it suits a source whose integral over the cell follows from the face
+/// states, as that of a bed's slope does. A source that is given as a density, such as friction or
+/// a constant gravity, needs the cell's length, which the trait does not pass.
 pub trait SourceTerm<E: EquationSystem> {
     /// Whether there is a source. The solver allocates a pool for the source, evaluates it and adds
     /// it only where this is true; it is false for [`NoSource`] alone.
