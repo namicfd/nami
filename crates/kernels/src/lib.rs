@@ -23,5 +23,6 @@ pub mod math;
 pub mod reconstruct;
 pub mod reduce;
 pub mod riemann;
+pub mod shallow_water;
 pub mod system;
 pub mod update;

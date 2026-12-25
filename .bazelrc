@@ -44,6 +44,10 @@ build --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=2
 # The dev profile keeps debug assertions, and with them overflow checks, at every opt-level;
 # rustc turns them off above opt-level 0 unless told, so the dependencies need the flag.
 build --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=on
+# Cargo.toml's `[profile.dev.package.<name>] opt-level = 1` for each crate of crates/ (ADR-0004):
+# the reference suites step real solvers, and take about eight times the CPU at opt-level 0.
+build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Copt-level=1
+build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Cdebug-assertions=on
 
 # Workspace clippy and rustfmt configuration.
 build --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
@@ -83,12 +87,15 @@ build:release --compilation_mode=opt
 build:release --build_tag_filters=-rustdoc
 build:release --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=3
 build:release --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=off
+build:release --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Copt-level=3
+build:release --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Cdebug-assertions=off
 build:release --@rules_rust//rust/settings:extra_rustc_flag=-Coverflow-checks=on
 build:release --@rules_rust//rust/settings:extra_exec_rustc_flag=-Coverflow-checks=on
 
 # --config=release-checked: Cargo.toml's profile, release with debug assertions.
 build:release-checked --config=release
 build:release-checked --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=on
+build:release-checked --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Cdebug-assertions=on
 build:release-checked --@rules_rust//rust/settings:extra_rustc_flag=-Cdebug-assertions=on
 build:release-checked --@rules_rust//rust/settings:extra_exec_rustc_flag=-Cdebug-assertions=on
 

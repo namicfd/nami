@@ -202,6 +202,7 @@ impl Check {
             .concat()
             .into_boxed_slice();
         assert_eq!(checks.first(), Some(&Self::Finite), "finite first runs first");
+        // #[gamma::skip(iter.all_to_any, reason = "no list here repeats a check")]
         let distinct = checks
             .iter()
             .enumerate()
@@ -286,6 +287,7 @@ impl<I: InitialAverages> Case<I> {
         assert!(end_time.is_finite(), "the end time {end_time} of {label} is finite");
         assert!(end_time > 0.0, "the end time {end_time} of {label} is positive");
         assert!(initials.len() >= 2, "{label} runs on at least two resolutions");
+        // #[gamma::skip(literal.int_increment, reason = "no case has fewer than 32 cells")]
         let mut cells_previous = 0;
         for initial in &initials {
             let cells = initial.cells().value();
@@ -871,3 +873,6 @@ where
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod edge_tests;

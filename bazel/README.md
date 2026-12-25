@@ -272,15 +272,16 @@ The test has no crates.io index and no cargo, so cargo deny logs two errors abou
 
 ## Same results as cargo
 
-Each config builds the numerical crates with cargo's flags for the matching profile
-(ADR-20261204-1031, Evidence, has the table): `target-cpu=x86-64-v3` on every target crate on
-x86_64 Linux, as `.cargo/config.toml` sets it there only (`build:linux` in `.bazelrc`, which
-applies on any Linux host; x86_64 is the only Linux the Bazel build supports),
-dependencies at opt-level 2 with debug assertions in the default build as cargo's `dev` has
+Each config builds the numerical crates with cargo's flags for the matching profile (the table
+in the Evidence of ADR-20261204-1031 predates the opt-level 1 of ADR-0004):
+`target-cpu=x86-64-v3` on every target crate on x86_64 Linux, as `.cargo/config.toml` sets it
+there only (`build:linux` in `.bazelrc`, which applies on any Linux host; x86_64 is the only
+Linux the Bazel build supports), dependencies at opt-level 2 and the crates of `crates/` at
+opt-level 1 (ADR-0004), both with debug assertions, in the default build as cargo's `dev` has
 them, and opt-level 3 with overflow checks (and debug assertions in release-checked) in the
-release configs. crate_universe unifies features across the workspace, as
-`cargo build --workspace` does; for the numerical crates that adds only libm's `default`, which
-changes no code.
+release configs. crate_universe unifies features across the workspace, as `cargo build
+--workspace` does; for the numerical crates that adds only libm's `default`, which changes no
+code.
 
 `crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. The
 gate runs it in the dev, release-checked and release profiles. To see whether cargo's build gives

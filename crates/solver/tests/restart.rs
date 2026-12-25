@@ -16,7 +16,9 @@ use kernels::coordinates::Cartesian;
 use kernels::integrator::{FORWARD_EULER, Table};
 use kernels::reconstruct::{DonorCell, Reconstruction};
 use kernels::riemann::LocalLaxFriedrichs;
-use kernels::system::{EquationSystem, SignalSpeeds, WaveSpeedBounds};
+use kernels::system::{
+    AdmissibleStates, EquationSystem, InadmissibleVariable, SignalSpeeds, WaveSpeedBounds,
+};
 use mesh::block::BlockMut;
 use ndf::blocks::Key as BlockKey;
 use solver::cli::{
@@ -142,6 +144,19 @@ impl WaveSpeedBounds for Scaled {
     /// and it holds that range.
     fn signal_range(primitive: Scalar, parameters: &AdvectionParameters) -> SignalSpeeds {
         Advection::signal_range(primitive, parameters)
+    }
+}
+
+impl AdmissibleStates for Scaled {
+    fn is_admissible(primitive: Scalar, parameters: &AdvectionParameters) -> bool {
+        Advection::is_admissible(primitive, parameters)
+    }
+
+    fn inadmissible_variable(
+        conserved: Scalar,
+        parameters: &AdvectionParameters,
+    ) -> Option<InadmissibleVariable> {
+        Advection::inadmissible_variable(conserved, parameters)
     }
 }
 

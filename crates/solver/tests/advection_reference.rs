@@ -8,13 +8,13 @@
 //! `ERROR` line. The name a test gives must be the name of the types it runs ([`name_of`]), so a
 //! combination cannot run under another's row.
 //!
-//! The entries of `solver::problem::COMBINATIONS` are run against their rows by two test files,
+//! The entries of `solver::problem::COMBINATIONS` are run against their rows by three test files,
 //! split by the system whose type's name starts each entry's ([`RUNNERS`]): this file runs
-//! linear advection's, and `burgers_reference.rs` Burgers'. [`combinations_listed`] lists every
-//! combination that a test here runs, and a test fails unless each entry of `COMBINATIONS`
-//! starts with the name of exactly one system of [`RUNNERS`], that list is the advection entries
-//! of `COMBINATIONS`, both ways, and each of its lines has a row in
-//! `reference::combinations::TABLE` (ADR-0042, point 1). That test,
+//! linear advection's, `burgers_reference.rs` Burgers' and `euler_reference.rs` those of the Euler
+//! equations. [`combinations_listed`] lists every combination that a test here runs, and a test
+//! fails unless each entry of `COMBINATIONS` starts with the name of exactly one system of
+//! [`RUNNERS`], that list is the advection entries of `COMBINATIONS`, both ways, and each of its
+//! lines has a row in `reference::combinations::TABLE` (ADR-0042, point 1). That test,
 //! [`every_combination_of_the_solver_is_run_against_its_row`], also runs the checks of every
 //! line itself, through one `match` arm per type name in [`run_against_its_row`], so a
 //! combination is verified even if the test of its own is ignored; a line with no arm fails. A
@@ -100,8 +100,11 @@ const THIS_FILE: &str = "tests/advection_reference.rs";
 /// each with the name of the system whose combinations it runs: the last segment of the path of
 /// the system's type, with which each of its combinations' type names starts. A new system's
 /// combinations need a test file of their own and a line here and in the other files' copies.
-const RUNNERS: [(&str, &str); 2] =
-    [("Advection", THIS_FILE), ("Burgers", "tests/burgers_reference.rs")];
+const RUNNERS: [(&str, &str); 3] = [
+    ("Advection", THIS_FILE),
+    ("Burgers", "tests/burgers_reference.rs"),
+    ("Euler", "tests/euler_reference.rs"),
+];
 
 /// The test file of [`RUNNERS`] that runs the entry `type_name` of
 /// `solver::problem::COMBINATIONS`: the one whose system's name starts it. It fails an entry
@@ -532,9 +535,9 @@ fn combinations_listed() -> [Listed; 14] {
     entries
 }
 
-// Goal: every combination of the solver is run against its row by exactly one of the two
+// Goal: every combination of the solver is run against its row by exactly one of the three
 // reference test files, so that a new combination of the solver cannot go unverified (ADR-0042,
-// point 1): an entry that neither file runs fails. Every advection combination of the solver is
+// point 1): an entry that no file runs fails. Every advection combination of the solver is
 // listed here, has a row in the table, and is run against it by this test, whatever attributes
 // the other tests carry. A row may wait for its combination, since a reference lands first.
 // Method: give each entry of `solver::problem::COMBINATIONS` its one test file of `RUNNERS`, by

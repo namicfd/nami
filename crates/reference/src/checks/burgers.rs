@@ -103,3 +103,6 @@ fn entropy_of(averages: &[f64]) -> f64 {
     assert!(entropy >= 0.0, "a sum of squares is never negative, got {entropy}");
     entropy
 }
+
+#[cfg(test)]
+mod tests;
