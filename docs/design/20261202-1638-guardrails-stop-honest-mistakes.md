@@ -130,7 +130,8 @@ a thread open only because a code owner's ruling on a loosening was missing.
 - The reviewers' prompts: `.claude/skills/review-pr/ci.md` (steps 2 and 3, the CI review),
   `.claude/skills/review-pr/SKILL.md` (steps 2 and 3, the local review) and
   `.claude/agents/tigerstyle-reviewer.md` ("What to look for", item 1, and "How to
-  report"). No code in `xtask/src/review*` decides what blocks.
+  report"), and for the changes that point 7 does not cover also
+  `.claude/agents/numerics-verifier.md`. No code in `xtask/src/review*` decides what blocks.
 - Whether a route is deliberate, and whether the diff takes it, is the reviewer's judgement
   against points 2 to 4. No check sees it. The words "possible guardrail evasion" in the thread
   are how the maintainer finds such a finding; nothing checks that they are there.

@@ -210,7 +210,9 @@ If the check, the test or the reference is wrong, do not work around it: stop, a
     on `main` is in force (ADR-20261129-1613).
   - Say so under `Rule changes` in the PR description, exactly and in full. A loosening
     declared in both places needs no comment by the code owner in advance
-    (ADR-20261202-1638, point 7).
+    (ADR-20261202-1638, point 7). That covers nothing that the bullet above forbids: a loosened
+    tolerance or threshold, a changed reference value, an added clamp or a test edited to match
+    new output.
 
 ## When a check is missing
 

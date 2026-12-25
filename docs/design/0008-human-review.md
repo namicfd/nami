@@ -3,8 +3,8 @@
 - Date: 2026-11-24
 - Deciders: maintainer
 - Summary: The code owner approves the guardrails that CODEOWNERS names, references, policy ADRs and any change to output bits, in person or through their approver, an agent. Everything else auto-merges after the gates and an AI review.
-- Changed: 2026-12-23, #1178, ruled by the maintainer: the Summary and "Always requires the
-  code owner's approval", most of the tooling has no code owner (ADR-20261222-1353)
+- Changed: 2026-12-23, #1178, ruled by the maintainer: the Summary and "Always requires human
+  approval", most of the tooling has no code owner (ADR-20261222-1353)
 - Changed: 2026-12-25, #1310, ruled by the maintainer: the Summary, "Always requires
   the code owner's approval", Agent identity and Consequences, the code owner's approver is an agent
   (ADR-0033, point 7)
