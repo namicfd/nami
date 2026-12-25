@@ -118,7 +118,8 @@ their supervisor session keeps, that no confirmation in advance is needed: point
 AGENTS.md allows for a short time during a migration, when its fix is filed and comes soon. This
 ADR adds a different case: a thread open only for a hypothetical deliberate route settles on the
 reviewer's confirmation, needs no filed issue, and need not be closed soon. It adds nothing for
-a route present in the diff, which only a fix or a code owner settles.
+a route present in the diff, which only a fix or a code owner settles. Point 7 adds another case:
+a thread open only because a code owner's ruling on a loosening was missing.
 
 ## Enforcement
 
@@ -165,7 +166,8 @@ a route present in the diff, which only a fix or a code owner settles.
 - **Keep rule-path PRs out of the change.** Rejected: #248, #258 and #273, the loops this ADR
   ends, were rule and tooling PRs.
 - **Keep asking for a code owner's comment before a declared loosening passes review.**
-  Rejected by the maintainer: the approval of the policy ADR already is that decision.
+  Rejected by the maintainer. The approval of the policy ADR already is that decision
+  (ADR-20261129-1613).
 - **Treat outsiders' text the same way.** Rejected: the repository is public, and an outsider can
   be hostile on purpose.
 
