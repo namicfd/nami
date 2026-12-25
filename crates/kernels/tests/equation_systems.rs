@@ -31,8 +31,9 @@ use kernels::system::{
 };
 
 /// Normal and transverse velocities of the states: at rest, of both signs, and below and above the
-/// sound speeds of [`Euler`]'s and the celerities of [`ShallowWater`]'s states. The components of
-/// a vector are distinct where it moves, so that a permutation that moves one is seen.
+/// celerity of each of [`ShallowWater`]'s states and the sound speeds of most of [`Euler`]'s. The
+/// components of a vector are distinct where it moves, so that a permutation that moves one is
+/// seen.
 const VELOCITIES: [[f64; 3]; 5] =
     [[0.0, 0.0, 0.0], [0.1, -0.7, 1.3], [-0.9, 0.2, 0.6], [6.1, -1.1, 0.3], [-7.3, 2.9, -0.4]];
 
@@ -50,6 +51,10 @@ trait Sampled: WaveSpeedBounds + AdmissibleStates {
 
     /// Admissible states to check, in the global frame.
     fn states() -> Vec<Self::Primitive>;
+
+    /// States that are not admissible: a value at or below 0 where the system needs a positive one,
+    /// and values that are not finite.
+    fn inadmissible_states() -> Vec<Self::Primitive>;
 
     /// The values of the variables of a conserved state or a flux.
     fn conserved_values(state: Self::Conserved) -> Vec<f64>;
@@ -87,6 +92,11 @@ impl Sampled for Advection {
         [-2.5, -0.1, 0.0, 0.3, 7.7].map(|value| Scalar { value }).to_vec()
     }
 
+    /// Every finite scalar is admissible.
+    fn inadmissible_states() -> Vec<Scalar> {
+        [f64::NAN, f64::INFINITY].map(|value| Scalar { value }).to_vec()
+    }
+
     fn conserved_values(state: Scalar) -> Vec<f64> {
         vec![state.value]
     }
@@ -115,6 +125,11 @@ impl Sampled for Burgers {
 
     fn states() -> Vec<Scalar> {
         Advection::states()
+    }
+
+    /// Every finite scalar is admissible.
+    fn inadmissible_states() -> Vec<Scalar> {
+        Advection::inadmissible_states()
     }
 
     fn conserved_values(state: Scalar) -> Vec<f64> {
@@ -155,6 +170,25 @@ impl Sampled for Euler {
             }
         }
         states
+    }
+
+    fn inadmissible_states() -> Vec<EulerPrimitive> {
+        [
+            (0.0, 0.1, 1.1),
+            (-0.7, 0.1, 1.1),
+            (0.7, 0.1, 0.0),
+            (0.7, 0.1, -1.1),
+            (-0.7, 0.1, -1.1),
+            (f64::NAN, 0.1, 1.1),
+            (0.7, f64::INFINITY, 1.1),
+            (0.7, 0.1, f64::NAN),
+        ]
+        .map(|(density, along_x, pressure)| EulerPrimitive {
+            density,
+            velocity: [along_x, -0.7, 1.3],
+            pressure,
+        })
+        .to_vec()
     }
 
     fn conserved_values(state: EulerConserved) -> Vec<f64> {
@@ -210,6 +244,22 @@ impl Sampled for ShallowWater {
         states
     }
 
+    fn inadmissible_states() -> Vec<ShallowWaterPrimitive> {
+        [
+            (0.0, 0.1, 0.7),
+            (-0.9, 0.1, 0.7),
+            (f64::NAN, 0.1, 0.7),
+            (0.9, f64::INFINITY, 0.7),
+            (0.9, 0.1, f64::NAN),
+        ]
+        .map(|(depth, along_x, bed)| ShallowWaterPrimitive {
+            depth,
+            velocity: [along_x, -0.7],
+            bed,
+        })
+        .to_vec()
+    }
+
     fn conserved_values(state: ShallowWaterConserved) -> Vec<f64> {
         let [first, second] = state.momentum;
         vec![state.depth, first, second, state.bed]
@@ -262,7 +312,8 @@ fn assert_within(compared: &Compared<'_>, margins: &[f64], case: &str) {
     }
 }
 
-/// The conversions undo each other up to rounding, and agree on which states are admissible.
+/// The conversions undo each other up to rounding, and an admissible state is not refused on the
+/// way. [`check_refusals`] has the states that are not admissible.
 fn check_conversions<S: Sampled>(state: S::Primitive, parameters: &S::Parameters, case: &str) {
     assert!(S::is_admissible(state, parameters), "{case}: the state is admissible");
     let conserved = S::conserved_from_primitive(state, parameters);
@@ -278,6 +329,34 @@ fn check_conversions<S: Sampled>(state: S::Primitive, parameters: &S::Parameters
     // NaN times any value is NaN, so no variable of this state is finite.
     let not_finite = S::inadmissible_variable(conserved * f64::NAN, parameters);
     assert!(not_finite.is_some(), "{case}: a state that is not finite is refused");
+}
+
+/// A state that is not admissible is refused, and a conserved state that is not refused converts to
+/// an admissible one.
+///
+/// The conserved states are the differences of any two of the `states`. Where a system needs a
+/// positive density or depth, a state less itself has 0 there and has to be refused. The other
+/// differences have both signs, and some of [`Euler`]'s have a positive density and too little
+/// energy for a positive pressure.
+fn check_refusals<S: Sampled>(states: &[S::Primitive], parameters: &S::Parameters, case: &str) {
+    for state in S::inadmissible_states() {
+        let values = S::primitive_values(state);
+        assert!(!S::is_admissible(state, parameters), "{case}: {values:?} is not admissible");
+    }
+    for &first in states {
+        for &second in states {
+            let subtracted = S::conserved_from_primitive(second, parameters);
+            let conserved = S::conserved_from_primitive(first, parameters) - subtracted;
+            if S::inadmissible_variable(conserved, parameters).is_none() {
+                let primitive = S::primitive_from_conserved(conserved, parameters);
+                let values = S::conserved_values(conserved);
+                assert!(
+                    S::is_admissible(primitive, parameters),
+                    "{case}: {values:?} is not refused, so it converts to an admissible state"
+                );
+            }
+        }
+    }
 }
 
 /// The face frame only moves values, the way back undoes it bit for bit, both ways round, and the
@@ -389,6 +468,7 @@ fn check_fans<S: Sampled>(states: &[S::Primitive], parameters: &S::Parameters, c
 fn check_system<S: Sampled>() {
     let states = S::states();
     assert!(states.len() > 1, "{}: there are states to check", S::NAME);
+    assert!(!S::inadmissible_states().is_empty(), "{}: there are states to refuse", S::NAME);
     assert!(!S::DIRECTIONS.is_empty(), "{}: there is a direction to check", S::NAME);
     assert!(!S::parameters().is_empty(), "{}: there are parameters to check", S::NAME);
     let zeros = S::conserved_values(S::Conserved::ZERO);
@@ -402,6 +482,7 @@ fn check_system<S: Sampled>() {
             check_signal_range::<S>(state, &parameters, &case);
             check_equal_states::<S>(state, &parameters, &case);
         }
+        check_refusals::<S>(&states, &parameters, &with);
         check_fans::<S>(&states, &parameters, &with);
     }
 }
