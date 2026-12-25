@@ -8,10 +8,11 @@
 //! `ERROR` line. The name a test gives must be the name of the types it runs ([`name_of`]), so a
 //! combination cannot run under another's row.
 //!
-//! The entries of `solver::problem::COMBINATIONS` are run against their rows by three test files,
+//! The entries of `solver::problem::COMBINATIONS` are run against their rows by four test files,
 //! split by the system whose type's name starts each entry's ([`RUNNERS`]): this file runs
-//! linear advection's, `burgers_reference.rs` Burgers' and `euler_reference.rs` those of the Euler
-//! equations. [`combinations_listed`] lists every combination that a test here runs, and a test
+//! linear advection's, `burgers_reference.rs` Burgers', `euler_reference.rs` those of the Euler
+//! equations and `shallow_water_reference.rs` those of the shallow water equations.
+//! [`combinations_listed`] lists every combination that a test here runs, and a test
 //! fails unless each entry of `COMBINATIONS` starts with the name of exactly one system of
 //! [`RUNNERS`], that list is the advection entries of `COMBINATIONS`, both ways, and each of its
 //! lines has a row in `reference::combinations::TABLE` (ADR-0042, point 1). That test,
@@ -100,10 +101,11 @@ const THIS_FILE: &str = "tests/advection_reference.rs";
 /// each with the name of the system whose combinations it runs: the last segment of the path of
 /// the system's type, with which each of its combinations' type names starts. A new system's
 /// combinations need a test file of their own and a line here and in the other files' copies.
-const RUNNERS: [(&str, &str); 3] = [
+const RUNNERS: [(&str, &str); 4] = [
     ("Advection", THIS_FILE),
     ("Burgers", "tests/burgers_reference.rs"),
     ("Euler", "tests/euler_reference.rs"),
+    ("ShallowWater", "tests/shallow_water_reference.rs"),
 ];
 
 /// The test file of [`RUNNERS`] that runs the entry `type_name` of
@@ -535,7 +537,7 @@ fn combinations_listed() -> [Listed; 14] {
     entries
 }
 
-// Goal: every combination of the solver is run against its row by exactly one of the three
+// Goal: every combination of the solver is run against its row by exactly one of the four
 // reference test files, so that a new combination of the solver cannot go unverified (ADR-0042,
 // point 1): an entry that no file runs fails. Every advection combination of the solver is
 // listed here, has a row in the table, and is run against it by this test, whatever attributes

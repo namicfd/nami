@@ -19,6 +19,9 @@ use base::rows::{AxisExtent, Extents, RowPosition};
 use kernels::advection::{Advection, AdvectionParameters, Scalar};
 use kernels::burgers::{Burgers, BurgersParameters};
 use kernels::euler::{Euler, EulerConserved, EulerParameters, EulerPrimitive};
+use kernels::shallow_water::{
+    ShallowWater, ShallowWaterConserved, ShallowWaterParameters, ShallowWaterPrimitive,
+};
 use kernels::system::EquationSystem;
 use mesh::block::BlockMut;
 use reference::contract::Axis;
@@ -41,7 +44,13 @@ use solver::problem::{
     EulerPlmMinmodHlleSspRk2, EulerPlmMinmodHlleSspRk3, EulerPlmMinmodLlfSspRk2,
     EulerPlmMinmodLlfSspRk3, EulerPlmVanLeerHllcSspRk2, EulerPlmVanLeerHllcSspRk3,
     EulerPlmVanLeerHlleSspRk2, EulerPlmVanLeerHlleSspRk3, EulerPlmVanLeerLlfSspRk2,
-    EulerPlmVanLeerLlfSspRk3, ParametersOf, Problem, Variables,
+    EulerPlmVanLeerLlfSspRk3, ParametersOf, Problem, ShallowWaterDonorCellHlle,
+    ShallowWaterDonorCellLlf, ShallowWaterPlmMcHlleSspRk2, ShallowWaterPlmMcHlleSspRk3,
+    ShallowWaterPlmMcLlfSspRk2, ShallowWaterPlmMcLlfSspRk3, ShallowWaterPlmMinmodHlleSspRk2,
+    ShallowWaterPlmMinmodHlleSspRk3, ShallowWaterPlmMinmodLlfSspRk2,
+    ShallowWaterPlmMinmodLlfSspRk3, ShallowWaterPlmVanLeerHlleSspRk2,
+    ShallowWaterPlmVanLeerHlleSspRk3, ShallowWaterPlmVanLeerLlfSspRk2,
+    ShallowWaterPlmVanLeerLlfSspRk3, Variables,
 };
 use solver::time_loop::{
     InitError, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT,
@@ -115,6 +124,29 @@ const SCHEMA_EULER: [Key; 9] = [
 
 const _: () = assert!(SCHEMA_EULER.len() == SOLVER_KEYS.len() + 1, "the schema adds γ");
 
+/// The gravity g of the shallow water equations.
+const KEY_GRAVITY: Key = Key {
+    name: "shallow.gravity",
+    kind: Kind::Float,
+    meaning: "the gravity",
+    defines_problem: true,
+};
+
+/// The solver's keys and g.
+const SCHEMA_SHALLOW_WATER: [Key; 9] = [
+    KEY_CELLS_X,
+    KEY_CELLS_Y,
+    KEY_CELLS_Z,
+    KEY_BOUNDARY,
+    KEY_COURANT,
+    KEY_END,
+    KEY_BUDGET,
+    KEY_RUN_DIRECTORY,
+    KEY_GRAVITY,
+];
+
+const _: () = assert!(SCHEMA_SHALLOW_WATER.len() == SOLVER_KEYS.len() + 1, "the schema adds g");
+
 /// The cells along the active axis.
 const CELLS: u32 = 32;
 
@@ -122,7 +154,8 @@ const CELLS: u32 = 32;
 /// ν Δx = 0.45 / 32 for linear advection, and about 27 of 0.3 / 32 for Burgers' equation, whose
 /// largest speed starts at 1 and stays close to it. The Euler equations' largest speed starts at
 /// 1.18, the sound speed on the dense side of Sod's jump, so they take at least as many steps as
-/// advection does while it stays above 1.
+/// advection does while it stays above 1. The shallow water equations' largest speed starts at
+/// 3.13, the wave celerity on the deep side of the dam, so they take more.
 const ADVANCE_TO: f64 = 0.25;
 
 /// The steps the guarded run must take at least, so that it is a time loop and not one step.
@@ -140,6 +173,9 @@ enum Half {
 /// An equation system whose combinations the guarded run steps: its part of the configuration,
 /// the parameters it reads from it, and its initial data.
 trait GuardedSystem: EquationSystem + Variables {
+    /// The axes that the guarded runs lie along: every one that the system has.
+    const AXES: &'static [Axis];
+
     /// Every key of the run's configuration: the solver's keys and the system's own.
     const SCHEMA: &'static [Key];
 
@@ -168,6 +204,7 @@ fn scalar_of(half: Half) -> Scalar {
 }
 
 impl GuardedSystem for Advection {
+    const AXES: &'static [Axis] = &Axis::ALL;
     const COURANT: f64 = 0.45;
     const SCHEMA: &'static [Key] = &SCHEMA;
 
@@ -213,6 +250,7 @@ impl GuardedSystem for Advection {
 }
 
 impl GuardedSystem for Burgers {
+    const AXES: &'static [Axis] = &Axis::ALL;
     /// 0.3, below ⅓, the least Courant limit of a Burgers combination (LLF's).
     const COURANT: f64 = 0.3;
     /// Burgers' equation has no key of its own.
@@ -245,6 +283,7 @@ impl GuardedSystem for Burgers {
 const GAMMA: f64 = 1.4;
 
 impl GuardedSystem for Euler {
+    const AXES: &'static [Axis] = &Axis::ALL;
     /// 0.45, below ½, the least Courant limit of a combination of the Euler equations (PLM's).
     const COURANT: f64 = 0.45;
     const SCHEMA: &'static [Key] = &SCHEMA_EULER;
@@ -276,9 +315,51 @@ impl GuardedSystem for Euler {
     }
 }
 
+/// The gravity of the guarded runs of the shallow water equations.
+const GRAVITY: f64 = 9.8;
+
+impl GuardedSystem for ShallowWater {
+    /// x and y: z is the vertical.
+    const AXES: &'static [Axis] = &[Axis::AlongX, Axis::AlongY];
+    /// 0.45, below ½, the least Courant limit of a combination of the shallow water equations
+    /// (PLM's).
+    const COURANT: f64 = 0.45;
+    const SCHEMA: &'static [Key] = &SCHEMA_SHALLOW_WATER;
+
+    /// g, whatever the axis.
+    fn section(_active: Axis) -> String {
+        assert!(ShallowWaterParameters::accepts(GRAVITY), "the system takes g = {GRAVITY}");
+        format!("[shallow]\ngravity = {GRAVITY:?}\n")
+    }
+
+    fn section_holds(config: &Config, active: Axis) {
+        let read = config.float(KEY_GRAVITY.name);
+        assert_eq!(read.to_bits(), GRAVITY.to_bits(), "axis {active}: g reads {read}");
+        assert!(ShallowWaterParameters::accepts(read), "the system takes g = {read}");
+    }
+
+    fn parameters_read(config: &Config) -> ShallowWaterParameters {
+        let courant = config.float(KEY_COURANT.name);
+        assert_eq!(courant.to_bits(), Self::COURANT.to_bits(), "the run's Courant number");
+        ShallowWaterParameters::new(config.float(KEY_GRAVITY.name))
+    }
+
+    /// A dam break over a step of the bed: water at rest of depth 1 over the bed 0 in the lower
+    /// half, and of depth ½ over the bed ¼ in the upper, so that the source of the bed is not 0.
+    fn initial(half: Half, parameters: &ShallowWaterParameters) -> ShallowWaterConserved {
+        let (depth, bed) = if half == Half::Lower { (1.0, 0.0) } else { (0.5, 0.25) };
+        let primitive = ShallowWaterPrimitive { depth, velocity: [0.0; 2], bed };
+        let conserved = Self::conserved_from_primitive(primitive, parameters);
+        assert_eq!(conserved.depth.to_bits(), depth.to_bits(), "the depth is kept");
+        assert!(depth + bed > 0.25, "the water covers the step");
+        conserved
+    }
+}
+
 /// A step along one axis, advected or moving as its system moves it: 1 in the lower
-/// half of its cells, 0 in the upper, for a scalar, and Sod's states for the Euler equations. Under
-/// Burgers' equation its largest speed starts at 1 and stays close to it.
+/// half of its cells, 0 in the upper, for a scalar, Sod's states for the Euler equations, and a dam
+/// break over a step of the bed for the shallow water equations. Under Burgers' equation its
+/// largest speed starts at 1 and stays close to it.
 #[derive(Debug)]
 struct StepProfile<C> {
     /// The combination it runs with.
@@ -396,17 +477,18 @@ fn configuration<S: GuardedSystem>(active: Axis, boundary: Boundary) -> Config {
     config
 }
 
-/// Initialises a solver of the combination `C` along each axis in turn, with each of the
-/// boundaries that `C` allows, then advances it through at least [`STEPS_MIN`] steps inside
+/// Initialises a solver of the combination `C` along each axis of its system in turn, with each
+/// of the boundaries that `C` allows, then advances it through at least [`STEPS_MIN`] steps inside
 /// `assert_no_allocations`.
 fn steps_without_allocating<C: Combination>()
 where
     C::System: GuardedSystem,
 {
     assert!(!C::BOUNDARIES.is_empty(), "a combination allows a boundary");
-    let runs = Axis::ALL
-        .into_iter()
-        .flat_map(|active| C::BOUNDARIES.iter().map(move |boundary| (active, *boundary)));
+    assert!(!<C::System as GuardedSystem>::AXES.is_empty(), "a system has an axis");
+    let runs = <C::System as GuardedSystem>::AXES
+        .iter()
+        .flat_map(|active| C::BOUNDARIES.iter().map(move |boundary| (*active, *boundary)));
     for (active, boundary) in runs {
         let config = configuration::<C::System>(active, boundary);
         let problem = StepProfile::<C> { combination: PhantomData };
@@ -453,7 +535,8 @@ where
 
 /// Runs [`steps_without_allocating`] on the combination whose type `type_name` names, through
 /// one `match` arm per entry of `solver::problem::COMBINATIONS`, each through [`guarded`], those of
-/// the Euler equations in [`euler_steps_without_allocating_by_name`]. It fails a name that the list
+/// the Euler equations in [`euler_steps_without_allocating_by_name`] and those of the shallow water
+/// equations in [`shallow_water_steps_without_allocating_by_name`]. It fails a name that the list
 /// does not hold exactly once, since an entry listed twice could stand in for a combination the
 /// list misses, a name that no arm has, and an arm that runs another type than its name.
 fn steps_without_allocating_by_name(type_name: &str) {
@@ -496,6 +579,9 @@ fn steps_without_allocating_by_name(type_name: &str) {
         "BurgersPlmMcExactSspRk2" => guarded::<BurgersPlmMcExactSspRk2>(type_name),
         "BurgersPlmMcExactSspRk3" => guarded::<BurgersPlmMcExactSspRk3>(type_name),
         euler if euler.starts_with("Euler") => euler_steps_without_allocating_by_name(euler),
+        shallow if shallow.starts_with("ShallowWater") => {
+            shallow_water_steps_without_allocating_by_name(shallow);
+        }
         unmatched => panic!(
             "no arm of the `match` of `steps_without_allocating_by_name` runs `{unmatched}`: add \
              one that calls `guarded::<{unmatched}>` (ADR-0003)"
@@ -537,15 +623,46 @@ fn euler_steps_without_allocating_by_name(type_name: &str) {
     }
 }
 
-// Goal: every combination that `solver::problem::COMBINATIONS` lists, M0's to M2's, runs
-// its time loop without allocating, along x, y and z, once `Solver::init` has allocated
-// everything (ADR-0003), so that PLM's wider ghost zone and the multi-stage integrators'
+/// Runs [`steps_without_allocating`] on the combination of the shallow water equations whose type
+/// `type_name` names, for [`steps_without_allocating_by_name`], through one `match` arm per
+/// combination.
+fn shallow_water_steps_without_allocating_by_name(type_name: &str) {
+    assert!(type_name.starts_with("ShallowWater"), "`{type_name}` is of shallow water");
+    match type_name {
+        "ShallowWaterDonorCellLlf" => guarded::<ShallowWaterDonorCellLlf>(type_name),
+        "ShallowWaterDonorCellHlle" => guarded::<ShallowWaterDonorCellHlle>(type_name),
+        "ShallowWaterPlmMinmodLlfSspRk2" => guarded::<ShallowWaterPlmMinmodLlfSspRk2>(type_name),
+        "ShallowWaterPlmMinmodLlfSspRk3" => guarded::<ShallowWaterPlmMinmodLlfSspRk3>(type_name),
+        "ShallowWaterPlmMinmodHlleSspRk2" => guarded::<ShallowWaterPlmMinmodHlleSspRk2>(type_name),
+        "ShallowWaterPlmMinmodHlleSspRk3" => guarded::<ShallowWaterPlmMinmodHlleSspRk3>(type_name),
+        "ShallowWaterPlmVanLeerLlfSspRk2" => guarded::<ShallowWaterPlmVanLeerLlfSspRk2>(type_name),
+        "ShallowWaterPlmVanLeerLlfSspRk3" => guarded::<ShallowWaterPlmVanLeerLlfSspRk3>(type_name),
+        "ShallowWaterPlmVanLeerHlleSspRk2" => {
+            guarded::<ShallowWaterPlmVanLeerHlleSspRk2>(type_name);
+        }
+        "ShallowWaterPlmVanLeerHlleSspRk3" => {
+            guarded::<ShallowWaterPlmVanLeerHlleSspRk3>(type_name);
+        }
+        "ShallowWaterPlmMcLlfSspRk2" => guarded::<ShallowWaterPlmMcLlfSspRk2>(type_name),
+        "ShallowWaterPlmMcLlfSspRk3" => guarded::<ShallowWaterPlmMcLlfSspRk3>(type_name),
+        "ShallowWaterPlmMcHlleSspRk2" => guarded::<ShallowWaterPlmMcHlleSspRk2>(type_name),
+        "ShallowWaterPlmMcHlleSspRk3" => guarded::<ShallowWaterPlmMcHlleSspRk3>(type_name),
+        unmatched => panic!(
+            "no arm of the `match` of `shallow_water_steps_without_allocating_by_name` runs \
+             `{unmatched}`: add one that calls `guarded::<{unmatched}>` (ADR-0003)"
+        ),
+    }
+}
+
+// Goal: every combination that `solver::problem::COMBINATIONS` lists, M0's to M3's, runs
+// its time loop without allocating, along every axis of its system, once `Solver::init` has
+// allocated everything (ADR-0003), so that PLM's wider ghost zone and the multi-stage integrators'
 // registers all come from init. Method: for each entry, in the list's order, run the step
 // profile of `time_loop_does_not_allocate` within every combination's Courant limit, at
-// ν = 0.45 for advection and the Euler equations and 0.3 for Burgers' equation, about 18 steps or
-// more inside `assert_no_allocations`; a new entry with no arm fails, and so do an entry listed
-// twice, which could stand in for a combination the list misses, and an arm that runs another type
-// than its name.
+// ν = 0.45 for advection, the Euler and the shallow water equations and 0.3 for Burgers' equation,
+// about 18 steps or more inside `assert_no_allocations`; a new entry with no arm fails, and so do
+// an entry listed twice, which could stand in for a combination the list misses, and an arm that
+// runs another type than its name.
 #[test]
 fn every_combination_steps_without_allocating() {
     assert!(!COMBINATIONS.is_empty(), "the solver lists its combinations");
@@ -557,13 +674,13 @@ fn every_combination_steps_without_allocating() {
 /// The type names of the twenty-one combinations that M1 adds for Burgers' equation (the M1
 /// plan, decision 1): [`type_names`] with LLF, HLLE and the exact Riemann solver.
 fn burgers_type_names() -> Vec<String> {
-    type_names("Burgers", ["Llf", "Hlle", "Exact"])
+    type_names("Burgers", &["Llf", "Hlle", "Exact"])
 }
 
-/// The type names of the twenty-one combinations of `system` with each of `solvers`, built from
+/// The type names of the seven combinations of `system` with each of `solvers`, built from
 /// their components: donor cell under forward Euler, and PLM with each limiter under SSP-RK2 or
 /// SSP-RK3.
-fn type_names(system: &str, solvers: [&str; 3]) -> Vec<String> {
+fn type_names(system: &str, solvers: &[&str]) -> Vec<String> {
     let mut names: Vec<String> =
         solvers.iter().map(|solver| format!("{system}DonorCell{solver}")).collect();
     for limiter in ["Minmod", "VanLeer", "Mc"] {
@@ -573,7 +690,7 @@ fn type_names(system: &str, solvers: [&str; 3]) -> Vec<String> {
             }
         }
     }
-    assert_eq!(names.len(), 21, "three donor-cell combinations and eighteen PLM combinations");
+    assert_eq!(names.len(), 7 * solvers.len(), "one donor-cell and six PLM combinations each");
     for (position, name) in names.iter().enumerate() {
         assert!(!names.iter().take(position).any(|earlier| earlier == name), "{name} is once");
     }
@@ -607,11 +724,30 @@ fn every_burgers_combination_steps_without_allocating() {
 // PLM's limit of ½, the least of them, inside `assert_no_allocations`.
 #[test]
 fn every_euler_combination_steps_without_allocating() {
-    let names = type_names("Euler", ["Llf", "Hlle", "Hllc"]);
+    let names = type_names("Euler", &["Llf", "Hlle", "Hllc"]);
     for name in &names {
         assert!(COMBINATIONS.contains(&name.as_str()), "M2's `{name}` is an entry of COMBINATIONS");
         steps_without_allocating_by_name(name);
     }
     let listed = COMBINATIONS.iter().filter(|entry| entry.starts_with("Euler")).count();
     assert_eq!(listed, names.len(), "COMBINATIONS lists M2's Euler combinations and no other");
+}
+
+// Goal: every combination that M3 adds for the shallow water equations runs its time loop without
+// allocating, along x and y, with periodic and with outflow boundaries, once `Solver::init` has
+// allocated everything (ADR-0003), the pool of the sources included, and none is missing from
+// `solver::problem::COMBINATIONS`. Method: build the fourteen type names from the plan's
+// components, apart from COMBINATIONS, find each there, and run each by name: a dam break over a
+// step of the bed, at ν = 0.45, below PLM's limit of ½, the least of them, inside
+// `assert_no_allocations`.
+#[test]
+fn every_shallow_water_combination_steps_without_allocating() {
+    let names = type_names("ShallowWater", &["Llf", "Hlle"]);
+    assert_eq!(names.len(), 14, "two donor-cell combinations and twelve PLM combinations");
+    for name in &names {
+        assert!(COMBINATIONS.contains(&name.as_str()), "M3's `{name}` is an entry of COMBINATIONS");
+        steps_without_allocating_by_name(name);
+    }
+    let listed = COMBINATIONS.iter().filter(|entry| entry.starts_with("ShallowWater")).count();
+    assert_eq!(listed, names.len(), "COMBINATIONS lists M3's combinations and no other");
 }

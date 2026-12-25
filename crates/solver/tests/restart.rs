@@ -18,7 +18,8 @@ use kernels::reconstruct::{DonorCell, Reconstruction};
 use kernels::riemann::LocalLaxFriedrichs;
 use kernels::source::NoSource;
 use kernels::system::{
-    AdmissibleStates, EquationSystem, InadmissibleVariable, SignalSpeeds, WaveSpeedBounds,
+    AdmissibleStates, Direction, EquationSystem, InadmissibleVariable, SignalSpeeds,
+    WaveSpeedBounds,
 };
 use mesh::block::BlockMut;
 use ndf::blocks::Key as BlockKey;
@@ -163,6 +164,7 @@ impl AdmissibleStates for Scaled {
 
 impl Variables for Scaled {
     const COUNT: VariableCount = <Advection as Variables>::COUNT;
+    const DIRECTIONS: &'static [Direction] = <Advection as Variables>::DIRECTIONS;
 
     fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
         Advection::conserved_load(value)
