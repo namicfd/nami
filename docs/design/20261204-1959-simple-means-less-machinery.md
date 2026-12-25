@@ -11,6 +11,8 @@
   reviewer does not ask for such machinery, and a PR that adds it gets a finding.
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Consequences, no mutation testing runs on a
   pull request (ADR-20261204-2002)
+- Changed: 2026-12-25, #1310, ruled by the maintainer: point 8, a loosening that
+  the PR declares does not block (ADR-20261202-1638, point 7)
 
 ## Context
 
@@ -54,7 +56,8 @@ These are the maintainer's decisions of 2026-12-04:
 8. **None of this relaxes a blocking case.** Points 1 to 7 do not relax the non-negotiables,
    the rules in AGENTS.md's "When a check fails" or ADR-20261202-1638's blocking cases
    (points 4 to 6). Failing hard means a check fires, never that one is silenced: a skip or
-   toggle that silences a check, weakens it or skips a test still blocks, as before. A finding
+   toggle that silences a check, weakens it or skips a test still blocks, unless the PR
+   declares it as a loosening (ADR-20261202-1638, point 7). A finding
    that is a blocking case still blocks whatever its fix; point 7 only removes its request for
    such machinery.
 
