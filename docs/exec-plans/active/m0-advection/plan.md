@@ -559,8 +559,8 @@ are allocated at init, and writing a step does not allocate.
   state a run ends with is checked by no backstop. It turns a value that is not finite
   into an `InitError` or a `StepError` that names the block. It has its own test: a block with
   one non-finite cell makes the step fail with a message that names the block, and initial
-  conditions with one make init fail. The test also runs in the `release-checked` profile, which
-  `just check-full` uses. The module doc of `crates/solver/src/time_loop.rs` gives the details.
+  conditions with one make init fail. The test also runs in the `release` profile, in
+  `bazel/check-full.sh`. The module doc of `crates/solver/src/time_loop.rs` gives the details.
 
 ### m0-cli
 

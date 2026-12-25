@@ -10,6 +10,8 @@
   merge queue still build the two crates for the target.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: point 3 and the Context cite ADR-0003 for the
   bare-metal build
+- Changed: 2026-12-25, #1283, ruled by the maintainer: point 3, Context and Consequences: no CI
+  check builds `//bazel:bare_metal` on a push to `main` (ADR-20261222-1807)
 
 ## Context
 
@@ -29,10 +31,8 @@ Pull request #967 gives `bare metal` its Bazel form, `//bazel:bare_metal`, which
 `bazel/check-full.sh` builds in `gate (bazel)`. The job takes the cargo path's `if:`, so
 while the variable is set it is skipped where `gate (bazel)` runs, and also on a push to
 `main`, where `gate (bazel)` does not run. A commit that reaches `main` through the bypass,
-outside the merge queue, then gets no blocking bare-metal build on Linux. In CI, only the macOS
-gate of `post-merge.yml`, `gate (macOS arm64)`, builds it, late and only if no newer push
-replaces its job. The CI review asked for the code owner's decision on that loss, and for
-this ADR to record it.
+outside the merge queue, then gets no bare-metal build in CI. The CI review asked for the code
+owner's decision on that loss, and for this ADR to record it.
 
 ## Decision
 
@@ -48,9 +48,8 @@ this ADR to record it.
 3. **ADR-0003's enforcement holds on pull requests and merge groups.** CI's bare-metal build, on
    cargo or on Bazel, keeps `std` out there. On a push to `main` while the variable is set,
    `bazel/check-full.sh`, with tidy's `extern-crate-std` rule and the build of
-   `//bazel:bare_metal`, runs only in the host's cache builder, which is no CI check, and in
-   `post-merge.yml`'s `gate (macOS arm64)`, which runs after the push, blocks nothing, and checks
-   only the newest `main` (ADR-20261204-1032).
+   `//bazel:bare_metal`, runs only in the host's cache builder, which is no CI check.
+   `post-merge.yml`'s `gate (macOS arm64)` does not build it (ADR-20261222-1807, point 4).
 
 ## Enforcement
 
@@ -64,8 +63,7 @@ this ADR to record it.
 
 - A pull request that the maintainer merges with the bypass skips the merge queue
   (ADR-20261205-0356, Consequences, "a bypass merge gets no Linux gate on `main`"), so
-  while the variable is set its commit gets no blocking build for `x86_64-unknown-none`:
-  in CI only `gate (macOS arm64)` builds it, late, unless a newer push replaces its job. The next
+  while the variable is set its commit gets no build for `x86_64-unknown-none` in CI. The next
   pull request's run builds it, as part of its test merge.
 - `docs/operations/github-setup.md`, step 14, says where the job runs.
 

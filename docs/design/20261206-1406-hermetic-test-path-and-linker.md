@@ -13,6 +13,8 @@
   cargo-nextest nor `cc` is on a test's `PATH`
 - Changed: 2026-12-25, #1307, ruled by the maintainer: point 4 and Consequences:
   a doc example links on Linux, as `bazel/c_tool.sh` names its `bash` by path and runs no `env`
+- Changed: 2026-12-25, #1283, ruled by the maintainer: Enforcement, rule 5, which wrappers the
+  macOS gate runs (ADR-20261222-1807)
 
 ## Context
 
@@ -94,8 +96,12 @@ for compiled tests (2026-12-06, on #588).
 - Rule 5: `bazel/xtask.bzl` and `bazel/checks.bzl` pick the host's pinned tools with a `select`
   that fails the build on any system but Linux and macOS, and `bazel/hermetic.sh` fails on any
   system but Linux and Darwin, on a missing base program, and without `--tools`. The macOS Bazel
-  gate (`post-merge.yml`) runs every wrapper on bash 3.2; `xtask/tests/bazel_hermetic.rs` runs
-  them on Linux.
+  gate (`post-merge.yml`) runs `bazel/crate_test.sh` and `bazel/checkout_test.sh` on bash 3.2, but
+  not `bazel/xtask_test.sh` or `bazel/deny/deny_test.sh`, as it runs only the product's tests and
+  the determinism hash (ADR-20261222-1807). The `gpui apps` jobs (`gpui-apps.yml`) run
+  `bazel/crate_test.sh` there too, with the apps' tests. On Linux,
+  `xtask/tests/bazel_hermetic.rs` tests the first three, and `deny_test.sh` runs only as the
+  gate's own cargo deny tests (`//:deny_workspace` and the others in `BUILD.bazel`).
 
 ## Consequences
 

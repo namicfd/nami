@@ -47,8 +47,9 @@
 //! home directory or of the machine (`.bazelrc.local`, `~/.bazelrc`), are the machine's, not the
 //! checkout's: the guard does not see them.
 //!
-//! The wrappers' tests run on Linux, with its pinned trees; on macOS the Bazel gate runs the
-//! wrappers themselves (ADR-20261206-1406, point 5). The tests that read text run on both.
+//! The wrappers' tests run on Linux, with its pinned trees. On macOS, CI runs
+//! `bazel/crate_test.sh` and `bazel/checkout_test.sh` themselves, with the product's tests and
+//! the determinism hash, but no test of xtask (ADR-20261206-1406, Enforcement).
 
 #[cfg(target_os = "linux")]
 use std::ffi::OsString;

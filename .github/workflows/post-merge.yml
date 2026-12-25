@@ -30,12 +30,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Cross-platform: the same gate on Apple Silicon, `bazel/check-full.sh`, which holds the
-  # determinism hash with the `dev` profile (`//:determinism`), and then that hash with the
-  # `release` profile: both compare this platform's output bits with Linux's (ADR-0005).
+  # Cross-platform: the product's tests, those of `crates/` and `apps/`, on Apple Silicon, in the
+  # `dev` and the `release` profile, each with the determinism hash (`//:determinism`), which
+  # compares this platform's output bits with Linux's (ADR-0005). The rest of the gate, such as
+  # the lints, tidy, cargo deny and the tools' tests, runs on Linux only (ADR-20261222-1807),
+  # but for clippy on the two apps that hold code compiled only here.
   # The job blocks nothing, so it has room to spare: GitHub's macOS runners differ about 2.5 times
-  # in speed, and a cold run fetches the toolchains and builds the crates, the apps and gpui three
-  # times.
+  # in speed, and a cold run fetches the toolchains and builds the crates, the apps and gpui twice.
   # On `main`, one job runs and at most one waits, across pushes, the nightly run and dispatches:
   # a newer run cancels the waiting job, never the running one (ADR-20261204-1032). One job per
   # push would leave many, on busy days, without one of GitHub's scarce macOS arm64 runners. A
@@ -52,8 +53,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/bazel-macos
-      - name: bazel/check-full.sh --config=ci
-        run: bazel/check-full.sh --config=ci
+      # `crates/solver/determinism.txt` holds the hashes that the gate on Linux (`x86_64`) checked
+      # when this commit merged: a difference here is one between the platforms or the profiles,
+      # which ADR-0005 rules out.
+      - name: The product's tests and the determinism hash, dev profile
+        run: bazel/bazel.sh test --config=ci //crates/... //apps/... //:determinism
+      - name: The product's tests and the determinism hash, release profile
+        run: bazel/bazel.sh test --config=ci --config=release //crates/... //apps/... //:determinism
+      # The Linux gate never compiles the items of these two apps under `not(target_os = "linux")`.
+      # Clippy denies warnings, rustc's too, and reuses the dependencies that the `dev` step built.
+      # Last, so that a lint on an app hides no result of the tests.
+      - name: Clippy on the apps with code that only macOS compiles
+        run: bazel/bazel.sh build --config=ci --config=clippy //apps/taskui/... //apps/viewer/...
       # The disk cache's size after the gate, in the job's summary on every run whose gate
       # passes (ADR-20261205-1214, point 10).
       - name: The Bazel disk cache's size
@@ -90,14 +101,6 @@ jobs:
         with:
           path: ${{ env.NAMI_BAZEL_CACHE }}/disk
           key: ${{ env.NAMI_BAZEL_CACHE_KEY }}
-      # The determinism matrix on `aarch64` (ADR-0005): the hashes with the `release` profile,
-      # compared, as the gate above compares those with `dev`, with
-      # `crates/solver/determinism.txt`, the hashes that the gate on Linux (`x86_64`) checked
-      # when this commit merged. A difference is a difference between the platforms or the
-      # profiles, which ADR-0005 rules out. After the gate, so that a failure here leaves the
-      # cache saved.
-      - name: The determinism hash with the release profile
-        run: bazel/bazel.sh test --config=ci --config=release //:determinism
 
   # Miri runs the whole test suites of `base`, `kernels` and `alloc-guard`, which holds the
   # repository's only `unsafe` (ADR-0014), on the dylint library's pinned nightly, once under each

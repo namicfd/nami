@@ -6,6 +6,8 @@
   point 9: the open check that the limit holds the archive under its budget)
 - Summary: The macOS gate fails, and saves nothing, when the Bazel disk cache it would save is
   over 5 GiB; no job sets `--experimental_disk_cache_gc_max_size`.
+- Changed: 2026-12-25, #1283, ruled by the maintainer: Context and Enforcement, the macOS gate's
+  Bazel runs and the test's name (ADR-20261222-1807)
 
 ## Context
 
@@ -17,7 +19,7 @@ settle while building, that the limit holds the archive under its budget.
 
 Building step 1 (#523) showed that the flag cannot do that in a CI job. Bazel collects garbage in
 the disk cache only once its server has been idle for `--experimental_disk_cache_gc_idle_delay`,
-5 minutes by default. The gate runs `bazel/check-full.sh`, three Bazel runs back to back, and the
+5 minutes by default. The gate is a few Bazel runs back to back, and the
 job ends straight after them, so no collection would ever run, and the flag would hold nothing.
 
 The archive is bounded another way. Step 1 saves the cache once per runner image, under a key that
@@ -41,7 +43,7 @@ only that image restores, from an empty cache: one cold build. On Linux a cold `
 
 - Point 2: the step `The Bazel disk cache to save is within its budget of 5 GiB` in
   `.github/workflows/post-merge.yml`, pinned by `xtask/tests/workflows.rs`
-  (`the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache`), which checks its
+  (`the_macos_gate_runs_the_product_s_tests_and_only_main_pushes_save_its_cache`), which checks its
   condition, its place before the save step and its limit.
 - Point 1: no check; a job that set the flag would only add a collection that never runs.
 - Point 3: the same test checks that the budget step has the save step's condition.

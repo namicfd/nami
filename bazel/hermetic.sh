@@ -16,7 +16,7 @@
 # variables a pinned tool needs to find its own files point into its tree, and no variable of
 # the host's environment reaches the test (hermetic_tools_env).
 #
-# The wrappers run on Linux and on the macOS jobs' aarch64 macOS (bazel/bazel.sh), whose bash is
+# The wrappers work on Linux and on the macOS jobs' aarch64 macOS (bazel/bazel.sh), whose bash is
 # 3.2 and whose tools are BSD's. So this file and the wrappers keep to what bash 3.2 and both
 # GNU and BSD tools have: no `mapfile`, `${x^^}`, `sed -z`, `xargs -r` or `cp --parents`, and an
 # array that may be empty is expanded as `${a[@]+"${a[@]}"}`. Bash before 4.0 applies `set -e`
@@ -270,7 +270,8 @@ hermetic_tools_env() {
   mkdir -p "$rustup_home/toolchains" "$scratch/cargo-home" "$scratch/real-tmp" "$TEST_TMPDIR/home"
   # TMPDIR is a symbolic link to a real directory, as on macOS, where it lies below /var, a link
   # to /private/var: a test that compares a path below TMPDIR with the same path resolved, such
-  # as a shell's $PWD, fails here too, not only after the merge on macOS.
+  # as a shell's $PWD, fails on Linux too. For xtask's tests that is the only place in CI, as no
+  # macOS job runs them (ADR-20261222-1807).
   ln -s "$scratch/real-tmp" "$scratch/tmp"
   for toolchain in "$toolchains"/toolchains/*; do
     ln -sfn "$toolchain" "$rustup_home/toolchains/${toolchain##*/}"

@@ -13,6 +13,8 @@
   `xtask/` and `lints/` (ADR-20261222-1353)
 - Changed: 2026-12-25, #1310, ruled by the maintainer: the total of suppressions rises
   only with the code owner's approval (ADR-0033, point 7)
+- Changed: 2026-12-25, #1283, ruled by the maintainer: Enforcement, `bazel/check-full.sh` tests in
+  the `release` profile only (ADR-20261222-1807)
 
 ## Context
 
@@ -54,7 +56,7 @@ Three tools. **Each rule lives in exactly one of them.**
 
 ## Enforcement
 
-- `just check` runs fmt → tidy → clippy → rustdoc → tests. `just check-full` adds `cargo deny`, dylint, and the tests of `crates/` and `apps/` in the `release-checked` and `release` profiles.
+- `just check` runs fmt → tidy → clippy → rustdoc → tests. `just check-full` adds `cargo deny`, dylint, and the tests of `crates/` and `apps/` in the `release` profile.
 - CI runs both.
 - CODEOWNERS on every `clippy.toml`, the manifests that hold the lint tables, and `xtask/expect-budget.txt`. Of the rest of `xtask/` and `lints/`, it gives an owner only to the files that it names, such as the ratchet's own code and the manifests and toolchain pin of `lints/`; the reviewer app's review covers the others (ADR-20261222-1353).
 

@@ -2203,7 +2203,7 @@ mod tests {
 
     // Goal: the per-block backstop turns a value that is not finite into an error that names
     // the block, the variable and the cell, before any kernel reads it; and init refuses initial
-    // conditions that are not finite, naming the block. Runs in `release-checked` too.
+    // conditions that are not finite, naming the block. Runs in `release` too.
     #[test]
     fn the_backstop_rejects_a_non_finite_block() {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
