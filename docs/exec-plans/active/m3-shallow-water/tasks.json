@@ -188,7 +188,7 @@
         "kernels::shallow_water::hydrostatic::tests::the_flux_and_the_source_are_mirror_symmetric_bitwise",
         "kernels::shallow_water::hydrostatic::tests::a_bed_step_that_reaches_the_surface_clears_the_flag"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-combinations",
