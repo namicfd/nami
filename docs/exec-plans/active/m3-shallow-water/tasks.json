@@ -82,7 +82,7 @@
         "reference::thresholds::tests::the_shallow_water_fromm_controls_match_their_leading_terms",
         "reference::thresholds::tests::the_shallow_water_measured_ceilings_match_their_controls"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-reference-bed",
