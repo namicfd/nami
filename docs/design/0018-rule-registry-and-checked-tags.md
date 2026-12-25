@@ -11,8 +11,8 @@
   and with `doc-tag` but for two kinds of tag
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `xtask/` and `lints/` have no
   owner but for a few files (ADR-20261222-1353)
-- Changed: 2026-12-25, #1297, ruled by the approval of this pull request: point 4, the tag
-  `[reference:<check>]`, since the reference suite now exists
+- Changed: 2026-12-25, #1297, ruled by the maintainer: point 4, the tag `[reference:<check>]`,
+  since the reference suite now exists
 
 ## Context
 
