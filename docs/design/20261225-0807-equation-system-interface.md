@@ -18,8 +18,8 @@ The review read the traits in `crates/kernels`, their implementations and their 
 `crates/solver`. The four systems have 1, 1, 5 and 4 variables. They cover a linear and a
 nonlinear scalar, a system with an equation of state, and one with a source term and a variable
 that is constant in time. All of them run through one time loop, with LLF and HLLE written once.
-No system needed a special case in the solver beyond its `Variables`, which map its states onto a
-block's rows and list the directions it runs along.
+No system needed a special case in the solver beyond its names and its `Variables`, which map its
+states onto a block's rows and list the directions it runs along.
 
 What did not fit at once is small: shallow water's vectors have two components, its bed is a
 constant that travels as a variable, and only tests call `Coordinates::geometric_source`.
@@ -135,7 +135,7 @@ freeze covers (point 1), where the bed lives (point 5), what `SourceTerm` is for
   point 3. Its module doc says what it cannot show: that the bounds hold every wave, and that the
   physics is right. The unit tests of each system and `reference` are for those.
 - **The compiler** holds the signatures. The flags of LLF and HLLE check the ranges at every face of
-  a run, in every build (ADR-20261215-1518).
+  a run that uses them, in every build (ADR-20261215-1518).
 - **CODEOWNERS** on this file. That a pull request which changes a listed trait also edits this ADR
   is checked in review only.
 
