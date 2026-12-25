@@ -175,7 +175,7 @@ impl Fan {
 
     /// The flux of the state that holds the face, and at a contact that stands still the average
     /// of the two star fluxes, which mirroring swaps (module doc). It means nothing where
-    /// [`Fan::checks_pass`] is false, which [`Hllc::flux`] asserts after it.
+    /// [`Fan::checks_pass`] is false, and [`Hllc::flux`] folds that into its flag.
     fn flux(self, parameters: EulerParameters) -> EulerConserved {
         let Self { left, right, contact, .. } = self;
         debug_assert!(left.speed.is_finite(), "`Fan::new` takes a finite lower bound");

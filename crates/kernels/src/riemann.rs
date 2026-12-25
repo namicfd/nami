@@ -265,7 +265,7 @@ fn fan_checks<E: WaveSpeedBounds>(
 /// `w_j` is computed as `−(w_l w_r) (b⁺ − b⁻)`, which equals b⁺ b⁻ / (b⁺ − b⁻). While
 /// b⁺ − b⁻ is finite it cannot overflow where b⁺ b⁻ would: `w_l w_r` is at most ¼. Finite
 /// bounds whose difference overflows, such as ±1e308, still make `w_j` NaN, and the flux with
-/// it, which the solver's flag and the update's check that the flux is finite stop.
+/// it. A checked build stops at the assertion on `w_j`, and a release build at the solver's flag.
 #[derive(Clone, Copy, Debug)]
 pub struct Hlle;
 
