@@ -555,8 +555,10 @@ fn the_quadrature_rule_is_exact_up_to_degree_fifteen() {
 // profile, velocity or shift is caught. Method: on N = 64, 128 and 256 cells the averages at t = ¼
 // are the initial ones N/8 cells to the left, bit for bit; and the initial ones are 1/g, ½/g and
 // 1/g times the mean of φ, from the antiderivative of φ in closed form, which shares no code with
-// the quadrature. The antiderivative's rounding, two differences of at most 11 u each times N, as
-// `BURGERS_EXACT_AVERAGE_ROUNDING` counts it, is below 1.2 N ε once divided by g.
+// the quadrature. The antiderivative errs by at most 24 u at an edge: with a bump of 1, its bracket
+// by 40 u, as `BURGERS_EXACT_AVERAGE_ROUNDING` counts it, times 8/15, and its other products by
+// 2.6 u. Two edges times N, divided by g, are below 2.5 N ε, which with the averages' own 2.3 N ε
+// is within the 8 N ε allowed.
 #[test]
 fn the_shear_wave_averages_are_the_translated_profile() {
     let bits = |row: &[f64]| -> Vec<u64> { row.iter().map(|q| q.to_bits()).collect() };
