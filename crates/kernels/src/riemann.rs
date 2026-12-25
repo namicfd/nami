@@ -5,8 +5,9 @@
 //! direction, and it is called in a loop over a row (ADR-0043). Its checks run once per face, so
 //! they are `debug_assert!` (ADR-0004, ADR-0043), and its checks on the fan are also folded
 //! without a branch into the flag it returns with the flux, [`CheckedFlux::checks_pass`]. The
-//! loop over the row asserts the flags once per row, in every build (ADR-20261215-1518). LLF,
-//! HLLE and HLLC fold into the flag that their flux is finite, and the update asserts it again, in
+//! loop over the row asserts the flags once per row, in every build (ADR-20261215-1518). That the
+//! flux of LLF, HLLE and HLLC is finite is an operating condition, so it is in the flag alone,
+//! without a `debug_assert!` (A flux that is not finite, below). The update asserts it again, in
 //! every build, on the rows of fluxes it reads (`crate::update`): the pair that ADR-0004 asks for
 //! across the boundary. In release builds, where the solver's `debug_assert!`s are off, the row's
 //! assertion of the flags and the update's check of the fluxes still stop the run.

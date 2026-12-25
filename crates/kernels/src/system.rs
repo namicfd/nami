@@ -142,8 +142,9 @@ pub trait EquationSystem {
     /// a state and parameters in the face frame.
     ///
     /// Where the flux of an admissible state is too large for an `f64`, a system may return it as
-    /// it is, not finite: a Riemann solver folds that into its flag (`crate::riemann`, A flux that
-    /// is not finite).
+    /// it is, not finite, only if every Riemann solver used with it folds into its flag that its
+    /// flux is finite (`crate::riemann`, A flux that is not finite). LLF, HLLE and HLLC do.
+    /// `ExactBurgers` does not, so Burgers must assert that its flux is finite.
     fn flux_physical(primitive: Self::Primitive, parameters: &Self::Parameters) -> Self::Conserved;
 
     /// A guaranteed upper bound on the magnitude of every signal speed along the face normal,

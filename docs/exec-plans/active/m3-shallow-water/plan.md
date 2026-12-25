@@ -109,9 +109,11 @@ feasible. They are no thresholds: each task derives or measures its own.
     is not negative. Where h*_K = 0 the square root passes, but a zero depth is not admissible. For
     both, `Hydrostatic` returns a zero flux with the flag false. It has no `debug_assert!` on h*, so
     that every build stops with the same message.
-  - **The message** is the row's, `RowChecksFailed` in `time_loop.rs`, which names the sweep and the
-    row. Today it gives a wave-speed bound as its only example, so `m3-combinations` adds a bed step
-    that reaches the water's surface.
+  - **The message** is the row's, `RowChecksFailed` in `time_loop.rs`, which names the sweep, the
+    row, the cell above the first face that failed, and one of three causes (`FaceFailure`): no
+    finite bounds on the waves, a flux that is not finite, or another check. For the last it gives
+    two examples, a wave-speed bound and the states between the waves, so `m3-combinations` adds a
+    bed step that reaches the water's surface.
 - **The source term** of a cell, with its states "lo" and "hi" at its low and high face and the
   h* of its own side of those faces, enters the momentum only:
 
