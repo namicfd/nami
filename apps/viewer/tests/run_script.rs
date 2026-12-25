@@ -1,5 +1,6 @@
 //! `viewer run` from outside: the binary runs a script and leaves each step's files. The binary
-//! renders on its main thread, so these tests run on macOS too.
+//! renders on its main thread, so these tests run on macOS too, but for the one of a state that
+//! does not render, which is Linux only.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -83,4 +84,65 @@ fn a_refused_script_fails_the_run() {
     assert!(!output.status.success(), "the run fails");
     assert!(messages.contains("line 2 of the script: unknown action"), "{messages}");
     assert!(!ran, "no step ran");
+}
+
+/// What the binary gave for `arguments`: its exit code, and what it wrote to stderr.
+fn failure(arguments: &[&Path]) -> (Option<i32>, String) {
+    let output = Command::new(binary()).args(arguments).output().expect("the binary starts");
+    (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+// Goal: a script that `viewer run` cannot read or do, and a directory or a file that it cannot
+// write, end it with exit code 1 and a message that says what failed, not with a panic. Method: a
+// script that is missing; then an output directory that is a file, a slider without a run, and
+// directories in the place of a step's files, removed one by one, so that each run stops at the
+// next file: state, text, then PNG.
+#[test]
+fn a_run_that_cannot_go_on_says_why() {
+    let scratch = directory("failures");
+    let out = scratch.join("out");
+    let script = scratch.join("script.txt");
+    let given = [Path::new("run"), &script, &out];
+    let missing = failure(&given);
+    fs::write(&script, "resize 400 300\n").expect("the script is written");
+    fs::write(&out, "a file").expect("the file is written");
+    let taken = failure(&given);
+    fs::remove_file(&out).expect("the file is removed");
+    let blocked = ["001.json", "001.txt", "001.png"].map(|name| out.join(name));
+    for file in &blocked {
+        fs::create_dir_all(file).expect("a directory in the file's place");
+    }
+    let unwritten = blocked.map(|file| {
+        let failed = failure(&given);
+        fs::remove_dir(&file).expect("the directory is removed");
+        (failed, format!("viewer: write {}: ", file.display()))
+    });
+    fs::write(&script, "time 1\n").expect("the script is written");
+    let refused = failure(&given);
+    fs::remove_dir_all(&scratch).expect("the test's directory is removed");
+
+    let others = [
+        (missing, format!("viewer: read {}: ", script.display())),
+        (taken, format!("viewer: create {}: ", out.display())),
+        (refused, "viewer: cannot do Time(1): no run is open".to_owned()),
+    ];
+    for ((code, messages), expected) in others.into_iter().chain(unwritten) {
+        assert_eq!(code, Some(1), "it fails without a panic: {messages}");
+        // A graphics driver may write to stderr before the message.
+        assert!(messages.contains(&expected), "{messages}, not {expected}");
+    }
+}
+
+// Goal: a state that does not render ends the run with exit code 1 and the reason. Method: a
+// window wider than the largest texture of Linux's renderer. Linux only: elsewhere another renderer
+// draws, whose limits this does not check.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_state_that_does_not_render_fails_the_run() {
+    let scratch = directory("unrendered");
+    let output = run(&scratch, "resize 65535 400\n");
+    fs::remove_dir_all(&scratch).expect("the test's directory is removed");
+    let messages = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "it fails without a panic: {messages}");
+    assert!(messages.contains("viewer: render the state: capture the window: "), "{messages}");
 }
