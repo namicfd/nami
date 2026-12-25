@@ -29,11 +29,11 @@
 //!
 //! # The checks
 //!
-//! The solver folds three checks into its flag (`crate::riemann`): both face states are
-//! admissible, `S_L ≤ S* ≤ S_R`, and both star densities are positive and finite. In exact
-//! arithmetic they hold for every two admissible states, with `S*` strictly inside the fan. The
-//! bounds hold both states' ranges, so `u_L − S_L ≥ c_L`, `S_R − u_R ≥ c_R` and `u_R − S_L ≥ c_R`.
-//! With `ρc² = γp` that gives
+//! The solver folds four checks into its flag (`crate::riemann`): both face states are
+//! admissible, `S_L ≤ S* ≤ S_R`, both star densities are positive and finite, and the flux is
+//! finite. In exact arithmetic the first three hold for every two admissible states, with `S*`
+//! strictly inside the fan. The bounds hold both states' ranges, so `u_L − S_L ≥ c_L`, `S_R − u_R ≥
+//! c_R` and `u_R − S_L ≥ c_R`. With `ρc² = γp` that gives
 //! `S* − S_L = (p_L − p_R + ρ_L (u_L − S_L)² + ρ_R (S_R − u_R)(u_R − S_L)) / (m_R − m_L)
 //! ≥ ((1 + γ) p_L + (γ − 1) p_R) / (m_R − m_L) > 0`, and the mirror image gives `S_R − S* > 0`.
 //!
@@ -42,7 +42,9 @@
 //! too where Euler has no finite bounds on the fan ([`SignalSpeeds::UNBOUNDED`]), as LLF's and
 //! HLLE's are (`crate::riemann`).
 
-use crate::euler::{Euler, EulerConserved, EulerParameters, EulerPrimitive};
+use crate::euler::{
+    Euler, EulerConserved, EulerParameters, EulerPrimitive, conserved_or_overflowed,
+};
 use crate::riemann::{CheckedFlux, RiemannSolver, bounded_or_still};
 use crate::system::{AdmissibleStates, EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds};
 
@@ -69,6 +71,12 @@ impl RiemannSolver<Euler> for Hllc {
             return CheckedFlux::REFUSED;
         }
         let fan = Fan::new(speeds, Sides { left, right });
+        let flux = fan.flux(*parameters);
+        // A checked build leaves such a flux to the row's assertion, which names the cell
+        // (`crate::riemann`, A flux that is not finite). The checks below can fail there too.
+        if cfg!(debug_assertions) && !flux.is_finite() {
+            return CheckedFlux { flux, checks_pass: false };
+        }
         debug_assert!(fan.left.speed <= fan.contact, "the contact must not be left of the fan");
         debug_assert!(fan.contact <= fan.right.speed, "the contact must not be right of the fan");
         debug_assert!(
@@ -79,12 +87,8 @@ impl RiemannSolver<Euler> for Hllc {
             is_density(fan.right.star_density(fan.contact)),
             "the right star density must be positive and finite",
         );
-        let flux = fan.flux(*parameters);
-        debug_assert!(
-            flux.is_finite(),
-            "the HLLC flux must be finite; NaN is always a bug (ADR-0005)"
-        );
-        CheckedFlux { flux, checks_pass: fan.checks_pass(*parameters) & bounded }
+        let checks_pass = fan.checks_pass(*parameters) & bounded & flux.is_finite();
+        CheckedFlux { flux, checks_pass }
     }
 }
 
@@ -151,10 +155,12 @@ impl Fan {
     }
 
     /// The flux of the state that holds the face, and at a contact that stands still the average
-    /// of the two star fluxes, which mirroring swaps (module doc).
+    /// of the two star fluxes, which mirroring swaps (module doc). It means nothing where
+    /// [`Fan::checks_pass`] is false, which [`Hllc::flux`] asserts after it.
     fn flux(self, parameters: EulerParameters) -> EulerConserved {
-        debug_assert!(self.checks_pass(parameters), "the fan must pass the solver's checks");
         let Self { left, right, contact } = self;
+        debug_assert!(left.speed.is_finite(), "`Fan::new` takes a finite lower bound");
+        debug_assert!(right.speed.is_finite(), "`Fan::new` takes a finite upper bound");
         if left.speed >= 0.0 {
             Euler::flux_physical(left.ahead, &parameters)
         } else if right.speed <= 0.0 {
@@ -198,7 +204,7 @@ impl OuterWave {
         let EulerPrimitive { density, velocity, pressure } = self.ahead;
         debug_assert!(density > 0.0, "the energy per mass divides by a positive density");
         let [normal, transverse_first, transverse_second] = velocity;
-        let state = Euler::conserved_from_primitive(self.ahead, &parameters);
+        let state = conserved_or_overflowed(self.ahead, parameters);
         let star_density = self.star_density(contact);
         let work = (contact - normal) * (contact + pressure / self.mass_swept());
         let star = EulerConserved {

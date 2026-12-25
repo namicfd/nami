@@ -5,11 +5,11 @@
 //! direction, and it is called in a loop over a row (ADR-0043). Its checks run once per face, so
 //! they are `debug_assert!` (ADR-0004, ADR-0043), and its checks on the fan are also folded
 //! without a branch into the flag it returns with the flux, [`CheckedFlux::checks_pass`]. The
-//! loop over the row asserts the flags once per row, in every build (ADR-20261215-1518). A
-//! solver asserts that its flux is finite, and the update asserts it again, in every build, on
-//! the rows of fluxes it reads (`crate::update`): the pair that ADR-0004 asks for across the
-//! boundary. In release builds, where the solver's `debug_assert!`s are off, the row's assertion
-//! of the flags and the update's check of the fluxes still stop the run.
+//! loop over the row asserts the flags once per row, in every build (ADR-20261215-1518). LLF,
+//! HLLE and HLLC fold into the flag that their flux is finite, and the update asserts it again, in
+//! every build, on the rows of fluxes it reads (`crate::update`): the pair that ADR-0004 asks for
+//! across the boundary. In release builds, where the solver's `debug_assert!`s are off, the row's
+//! assertion of the flags and the update's check of the fluxes still stop the run.
 //!
 //! The local Lax-Friedrichs (LLF, or Rusanov) flux and the HLLE flux are each implemented once,
 //! for every system with wave-speed bounds (ADR-0037, point 2).
@@ -31,8 +31,20 @@
 //! cell, names it and the cause. The flag is folded without a branch, as every check is
 //! (ADR-20261215-1518): `bounded_or_still` selects finite bounds to compute with, and the flux
 //! that comes of them means nothing. A checked build returns `CheckedFlux::REFUSED` first, since
-//! the solver's `debug_assert!`s on the fan, or that of the physical flux, which can overflow
+//! the solver's `debug_assert!`s on the fan, or a system's on its physical flux, which can overflow
 //! there, would stop the run without naming the cell.
+//!
+//! # A flux that is not finite
+//!
+//! Finite bounds do not make the flux finite: Euler's energy flux u (E + p) overflows at ρ = 1 and
+//! a speed near that of sound from a pressure of about 1e205, far below where its bounds do. The
+//! solver then returns a flux that is not finite with a false flag, in every build, so that the
+//! row's assertion names the cell and the cause, as for a fan without bounds. A `debug_assert!` at
+//! the face would stop the run before that. So the solvers have none on their flux, and
+//! `Euler::flux_physical` has none either. A checked build of LLF and HLLE returns before it
+//! converts a state whose physical flux is not finite, since `conserved_from_primitive` asserts
+//! that its result is finite. The other systems still assert at the face that their physical flux
+//! is finite, so there a checked build stops without naming the cell, and a release build names it.
 
 use crate::math;
 use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds, Zero};
@@ -49,7 +61,7 @@ pub trait RiemannSolver<E: EquationSystem> {
     ) -> CheckedFlux<E::Conserved>;
 }
 
-/// The flux at one face and whether the solver's checks on the Riemann fan held there.
+/// The flux at one face and whether the solver's checks held there.
 ///
 /// The flag is computed without a branch, so the loop over a row's faces can still vectorise.
 /// The caller folds the flags of a row's faces with `&` and asserts the result once per row, in
@@ -57,12 +69,11 @@ pub trait RiemannSolver<E: EquationSystem> {
 #[derive(Clone, Copy, Debug)]
 #[must_use = "the flag must be asserted for the row (ADR-20261215-1518)"]
 pub struct CheckedFlux<Conserved> {
-    /// The numerical flux along the face normal.
+    /// The numerical flux along the face normal. It may be not finite where the flag is false.
     pub flux: Conserved,
-    /// True when the solver's checks on the Riemann fan held at the face. For LLF and HLLE:
-    /// both bounds finite and ordered, the larger magnitude of the bounds at least each side's
-    /// `signal_speed_max`, and each side's `signal_range` ordered and held. The flux's own
-    /// finiteness is not in it: the update asserts that once per row (`crate::update`).
+    /// True when the solver's checks held at the face. For LLF and HLLE: both bounds finite and
+    /// ordered, the larger magnitude of the bounds at least each side's `signal_speed_max`, each
+    /// side's `signal_range` ordered and held, and the flux finite.
     pub checks_pass: bool,
 }
 
@@ -121,10 +132,6 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
         );
         debug_assert_ranges_held::<E>(speeds, Sides { left, right }, parameters);
         let face = flux_flagged::<E>(speeds, speed, Sides { left, right }, parameters);
-        debug_assert!(
-            face.flux.is_finite(),
-            "the LLF flux must be finite; NaN is always a bug (ADR-0005)"
-        );
         CheckedFlux { checks_pass: face.checks_pass & bounded, ..face }
     }
 }
@@ -142,12 +149,11 @@ struct Sides<P> {
 /// [`LocalLaxFriedrichs::flux`] returns with it: the checks of its `debug_assert!`s on the fan,
 /// that the bounds `speeds` are finite and ordered, that `speed` bounds the signal speed of
 /// both states, and that both states' signal ranges are ordered and the bounds hold them
-/// ([`fan_checks`]).
+/// ([`fan_checks`]), and that the flux is finite.
 ///
 /// It has no `debug_assert!` on the fan, so that a test can see the flag false; `flux` asserts
 /// those checks first, per face, in checked builds. The flag uses `&` on `bool`s, not `&&`, so
-/// it has no branch (ADR-20261215-1518). The flux's own finiteness is not in it: the update
-/// asserts that once per row (`crate::update`).
+/// it has no branch (ADR-20261215-1518).
 fn flux_flagged<E: WaveSpeedBounds>(
     speeds: SignalSpeeds,
     speed: f64,
@@ -159,10 +165,15 @@ fn flux_flagged<E: WaveSpeedBounds>(
     let Sides { left, right } = sides;
     let flux_left = E::flux_physical(left, parameters);
     let flux_right = E::flux_physical(right, parameters);
+    // Neither addend can make the sum finite again (module doc, A flux that is not finite).
+    if cfg!(debug_assertions) && !(flux_left.is_finite() & flux_right.is_finite()) {
+        return CheckedFlux { flux: flux_left + flux_right, checks_pass: false };
+    }
     let state_left = E::conserved_from_primitive(left, parameters);
     let state_right = E::conserved_from_primitive(right, parameters);
     let flux = (flux_left + flux_right) * 0.5 - (state_right - state_left) * (0.5 * speed);
-    CheckedFlux { flux, checks_pass: fan_checks::<E>(speeds, speed, sides, parameters) }
+    let fan_held = fan_checks::<E>(speeds, speed, sides, parameters);
+    CheckedFlux { flux, checks_pass: fan_held & flux.is_finite() }
 }
 
 /// Asserts per face, in checked builds, that the `signal_range` of the state on each of the
@@ -256,7 +267,7 @@ fn fan_checks<E: WaveSpeedBounds>(
 /// `w_j` is computed as `−(w_l w_r) (b⁺ − b⁻)`, which equals b⁺ b⁻ / (b⁺ − b⁻). While
 /// b⁺ − b⁻ is finite it cannot overflow where b⁺ b⁻ would: `w_l w_r` is at most ¼. Finite
 /// bounds whose difference overflows, such as ±1e308, still make `w_j` NaN, and the flux with
-/// it, which the solver's and the update's checks that the flux is finite stop.
+/// it, which the solver's flag and the update's check that the flux is finite stop.
 #[derive(Clone, Copy, Debug)]
 pub struct Hlle;
 
@@ -284,16 +295,12 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for Hlle {
         );
         debug_assert_ranges_held::<E>(speeds, Sides { left, right }, parameters);
         let face = hlle_flagged::<E>(speeds, Sides { left, right }, parameters);
-        debug_assert!(
-            face.flux.is_finite(),
-            "the HLLE flux must be finite; NaN is always a bug (ADR-0005)"
-        );
         CheckedFlux { checks_pass: face.checks_pass & bounded, ..face }
     }
 }
 
 /// The HLLE flux between the states on both `sides` for the bounds `speeds`, and the flag that
-/// [`Hlle::flux`] returns with it, from [`fan_checks`].
+/// [`Hlle::flux`] returns with it: [`fan_checks`], and that the flux is finite.
 ///
 /// It has no `debug_assert!` on the fan, so that a test can see the flag false; `flux` asserts
 /// those checks first, per face, in checked builds. A bound that is not finite stops it in every
@@ -322,12 +329,17 @@ fn hlle_flagged<E: WaveSpeedBounds>(
     let Sides { left, right } = sides;
     let flux_left = E::flux_physical(left, parameters);
     let flux_right = E::flux_physical(right, parameters);
+    // Neither addend can make the sum finite again (module doc, A flux that is not finite).
+    if cfg!(debug_assertions) && !(flux_left.is_finite() & flux_right.is_finite()) {
+        return CheckedFlux { flux: flux_left + flux_right, checks_pass: false };
+    }
     let state_left = E::conserved_from_primitive(left, parameters);
     let state_right = E::conserved_from_primitive(right, parameters);
     let flux = (flux_left * weight_left + flux_right * weight_right)
         + (state_right - state_left) * weight_jump;
     let speed = math::max(speeds.lower.abs(), speeds.upper.abs());
-    CheckedFlux { flux, checks_pass: fan_checks::<E>(speeds, speed, sides, parameters) }
+    let fan_held = fan_checks::<E>(speeds, speed, sides, parameters);
+    CheckedFlux { flux, checks_pass: fan_held & flux.is_finite() }
 }
 
 #[cfg(test)]
@@ -773,16 +785,22 @@ mod tests {
         unreachable!("LLF must panic, not return {flux}");
     }
 
-    // Goal: a flux that overflows from finite states is rejected where it is produced, the
-    // solver's side of the pair with the update's check on the fluxes it reads (checked builds).
-    // Both states are `f64::MAX` at speed 1, so each physical flux is finite and their sum is ∞.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // Goal: a flux that overflows from finite states clears the flag where it is produced, in every
+    // build, the solver's side of the pair with the update's check on the fluxes it reads, and the
+    // solver returns it as it is. The physical fluxes are finite, ±`f64::MAX` at speed 1.
+    // - LLF: two states of `f64::MAX`, whose fluxes add up to ∞.
+    // - HLLE: `f64::MAX` and its negative, whose jump of −∞ times the weight 0 is NaN.
     #[test]
-    #[should_panic(expected = "the LLF flux must be finite")]
-    fn an_overflowing_flux_is_rejected() {
-        let flux = llf(Face { left: f64::MAX, right: f64::MAX }, 1.0);
-        unreachable!("LLF must panic, not return {flux}");
+    fn an_overflowing_flux_clears_the_flag() {
+        let (largest, lowest) = (Scalar { value: f64::MAX }, Scalar { value: f64::MIN });
+        let parameters = along_x(1.0);
+        let llf =
+            <LocalLaxFriedrichs as RiemannSolver<Advection>>::flux(largest, largest, &parameters);
+        assert!(!llf.checks_pass, "LLF's flag on an infinite flux");
+        assert!(llf.flux.value.is_infinite(), "LLF's flux: {}", llf.flux.value);
+        let hlle = <Hlle as RiemannSolver<Advection>>::flux(largest, lowest, &parameters);
+        assert!(!hlle.checks_pass, "HLLE's flag on a flux that is NaN");
+        assert!(!hlle.flux.value.is_finite(), "HLLE's flux: {}", hlle.flux.value);
     }
 
     /// The HLLE flux of advection along x at `speed` between the states of `face`.

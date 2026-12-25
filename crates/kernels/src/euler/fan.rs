@@ -294,7 +294,7 @@ mod tests {
     use crate::euler::{Euler, EulerParameters, EulerPrimitive};
     use crate::math;
     use crate::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
-    use crate::system::{SignalSpeeds, WaveSpeedBounds};
+    use crate::system::{Finite, SignalSpeeds, WaveSpeedBounds};
 
     /// Two states and the exact speeds of their fan.
     #[derive(Debug)]
@@ -488,6 +488,39 @@ mod tests {
             assert!(value <= exact_above, "{name}: {value:e} is less than one unit above");
             assert!(below(below(value)) <= exact_below, "{name}: two steps down cover the error");
             assert!(above(above(value)) >= exact_above, "{name}: two steps up cover the error");
+        }
+    }
+
+    // Goal: where the bounds are finite and the physical flux is too large for an `f64`, each
+    // solver returns a flux that is not finite with a false flag, in every build, with no panic
+    //. Method, by the case:
+    // - ρ = 1, u = 1e105 and p = 1e210 on both sides, whose energy flux is 4e315, and its mirror
+    //   image;
+    // - that image on the right of a gas at rest, where only the right side's flux overflows;
+    // - at γ = 1.01, a gas at rest whose energy overflows too: p = 1e307 gives E = 1e309.
+    #[test]
+    fn a_flux_too_large_for_an_f64_clears_the_flag() {
+        let (rightward, leftward) = ([1.0, 1.0e105, 1.0e210], [1.0, -1.0e105, 1.0e210]);
+        let cases = [
+            (1.4, [rightward; 2]),
+            (1.4, [leftward; 2]),
+            (1.4, [[1.0, 0.0, 1.0e200], leftward]),
+            (1.01, [[1.0, 0.0, 1.0e307]; 2]),
+        ];
+        for (gamma, sides) in cases {
+            let parameters = EulerParameters::new(gamma);
+            let [left, right] = sides.map(state);
+            let SignalSpeeds { lower, upper } = Euler::signal_speeds(left, right, &parameters);
+            assert!(lower.is_finite() & upper.is_finite(), "{sides:?}: [{lower:e}, {upper:e}]");
+            let faces = [
+                <LocalLaxFriedrichs as RiemannSolver<Euler>>::flux(left, right, &parameters),
+                <Hlle as RiemannSolver<Euler>>::flux(left, right, &parameters),
+                Hllc::flux(left, right, &parameters),
+            ];
+            for (face, solver) in faces.into_iter().zip(["LLF", "HLLE", "HLLC"]) {
+                assert!(!face.checks_pass, "{solver}, {sides:?}: the flag");
+                assert!(!face.flux.is_finite(), "{solver}, {sides:?}: {:?}", face.flux);
+            }
         }
     }
 

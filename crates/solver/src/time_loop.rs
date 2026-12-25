@@ -77,8 +77,8 @@ use kernels::reconstruct::{FaceRow, Reconstruction as _};
 use kernels::reduce::all_finite;
 use kernels::riemann::RiemannSolver;
 use kernels::system::{
-    AdmissibleStates as _, Direction, EquationSystem as _, FaceFrame as _, InadmissibleVariable,
-    WaveSpeedBounds as _,
+    AdmissibleStates as _, Direction, EquationSystem as _, FaceFrame as _, Finite as _,
+    InadmissibleVariable, WaveSpeedBounds as _,
 };
 use kernels::update::{FaceFluxes, Sweep, update_row};
 use mesh::block::{AxisGeometry, Block, BlockLayout, Geometry, InteriorCells};
@@ -1391,26 +1391,42 @@ struct RowChecksFailed {
     direction: Direction,
     /// The row whose faces were computed.
     row: RowPosition,
-    /// The first face of the row whose fan has no finite bounds, if that is the cause: the cell
-    /// above the face, counted from the block's first interior cell along x, y and z. The last
-    /// face of a sweep has the first ghost cell above it.
-    unbounded: Option<[u32; 3]>,
+    /// The first face of the row whose fan has no finite bounds or whose flux is not finite, if
+    /// one of these is the cause: the cell above the face, counted from the block's first interior
+    /// cell along x, y and z. The last face of a sweep has the first ghost cell above it.
+    overflowed: Option<([u32; 3], Overflow)>,
+}
+
+/// What is too large for an `f64` at a face that failed the Riemann solver's checks.
+#[derive(Clone, Copy, Debug)]
+enum Overflow {
+    /// The fan has no finite bounds (`SignalSpeeds::UNBOUNDED`).
+    Bounds,
+    /// The bounds are finite, and the solver's flux is not.
+    Flux,
 }
 
 impl fmt::Display for RowChecksFailed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { direction, row, unbounded } = self;
+        let Self { direction, row, overflowed } = self;
         write!(
             f,
             "a face failed the Riemann solver's checks in the {direction:?} sweep, row {row:?}, ",
         )?;
-        match unbounded {
-            Some([along_x, along_y, along_z]) => write!(
+        if let Some(([along_x, along_y, along_z], _)) = overflowed {
+            write!(f, "at the low face of cell ({along_x}, {along_y}, {along_z}): ")?;
+        }
+        match overflowed {
+            Some((_, Overflow::Bounds)) => write!(
                 f,
-                "at the low face of cell ({along_x}, {along_y}, {along_z}): no finite f64 bounds \
-                 are known for the waves between the states on its two sides: they collide too \
-                 fast, their pressures are too far apart, or a pressure or a sound speed is too \
-                 large or too small",
+                "no finite f64 bounds are known for the waves between the states on its two \
+                 sides: they collide too fast, their pressures are too far apart, or a pressure \
+                 or a sound speed is too large or too small",
+            ),
+            Some((_, Overflow::Flux)) => write!(
+                f,
+                "the flux between the states on its two sides is not finite: a state or a speed \
+                 there is too large for the flux to fit in an f64, or rounding loses the waves",
             ),
             None => write!(
                 f,
@@ -1422,7 +1438,8 @@ impl fmt::Display for RowChecksFailed {
 }
 
 /// Why the faces of `row` at the positions `span` along x failed the Riemann solver's checks: it
-/// looks for a face whose fan has no finite bounds. It runs only when the row's flag is false.
+/// looks for a face whose fan has no finite bounds or whose flux is not finite. It runs only when
+/// the row's flag is false, after the solver has returned at each of these faces.
 fn row_checks_failed<C: Combination>(
     faces: &FaceStates<'_>,
     row: RowPosition,
@@ -1433,25 +1450,27 @@ fn row_checks_failed<C: Combination>(
     let (left_rows, right_rows) = (faces.left.as_rows(), faces.right.as_rows());
     let extents = left_rows.shape().extents();
     assert_eq!(right_rows.shape().extents(), extents, "the face states have one shape");
-    let unbounded = span.map(CellIndex::new).find(|&along_x| {
+    let overflowed = span.map(CellIndex::new).find_map(|along_x| {
         let cell = CellPosition { row, along_x };
-        let left = SystemOf::<C>::primitive_load(|index| gather(left_rows, index, cell));
-        let right = SystemOf::<C>::primitive_load(|index| gather(right_rows, index, cell));
-        let speeds = SystemOf::<C>::signal_speeds(
-            left.to_face_frame(frame.direction),
-            right.to_face_frame(frame.direction),
-            &frame.face,
-        );
-        speeds.is_unbounded()
-    });
-    let cell = unbounded.map(|along_x| {
-        [
+        let left = SystemOf::<C>::primitive_load(|index| gather(left_rows, index, cell))
+            .to_face_frame(frame.direction);
+        let right = SystemOf::<C>::primitive_load(|index| gather(right_rows, index, cell))
+            .to_face_frame(frame.direction);
+        let speeds = SystemOf::<C>::signal_speeds(left, right, &frame.face);
+        let checked = <C::Riemann as RiemannSolver<SystemOf<C>>>::flux(left, right, &frame.face);
+        let overflow = match (speeds.is_unbounded(), checked.flux.is_finite()) {
+            (true, _) => Overflow::Bounds,
+            (false, false) => Overflow::Flux,
+            (false, true) => return None,
+        };
+        let above = [
             along_x.value() - extents.row.ghosts.value(),
             row.along_y.value() - extents.along_y.ghosts.value(),
             row.along_z.value() - extents.along_z.ghosts.value(),
-        ]
+        ];
+        Some((above, overflow))
     });
-    RowChecksFailed { direction: frame.direction, row, unbounded: cell }
+    RowChecksFailed { direction: frame.direction, row, overflowed }
 }
 
 /// The fluxes at the faces along x of every interior row: the reconstruction within each row,
@@ -2089,17 +2108,18 @@ mod tests {
         }
     }
 
-    // Goal: a value that a step makes non-finite from finite data stops the run in the kernels'
-    // assertions, in `release-checked` too: the face between two cells of `f64::MAX` has the
-    // flux ½ (MAX + MAX) = ∞, and LLF's assertion that its flux is finite fires where the flux
-    // is produced, before the step ends. No clamp hides it. Under plain `release`, which has no
-    // debug assertions, LLF's check is off and the update's assertion on the fluxes it reads,
-    // which stays on in every build, fires instead. The time loop has no backstop of its own
-    // after a step's stages, so the test pins, by its message, that this assertion stays a
-    // release `assert!`.
+    // Goal: a value that a step makes non-finite from finite data stops the run in every build,
+    // with a message that names the cell: the face between two cells of `f64::MAX`, the low face of
+    // the second, has the flux ½ (MAX + MAX) = ∞, which clears LLF's flag, so the row's assertion
+    // stops the run before the update reads the flux. No clamp hides it. The time loop has no
+    // backstop of its own after a step's stages, so the test pins, by its message, that this
+    // assertion stays a release `assert!`.
     #[test]
-    #[cfg_attr(debug_assertions, should_panic(expected = "the LLF flux must be finite"))]
-    #[cfg_attr(not(debug_assertions), should_panic(expected = "the face fluxes must be finite"))]
+    #[should_panic(
+        expected = "at the low face of cell (1, 0, 0): the flux between the states on its two \
+                    sides is not finite: a state or a speed there is too large for the flux to \
+                    fit in an f64"
+    )]
     fn a_value_that_overflows_in_a_step_stops_the_run() {
         let run =
             Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
