@@ -3,8 +3,9 @@
 //! exact averages against a quadrature and their totals, of the Riemann problems and of the smooth
 //! waves; the two solutions over a bed against a quadrature, Bernoulli's relation and the balance
 //! laws, and the reach of the boundaries into the window of the second; every positive control
-//! against every check of its properties; and each negative control against the check that targets
-//! it.
+//! against every check of its properties, and that of each shallow water row of
+//! `crate::combinations::TABLE` against every check of the row's; and each negative control against
+//! the check that targets it.
 
 use std::panic::resume_unwind;
 use std::thread;
@@ -37,6 +38,7 @@ use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
 use crate::checks::shallow_water::SteppedShallowWater;
 use crate::checks::{Check, run as run_to_end, run_shallow_water_checks};
+use crate::combinations::{Combination, Row, TABLE};
 use crate::contract::{
     Axis, Boundary, Courant, Method, Properties, ShallowWaterInitial, ShallowWaterProblem,
     ShallowWaterScheme, ShallowWaterVariable, System, shallow_water_row,
@@ -1600,6 +1602,93 @@ fn a_scheme_that_changes_nothing_fails_on_the_slope_alone() {
     for (row, variable) in kept.iter().zip(ShallowWaterVariable::ALL) {
         assert_eq!(&**row, initial.averages(variable), "{variable:?} does not change");
     }
+}
+
+/// The one shallow water row of `crate::combinations::TABLE` of `method` with the Riemann solver of
+/// `F`.
+fn row_with<F: Solver>(method: Method) -> &'static Row {
+    let name = match F::SOLVER {
+        RiemannSolver::Llf => "hydrostatic LLF",
+        RiemannSolver::Hlle => "hydrostatic HLLE",
+    };
+    let mut rows = TABLE.iter().filter(|row| {
+        let ours = row.properties.method == method && row.combination.riemann_solver == name;
+        row.properties.system == System::ShallowWater && ours
+    });
+    let row = rows.next().expect("every control has its row");
+    assert!(rows.next().is_none(), "{method} with {name} has one row");
+    let Combination { system, reconstruction, integrator, .. } = row.combination;
+    assert_eq!(system, "Shallow", "{}: its name says shallow water", row.combination);
+    let spelled = format!("{reconstruction} with {integrator}");
+    assert_eq!(spelled, method.to_string(), "{}: its name is its method's", row.combination);
+    row
+}
+
+/// Runs the control `S`, of `method` with the Riemann solver of `F`, against every check that the
+/// properties of its one row select, over a flat bed and over others, and returns 1, the rows it
+/// served.
+fn holds_on_its_row<S: ShallowWaterScheme, F: Solver>(method: Method) -> u32 {
+    let row = row_with::<F>(method);
+    assert!(COURANT_NUMBER < row.courant_limit, "{}: the runs' ν", row.combination);
+    assert!(row.properties.well_balanced, "{}: the lake at rest is checked", row.combination);
+    passes_every_smooth_check::<S>(&row.properties, F::SOLVER);
+    passes_every_bed_check::<S>(&row.properties, F::SOLVER);
+    1
+}
+
+/// Runs the donor-cell controls, one per Riemann solver, against their rows, and returns the rows
+/// they served.
+fn donor_cell_holds() -> u32 {
+    let method = Method::DonorCellForwardEuler;
+    assert_ne!(Llf::SOLVER, Hlle::SOLVER, "each solver has a row of its own");
+    let served = holds_on_its_row::<DonorCell<Llf>, Llf>(method)
+        + holds_on_its_row::<DonorCell<Hlle>, Hlle>(method);
+    assert_eq!(served, 2, "one row per solver");
+    served
+}
+
+/// Runs the controls of PLM with `L` and `I`, one per Riemann solver, against their rows, and
+/// returns the rows they served.
+fn plm_holds<L: Slope, I: Stages>() -> u32 {
+    let method = method_of::<L, I>();
+    assert!(matches!(method, Method::Plm { .. }), "{method} is PLM");
+    let served = holds_on_its_row::<Plm<L, I, Llf>, Llf>(method)
+        + holds_on_its_row::<Plm<L, I, Hlle>, Hlle>(method);
+    assert_eq!(served, 2, "one row per solver");
+    served
+}
+
+// Goal: every shallow water row's claims hold on `reference`'s own scheme of the row's method and
+// Riemann solver at the runs' Courant number, and the scheme keeps every depth positive, so a row
+// that claims too much fails before the solver exists. Method: for each of the 14 controls, find
+// the one shallow water row of `crate::combinations::TABLE` with its method and Riemann solver, and
+// run the control against every check that the row's own properties select: the generic ones, the
+// lake at rest among them, and the boundary ones, those against the exact Riemann solutions,
+// outflow among them, those on the smooth waves, and those over a bed that is not flat. Every
+// shallow water row must have its control. The controls share nothing and each is deterministic, so
+// a thread for donor cell and one for each limiter and integrator change the test's time alone.
+#[test]
+fn every_shallow_water_row_holds_on_its_control() {
+    let served: u32 = thread::scope(|scope| {
+        let running = [
+            scope.spawn(donor_cell_holds),
+            scope.spawn(plm_holds::<Minmod, Rk2>),
+            scope.spawn(plm_holds::<Minmod, Rk3>),
+            scope.spawn(plm_holds::<VanLeer, Rk2>),
+            scope.spawn(plm_holds::<VanLeer, Rk3>),
+            scope.spawn(plm_holds::<Central, Rk2>),
+            scope.spawn(plm_holds::<Central, Rk3>),
+        ];
+        assert_eq!(running.len(), 7, "a thread per family");
+        running
+            .into_iter()
+            .map(|family| family.join().unwrap_or_else(|failure| resume_unwind(failure)))
+            .sum()
+    });
+    let rows: u32 =
+        TABLE.iter().filter(|row| row.properties.system == System::ShallowWater).map(|_| 1).sum();
+    assert_eq!(rows, 14, "the plan's fourteen rows");
+    assert_eq!(served, rows, "every shallow water row has its control");
 }
 
 /// Claims that the controls without the bed's force fail the order over both beds.
