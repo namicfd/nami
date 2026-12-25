@@ -5,8 +5,10 @@
 - Summary: The maintainer's supervisor session (the `chief-of-staff` skill) briefs agents. A
   brief may cap fix rounds, stack tasks at most three deep, and park a PR. It carries the
   sandbox's working rules. An agent may queue its own PR only when `nami-reviewer[bot]`
-  approved its head, and either AGENTS.md sends it to no human or the maintainer approved that
+  approved its head, and either AGENTS.md sends it to no human or the code owner approved that
   same head.
+- Changed: 2026-12-25, #1310, ruled by the maintainer: the Summary and point 5, the
+  code owner's approver may give the approval (ADR-0033, point 7)
 
 ## Context
 
@@ -53,15 +55,16 @@ saw:
    4. the agent is archived.
 5. **Queueing.** An agent, or the supervisor, may queue a PR with
    `gh pr merge <n> --match-head-commit <full head SHA>` only when `nami-reviewer[bot]`
-   approved that head, and either the maintainer approved that same head or AGENTS.md sends
-   the PR to no human. AGENTS.md sends it to no human when all of these hold:
+   approved that head, and either the code owner approved that same head, in person or
+   through their approver (ADR-0033, point 7), or AGENTS.md sends the PR to no human. It
+   does that when all of these hold:
    - every protected path it touches ("Protected paths") is a rule path that AGENTS.md lets
      merge on the `ratchet` and `nami-reviewer[bot]`'s approval, never a manifest;
    - nothing in it could loosen a safeguard;
    - it is not `changes-results`.
 
    In doubt, the PR goes to the maintainer: the agent reports and stops, and it is woken to
-   queue only after the maintainer has approved the same head.
+   queue only after the code owner has approved the same head.
 6. **Working rules in every brief.** A brief carries the rules that AGENTS.md already states
    by pointing to them: `git push origin <branch>`, the `GH_TOKEN` prefix, reading issues only
    with `cargo xtask issue show`, filing findings outside the task as issues, and never

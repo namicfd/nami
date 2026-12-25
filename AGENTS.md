@@ -238,7 +238,7 @@ not say how to fix the problem.
 
 ## Protected paths
 
-These paths need a human's approval at PR review (ADR-0008, ADR-0015). You may edit them when
+These paths need the code owner's approval at PR review (ADR-0008, ADR-0015). You may edit them when
 your task needs it, and nothing blocks you locally. A PR that touches them waits for the code owner
 instead of merging automatically, so:
 
@@ -317,7 +317,9 @@ app's is not enough. A PR that also touches a protected path waits for the owner
 - **You act as `nami-agent[bot]`.** In Claude Code, `.claude/settings.json` already makes git
   commit and push as the bot, so use plain commands: `git push origin <branch>`. Prefix gh with
   `GH_TOKEN=$(cargo run -q --locked -p agent-token)`. If a push or token is refused, stop and
-  ask. Never use a human's credentials (`docs/operations/github-setup.md`, step 6).
+  ask. Never use a human's credentials (`docs/operations/github-setup.md`, step 6). The one
+  exception is the code owner's approver, a separate agent that acts as `cxkoda` only to approve
+  a head that the CI review approved and to add `changes-tests` (ADR-0033, point 7).
 - **Write files with the Write tool, never with a shell heredoc.** A heredoc that ends early
   makes bash run the rest of the text as commands. Once it ran a `gh` command from a runbook.
   Commit messages and PR bodies count too: write them to a file, then pass the file (`-F`).

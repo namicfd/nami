@@ -85,7 +85,8 @@ second time may never come.
 around it:
 
 - **Never silence a lint.** `#[allow]` is banned. `#[expect(lint, reason = "...")]` needs a real
-  reason and counts against a budget that only humans can raise. `[clippy:allow_attributes]`
+  reason and counts against a budget that only the code owner's approval raises.
+  `[clippy:allow_attributes]`
   `[clippy:allow_attributes_without_reason]` `[tidy:expect-budget]`
 - **Never loosen a tolerance, threshold or reference value** to make a test pass. They are
   human-owned (ADR-0007), and edits to `crates/reference/` wait for the code owner (ADR-0015).

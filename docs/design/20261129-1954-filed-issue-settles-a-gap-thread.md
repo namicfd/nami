@@ -13,6 +13,8 @@
   facts only, never anyone else's text.
 - Changed: 2026-12-23, #1123, ruled by the maintainer: Consequences, an issue that others edited
   last no longer reaches the model (ADR-20261203-2250)
+- Changed: 2026-12-25, #1310, ruled by the maintainer: point 2, a comment that the
+  code owner's approver signs is no decision of the maintainer (ADR-0033, point 7)
 
 ## Context
 
@@ -50,8 +52,10 @@ paid review:
 2. **A verified code owner's confirmation settles the point.** Where a thread asks for the
    maintainer's confirmation or decision, and a verified code owner's comment in one of the
    places of point 1 gives it, the thread counts as fixed and the point is not raised again.
-   It settles only what it says. A reply by `nami-agent[bot]` stays a claim to check, and
-   never speaks for the maintainer.
+   It settles only what it says. A comment signed as the maintainer's approver agent comes from
+   the same login, but gives no such confirmation or decision: that agent acts under the login
+   for two other things only (ADR-0033, point 7). A reply by `nami-agent[bot]` stays a
+   claim to check, and never speaks for the maintainer.
 3. **A thread about an allowed gap counts as fixed when its fix is filed.** The reviewer
    resolves it when all of these hold, checked in the tree, the diff and the context:
    - the finding is a gap in a safeguard, in the order in which safeguards are built or switched

@@ -178,4 +178,5 @@ a thread open only because a code owner's ruling on a loosening was missing.
 - #248, #273 and #258: several review rounds each on hypothetical evasion routes.
 - The maintainer's decision of 2026-12-02, relayed by the maintainer's proxy session, and the
   review of #292, which asked how the change reaches rule-path PRs.
-- The maintainer's ruling of 2026-12-25, in the work order, line 12 (point 7).
+- The maintainer's ruling of 2026-12-25 (point 7), in the work order and confirmed on #1310:
+  <https://github.com/namicfd/nami/pull/1310#issuecomment-8063157585>.

@@ -74,7 +74,7 @@ Go to Settings → Rules → Rulesets → New ruleset → New branch ruleset, an
 | Restrict deletions; block force pushes | on | `main` is shared state for the whole swarm. |
 | Require linear history | on | Each commit on `main` is one PR that passed the gate, so bisect and `git revert` stay simple (ADR-0009). |
 | Require a pull request | approvals: 1 | Every PR needs one approval (ADR-20261222-1353). PRs that touch no owned path need no human (ADR-0008): the reviewer app's approval counts (step 11). |
-| | code-owner review: on | Human sign-off on protected paths (ADR-0015). |
+| | code-owner review: on | The code owner's sign-off on protected paths (ADR-0015), yours or your approver's (step 6). |
 | | dismiss stale approvals: on | An agent cannot push again after it has been approved: the push dismisses the approval. |
 | | approve the last push: **on** | It asks for one approval of every PR by someone other than its last pusher, whatever the count above ("at least one other authorized reviewer has approved", GitHub's docs). Every PR's last push is a bot's: `nami-agent[bot]`'s, or `nami-ci[bot]`'s for `bot/passes`. The reviewer app pushes nothing, so its approval of the head satisfies the rule, and proves that the AI review ran on exactly that commit (#59). Until the app is set up, every PR needs the maintainer's approval (the maintainer's decision, 2026-11-28). |
 | | additional approval for unattributed Copilot PRs: on | GitHub's default. No PR here is Copilot's. |
@@ -104,7 +104,7 @@ gh api "repos/$REPO/rules/branches/main" \
 
 ## 5. The agents' GitHub App
 
-Agents act as `nami-agent[bot]`, never as the maintainer. GitHub does not let anyone approve their own PR, so code-owner review only works when the author is someone else.
+Agents act as `nami-agent[bot]`, never as the maintainer, but for the approver (step 6). GitHub does not let anyone approve their own PR, so code-owner review only works when the author is someone else.
 
 ### Create the app
 
@@ -170,7 +170,13 @@ The bot's commit email is `<bot user id>+<app-slug>[bot]@users.noreply.github.co
 
 ## 6. Running something as the bot
 
-Agents act as the bot, never with a human's credentials. A maintainer's key reaches every repository they can access and is the ruleset's bypass actor; the bot's token reaches this repository only and expires within an hour.
+Agents act as the bot, never with a human's credentials, with the one exception below. A maintainer's key reaches every repository they can access and is the ruleset's bypass actor; the bot's token reaches this repository only and expires within an hour.
+
+### The exception: the code owner's approver
+
+The approver is an agent: a separate short session per pull request, which your own tooling starts outside the agents' sandbox. It is never the author of the pull request nor one of its reviewers. It acts under your login, `cxkoda`, for two things only: the code owner's approval of a head that the CI review has approved, and the label `changes-tests`. It signs each review and comment as the maintainer's approver agent, since GitHub itself cannot tell the two of you apart. ADR-0033, point 7, lists what it passes to you in person.
+
+Your own assistant session also posts under your login, what you decided.
 
 ### Claude Code sessions
 
@@ -544,7 +550,7 @@ Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-t
 
 ### Using the label
 
-A pull request that changes tests outside the repository's own tools on purpose fails `test integrity`, and its log lists each finding. If the change is right, the code owner's approver adds `changes-tests` to the pull request (ADR-0033, point 7), then re-runs the job: it reads the labels when it runs. You need not add it in person. A label that `nami-agent[bot]` or anyone else outside `.github/CODEOWNERS` added, or that was removed again, lifts nothing.
+A pull request that changes tests outside the repository's own tools on purpose fails `test integrity`, and its log lists each finding. If the change is right, the code owner's approver adds `changes-tests` to the pull request under your login (step 6), and the job is then re-run: it reads the labels when it runs. You need not add it in person, but for a product test removed or loosened with nothing as strong in its place, which the approver passes to you. A label that `nami-agent[bot]` or anyone else outside `.github/CODEOWNERS` added, or that was removed again, lifts nothing.
 
 ### Check it
 

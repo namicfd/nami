@@ -3,9 +3,11 @@
 - Date: 2026-11-28
 - Deciders: maintainer
 - Amends: ADR-0010
-- Summary: On the maintainer's machine, every agent session in a nami checkout runs in a bubblewrap sandbox without the maintainer's credentials, and a tripwire hook denies sessions outside it. Nothing in the repository depends on it. It stops mistakes, not attackers. No agent sessions on macOS until it has an equivalent.
+- Summary: On the maintainer's machine, every agent session in a nami checkout runs in a bubblewrap sandbox without the maintainer's credentials, and a tripwire hook denies sessions outside it. The one exception is the code owner's approver (ADR-0033, point 7). Nothing in the repository depends on it. It stops mistakes, not attackers. No agent sessions on macOS until it has an equivalent.
 - Changed: 2026-12-23, #1178, ruled by the maintainer: point 2, who reviews a committed change to
   what may later run outside the sandbox (ADR-20261222-1353)
+- Changed: 2026-12-25, #1310, ruled by the maintainer: the Summary and point 1, the code
+  owner's approver runs outside the sandbox (ADR-0033, point 7)
 
 ## Context
 
@@ -53,6 +55,8 @@ On the maintainer's machine, every Claude Code session in a nami checkout runs i
   - the rest of `$HOME` and of `/run/user`.
 
 The orchestrator (Paseo) launches agents through a provider that runs the wrapper. A shell alias does the same for terminal sessions.
+
+The code owner's approver is the one exception: the maintainer's own tooling starts it outside the sandbox, and it acts under the maintainer's login for two things only (ADR-0033, point 7).
 
 ### 2. A tripwire denies sessions outside the sandbox
 

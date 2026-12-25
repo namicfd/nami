@@ -8,6 +8,8 @@
   no status (ADR-20261129-1613)
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Consequences, which review stands before a
   weakened guardrail (ADR-20261222-1353)
+- Changed: 2026-12-25, #1310, ruled by the maintainer: Enforcement, the approval is
+  the code owner's, which their approver may give (ADR-0033, point 7)
 
 ## Context
 
@@ -45,7 +47,7 @@
 
 - `crates/*` directory names equal package names. The tidy rule `runtime-dependency` allows `libm` plus exactly the crate names found under `crates/`, so it no longer depends on a prefix.
 - `.claude/settings.json` has no `permissions.ask` rules. The hooks stay: post-edit format plus single-file tidy, and `just check` at stop.
-- `.github/CODEOWNERS` lists the protected paths, including `/crates/reference/`. The `main` ruleset requires code-owner review, so a PR touching any of them cannot enter the merge queue without the maintainer's approval.
+- `.github/CODEOWNERS` lists the protected paths, including `/crates/reference/`. The `main` ruleset requires code-owner review, so a PR touching any of them cannot enter the merge queue without the code owner's approval.
 - `AGENTS.md` says what to do when touching a protected path: keep the change minimal, use its own commit, and list it in the PR.
 - This replaces the client-side bullets in the Enforcement sections of:
   - ADR-0007, the PreToolUse hook on reference data;

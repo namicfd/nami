@@ -11,6 +11,8 @@
   `.github/CODEOWNERS`, never the PR's head; a team entry names no one. Anyone else's
   resolution, the agents' app and the PR's author included, still fails the `ratchet` check,
   and the app opens that thread again.
+- Changed: 2026-12-25, #1310, ruled by the maintainer: Consequences, the code owner's
+  approver is an agent that acts under their login (ADR-0033, point 7)
 
 ## Context
 
@@ -66,15 +68,19 @@ pull request.
 
 ## Consequences
 
-- This loosens a safeguard slightly. The safety argument: besides the reviewer app, only a human
-  whom the base's CODEOWNERS names, and whose approval already merges protected paths, can
+- This loosens a safeguard slightly. The safety argument: besides the reviewer app, only an
+  account that the base's CODEOWNERS names, and whose approval already merges protected paths, can
   settle a finding, and only one that the reviewer app raised. Point 2 keeps the author out, as GitHub keeps them from approving
   their own pull request; the accepted gap below is the one case where an owner whose approval
-  GitHub refuses can still settle a finding. Agents never act with a human's credentials
-  (`docs/operations/github-setup.md`, step 6), so an agent cannot resolve a thread as a code
-  owner. Its own resolution, as `nami-agent[bot]`, still fails. A PR cannot add an owner,
+  GitHub refuses can still settle a finding. Agents that work on this repository act as
+  the bot (`docs/operations/github-setup.md`, step 6), and a resolution by `nami-agent[bot]`
+  still fails. A PR cannot add an owner,
   because the owners are read from the base, by the base's binary: `ratchet` builds the base's
   binary and runs no head code (ADR-0022).
+- **One agent acts under the code owner's login:** their approver, for two things only, the
+  approval of a head and the label `changes-tests` (ADR-0033, point 7). Resolving a thread is
+  not one of them. The gate would count its resolution as the owner's, since GitHub cannot tell
+  the two apart: no mechanism prevents it.
 - Owners are matched by login, as `owner_approved` already matches them. If an owner's account
   is renamed or deleted, a new account can take the old login and would count as that owner.
   Take a renamed or deleted owner out of CODEOWNERS at once.

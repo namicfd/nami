@@ -5,7 +5,7 @@
 - Amends: ADR-0006, ADR-0008, ADR-0013, ADR-0019
 - Summary: One lint level for every crate, with nami-only lints in checked crate headers. One form for each choice, the other banned. Nightly rustfmt. Tests change only with a code owner's label.
 - Changed: 2026-12-25, #1310, ruled by the maintainer: point 7 and its
-  consequence, the code owner's approver adds the label `changes-tests`
+  consequences, the code owner's approver, an agent, adds the label `changes-tests`
 
 ## Context
 
@@ -93,10 +93,24 @@ Two further gaps are specific to agents:
    `#[ignore]` or `#[should_panic]`, or changes a float literal in a test or in a constant whose
    name ends in `_TOLERANCE` or `_THRESHOLD`. A `changes-tests` label lifts it only if a code
    owner added the label. The trust rule is the one that `needs-decision` uses (ADR-0021).
-   The code owner's approver adds it, whoever the code owner lets approve for them, so the
-   maintainer need not add it in person. The check counts only a code owner's login. An agent
-   that writes PRs never adds it: it asks for it. This point gives no agent the use of a
-   human's credentials.
+   The code owner's approver decides on the label and adds it, so the maintainer need not add
+   it in person. An agent that writes PRs never adds it: it asks for it.
+
+   **The approver is an agent:** a separate short session per PR, which the maintainer's own
+   tooling starts outside the agents' sandbox (ADR-0032). It is never the author of the PR nor
+   one of its reviewers.
+   - **It acts under the maintainer's login, `cxkoda`, for two things only:** the code owner's
+     approval of a head that the CI review has approved, and the label `changes-tests`. This is
+     an exception to the rule that agents never use a human's credentials, and the only one
+     for agents that work on this repository. They still act as the bot.
+   - **It signs** each review and comment as the maintainer's approver agent. GitHub itself
+     cannot tell the two apart.
+   - **It passes to the maintainer in person:** a product test removed or loosened with nothing
+     as strong in its place, reference values and `changes-results`, workflow permissions,
+     secrets and triggers, `CODEOWNERS`, settings, and policy choices that no ruling covers.
+
+   The maintainer also has an assistant session of their own, which posts under the same login
+   what they decided.
 8. **Every gate failure names the way out.** The stop hook and the failure summaries of tidy,
    `just check` and the test-integrity check end with the same sentence: if the check, the test
    or the reference is wrong, stop and file it as an issue rather than work around it.
@@ -155,7 +169,9 @@ The tasks that build each point are in `docs/exec-plans/active/strict-rust/plan.
 - **A legitimate test change waits for the code owner's approver.** Renaming a test counts as
   removing one. That is the price of point 7, and the label makes it one step.
 - **A test can change without the maintainer having seen it.** The approver judges the change
-  for them. The check sees only the login that added the label, not who judged the change.
+  for them, and passes on only what point 7 lists. No check sees who acted: GitHub reports the
+  same login for the maintainer, the approver and the assistant session. That the approver keeps
+  to its two things, signs, and passes the rest on has no mechanism in this repository.
 - **The 50 `[review]` tags shrink.** The plan turns about 15 of them into checks, and a ratchet
   keeps the count from growing again.
 
@@ -177,6 +193,8 @@ The tasks that build each point are in `docs/exec-plans/active/strict-rust/plan.
 
 ## Evidence
 
+- The code owner's ruling of 2026-12-25 on who the approver is and what it may do (point 7):
+  <https://github.com/namicfd/nami/pull/1310#issuecomment-8063157585>.
 - **Lint audit, 2026-11-28,** on `main` at `5fa8f54` with clippy 0.1.100 (rustc 1.100.0). The
   table gives the firings in the nami crates (`crates/`) and in `xtask/`.
 
