@@ -1,0 +1,304 @@
+{
+  "tasks": [
+    {
+      "id": "m4-morton-keys",
+      "title": "The block's Morton key moves from ndf to base::morton, so that mesh and ndf share it, with every stored bit unchanged",
+      "depends_on": [],
+      "owner_paths": [
+        "crates/base/src/lib.rs",
+        "crates/base/src/morton.rs",
+        "crates/ndf/src/blocks.rs",
+        "crates/ndf/src/lib.rs",
+        "crates/ndf/Cargo.toml",
+        "crates/ndf/BUILD.bazel",
+        "Cargo.lock"
+      ],
+      "acceptance": [
+        "base::morton::tests::a_key_gives_back_its_level_and_corner",
+        "base::morton::tests::keys_sort_along_the_morton_curve",
+        "base::morton::tests::a_corner_beyond_the_finest_level_is_refused"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-exact-sum",
+      "title": "kernels::exact_sum: an exact, order-independent sum of f64 values in a fixed array of integer limbs, rounded once to the nearest f64",
+      "depends_on": [],
+      "owner_paths": [
+        "crates/kernels/src/exact_sum.rs",
+        "crates/kernels/src/lib.rs"
+      ],
+      "acceptance": [
+        "kernels::exact_sum::tests::sums_that_cancel_leave_the_exact_remainder",
+        "kernels::exact_sum::tests::the_largest_and_the_smallest_values_add_exactly",
+        "kernels::exact_sum::tests::ties_round_to_even",
+        "kernels::exact_sum::tests::any_order_and_any_split_give_the_same_bits",
+        "kernels::exact_sum::tests::a_value_that_is_not_finite_is_refused"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-block-tree",
+      "title": "mesh::tree: a uniform root grid of blocks as sorted Morton keys, with each block's geometry, face neighbours and the contiguous ranges of a static partition",
+      "depends_on": ["m4-morton-keys"],
+      "owner_paths": [
+        "crates/mesh/src/tree.rs",
+        "crates/mesh/src/lib.rs"
+      ],
+      "acceptance": [
+        "mesh::tree::tests::the_blocks_cover_the_domain_once_in_morton_order",
+        "mesh::tree::tests::neighbours_match_a_search_over_every_block",
+        "mesh::tree::tests::a_single_block_is_its_own_periodic_neighbour",
+        "mesh::tree::tests::the_partition_is_contiguous_and_even_to_one_block",
+        "mesh::tree::tests::a_block_that_does_not_divide_the_domain_is_refused"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-block-exchange",
+      "title": "The exchange of ghost cells between the blocks of a pool, axis by axis, with the bits of one block over the whole domain in every ghost cell",
+      "depends_on": ["m4-block-tree"],
+      "owner_paths": [
+        "crates/mesh/src/ghost.rs",
+        "crates/mesh/src/ghost"
+      ],
+      "acceptance": [
+        "mesh::ghost::tests::every_ghost_cell_matches_that_of_one_block_over_the_domain",
+        "mesh::ghost::tests::edges_and_corners_fill_from_face_neighbours",
+        "mesh::ghost::tests::a_shuffled_block_order_fills_the_same_bits",
+        "mesh::ghost::tests::a_layer_packed_and_unpacked_equals_a_direct_copy",
+        "mesh::ghost::tests::an_outflow_face_fills_in_the_turn_of_its_axis"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-team",
+      "title": "mesh::team: scoped threads that wait, agree on a maximum, a failure and a sum, and exchange ghost layers, without allocating after the first round or hanging on a panic; with the edits to ADR-0038 and ADR-0039 of the plan's question 1",
+      "depends_on": ["m4-block-tree"],
+      "owner_paths": [
+        "crates/mesh/src/team.rs",
+        "crates/mesh/src/lib.rs",
+        "crates/mesh/tests/team_allocations.rs",
+        "crates/mesh/Cargo.toml",
+        "crates/mesh/BUILD.bazel",
+        "Cargo.lock",
+        "docs/design/0038-mesh-blocks-and-time-loop.md",
+        "docs/design/0039-parallelism-and-communication.md"
+      ],
+      "acceptance": [
+        "mesh::team::tests::every_member_gets_the_same_maximum",
+        "mesh::team::tests::a_failure_of_one_member_reaches_all_in_the_same_round",
+        "mesh::team::tests::a_sum_of_limbs_does_not_depend_on_the_members",
+        "mesh::team::tests::a_layer_reaches_the_member_that_needs_it",
+        "mesh::team::tests::a_panic_in_any_member_ends_the_run",
+        "mesh::team::tests::two_panics_in_one_phase_end_the_run",
+        "mesh::team_allocations::no_member_allocates_after_the_first_round"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-shallow-hllc",
+      "title": "kernels::shallow_water::hllc: HLLE with the contact wave restored for the transverse velocity, as an inner solver of the hydrostatic reconstruction",
+      "depends_on": ["m3-hydrostatic"],
+      "owner_paths": [
+        "crates/kernels/src/shallow_water.rs",
+        "crates/kernels/src/shallow_water"
+      ],
+      "acceptance": [
+        "kernels::shallow_water::hllc::tests::equal_states_give_the_physical_flux",
+        "kernels::shallow_water::hllc::tests::the_depth_and_normal_momentum_flux_is_hlles_bitwise",
+        "kernels::shallow_water::hllc::tests::a_transverse_jump_at_rest_has_no_flux",
+        "kernels::shallow_water::hllc::tests::a_supersonic_face_takes_the_upwind_flux",
+        "kernels::shallow_water::hllc::tests::the_flux_is_mirror_symmetric_bitwise"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-reference-contract",
+      "title": "The contract of a run with several active axes for Euler and shallow water, and the generic checks on it: embedding, rotation, mirror, conservation, the step rule and the lake over a hill; with the policy edits of the plan's question 2",
+      "depends_on": ["m3-reference-rows"],
+      "owner_paths": [
+        "crates/reference/src/lib.rs",
+        "crates/reference/src/multi_axis.rs",
+        "crates/reference/src/multi_axis",
+        "crates/reference/src/contract.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/combinations.rs",
+        "crates/reference/src/thresholds.rs",
+        "docs/design/0007-numerical-references.md",
+        "docs/design/0042-verification-strategy.md",
+        "docs/design/20261215-2128-measured-order-two-ceilings.md"
+      ],
+      "acceptance": [
+        "reference::multi_axis::tests::the_unsplit_euler_control_passes_every_generic_check",
+        "reference::multi_axis::tests::the_unsplit_shallow_water_control_passes_every_generic_check",
+        "reference::multi_axis::tests::a_scheme_that_skips_an_axis_fails_the_embedding",
+        "reference::multi_axis::tests::a_step_from_the_first_axis_alone_fails_the_step_rule",
+        "reference::multi_axis::tests::a_scheme_that_ignores_the_face_frame_fails_the_rotation_of_a_plane",
+        "reference::multi_axis::tests::a_source_along_one_axis_fails_the_lake_over_a_hill",
+        "reference::combinations::tests::the_courant_limit_falls_with_the_active_axes",
+        "reference::thresholds::tests::m4_margins_match_their_derivations"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-reference-vortex",
+      "title": "The moving vortex for Euler and shallow water and the oblique waves in 2D and 3D: exact cell averages, observed order, and measured order-2 ceilings anchored to Fromm's derived error",
+      "depends_on": ["m4-reference-contract"],
+      "owner_paths": [
+        "crates/reference/src/multi_axis.rs",
+        "crates/reference/src/multi_axis",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/thresholds.rs"
+      ],
+      "acceptance": [
+        "reference::multi_axis::tests::the_vortices_satisfy_the_balance_laws",
+        "reference::multi_axis::tests::the_vortex_averages_converge_below_every_controls_error",
+        "reference::multi_axis::tests::every_vortex_control_passes_every_check_of_its_properties",
+        "reference::multi_axis::tests::the_wave_along_three_axes_converges_at_second_order",
+        "reference::multi_axis::tests::a_control_split_by_axis_fails_the_order",
+        "reference::multi_axis::tests::a_wrong_gamma_or_gravity_fails_the_ceilings",
+        "reference::multi_axis::tests::the_public_error_ceiling_passes_a_control_and_fails_the_initial_state",
+        "reference::thresholds::tests::the_oblique_fromm_controls_match_their_leading_terms",
+        "reference::thresholds::tests::the_vortex_ceilings_match_their_controls"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-reference-rows",
+      "title": "The seven rows of hydrostatic HLLC for shallow water, with their derived order-1 ceiling and Courant limits and their measured order-2 ceilings in 1D and 2D",
+      "depends_on": ["m4-reference-vortex"],
+      "owner_paths": [
+        "crates/reference/src/combinations.rs",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/shallow_water.rs",
+        "crates/reference/src/shallow_water",
+        "crates/reference/src/multi_axis.rs",
+        "crates/reference/src/multi_axis"
+      ],
+      "acceptance": [
+        "reference::combinations::tests::hydrostatic_hllc_has_a_row_for_every_scheme",
+        "reference::combinations::tests::the_hydrostatic_hllc_courant_limits_match_their_derivations",
+        "reference::shallow_water::tests::every_hydrostatic_hllc_row_holds_on_its_control",
+        "reference::thresholds::tests::the_hydrostatic_hllc_ceilings_match_their_controls"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-exact-totals",
+      "title": "The conservation totals of the scalars output come from the exact sum, for any number of blocks",
+      "depends_on": ["m4-exact-sum", "m3-example"],
+      "owner_paths": [
+        "crates/solver/src/diagnostics.rs",
+        "crates/solver/src/cli.rs",
+        "crates/solver/src/output.rs",
+        "crates/solver/determinism.txt"
+      ],
+      "acceptance": [
+        "solver::diagnostics::tests::the_total_is_the_exact_sum_rounded_once_times_the_volume",
+        "solver::diagnostics::tests::the_total_does_not_depend_on_the_order_of_the_blocks"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-multi-axis",
+      "title": "Several active axes in the solver on one block: unsplit fluxes and sources, the time step over all axes, the Courant limit per number of axes, and every Euler and shallow water combination against its checks",
+      "depends_on": ["m3-combinations", "m3-interface-review", "m4-reference-vortex"],
+      "owner_paths": [
+        "crates/solver/src/problem.rs",
+        "crates/solver/src/time_loop.rs",
+        "crates/solver/tests/multi_axis_reference.rs",
+        "crates/solver/tests/no_alloc_after_init.rs"
+      ],
+      "acceptance": [
+        "solver::multi_axis_reference::every_euler_combination_passes_the_checks_of_its_row",
+        "solver::multi_axis_reference::every_shallow_water_combination_passes_the_checks_of_its_row",
+        "solver::multi_axis_reference::a_second_active_axis_is_refused_for_the_scalar_laws",
+        "solver::multi_axis_reference::a_courant_number_above_the_limit_for_the_axes_is_refused",
+        "solver::time_loop::tests::a_step_adds_the_flux_differences_of_every_axis_from_one_state",
+        "solver::time_loop::tests::a_run_on_one_axis_allocates_one_pool_of_fluxes",
+        "solver::no_alloc_after_init::steps_on_several_axes_do_not_allocate"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-blocks",
+      "title": "The solver, its outputs and its restart on many blocks, with the bits of one block for any shape and order of the blocks",
+      "depends_on": ["m4-multi-axis", "m4-block-exchange", "m4-exact-totals"],
+      "owner_paths": [
+        "crates/solver",
+        "xtask/src/determinism.rs"
+      ],
+      "acceptance": [
+        "solver::decomposition::any_shape_of_block_gives_the_bits_of_one_block",
+        "solver::decomposition::a_shuffled_block_order_gives_the_same_bits",
+        "solver::decomposition::a_restart_on_many_blocks_continues_bit_for_bit",
+        "solver::decomposition::a_restart_with_other_blocks_is_refused",
+        "solver::decomposition::blocks_that_do_not_divide_the_domain_are_refused_naming_their_key",
+        "solver::no_alloc_after_init::steps_on_many_blocks_do_not_allocate"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-threads",
+      "title": "The solver on a team of threads, with the same outputs and totals for any number of them, and no allocation after init on any",
+      "depends_on": ["m4-blocks", "m4-team"],
+      "owner_paths": [
+        "crates/solver",
+        "crates/mesh/src/team.rs",
+        "xtask/src/determinism.rs",
+        "docs/ARCHITECTURE.md"
+      ],
+      "acceptance": [
+        "solver::decomposition::one_two_and_three_threads_give_the_same_outputs",
+        "solver::decomposition::a_thread_per_block_gives_the_same_outputs",
+        "solver::decomposition::a_restart_with_other_threads_continues_bit_for_bit",
+        "solver::decomposition::more_threads_than_blocks_are_refused_naming_their_key",
+        "solver::decomposition::a_panic_in_one_thread_ends_the_run",
+        "solver::no_alloc_after_init::no_thread_allocates_after_init"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-shallow-combinations",
+      "title": "The solver's seven combinations of hydrostatic HLLC, each run against its row in 1D and 2D",
+      "depends_on": ["m4-threads", "m4-shallow-hllc", "m4-reference-rows"],
+      "owner_paths": [
+        "crates/solver/src/problem.rs",
+        "crates/solver/tests"
+      ],
+      "acceptance": [
+        "solver::shallow_water_reference::every_hydrostatic_hllc_combination_passes_the_checks_of_its_row",
+        "solver::multi_axis_reference::every_hydrostatic_hllc_combination_passes_the_checks_of_its_row",
+        "solver::no_alloc_after_init::every_hydrostatic_hllc_combination_steps_without_allocating"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m4-example",
+      "title": "The vortex, the oblique wave in 3D and the lake over a hill in the examples euler and shallow, and the determinism hash's canonical problems on several axes, blocks and threads",
+      "depends_on": ["m4-shallow-combinations"],
+      "owner_paths": [
+        "crates/solver/examples",
+        "crates/solver/src/euler.rs",
+        "crates/solver/src/shallow.rs",
+        "crates/solver/tests/euler_example.rs",
+        "crates/solver/tests/shallow_example.rs",
+        "crates/solver/determinism.txt",
+        "xtask/src/determinism.rs"
+      ],
+      "acceptance": [
+        "solver::euler_example::the_vortex_meets_its_rows_error_ceiling_on_many_blocks",
+        "solver::euler_example::the_wave_along_three_axes_runs_on_several_threads",
+        "solver::shallow_example::the_vortex_meets_its_rows_error_ceiling_on_many_blocks",
+        "solver::shallow_example::the_lake_stays_at_rest_over_a_hill",
+        "xtask::determinism::tests::the_canonical_set_covers_axes_blocks_and_threads"
+      ],
+      "passes": false
+    }
+  ]
+}
