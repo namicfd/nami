@@ -11,6 +11,7 @@
   ADR-20261222-1352 ended
 - Changed: 2026-12-24, #1278, ruled by the maintainer: Enforcement, Tests, names a test that sees
   `LocalLaxFriedrichs::flux` itself return a false flag, where it said that none does
+- Changed: 2026-12-25, #1292, ruled by the maintainer: Consequences, the message names the cell too
 
 ## Context
 
@@ -63,8 +64,8 @@ deferred per row, as configuration E of `docs/research/layout-prototype.md` meas
 ## Consequences
 
 - A wrong wave-speed bound stops a `release` run at the row that has it, with a message that
-  names the sweep and the row, not the face or the check. A checked build (`release-checked`)
-  names the check that failed, but not the face.
+  names the sweep, the row and the cell above the first face that failed, but not the check. A
+  checked build (`release-checked`) names the check that failed, but not the face.
 - The face loop does the checks' arithmetic in `release` too: each side's `signal_speed_max` and
   the comparisons. On M0's advection the step took about 4% longer along x and no measurable
   time longer along z (Evidence).
