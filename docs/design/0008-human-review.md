@@ -17,7 +17,7 @@ A swarm produces far more PRs than one person can read. OpenAI's harness team me
 
 ### Always requires the code owner's approval
 
-These are enforced through CODEOWNERS and required reviews. The maintainer gives the approval, or their approver does: an agent that passes to the maintainer in person what ADR-0033, point 7, lists, reference values and output changes among it. Reference code still merges only with a human's approval (ADR-0007, point 2): no ruling lets the approver give that one.
+These are enforced through CODEOWNERS and required reviews. The maintainer gives the approval, or their approver does: an agent that passes to the maintainer in person what ADR-0033, point 7, lists, reference values and output changes among it. Reference code still merges only with a human's approval (ADR-0007, point 2): the ruling on the approver does not mention it.
 
 - **Guardrails:**
   - `Cargo.toml` (all of them) and `Cargo.lock`;
