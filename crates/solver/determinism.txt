@@ -19,4 +19,4 @@ burgers-hlle-transonic-x fnv1a64:2e6784cfbd8f5642
 euler-hllc-sod-x fnv1a64:6795538a1f68cfbc
 euler-hlle-toro-two-x fnv1a64:f933ee2d4776afc7
 euler-shu-osher-x fnv1a64:24c260e5a6b73a76
-euler-shear-y fnv1a64:7277d9f320414798
+euler-shear-y fnv1a64:874c06b183d53137

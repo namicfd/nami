@@ -51,7 +51,7 @@ use base::rows::RowPosition;
 use kernels::euler::{Euler, EulerConserved, EulerParameters, EulerPrimitive};
 use kernels::math;
 use kernels::system::{
-    AdmissibleStates as _, Direction, EquationSystem as _, FaceFrame as _, Finite as _,
+    AdmissibleStates as _, Direction, EquationSystem as _, FaceFrame as _, Finite as _, Zero as _,
 };
 use mesh::block::{AxisGeometry, BlockMut};
 
@@ -207,6 +207,20 @@ const SHU_OSHER_WAVE_NUMBER: f64 = 50.0;
 
 /// The phase of that sine at x = 0, negated: the angle is 50x − 25.
 const SHU_OSHER_PHASE: f64 = 25.0;
+
+/// The nodes of the seven-point Gauss–Legendre rule on [−1, 1], from the lowest, each with half its
+/// weight, so that the weights add up to 1.
+///
+/// The rule averages a polynomial of degree 13 or lower exactly, up to rounding.
+const GAUSS_RULE: [(f64, f64); 7] = [
+    (-0.949_107_912_342_758_5, 0.064_742_483_084_434_85),
+    (-0.741_531_185_599_394_5, 0.139_852_695_744_638_32),
+    (-0.405_845_151_377_397_2, 0.190_915_025_252_559_46),
+    (0.0, 0.208_979_591_836_734_7),
+    (0.405_845_151_377_397_2, 0.190_915_025_252_559_46),
+    (0.741_531_185_599_394_5, 0.139_852_695_744_638_32),
+    (0.949_107_912_342_758_5, 0.064_742_483_084_434_85),
+];
 
 /// The edges of a cell along the active axis: it covers [`low`, `high`).
 #[derive(Clone, Copy, Debug)]
@@ -369,24 +383,38 @@ impl Wave {
 
     /// The average over `cell` of the conserved variables, in the frame of the active axis.
     ///
-    /// With u = p = 1, ρu = ρ, ρv = b (φ + a φ²), and E = 1/(γ − 1) + ½ρ + ½(b² + c²)(φ² + a φ³),
-    /// so the averages of φ, φ² and φ³ give those of each variable.
+    /// The conserved variables are polynomials in x of degree 12 or lower (ρ|v|² is the highest),
+    /// so [`GAUSS_RULE`] is exact for them, up to rounding. Its weights are positive, as the
+    /// density at each node is, so the average density is positive however fine the mesh. The
+    /// difference of an antiderivative loses the average of φ to rounding in a narrow cell at
+    /// an end of the domain.
     fn average(self, cell: Edges, parameters: EulerParameters) -> EulerConserved {
-        let Self { density: amplitude, first, second } = self;
-        assert!(amplitude > -1.0, "the density is positive everywhere");
-        let [mean, mean_square, mean_cube] = profile_means(cell);
-        let density = 1.0 + amplitude * mean;
-        let sheared = mean + amplitude * mean_square;
-        let heated = mean_square + amplitude * mean_cube;
-        let transverse = (0.5 * first * first + 0.5 * second * second) * heated;
-        let average = EulerConserved {
-            density,
-            momentum: [density, first * sheared, second * sheared],
-            energy: 1.0 / (parameters.gamma() - 1.0) + 0.5 * density + transverse,
-        };
+        let Edges { low, high } = cell;
+        assert!(high > low, "a cell has a positive width: [{low}, {high})");
+        let (middle, half) = (0.5 * low + 0.5 * high, 0.5 * (high - low));
+        let average = GAUSS_RULE.iter().fold(EulerConserved::ZERO, |sum, (node, weight)| {
+            let state = self.state(middle + half * node);
+            sum + Euler::conserved_from_primitive(state, &parameters) * *weight
+        });
+        let density = average.density;
         assert!(density > 0.0, "the average of a positive density is positive: {density}");
         assert!(average.is_finite(), "the average of a bounded state is finite");
         average
+    }
+
+    /// The state at the position `point`, in the frame of the active axis.
+    fn state(self, point: f64) -> EulerPrimitive {
+        let Self { density: amplitude, first, second } = self;
+        assert!(amplitude > -1.0, "the density is positive everywhere");
+        let root = 4.0 * point * (1.0 - point);
+        let profile = root * root;
+        assert!(profile >= 0.0, "φ is a square: {profile} at {point}");
+        assert!(profile <= 1.0, "φ is at most 1, its value at x = 1/2: {profile} at {point}");
+        EulerPrimitive {
+            density: 1.0 + amplitude * profile,
+            velocity: [1.0, first * profile, second * profile],
+            pressure: 1.0,
+        }
     }
 }
 
@@ -429,40 +457,6 @@ impl Profile {
         assert!(average.is_finite(), "an average of a bounded profile is finite");
         average
     }
-}
-
-/// The averages over `cell` of φ, φ² and φ³, with φ = 16 x² (1 − x)².
-///
-/// With t = 2x − 1, φ = (1 − t²)², whose powers have odd antiderivatives in t with small
-/// coefficients, so that their differences lose the least to rounding at both ends of the domain.
-fn profile_means(cell: Edges) -> [f64; 3] {
-    let start = 2.0 * cell.low - 1.0;
-    let end = 2.0 * cell.high - 1.0;
-    assert!(start >= -1.0, "a cell starts in the domain");
-    assert!(end > start, "a cell has a positive width");
-    // The antiderivative t − 2t³/3 + t⁵/5 of (1 − t²)².
-    let first = |point: f64| {
-        let square = point * point;
-        point * (1.0 + square * (-2.0 / 3.0 + square / 5.0))
-    };
-    // The antiderivative t − 4t³/3 + 6t⁵/5 − 4t⁷/7 + t⁹/9 of (1 − t²)⁴.
-    let second = |point: f64| {
-        let square = point * point;
-        let tail = 6.0 / 5.0 + square * (-4.0 / 7.0 + square / 9.0);
-        point * (1.0 + square * (-4.0 / 3.0 + square * tail))
-    };
-    // The antiderivative t − 2t³ + 3t⁵ − 20t⁷/7 + 5t⁹/3 − 6t¹¹/11 + t¹³/13 of (1 − t²)⁶.
-    let third = |point: f64| {
-        let square = point * point;
-        let tail = 5.0 / 3.0 + square * (-6.0 / 11.0 + square / 13.0);
-        point * (1.0 + square * (-2.0 + square * (3.0 + square * (-20.0 / 7.0 + square * tail))))
-    };
-    let width = end - start;
-    [
-        (first(end) - first(start)) / width,
-        (second(end) - second(start)) / width,
-        (third(end) - third(start)) / width,
-    ]
 }
 
 /// The average over `part` of the state ahead of the shock of Shu and Osher's problem, a gas at
@@ -644,7 +638,7 @@ mod tests {
         Chosen, Combinations, Edges, KEY_GAMMA, KEY_JUMP, KEY_LEFT_DENSITY, KEY_LEFT_PRESSURE,
         KEY_LEFT_U, KEY_LEFT_V, KEY_LEFT_W, KEY_PROFILE, KEY_RIGHT_DENSITY, KEY_RIGHT_PRESSURE,
         KEY_RIGHT_U, KEY_RIGHT_V, KEY_RIGHT_W, KEY_WAVE_DENSITY, KEY_WAVE_V, KEY_WAVE_W, Profile,
-        Wave, profile_means,
+        Wave, edges,
     };
     use crate::cli::{Compiled as _, Offer, VariableNames};
     use crate::config::{Config, Input};
@@ -808,14 +802,32 @@ mod tests {
         }
     }
 
-    // Goal: the averages of φ, φ² and φ³ are those of the formula. Over the domain, and over each
-    // half by symmetry, they are 8/15, 128/315 and 1024/3003, from the integrals of xⁿ (1 − x)ⁿ.
-    // Over [¼, ½), which no symmetry covers, they are those of Simpson's rule on 256 parts.
+    /// The averages over [`low`, `high`) of φ, φ² and φ³, as the averages of three waves at γ = 3/2
+    /// give them: E = 2 + ½ρ(1 + v²).
+    fn profile_means(low: f64, high: f64) -> [f64; 3] {
+        let average = |density: f64, first: f64| {
+            let wave = Profile::Wave(Wave { density, first, second: 0.0 });
+            values_of(wave.average(Edges { low, high }, EulerParameters::new(1.5)))
+        };
+        let [_, _, mean, _, sheared] = average(0.0, 1.0);
+        let [density, normal, both, _, heated] = average(1.0, 1.0);
+        assert!((density - (1.0 + mean)).abs() <= 4.0 * f64::EPSILON, "ρ = 1 + φ: {density}");
+        assert_eq!(normal.to_bits(), density.to_bits(), "u = 1, so ρu = ρ");
+        let square = both - mean;
+        let cube = 2.0 * (heated - 2.0 - 0.5 * density) - square;
+        assert!((sheared - (2.5 + 0.5 * square)).abs() <= 4.0 * f64::EPSILON, "E: {sheared}");
+        [mean, square, cube]
+    }
+
+    // Goal: the wave's averages are those of the formula, through the averages of φ, φ² and φ³ in
+    // them. Over the domain, and over each half by symmetry, those are 8/15, 128/315 and 1024/3003,
+    // from the integrals of xⁿ (1 − x)ⁿ. Over [¼, ½), which no symmetry covers, they are those of
+    // Simpson's rule on 256 parts.
     #[test]
-    fn the_averages_of_the_wave_s_profile_are_its_integrals() {
+    fn the_averages_of_the_wave_are_its_integrals() {
         let whole = [8.0 / 15.0, 128.0 / 315.0, 1024.0 / 3003.0];
         for (low, high) in [(0.0, 1.0), (0.0, 0.5), (0.5, 1.0)] {
-            for (mean, expected) in profile_means(Edges { low, high }).into_iter().zip(whole) {
+            for (mean, expected) in profile_means(low, high).into_iter().zip(whole) {
                 let distance = (mean - expected).abs();
                 assert!(distance <= 16.0 * f64::EPSILON, "[{low}, {high}): {mean}");
             }
@@ -837,10 +849,40 @@ mod tests {
                 *sum += weight * power;
             }
         }
-        let means = profile_means(Edges { low, high: low + width });
-        for (mean, sum) in means.into_iter().zip(sums) {
+        for (mean, sum) in profile_means(low, low + width).into_iter().zip(sums) {
             let expected = sum / (3.0 * f64::from(parts));
             assert!((mean - expected).abs() <= 1.0e-9, "{mean}, not {expected}");
+        }
+    }
+
+    // Goal: on a fine mesh, each amplitude that the problem takes gives cells of positive density,
+    // and small averages of φ are accurate to their own size. Method: the three cells at each end
+    // of the domain with the largest amplitude, whose density is it times the average of φ, against
+    // the integral of 16x² − 32x³ over the cell (the rest is below the tolerance); and the cells
+    // around x = 1/2, where φ is 1 up to rounding, with the smallest amplitude above −1.
+    #[test]
+    fn the_wave_keeps_a_positive_density_on_a_fine_mesh() {
+        let parameters = EulerParameters::new(1.4);
+        for cells in [828_807_u32, 2_000_000, 4_194_304] {
+            let axis = AxisGeometry { origin: 0.0, spacing: 1.0 / f64::from(cells) };
+            let density = |amplitude: f64, cell: u32| {
+                let wave = Profile::Wave(Wave { density: amplitude, first: 0.0, second: 0.0 });
+                wave.average(edges(axis, cell), parameters).density
+            };
+            for (cell, thirds, quarters) in [(0_u32, 1.0, 1.0), (1, 7.0, 15.0), (2, 19.0, 65.0)] {
+                let width = axis.spacing;
+                let expected = width * width * (16.0 / 3.0 * thirds - 8.0 * width * quarters);
+                for place in [cell, cells - 1 - cell] {
+                    let ratio = density(1.0e50, place) / 1.0e50 / expected;
+                    assert!((ratio - 1.0).abs() <= 1.0e-9, "cell {place} of {cells}: {ratio}");
+                }
+            }
+            let least = (-1.0_f64).next_up();
+            for cell in cells / 2 - 3..cells / 2 + 3 {
+                let found = density(least, cell);
+                assert!(found > 0.0, "cell {cell} of {cells}: {found}");
+                assert!(found <= 1.0e-9, "φ is near 1 in cell {cell} of {cells}: {found}");
+            }
         }
     }
 

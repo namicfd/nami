@@ -215,6 +215,15 @@ fn bits_of(rows: [&[f64]; 5]) -> [Vec<u64>; 5] {
     bits
 }
 
+/// Whether some average of the second output lies more than 0.1 from the first's. The canonical
+/// problems hold values of order 1, so a run that only rounds them does not reach that.
+fn has_moved([start, end]: &[Output; 2]) -> bool {
+    let (before, after) = (averages(start), averages(end));
+    let pairs = before.into_iter().flatten().zip(after.into_iter().flatten());
+    assert!(before.iter().all(|row| !row.is_empty()), "a run has cells");
+    pairs.into_iter().any(|(first, last)| (last - first).abs() > 0.1)
+}
+
 /// `configuration` with `sets`, as the run parses it.
 fn parsed(configuration: &str, sets: &[&str]) -> Config {
     let overrides = [&["run.directory=\"unused\""][..], sets].concat();
@@ -418,7 +427,7 @@ fn the_near_vacuum_problem_moves_correctly() {
 /// Fails unless [`SHEAR`] with `sets` is `reference`'s run of `wave` on 64 cells, its last output
 /// is under the error ceiling of the row that its `scheme` keys choose, and its initial data is
 /// above it. Returns whether the last output of the run with `sets` and `wrong` is above it.
-fn meets_its_ceiling(wave: SmoothWave, sets: &[&str], wrong: &str) -> bool {
+fn meets_its_ceiling(wave: SmoothWave, sets: &[&str], wrong: &[&str]) -> bool {
     let label = wave.label();
     let reference_run = SmoothRun::new(wave, 64);
     let config = parsed(SHEAR, sets);
@@ -439,7 +448,7 @@ fn meets_its_ceiling(wave: SmoothWave, sets: &[&str], wrong: &str) -> bool {
     }
     assert!(verdict(&start).is_err(), "{label}: the initial averages are above the ceiling");
     let other = scratch.run_directory("wrong");
-    completed(SHEAR, &other, &[sets, &[wrong]].concat());
+    completed(SHEAR, &other, &[sets, wrong].concat());
     verdict(&checkpoint(&other, LAST)).is_err()
 }
 
@@ -449,23 +458,25 @@ fn meets_its_ceiling(wave: SmoothWave, sets: &[&str], wrong: &str) -> bool {
 // of a run whose density has another amplitude.
 #[test]
 fn the_entropy_wave_meets_its_rows_error_ceiling() {
-    let fails = meets_its_ceiling(SmoothWave::Entropy, &ENTROPY, "euler.wave_density=0.4375");
+    let fails = meets_its_ceiling(SmoothWave::Entropy, &ENTROPY, &["euler.wave_density=0.4375"]);
     assert!(fails, "a wrong amplitude is above the ceiling");
 }
 
 // Goal: the canonical shear wave reaches the exact solution too, as the entropy wave does. The
-// ceiling fails a run whose second transverse velocity has the other sign, so v and w do not lie
-// in each other's place.
+// ceiling fails a run whose two transverse velocities have each other's amplitude, so v and w do
+// not lie in each other's place.
 #[test]
 fn the_shear_wave_meets_its_rows_error_ceiling() {
-    let fails = meets_its_ceiling(SmoothWave::Shear, &[], "euler.wave_w=0.125");
-    assert!(fails, "a wrong amplitude is above the ceiling");
+    let exchanged = ["euler.wave_v=-0.125", "euler.wave_w=0.25"];
+    let fails = meets_its_ceiling(SmoothWave::Shear, &[], &exchanged);
+    assert!(fails, "the wave with v and w exchanged is above the ceiling");
 }
 
 // Goal: Shu and Osher's canonical problem runs to its end time, and each of its outputs is
-// admissible in every cell. Its shock moves into the sine wave, so that the state changes. Method:
-// ask the kernels for the variable that makes each cell's state inadmissible, and compare the
-// first and the last output. No accuracy is checked (module doc).
+// admissible in every cell. Its shock moves into the sine wave. Method: ask the kernels for the
+// variable that makes each cell's state inadmissible, and look at cell 100, at x = 1/2, which the
+// shock passes: it starts at rest with a density of at most 1.2, and ends compressed and moving. A
+// step that does nothing fails that. No accuracy is checked (module doc).
 #[test]
 fn shu_osher_runs_to_its_end_time_with_admissible_states() {
     let scratch = Scratch::new("shu-osher");
@@ -491,13 +502,20 @@ fn shu_osher_runs_to_its_end_time_with_admissible_states() {
     }
     let (start, end) = (checkpoint(&directory, 0), checkpoint(&directory, SHU_OSHER_LAST));
     assert_eq!(end.index.moment.time.to_bits(), 0.18_f64.to_bits(), "the last output's time");
-    assert_ne!(bits_of(averages(&start)), bits_of(averages(&end)), "the run advances the averages");
+    let state =
+        |held: &Output| averages(held).map(|row| *row.get(100).expect("the problem has 200 cells"));
+    let [density_ahead, momentum_ahead, ..] = state(&start);
+    assert!(density_ahead <= 1.2, "the gas ahead of the shock at the start: {density_ahead}");
+    assert_eq!(momentum_ahead.to_bits(), 0.0_f64.to_bits(), "it starts at rest: {momentum_ahead}");
+    let [density_behind, momentum_behind, ..] = state(&end);
+    assert!(density_behind > 3.0, "the shock compressed the gas: {density_behind}");
+    assert!(momentum_behind > 3.0, "the shock set the gas in motion: {momentum_behind}");
 }
 
 // Goal: the problem is the same along each axis, with the velocity turned with it. The four
 // canonical problems, with their cells moved to each axis, start from the same bits and end in the
 // same bits, once the momenta are read in the frame of the axis. Method: compare the first and the
-// last checkpoint. The end differs from the start, so the runs advance.
+// last checkpoint. The end differs from the start by far more than rounding, so the runs advance.
 #[test]
 fn the_problem_is_the_same_along_each_axis() {
     let scratch = Scratch::new("axes");
@@ -516,11 +534,11 @@ fn the_problem_is_the_same_along_each_axis() {
                 format!("mesh.cells_z={cells_z}"),
             ];
             completed(configuration, &directory, &sets.each_ref().map(String::as_str));
-            [0, last].map(|number| bits_of(averages(&checkpoint(&directory, number))))
+            let outputs = [0, last].map(|number| checkpoint(&directory, number));
+            assert!(has_moved(&outputs), "{problem} along {axis}: the run moves the state");
+            outputs.each_ref().map(|held| bits_of(averages(held)))
         });
         let [along_x, along_y, along_z] = &ends;
-        let [start, end] = along_x;
-        assert_ne!(start, end, "{problem}: the run advances the averages");
         assert_eq!(along_y, along_x, "{problem}: along y as along x");
         assert_eq!(along_z, along_x, "{problem}: along z as along x");
     }
