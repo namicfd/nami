@@ -40,7 +40,7 @@ The tasks form one chain: each depends on the one before it, and the `strict-rus
 shared line sits between `doc-example-sync` and `usize-alias`. Since 2026-12-07 two tasks of
 the chain sit inside that line instead, before `rustdoc-gate`: M0's `m0-style-guide` ──
 `determinism-hash` ── `alloc-after-init` ── `rustdoc-gate` (strict-rust), and the chain ends
-`glossary` ── `tier-tag` ── `floor-activation-count`.
+`glossary` ── `tier-tag` ── `ghost-nan-fill` (the M4 plan) ── `floor-activation-count`.
 
 - **Why a chain.** Steps 1 to 3 above edit `xtask/src/tidy/registry.rs`, `docs/TIGER_STYLE.md`
   and `docs/RULES.md` in every task. Two unfinished tasks may not own the same path (ADR-0011),
