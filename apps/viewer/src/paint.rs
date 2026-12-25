@@ -335,7 +335,8 @@ mod place_tests {
     }
 }
 
-/// The tests that render; on macOS only the main thread renders, so they are not compiled there.
+/// The tests that render, and one that only makes a measurer; on macOS only the main thread
+/// renders, so they are not compiled there.
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use std::sync::Arc;
