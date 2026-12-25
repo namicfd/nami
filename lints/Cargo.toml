@@ -12,7 +12,7 @@ license = "MIT"
 crate-type = ["cdylib"]
 
 [dependencies]
-clippy_utils = { git = "https://github.com/rust-lang/rust-clippy", rev = "21baba9c10c5d179915cae82e6247bc2337872fb" }
+clippy_utils = { git = "https://github.com/rust-lang/rust-clippy", rev = "4379e17445ed1613be8f8d6fc8da17cb141a3f2c" }
 dylint_linting = "=6.4.0"
 
 [dev-dependencies]
