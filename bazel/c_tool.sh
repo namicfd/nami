@@ -20,7 +20,8 @@
 # with the start files and libraries above.
 #
 # The interpreter is named by its path, not through `env`: a doc test that links runs this script
-# with no PATH (bazel/README.md). Nothing before the PATH below is set may need one either.
+# with a PATH of rustc's own directories alone, where `env` finds no bash. Nothing before the
+# PATH below is set may look a program up either.
 set -euo pipefail
 
 # Its own path as given, not resolved: in Bazel's execution root it is relative to the action's
