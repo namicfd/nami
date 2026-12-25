@@ -127,6 +127,12 @@
 //! value, or a type it holds, that does not normalize, or whose `Drop` impl does not resolve
 //! because a `where` bound that names `Drop` hides it: the walk fails closed.
 //!
+//! The search can call a trait's method on a type nested deeper than the compiler's recursion
+//! limit, for which the compiler does not say which impl runs. The lint then takes the only impl
+//! whose header matches: the types that the program names meet the impl's bounds, and a larger type
+//! of the search is taken to meet them too. Where the headers do not single out one impl, the
+//! function is reported.
+//!
 //! The drops are read from optimized MIR. With the MIR inliner on (opt-level 2 or more, without
 //! incremental builds), the body of an inlined function of another crate becomes part of the
 //! MIR, and its drops are read from that body instead of from the call. So the verdict can

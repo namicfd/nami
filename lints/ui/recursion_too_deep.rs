@@ -1,12 +1,14 @@
 // UI test for `nami_recursion`: a call of a trait method on a type nested deeper than the
 // compiler's recursion limit. Whether the type implements the trait is then not known, so the lint
-// reads the headers of the trait's impls, and reports the caller where they leave more than one.
+// reads the headers of the trait's impls. It reports the caller where two of them match, or where
+// a match depends on an associated type.
 
 trait Probe {
     fn value(&self, depth: u32) -> u32;
 }
 
-// The impl below that this trait bounds is not for `Nest<T>`, which the headers do not show.
+// The bound of the impl below. It holds for `Nest<T>` at every depth, but showing it nests as deep
+// as the type, so past the recursion limit only the impl's header can be read.
 trait Marked {}
 
 impl<T: Marked> Probe for T {
@@ -35,6 +37,38 @@ fn deeper<T: Marked + Copy>(value: T, depth: u32) -> u32 {
 // The one impl of `Probe` matches at any depth, so the search goes on to the depth bound.
 fn calls_deeper() -> u32 {
     deeper(Leaf, 3)
+}
+
+trait Tag {
+    fn tag(&self) -> u32;
+}
+
+impl<T: Marked> Tag for T {
+    fn tag(&self) -> u32 {
+        1
+    }
+}
+
+// Not `Marked`, so only the impl below applies to it, but the header above matches it too.
+struct Bare<T> {
+    inner: T,
+}
+
+impl<T: Marked> Tag for Bare<T> {
+    fn tag(&self) -> u32 {
+        2
+    }
+}
+
+// Recursive: every call nests the value one deeper.
+fn barer<T: Marked + Copy>(value: T, depth: u32) -> u32 {
+    if depth == 0 { Bare { inner: value }.tag() } else { barer(Nest { inner: value }, depth - 1) }
+}
+
+// The headers of both impls match, so past the compiler's recursion limit the lint cannot tell
+// which one runs, and reports the caller.
+fn calls_barer() -> u32 {
+    barer(Leaf, 3)
 }
 
 trait Weigh<Unit> {
