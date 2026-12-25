@@ -126,7 +126,7 @@
         "reference::combinations::tests::the_shallow_water_courant_limits_match_their_derivations",
         "reference::shallow_water::tests::every_shallow_water_row_holds_on_its_control"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-shallow-water",
