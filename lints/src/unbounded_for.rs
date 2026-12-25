@@ -42,12 +42,14 @@
 
 use clippy_utils::diagnostics::span_lint;
 use clippy_utils::ty::implements_trait;
-use rustc_hir::attrs::lang_items::LangItem;
+use rustc_attr_ir::lang_items::LangItem;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, MatchSource};
 use rustc_lint::{LateContext, Lint};
 use rustc_middle::ty::{self, Ty};
 use rustc_span::sym;
+
+use crate::solver;
 
 /// How a type in the walk decides whether the iterator ends.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -92,9 +94,8 @@ pub fn check_expr<'tcx>(
     let owner = context.tcx.hir_enclosing_body_owner(expression.hir_id);
     let typing_env = ty::TypingEnv::post_analysis(context.tcx, owner);
     let typeck_type = context.typeck_results().expr_ty(into_iter);
-    let normalized = context
-        .tcx
-        .try_normalize_erasing_regions(typing_env, ty::Unnormalized::new_wip(typeck_type));
+    let normalized =
+        solver::normalize(context.tcx, typing_env, ty::Unnormalized::new_wip(typeck_type));
     // Type checking normalized this type, and the environment after it differs only in revealing
     // `impl Trait`, whose hidden type type checking proved to meet its bounds. So the type
     // normalizes in every crate that compiles, and a crate with errors fails whatever the lint

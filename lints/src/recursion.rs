@@ -240,7 +240,6 @@
 //!   function whose call chooses that instantiation, when that function is in this crate.
 
 use clippy_utils::diagnostics::span_lint;
-use rustc_data_structures::Limit;
 use rustc_data_structures::fx::{FxIndexMap, FxIndexSet};
 use rustc_hir::def::{DefKind, Namespace, Res};
 use rustc_hir::intravisit::{self, Visitor};
@@ -255,6 +254,9 @@ use rustc_middle::ty::{
 };
 use rustc_span::def_id::{DefId, LocalDefId};
 use rustc_span::sym;
+use rustc_structures::Limit;
+
+use crate::solver::{self, Resolution};
 
 /// Upper bound on the instances expanded in the search from one function. A function whose calls
 /// reach more is reported. Above the instances of a chain `CALL_DEPTH_MAX` deep, and well above
@@ -403,11 +405,33 @@ struct Step<'tcx> {
     through: Option<DefId>,
 }
 
-/// A function of another crate may call back into more than `INSTANCES_PER_ROOT_MAX` functions
-/// and traits.
-struct CallbacksUnbounded {
-    /// The function of the other crate.
-    foreign: DefId,
+/// Why the functions that an instance calls are not known.
+enum CalleesUnknown {
+    /// The drops of a value are not known.
+    Drops(DropUnknown),
+    /// This function of another crate may call back into more than `INSTANCES_PER_ROOT_MAX`
+    /// functions and traits.
+    Callbacks(DefId),
+    /// Which impl a method is called on is not known (`Resolution::TooDeep`).
+    Unresolved,
+}
+
+impl From<DropUnknown> for CalleesUnknown {
+    fn from(value: DropUnknown) -> Self {
+        Self::Drops(value)
+    }
+}
+
+impl CalleesUnknown {
+    /// What a search finds that stops in `function` for this reason.
+    fn outcome<'tcx>(self, function: LocalDefId) -> Outcome<'tcx> {
+        match self {
+            Self::Drops(DropUnknown::TooLarge) => Outcome::UnboundedDrop(function),
+            Self::Drops(DropUnknown::Unnormalized) => Outcome::UnnormalizedDrop(function),
+            Self::Callbacks(foreign) => Outcome::UnboundedCallbacks(function, foreign),
+            Self::Unresolved => Outcome::Unresolved(function),
+        }
+    }
 }
 
 /// What the search from one function found.
@@ -421,6 +445,9 @@ enum Outcome<'tcx> {
     /// This function calls a function of another crate, the second, whose bounds lead to more than
     /// `INSTANCES_PER_ROOT_MAX` functions and traits.
     UnboundedCallbacks(LocalDefId, DefId),
+    /// This function calls a trait method, or a function of another crate that may call one, on a
+    /// type nested too deep to tell which impl the call reaches.
+    Unresolved(LocalDefId),
     /// A value that the function drops holds more than `DROPPED_TYPES_MAX` types.
     UnboundedDrop(LocalDefId),
     /// A value that the function drops, or a type it holds, does not normalize or has a `Drop`
@@ -461,6 +488,14 @@ pub fn check_crate(context: &LateContext<'_>, lint: &'static Lint) {
                  types whose bounds end (ADR-0006)",
                 tcx.def_path_str(caller.to_def_id()),
                 tcx.def_path_str(foreign)
+            ),
+            Outcome::Unresolved(stopped_in) => format!(
+                "`{name}` cannot be shown to be free of recursion: the search reached `{}`, \
+                 which calls a trait method on a type nested deeper than the compiler's recursion \
+                 limit, so the impl that runs is not known. Most likely the type grows with \
+                 generic arguments that grow with every call: rewrite the call as a bounded loop \
+                 (ADR-0006)",
+                tcx.def_path_str(stopped_in.to_def_id())
             ),
             // The type is not printed: it is what grew too large.
             Outcome::UnboundedDrop(stopped_in) => format!(
@@ -597,9 +632,8 @@ fn concrete_instances<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, root: Ty<'tcx>
         "a root is held by a type or dropped by a function"
     );
     let typing_env = TypingEnv::post_analysis(tcx, owner);
-    let Ok(root) = tcx
-        .try_normalize_erasing_regions(typing_env, rustc_middle::ty::Unnormalized::new_wip(root))
-    else {
+    let root = solver::normalize(tcx, typing_env, rustc_middle::ty::Unnormalized::new_wip(root));
+    let Ok(root) = root else {
         return Vec::new();
     };
     let Ok(held) = held_types(tcx, typing_env, [root]) else {
@@ -636,8 +670,7 @@ fn instance_holds_itself<'tcx>(tcx: TyCtxt<'tcx>, instance: Ty<'tcx>) -> Result<
     let typing_env = TypingEnv::fully_monomorphized();
     let mut fields = Vec::new();
     for field in adt.all_fields() {
-        let field_type = tcx
-            .try_normalize_erasing_regions(typing_env, field.ty(tcx, args))
+        let field_type = solver::normalize(tcx, typing_env, field.ty(tcx, args))
             .map_err(|_| DropUnknown::Unnormalized)?;
         fields.push(field_type);
     }
@@ -719,7 +752,7 @@ fn depth_cap(tcx: TyCtxt<'_>, item: LocalDefId) -> Option<DepthCap> {
     let docs: Vec<_> = tcx
         .hir_attrs(tcx.local_def_id_to_hir_id(item))
         .iter()
-        .filter_map(rustc_hir::Attribute::doc_str)
+        .filter_map(rustc_attr_ir::Attribute::doc_str)
         .collect();
     let line = docs
         .iter()
@@ -753,7 +786,7 @@ fn is_integer_constant(tcx: TyCtxt<'_>, item: LocalDefId, name: &str) -> bool {
     }
     // The type of a `const` item is written out in full, so it needs no normalizing.
     tcx.hir_crate_items(()).definitions().any(|constant| {
-        matches!(tcx.def_kind(constant), DefKind::Const { .. })
+        matches!(tcx.def_kind(constant), DefKind::Const)
             && tcx.local_parent(constant) == module
             && tcx.item_name(constant.to_def_id()).as_str() == name
             && tcx.type_of(constant).instantiate_identity().skip_norm_wip().is_integral()
@@ -771,8 +804,7 @@ fn holds_itself(tcx: TyCtxt<'_>, item: LocalDefId) -> Result<bool, DropUnknown> 
     for field in adt.all_fields() {
         // Type checking normalized every field with its own parameters, and a field that does
         // not normalize fails to compile (E0275), so this fails only in a crate with errors.
-        let field_type = tcx
-            .try_normalize_erasing_regions(typing_env, field.ty(tcx, own))
+        let field_type = solver::normalize(tcx, typing_env, field.ty(tcx, own))
             .map_err(|_| DropUnknown::Unnormalized)?;
         fields.push(field_type);
     }
@@ -1119,7 +1151,7 @@ impl<'tcx> Visitor<'tcx> for CallCollector<'tcx> {
         intravisit::walk_expr(self, ex);
     }
 
-    fn visit_body(&mut self, b: &Body<'tcx>) {
+    fn visit_body(&mut self, b: &'tcx Body<'tcx>) {
         intravisit::walk_body(self, b);
     }
 }
@@ -1147,16 +1179,11 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
         }
         let mut callees = Callees::default();
         let scope = Scope { tcx, graph, typing_env };
-        match instance_callees(scope, instance, &mut callees) {
-            Ok(()) => {}
-            Err(DropUnknown::TooLarge) => return Outcome::UnboundedDrop(function),
-            Err(DropUnknown::Unnormalized) => return Outcome::UnnormalizedDrop(function),
-        }
-        let called_back = match foreign_callees(scope, &callees.foreign) {
+        let known = instance_callees(scope, instance, &mut callees)
+            .and_then(|()| foreign_callees(scope, &callees.foreign));
+        let called_back = match known {
             Ok(called_back) => called_back,
-            Err(CallbacksUnbounded { foreign }) => {
-                return Outcome::UnboundedCallbacks(function, foreign);
-            }
+            Err(unknown) => return unknown.outcome(function),
         };
         let direct = callees.local.into_iter().map(|callee| Called {
             instance: callee,
@@ -1179,7 +1206,7 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
 fn foreign_callees<'tcx>(
     scope: Scope<'_, 'tcx>,
     foreign: &FxIndexSet<CallSite<'tcx>>,
-) -> Result<Vec<Called<'tcx>>, CallbacksUnbounded> {
+) -> Result<Vec<Called<'tcx>>, CalleesUnknown> {
     let mut found = Vec::new();
     for &(callee, args) in foreign {
         found.extend(callbacks(scope, callee, args)?);
@@ -1208,7 +1235,7 @@ fn callbacks<'tcx>(
     scope: Scope<'_, 'tcx>,
     foreign: DefId,
     args: GenericArgsRef<'tcx>,
-) -> Result<Vec<Called<'tcx>>, CallbacksUnbounded> {
+) -> Result<Vec<Called<'tcx>>, CalleesUnknown> {
     assert!(!foreign.is_local(), "the body of a function of this crate is searched instead");
     let Scope { tcx, typing_env, .. } = scope;
     // Every function and trait of another crate reached, in the order found, with its arguments.
@@ -1225,13 +1252,13 @@ fn callbacks<'tcx>(
             return Ok(found);
         };
         if index == INSTANCES_PER_ROOT_MAX {
-            return Err(CallbacksUnbounded { foreign });
+            return Err(CalleesUnknown::Callbacks(foreign));
         }
         items.extend(bounds(tcx, typing_env, (item, item_args)));
         if tcx.def_kind(item) != DefKind::Trait {
             continue;
         }
-        for (method, method_args) in trait_methods(tcx, typing_env, (item, item_args)) {
+        for (method, method_args) in trait_methods(tcx, typing_env, (item, item_args))? {
             match local_instance(tcx, method, method_args) {
                 Some(instance) => found.push(called_back(scope, instance, foreign)),
                 None => {
@@ -1279,10 +1306,8 @@ fn bounds<'tcx>(
         if tcx.is_fn_trait(bound.def_id) {
             continue;
         }
-        let normalized = tcx.try_normalize_erasing_regions(
-            typing_env,
-            rustc_middle::ty::Unnormalized::new_wip(bound.args),
-        );
+        let normalized =
+            solver::normalize(tcx, typing_env, rustc_middle::ty::Unnormalized::new_wip(bound.args));
         named.extend(
             normalized.ok().filter(|&own| may_reach_local_impl(own)).map(|own| (bound.def_id, own)),
         );
@@ -1296,26 +1321,30 @@ fn bounds<'tcx>(
 /// impl, as for a `Self` that is a generic parameter, and the trait's own default body. That body
 /// can call only what the trait's bounds and its own method's `where` clauses name, as
 /// `Iterator::max` needs `Self::Item: Ord`. A caller in another crate must meet those clauses, so
-/// the caller's own bounds cover them, or they name nothing of this crate.
+/// the caller's own bounds cover them, or they name nothing of this crate. Fails if which impl a
+/// method resolves to is not known.
 fn trait_methods<'tcx>(
     tcx: TyCtxt<'tcx>,
     typing_env: TypingEnv<'tcx>,
     (item, args): CallSite<'tcx>,
-) -> Vec<CallSite<'tcx>> {
+) -> Result<Vec<CallSite<'tcx>>, CalleesUnknown> {
     let mut methods = Vec::new();
     for associated in tcx.associated_items(item).in_definition_order() {
         if !matches!(associated.kind, rustc_middle::ty::AssocKind::Fn { .. }) {
             continue;
         }
         let own = with_own_parameters(tcx, associated.def_id, args);
-        if let Ok(Some(Instance { def: InstanceKind::Item(method), args: resolved })) =
-            Instance::try_resolve(tcx, typing_env, associated.def_id, own)
-            && method != associated.def_id
-        {
-            methods.push((method, resolved));
+        match solver::resolve(tcx, typing_env, associated.def_id, own) {
+            Resolution::Known(Instance { def: InstanceKind::Item(method), args: resolved })
+                if method != associated.def_id =>
+            {
+                methods.push((method, resolved));
+            }
+            Resolution::TooDeep => return Err(CalleesUnknown::Unresolved),
+            Resolution::Known(_) | Resolution::Generic => {}
         }
     }
-    methods
+    Ok(methods)
 }
 
 /// The generic arguments of `associated`, an item of a trait, for the trait's arguments `args`:
@@ -1401,25 +1430,25 @@ fn projects_from_itself(part: Ty<'_>) -> bool {
 }
 
 /// Adds to `callees` the functions that an instance calls, its calls first and the `Drop` impls
-/// that its drops run after them. Fails if the drops of a value are not known.
+/// that its drops run after them. Fails if the drops of a value, or the impl that a call reaches,
+/// are not known.
 fn instance_callees<'tcx>(
     scope: Scope<'_, 'tcx>,
     (function, args): FunctionInstance<'tcx>,
     callees: &mut Callees<'tcx>,
-) -> Result<(), DropUnknown> {
+) -> Result<(), CalleesUnknown> {
     let Scope { tcx, graph, typing_env } = scope;
     for &site in graph.calls.get(&function).into_iter().flatten() {
-        if let Some(callee) = resolved_callee(tcx, typing_env, args, site) {
+        if let Some(callee) = resolved_callee(tcx, typing_env, args, site)? {
             callees.add(tcx, callee);
         }
     }
     for &(dropped, how) in graph.drops.get(&function).into_iter().flatten() {
         // Resolving `Drop::drop` needs a normalized type, so a type that does not normalize
         // leaves the drops unknown, and the search fails closed.
-        let dropped = EarlyBinder::bind(tcx, dropped);
-        let instantiated = tcx
-            .try_instantiate_and_normalize_erasing_regions(args, typing_env, dropped)
-            .map_err(|_| DropUnknown::Unnormalized)?;
+        let dropped = EarlyBinder::bind(tcx, dropped).instantiate(tcx, args);
+        let instantiated =
+            solver::normalize(tcx, typing_env, dropped).map_err(|_| DropUnknown::Unnormalized)?;
         // A closure of kind `FnOnce` called so drops, or moves out, its captures in its own
         // body, which the search reaches through the function that defines it. So does one in
         // a box, which the call moves out and calls. Only a closure of this crate has its body
@@ -1460,35 +1489,37 @@ fn unboxed<'tcx>(tcx: TyCtxt<'tcx>, called: Ty<'tcx>) -> Ty<'tcx> {
 
 /// The function that a call site reaches when the function around it is instantiated with
 /// `caller_args`, of any crate, or `None` if it is an intrinsic or a compiler-generated shim other
-/// than that of `Clone::clone`, which its declaration stands in for.
+/// than that of `Clone::clone`, which its declaration stands in for. Fails if the call is of a
+/// trait method and which impl it reaches is not known.
 fn resolved_callee<'tcx>(
     tcx: TyCtxt<'tcx>,
     typing_env: TypingEnv<'tcx>,
     caller_args: GenericArgsRef<'tcx>,
     (declared, call_args): CallSite<'tcx>,
-) -> Option<CallSite<'tcx>> {
+) -> Result<Option<CallSite<'tcx>>, CalleesUnknown> {
     let call_args = EarlyBinder::bind(tcx, call_args);
-    let normalized =
-        tcx.try_instantiate_and_normalize_erasing_regions(caller_args, typing_env, call_args);
-    match normalized {
-        Ok(args) => match Instance::try_resolve(tcx, typing_env, declared, args) {
+    let normalized = solver::normalize(tcx, typing_env, call_args.instantiate(tcx, caller_args));
+    let callee = match normalized {
+        Ok(args) => match solver::resolve(tcx, typing_env, declared, args) {
             // A function with a body, or a call through `dyn`, which names the trait's method.
-            Ok(Some(Instance {
+            Resolution::Known(Instance {
                 def: InstanceKind::Item(callee) | InstanceKind::Virtual(callee, _),
                 args,
-            })) => Some((callee, args)),
-            // The compiler's `clone` of a tuple or a closure, which clones its parts (`bounds`).
-            Ok(Some(Instance { def: InstanceKind::Shim(ShimKind::Clone(..)), .. })) => {
-                Some((declared, args))
-            }
+            }) => Some((callee, args)),
+            // The compiler's `clone` of a tuple or a closure, which clones its parts (`bounds`), or
+            // a call too generic to name an impl: the trait's own declaration stands in.
+            Resolution::Known(Instance {
+                def: InstanceKind::Shim(ShimKind::Clone(..)), ..
+            })
+            | Resolution::Generic => Some((declared, args)),
             // An intrinsic or another compiler-generated shim: no body in this crate.
-            Ok(Some(_)) => None,
-            // Too generic to name an impl: the trait's own declaration stands in.
-            Ok(None) | Err(_) => Some((declared, args)),
+            Resolution::Known(_) => None,
+            Resolution::TooDeep => return Err(CalleesUnknown::Unresolved),
         },
         // Resolving needs normalized arguments, so the declared callee stands in.
         Err(_) => Some((declared, call_args.instantiate(tcx, caller_args).skip_normalization())),
-    }
+    };
+    Ok(callee)
 }
 
 /// Adds to `callees` the `Drop::drop` of every type, of any crate, that dropping a value of
@@ -1511,8 +1542,8 @@ fn drop_callees<'tcx>(
             continue;
         }
         let args = tcx.mk_args(&[value.into()]);
-        match Instance::try_resolve(tcx, typing_env, graph.drop_method, args) {
-            Ok(Some(Instance { def: InstanceKind::Item(callee), args })) => {
+        match solver::resolve(tcx, typing_env, graph.drop_method, args) {
+            Resolution::Known(Instance { def: InstanceKind::Item(callee), args }) => {
                 callees.add(tcx, (callee, args));
             }
             // A `Drop` impl may not add bounds (E0367), but a caller may write `where
@@ -1604,8 +1635,7 @@ fn held_types<'tcx>(
                     && !points_without_owning(tcx, adt.did())
                     && (below_drop_impl || has_drop_impl);
                 for field in adt.all_fields() {
-                    let field_type = tcx
-                        .try_normalize_erasing_regions(typing_env, field.ty(tcx, adt_args))
+                    let field_type = solver::normalize(tcx, typing_env, field.ty(tcx, adt_args))
                         .map_err(|_| DropUnknown::Unnormalized)?;
                     let _newly_added = held.insert((field_type, owning));
                 }

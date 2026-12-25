@@ -1,0 +1,28 @@
+error: `deeper` is recursive: deeper -> deeper::<Nest<T>>. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_too_deep.rs:31:1
+   |
+LL | fn deeper<T: Marked + Copy>(value: T, depth: u32) -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `calls_deeper` cannot be shown to be free of recursion: its calls reach more than 2048 function instances, or nest more than 500 deep. The search stopped in `<T as Probe>::value`, which probably calls itself with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_too_deep.rs:36:1
+   |
+LL | fn calls_deeper() -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `heavier` is recursive: heavier -> heavier::<Nest<T>>. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_too_deep.rs:72:1
+   |
+LL | fn heavier<T: Marked + Scale<Unit = u8> + Copy>(value: T, depth: u32) -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `calls_heavier` cannot be shown to be free of recursion: the search reached `heavier`, which calls a trait method on a type nested deeper than the compiler's recursion limit, so the impl that runs is not known. Most likely the type grows with generic arguments that grow with every call: rewrite the call as a bounded loop (ADR-0006)
+  --> $DIR/recursion_too_deep.rs:82:1
+   |
+LL | fn calls_heavier() -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 4 previous errors
+
