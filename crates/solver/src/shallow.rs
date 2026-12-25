@@ -138,13 +138,16 @@ const SCHEMA: [Key; 21] = [
 
 /// The largest gravity, depth and magnitude of a velocity.
 ///
-/// The bounds on the fan grow with a high power of these ratios: at a dam between the extreme
-/// states, the flux of HLLE multiplies speeds of up to about 10⁸⁰ twice into a momentum of up to
-/// 10⁴⁰, far inside the range of `f64`. A value above this one is an operating error, which the
-/// problem refuses.
+/// At this bound the fluxes of an initial state lie far inside the range of `f64`: a momentum is at
+/// most 10⁴⁰ and the bounds on the waves at a dam are a few times 10²⁰, so a momentum flux is a few
+/// times 10⁶⁰. A value above it is an operating error, which the problem refuses.
 pub const STATE_MAX: f64 = 1.0e20;
 
-/// The least gravity and depth, for the same reason as [`STATE_MAX`].
+/// The least gravity and depth.
+///
+/// It keeps gh at 10⁻⁴⁰ or more, far above the subnormal numbers, where the bounds on the waves
+/// can be far too wide (`kernels::shallow_water`, Rounding). The depth `h_RR` behind those bounds,
+/// which divides by g, stays below 10⁶⁰.
 pub const STATE_MIN: f64 = 1.0e-20;
 
 /// The level η₀ of a lake's surface, above both beds.
@@ -539,12 +542,13 @@ mod tests {
     use core::marker::PhantomData;
 
     use base::index::CellCount;
+    use kernels::math;
     use kernels::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
     use kernels::shallow_water::hydrostatic::Hydrostatic;
     use kernels::shallow_water::{
         ShallowWater, ShallowWaterConserved, ShallowWaterParameters, ShallowWaterPrimitive,
     };
-    use kernels::system::Finite as _;
+    use kernels::system::{Finite as _, WaveSpeedBounds as _};
     use mesh::block::{AxisGeometry, BlockLayout, BlockMut, Geometry, InteriorCells};
 
     use super::{
@@ -692,8 +696,9 @@ mod tests {
         }
     }
 
-    /// Fails unless the flux of `Solver` at a dam between `left` and `right`, each a depth and a
-    /// velocity along the normal, is finite and passes the solver's checks.
+    /// Fails unless the bounds on the waves at a dam between `left` and `right`, each a depth and a
+    /// velocity along the normal, are at most 4 [`STATE_MAX`], and the flux of `Solver` there is
+    /// finite and passes the solver's checks.
     fn assert_finite_flux<Solver: RiemannSolver<ShallowWater>>(
         left: [f64; 2],
         right: [f64; 2],
@@ -704,12 +709,16 @@ mod tests {
             velocity: [normal, STATE_MAX],
             bed: 0.0,
         };
+        let speeds = ShallowWater::signal_speeds(state(left), state(right), &parameters);
+        let fastest = math::max(speeds.lower.abs(), speeds.upper.abs());
+        assert!(fastest <= 4.0 * STATE_MAX, "{left:?} | {right:?}, {parameters:?}: {speeds:?}");
         let face = Solver::flux(state(left), state(right), &parameters);
         assert!(face.flux.is_finite(), "{left:?} | {right:?}, {parameters:?}: {face:?}");
         assert!(face.checks_pass, "{left:?} | {right:?}, {parameters:?}: the checks");
     }
 
-    // Goal: no dam that the problem takes overflows a flux (`STATE_MAX`). Method: both solvers'
+    // Goal: no dam that the problem takes overflows a flux, and the bounds on its waves stay near
+    // the ranges' ends (`STATE_MAX`). Method: both solvers'
     // flux between every pair of states at the ends of the ranges, for the least and the largest
     // gravity, is finite and passes the solver's checks.
     #[test]
