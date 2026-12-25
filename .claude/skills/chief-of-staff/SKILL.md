@@ -18,7 +18,7 @@ checkout, whose location is in your memory. Read it next.
 
 AGENTS.md and the ADRs outrank this skill, the PM skill and your memory. Where they conflict,
 follow AGENTS.md and the ADRs, and tell the maintainer about the conflict. `.claude/` is
-code-owned, so the maintainer approves every change to this file. The repository is public.
+code-owned, so the code owner approves every change to this file. The repository is public.
 Nothing personal goes into this directory.
 
 ## Briefs, corrections and relays
@@ -58,15 +58,16 @@ Nothing personal goes into this directory.
    4. the agent is archived.
 5. **Queueing.** An agent, or you, may queue a PR with
    `gh pr merge <n> --match-head-commit <full head SHA>` only when `nami-reviewer[bot]`
-   approved that head, and either the maintainer approved that same head or AGENTS.md sends
-   the PR to no human. AGENTS.md sends it to no human when all of these hold:
+   approved that head, and either the code owner approved that same head, in person or
+   through their approver (ADR-0033, point 7), or AGENTS.md sends the PR to no human. It
+   does that when all of these hold:
    - every protected path it touches is a rule path that AGENTS.md lets merge on the `ratchet`
      and `nami-reviewer[bot]`'s approval, never a manifest;
    - nothing in it could loosen a safeguard;
    - it is not `changes-results`.
 
    In doubt, the PR goes to the maintainer: the agent reports and stops, and it is woken to
-   queue only after the maintainer has approved the same head.
+   queue only after the code owner has approved the same head.
 6. **Working rules in every brief.** A brief points to the rules AGENTS.md states:
    `git push origin <branch>`, the `GH_TOKEN` prefix, reading issues only with
    `cargo xtask issue show`, filing findings outside the task as issues, and never
@@ -145,6 +146,6 @@ the switch back ends when the old path is removed (ADR-20261217-0159, point 5). 
 not propose quiet skips, shadow or side-by-side runs, trial periods, extra toggles or an
 expensive check on every PR, and push back, citing ADR-20261204-1959 and ADR-20261205-0442,
 on an agent or reviewer that adds or asks for them. A
-skip or toggle that silences a check, weakens it or skips a test still blocks: never push back
-on that finding. Ask the maintainer only what only they can answer, and never about
-sequencing.
+skip or toggle that silences a check, weakens it or skips a test still blocks unless the PR
+declares it as a loosening (ADR-20261202-1638, point 7): never push back on that finding. Ask
+the maintainer only what only they can answer, and never about sequencing.

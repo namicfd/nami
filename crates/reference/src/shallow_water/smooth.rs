@@ -1,10 +1,10 @@
-//! The smooth waves of the shallow water equations over a flat bed, and the observed order and the
-//! error ceiling on them (the M3 plan, The references; ADR-20261215-2128).
+//! The smooth solutions of the shallow water equations, and the observed order and the error
+//! ceiling on them (the M3 plan, The references; ADR-20261215-2128).
 //!
-//! Both waves are periodic on [0, 1), over the bed b = 0 with g = 9.8, and run to t = 1/4
-//! ([`END_TIME`]) on N = 64, 128 and 256 cells ([`RESOLUTIONS`]) at the Courant number
+//! Two are waves over a flat bed, and two lie over a bed that is not flat. Each has g = 9.8 and
+//! runs on N = 64, 128 and 256 cells of [0, 1] ([`RESOLUTIONS`]) at the Courant number
 //! `crate::thresholds::COURANT_NUMBER`. With φ = 16x² (1 − x)², M0's profile, extended with period
-//! 1:
+//! 1, those over the bed b = 0 are periodic and run to t = 1/4 ([`END_TIME`]):
 //!
 //! - **the shear wave:** h = 1/g, so that c = 1, u = ½ and v₀ = φ, moved unchanged at the speed u.
 //!   Every scheme here keeps h and u uniform in exact arithmetic, so its run is the advection of v,
@@ -13,15 +13,30 @@
 //!   uniform. u and c keep their values along the characteristics at the speed u + c = 3c − 2. The
 //!   wave would break at t ≈ 0.87.
 //!
-//! The exact averages are in `super::waves`. The errors are L1 distances to them, summed over the
-//! four variables. The checks, each a [`ShallowWaterCheck`] of its own per wave:
+//! Those over a bed that is not flat anchor the bed's source term (ADR-0042, point 2):
 //!
-//! - **order,** on both waves for every row: the finest pair's error ratio is at least 2^(p − δ);
+//! - **the steady flow over a bump,** periodic, to t = 1/4: hu = 0.3/g, h = (1 − φ/4)/g and b from
+//!   Bernoulli's relation, u²/2 + g (h + b) = const. The flow is subcritical everywhere;
+//! - **the wave on a slope,** to t = 1/8 ([`SLOPE_END_TIME`]): the simple wave over the bed b = 2
+//!   (1 − x)/g, which speeds the water up by 2t and moves the wave t² further. Its boundaries are
+//!   outflow ones, at which the slope stops and the solution is not exact. So its error is that of
+//!   the window ¼ ≤ x ≤ ¾ alone, which no characteristic from a boundary reaches. The scheme's own
+//!   signals do, and add at most `crate::thresholds::SHALLOW_WATER_WINDOW_SHARE` of the error.
+//!
+//! The steady flow passes a scheme that changes nothing, and a source that is kept from a step's
+//! first stage. So the wave on a slope is the one that catches both, and the one that tests a
+//! source that moves with the water.
+//!
+//! The exact averages are in `super::waves` and `super::bed`. The errors are L1 distances to them,
+//! summed over the four variables. The checks, each a [`ShallowWaterCheck`] of its own per
+//! solution, those over a flat bed in [`smooth_checks`] and the others in [`bed_checks`]:
+//!
+//! - **order,** on all four for every row: the finest pair's error ratio is at least 2^(p − δ);
 //! - **error ceiling:** on the shear wave for every row, derived for order 1
 //!   (`crate::thresholds::SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF` and its like, one per flux);
-//!   and on both for order 2, measured from `reference`'s own PLM controls
-//!   (`crate::thresholds::ERROR_CEILINGS_SHALLOW_WATER_PLM`). Order 1 has no ceiling on the simple
-//!   wave, where no derivation is known.
+//!   and on all four for order 2, measured from `reference`'s own PLM controls
+//!   (`crate::thresholds::ERROR_CEILINGS_SHALLOW_WATER_PLM`). Order 1 has a ceiling on the shear
+//!   wave alone, since no derivation is known for the others.
 //!
 //! The ceiling is also public on averages, [`error_ceiling_on_averages`], so that a test can apply
 //! it to a program's own output of one of these runs.
@@ -43,42 +58,90 @@ use crate::thresholds::{
     SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE, SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF,
 };
 
-/// The resolutions of every run on a smooth wave.
+/// The resolutions of every run on a smooth solution.
 pub const RESOLUTIONS: [u32; 3] = [64, 128, 256];
 
-/// The end time of every run on a smooth wave.
+/// The end time of every run on a smooth solution but the wave on a slope.
 pub const END_TIME: f64 = 0.25;
 
-/// One of the plan's smooth waves.
+/// The end time of every run on the wave on a slope.
+pub const SLOPE_END_TIME: f64 = 0.125;
+
+/// One of the plan's smooth solutions: three waves and a steady flow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SmoothWave {
     /// The shear wave: a transverse velocity moved by water of a uniform depth and velocity.
     Shear,
     /// The simple wave: the right-moving gravity wave alone.
     Simple,
+    /// The steady flow over a bump.
+    Steady,
+    /// The simple wave on a uniform slope, in a window away from the boundaries.
+    Slope,
 }
 
 impl SmoothWave {
-    /// Every wave.
-    pub const ALL: [Self; 2] = [Self::Shear, Self::Simple];
+    /// Every solution.
+    pub const ALL: [Self; 4] = [Self::Shear, Self::Simple, Self::Steady, Self::Slope];
+    /// The solutions over a bed that is not flat, which the bed's force shapes.
+    pub const OVER_A_BED: [Self; 2] = [Self::Steady, Self::Slope];
+    /// The waves over a flat bed.
+    pub const OVER_A_FLAT_BED: [Self; 2] = [Self::Shear, Self::Simple];
 
-    /// The wave's name in an `ERROR` line.
+    /// The solution's name in an `ERROR` line.
     #[must_use]
     pub fn label(self) -> &'static str {
         let label = match self {
             Self::Shear => "shear wave",
             Self::Simple => "simple wave",
+            Self::Steady => "steady flow over a bump",
+            Self::Slope => "wave on a slope",
         };
         assert!(!label.is_empty(), "a wave has a name");
         label
     }
+
+    /// The time t at which every run of the solution ends.
+    #[must_use]
+    pub fn end_time(self) -> f64 {
+        let time = match self {
+            Self::Shear | Self::Simple | Self::Steady => END_TIME,
+            Self::Slope => SLOPE_END_TIME,
+        };
+        assert!(time > 0.0, "a run moves the data");
+        assert!(time <= 0.25, "the averages' rounding is bounded up to t = 1/4");
+        time
+    }
+
+    /// The boundary at both ends of the solution's runs.
+    #[must_use]
+    pub fn boundary(self) -> Boundary {
+        match self {
+            Self::Shear | Self::Simple | Self::Steady => Boundary::Periodic,
+            Self::Slope => Boundary::Outflow,
+        }
+    }
+
+    /// The averages of `row`, one per cell, that the error reads: all, or those of the window
+    /// [¼, ¾] for the wave on a slope.
+    pub(crate) fn judged(self, row: &[f64]) -> &[f64] {
+        let quarter = row.len().div_euclid(4);
+        assert_eq!(4 * quarter, row.len(), "the window's ends are cell edges");
+        assert!(quarter > 0, "the window has cells");
+        match self {
+            Self::Shear | Self::Simple | Self::Steady => row,
+            Self::Slope => row
+                .get(quarter..3 * quarter)
+                .expect("a quarter to three quarters of a row lie in it"),
+        }
+    }
 }
 
-/// One run that the checks make: a smooth wave on N cells of [0, 1), along x, with periodic
-/// boundaries, from t = 0 to [`END_TIME`], at `crate::thresholds::COURANT_NUMBER`.
+/// One run that the checks make: a smooth solution on N cells of [0, 1], along x, with the
+/// solution's boundaries, from t = 0 to its end time, at `crate::thresholds::COURANT_NUMBER`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SmoothRun {
-    /// The wave.
+    /// The solution.
     wave: SmoothWave,
     /// The cell count N, one of [`RESOLUTIONS`].
     cells: u32,
@@ -94,7 +157,7 @@ impl SmoothRun {
         Self { wave, cells }
     }
 
-    /// The wave.
+    /// The solution.
     #[must_use]
     pub fn wave(self) -> SmoothWave {
         self.wave
@@ -112,12 +175,12 @@ impl SmoothRun {
     #[must_use]
     pub fn initial(self) -> ShallowWaterInitial {
         let averages = exact_smooth_averages(self.wave, self.cells(), 0.0);
-        ShallowWaterInitial::new(GRAVITY, Boundary::Periodic, averages)
+        ShallowWaterInitial::new(GRAVITY, self.wave.boundary(), averages)
     }
 
     /// The exact cell averages at the end time.
     pub(crate) fn exact(self) -> [Box<[f64]>; 4] {
-        let exact = exact_smooth_averages(self.wave, self.cells(), END_TIME);
+        let exact = exact_smooth_averages(self.wave, self.cells(), self.wave.end_time());
         let cells = self.cells().to_usize();
         assert!(exact.iter().all(|row| row.len() == cells), "each variable has every cell");
         exact
@@ -125,8 +188,8 @@ impl SmoothRun {
 
     /// The run in an `ERROR` line.
     fn describe(self) -> String {
-        let line =
-            format!("{}, N = {}, t = {END_TIME}, along x", self.wave.label(), self.cells().value());
+        let (label, cells) = (self.wave.label(), self.cells().value());
+        let line = format!("{label}, N = {cells}, t = {}, along x", self.wave.end_time());
         assert!(!line.contains('\n'), "a run is described on one line");
         line
     }
@@ -142,9 +205,9 @@ impl SmoothRun {
     pub(crate) fn evolve<S: ShallowWaterScheme>(self) -> Result<Box<[f64]>, String> {
         let initial = self.initial();
         let problem = ShallowWaterProblem::new(Axis::AlongX, Courant(COURANT_NUMBER), &initial);
-        let label = self.wave.label();
+        let (label, end_time) = (self.wave.label(), self.wave.end_time());
         let finished =
-            run_to_end::<SteppedShallowWater<S>>(&problem, END_TIME, Check::Finite, label)
+            run_to_end::<SteppedShallowWater<S>>(&problem, end_time, Check::Finite, label)
                 .map_err(|failure| failure.message)?;
         assert!(finished.steps > 0, "a run takes at least one step");
         assert_eq!(finished.averages.len(), 4 * self.cells().to_usize(), "a run keeps its cells");
@@ -152,22 +215,29 @@ impl SmoothRun {
     }
 
     /// The L1 distance to the exact averages of `averages`, one row per variable at the end time,
-    /// or the message of the `ERROR` line if one is missing or not finite.
-    fn error(self, averages: [&[f64]; 4]) -> Result<f64, String> {
+    /// over the cells that the solution's error reads ([`SmoothWave::judged`]), or the message of
+    /// the `ERROR` line if one is missing or not finite.
+    pub(crate) fn error(self, averages: [&[f64]; 4]) -> Result<f64, String> {
         finite_and_sized(averages, self.cells())
             .map_err(|message| format!("{}: {message}", self.describe()))?;
         let exact = self.exact();
-        let error = l1_distance(averages, exact.each_ref().map(|row| &**row));
+        let truth = exact.each_ref().map(|row| self.wave.judged(row));
+        let [depth, ..] = truth;
+        // The sum is over the judged cells, but each still has the width 1/N.
+        let judged = f64::from(CellCount::from_usize(depth.len()).value());
+        let share = judged / f64::from(self.cells().value());
+        let error = share * l1_distance(averages.map(|row| self.wave.judged(row)), truth);
         assert!(error.is_finite(), "the distance of finite averages is finite");
         Ok(error)
     }
 }
 
-/// The checks on the smooth waves that a shallow water row's `properties` and Riemann solver
-/// select.
+/// The checks on the smooth waves over a flat bed that a shallow water row's `properties` and
+/// Riemann solver select.
 ///
 /// They are the observed order on both waves, and the error ceiling on every wave that has one for
-/// the row's formal order. They come beside those of [`super::checks`] and [`super::exact_checks`].
+/// the row's formal order. They come beside those of [`super::checks`], [`super::exact_checks`] and
+/// [`bed_checks`].
 ///
 /// # Panics
 ///
@@ -175,24 +245,64 @@ impl SmoothRun {
 /// them is refused rather than left without these checks.
 #[must_use]
 pub fn smooth_checks(properties: &Properties, solver: RiemannSolver) -> Box<[ShallowWaterCheck]> {
-    let (formal_order, method) = (properties.formal_order, properties.method);
-    assert_eq!(properties.system, System::ShallowWater, "the properties are of shallow water");
     assert!(
         properties.boundaries.contains(&Boundary::Periodic),
         "ERROR properties: a shallow water row declares periodic boundaries, which the smooth \
          waves have",
     );
+    let waves = SmoothWave::OVER_A_FLAT_BED;
     let bounded: &[SmoothWave] =
-        if formal_order == 1 { &[SmoothWave::Shear] } else { &SmoothWave::ALL };
-    let orders =
-        SmoothWave::ALL.map(|wave| ShallowWaterCheck::Order { wave, formal_order, method });
+        if properties.formal_order == 1 { &[SmoothWave::Shear] } else { &waves };
+    checks_on(waves, bounded, properties, solver)
+}
+
+/// The checks on the solutions over a bed that is not flat that a shallow water row's `properties`
+/// and Riemann solver select.
+///
+/// They are the observed order on both, and the error ceiling on both for order 2. They come
+/// beside those of [`smooth_checks`], and are what a row's source term is held to beside the lake
+/// at rest.
+///
+/// # Panics
+///
+/// If the row does not declare both periodic and outflow boundaries, of which the steady flow
+/// needs the first and the wave on a slope the second: a row that could not run them is refused
+/// rather than left without these checks.
+#[must_use]
+pub fn bed_checks(properties: &Properties, solver: RiemannSolver) -> Box<[ShallowWaterCheck]> {
+    assert!(properties.formal_order >= 1, "a row claims an order");
+    let waves = SmoothWave::OVER_A_BED;
+    let declared = waves.iter().all(|wave| properties.boundaries.contains(&wave.boundary()));
+    assert!(
+        declared,
+        "ERROR properties: a shallow water row declares periodic and outflow boundaries, which \
+         the solutions over a bed have",
+    );
+    let bounded: &[SmoothWave] = if properties.formal_order == 1 { &[] } else { &waves };
+    checks_on(waves, bounded, properties, solver)
+}
+
+/// The observed order on each of `waves` and the error ceiling on each of `bounded`, for the row
+/// with `properties` and `solver`.
+fn checks_on(
+    waves: [SmoothWave; 2],
+    bounded: &[SmoothWave],
+    properties: &Properties,
+    solver: RiemannSolver,
+) -> Box<[ShallowWaterCheck]> {
+    let (formal_order, method) = (properties.formal_order, properties.method);
+    assert_eq!(properties.system, System::ShallowWater, "the properties are of shallow water");
+    assert!(bounded.iter().all(|wave| waves.contains(wave)), "a ceiling comes with an order");
+    let orders = waves.map(|wave| ShallowWaterCheck::Order { wave, formal_order, method });
     let ceilings = bounded.iter().map(|&wave| ShallowWaterCheck::ErrorCeiling {
         wave,
         formal_order,
         method,
         solver,
     });
-    orders.into_iter().chain(ceilings).collect()
+    let checks: Box<[ShallowWaterCheck]> = orders.into_iter().chain(ceilings).collect();
+    assert_eq!(checks.len(), waves.len() + bounded.len(), "one check of each kind per solution");
+    checks
 }
 
 /// Runs every check of [`smooth_checks`] on the scheme `S`, and returns the failures, at most one
@@ -202,8 +312,31 @@ pub fn check_shallow_water_smooth<S: ShallowWaterScheme>(
     properties: &Properties,
     solver: RiemannSolver,
 ) -> Box<[ShallowWaterFailure]> {
-    let checks = smooth_checks(properties, solver);
-    assert!(!checks.is_empty(), "every row has checks on the smooth waves");
+    let failures = failures_of::<S>(&smooth_checks(properties, solver));
+    let flat = |wave| SmoothWave::OVER_A_FLAT_BED.contains(&wave);
+    let own = failures.iter().all(|failure| failure.check.wave().is_some_and(flat));
+    assert!(own, "each failure is on a wave over a flat bed: {failures:?}");
+    failures
+}
+
+/// Runs every check of [`bed_checks`] on the scheme `S`, and returns the failures, at most one per
+/// check, in the order they ran.
+#[must_use]
+pub fn check_shallow_water_bed<S: ShallowWaterScheme>(
+    properties: &Properties,
+    solver: RiemannSolver,
+) -> Box<[ShallowWaterFailure]> {
+    let failures = failures_of::<S>(&bed_checks(properties, solver));
+    let over_a_bed = |wave| SmoothWave::OVER_A_BED.contains(&wave);
+    let own = failures.iter().all(|failure| failure.check.wave().is_some_and(over_a_bed));
+    assert!(own, "each failure is on a solution over a bed: {failures:?}");
+    failures
+}
+
+/// Runs `checks`, each on a smooth solution, on the scheme `S`, whose runs on a solution its checks
+/// share, and returns the failures in order.
+fn failures_of<S: ShallowWaterScheme>(checks: &[ShallowWaterCheck]) -> Box<[ShallowWaterFailure]> {
+    assert!(!checks.is_empty(), "every row has checks on the smooth solutions");
     let mut waves = SmoothWave::ALL.map(|wave| (wave, None));
     let mut run = |check: ShallowWaterCheck| {
         let own = waves.iter_mut().find(|(wave, _)| check.wave() == Some(*wave));
@@ -233,8 +366,8 @@ fn evolved<S: ShallowWaterScheme>(wave: SmoothWave, place: &mut Option<Evolved>)
     runs
 }
 
-/// Runs one check of [`smooth_checks`] on the scheme `S`, with the runs on its wave that `place`
-/// holds, if any ([`evolved`]).
+/// Runs one check of [`smooth_checks`] or [`bed_checks`] on the scheme `S`, with the runs on its
+/// wave that `place` holds, if any ([`evolved`]).
 ///
 /// # Errors
 ///
@@ -341,6 +474,8 @@ fn error_ceiling(
             let coefficient = match wave {
                 SmoothWave::Shear => row.shear,
                 SmoothWave::Simple => row.simple,
+                SmoothWave::Steady => row.steady,
+                SmoothWave::Slope => row.slope,
             };
             coefficient * spacing * spacing
         }
@@ -409,8 +544,8 @@ pub(crate) fn ceiling_verdict(
 /// # Errors
 ///
 /// An [`ShallowWaterCheck::ErrorCeiling`] failure if the error is above the ceiling, if an average
-/// is missing or not finite, or if the row has no ceiling on the run's wave, as a row of order 1
-/// has on the shear wave alone.
+/// is missing or not finite, or if the row has no ceiling on the run's solution, as a row of order
+/// 1 has on the shear wave alone.
 pub fn error_ceiling_on_averages(
     properties: &Properties,
     solver: RiemannSolver,

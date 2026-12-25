@@ -1,0 +1,12 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> crates/reference/tests/example.rs <==
+//! A reference test.
+
+// Goal: small integers add exactly (exact-solution tier). Method: compare with the literal sum.
+#[test]
+fn addition_is_exact() {
+    assert_eq!(1 + 1, 2, "small integers add exactly");
+}

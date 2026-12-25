@@ -1,17 +1,20 @@
 //! The self-tests of `crate::shallow_water`: the star states and the outer wave speeds against the
 //! published tables, and the dam break against Stoker's polynomial; the iteration's limit; the
 //! exact averages against a quadrature and their totals, of the Riemann problems and of the smooth
-//! waves; every positive control against every check of its properties; and each negative control
-//! against the check that targets it.
+//! waves; the two solutions over a bed against a quadrature, Bernoulli's relation and the balance
+//! laws, and the reach of the boundaries into the window of the second; every positive control
+//! against every check of its properties; and each negative control against the check that targets
+//! it.
 
 use std::panic::resume_unwind;
 use std::thread;
 
 use base::index::CellCount;
 
+use super::bed::{FALL, slope_bed, steady_flow};
 use super::controls::{
-    Donor, DonorCell, DoubleDissipation, Face, Flux, Godunov, HalfGravity, Hlle, Llf, Solver,
-    Stepping, Still, StillAcross,
+    BedForce, Donor, DonorCell, DoubleDissipation, Face, FirstStageForce, Flux, Force, Godunov,
+    HalfGravity, Hlle, Llf, NoForce, Solver, Stepping, Still, StillAcross,
 };
 use super::exact::{
     GRAVITY, Riemann, STAR_ITERATIONS_MAX, Solution, State, component, exact_cell_averages,
@@ -19,10 +22,10 @@ use super::exact::{
 };
 use super::plm::{Linear, Plm};
 use super::smooth::{
-    END_TIME, SmoothRun, SmoothWave, ceiling_verdict, check_shallow_water_smooth,
-    error_ceiling_on_averages, smooth_checks,
+    END_TIME, SLOPE_END_TIME, SmoothRun, SmoothWave, bed_checks, ceiling_verdict,
+    check_shallow_water_bed, check_shallow_water_smooth, error_ceiling_on_averages, smooth_checks,
 };
-use super::waves::{NODES, exact_smooth_averages};
+use super::waves::{NODES, Part, exact_smooth_averages, mean_over};
 use super::{
     Flow, ISOLATED_SHOCKS, RESOLUTIONS, RiemannProblem, RiemannSolver, Run, ShallowWaterCheck,
     ShallowWaterFailure, cases, check_shallow_water_exact, checks, exact_checks,
@@ -32,17 +35,20 @@ use crate::burgers::exact::{FOOT_ITERATIONS, Point, Smooth, foot};
 use crate::checks::euler::square_root;
 use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
-use crate::checks::{Check, run_shallow_water_checks};
+use crate::checks::shallow_water::SteppedShallowWater;
+use crate::checks::{Check, run as run_to_end, run_shallow_water_checks};
 use crate::contract::{
-    Boundary, Method, Properties, ShallowWaterScheme, ShallowWaterVariable, System,
-    shallow_water_row,
+    Axis, Boundary, Courant, Method, Properties, ShallowWaterInitial, ShallowWaterProblem,
+    ShallowWaterScheme, ShallowWaterVariable, System, shallow_water_row,
 };
 use crate::euler::controls::{AsDeclared, Ends, ReflectingHigh, ReflectingLow};
 use crate::euler::exact::{Piece, larger};
 use crate::thresholds::{
-    SHALLOW_WATER_ANCHOR_UNIT, SHALLOW_WATER_EXACT_AVERAGE_ROUNDING,
-    SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING, SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT,
-    SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING,
+    COURANT_NUMBER, ERROR_CEILING_FACTOR, SHALLOW_WATER_ANCHOR_UNIT,
+    SHALLOW_WATER_EXACT_AVERAGE_ROUNDING, SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING,
+    SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT, SHALLOW_WATER_SLOPE_BALANCE_ROUNDING,
+    SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING, SHALLOW_WATER_STEADY_BERNOULLI_ROUNDING,
+    SHALLOW_WATER_STEADY_QUADRATURE_COEFFICIENT, SHALLOW_WATER_WINDOW_SHARE,
 };
 
 /// The properties of a donor-cell shallow water row, which runs with both boundary types and keeps
@@ -778,10 +784,11 @@ fn plm_passes<L: Slope, I: Stages>() {
 // Goal: every check that a row of order 1 or 2 runs passes a correct scheme, so a ceiling, an order
 // or a margin that fails everything is caught, and the controls keep every depth positive on every
 // problem. Method: donor cell with LLF, HLLE and Godunov's flux, and PLM with each limiter and each
-// of LLF and HLLE under SSP-RK2 and SSP-RK3, each against every check that its properties select:
-// the generic and the boundary ones, the lake at rest, those against the exact Riemann solutions,
-// and those on the smooth waves. The controls share nothing and each is deterministic, so a thread
-// for donor cell and one for each limiter and integrator change the test's time alone.
+// of LLF and HLLE under SSP-RK2 and SSP-RK3, each against every check that its properties select
+// but those over a bed, which `every_bed_control_passes_every_check_of_its_properties` runs: the
+// generic and the boundary ones, the lake at rest, those against the exact Riemann solutions, and
+// those on the smooth waves. The controls share nothing and each is deterministic, so a thread for
+// donor cell and one for each limiter and integrator change the test's time alone.
 #[test]
 fn every_smooth_control_passes_every_check_of_its_properties() {
     let finished = thread::scope(|scope| {
@@ -953,10 +960,14 @@ fn fails_the_order<S: ShallowWaterScheme>(wave: SmoothWave, formal_order: u8, me
 
 // Goal: the observed-order check catches a scheme below the order it claims, with each of its three
 // ratios: first order's, minmod's second order's and the other limiters' second order's. Method: on
-// each wave the no-op, of order 0, fails a first-order claim, and donor cell with HLLE, of order 1,
-// a second-order claim with minmod, van Leer and MC. And PLM with minmod, whose shortfall δ is the
-// larger, fails MC's claim on the shear wave, which tells the two second-order ratios apart. The
-// controls pass their own claims (`every_smooth_control_passes_every_check_of_its_properties`).
+// each solution donor cell without a flux, of order 0, fails a first-order claim, and with HLLE, of
+// order 1, a second-order claim with minmod, van Leer and MC. Without a flux it changes nothing
+// over a flat bed, but still applies the force of one that is not flat:
+// `a_scheme_that_changes_nothing_fails_on_the_slope_alone` has the one without either. And PLM with
+// minmod, whose shortfall δ is the larger, fails MC's claim on the shear wave, which tells the two
+// second-order ratios apart. The controls pass their own claims
+// (`every_smooth_control_passes_every_check_of_its_properties` and
+// `every_bed_control_passes_every_check_of_its_properties`).
 #[test]
 fn a_scheme_below_its_claimed_order_fails_the_order_check() {
     for wave in SmoothWave::ALL {
@@ -1043,4 +1054,645 @@ fn the_public_error_ceiling_passes_a_control_and_fails_a_wrong_amplitude() {
             .expect_err("order 1 has no ceiling on the simple wave");
         assert!(none.message.contains("no error ceiling"), "it says so: {none}");
     }
+}
+
+/// The profile φ = 16x² (1 − x)² at `position` in [0, 1].
+fn bump(position: f64) -> f64 {
+    assert!((0.0..=1.0).contains(&position), "x = {position} lies in the domain");
+    let product = position * (1.0 - position);
+    let profile = 16.0 * (product * product);
+    assert!((0.0..=1.0).contains(&profile), "φ = {profile} lies in [0, 1]");
+    profile
+}
+
+// Goal: the steady flow is a solution, and a subcritical one, so a wrong bed, depth or discharge is
+// caught. Method: at 257 places hu is 0.3/g and h is (1 − φ/4)/g, and u²/2 + g (h + b) keeps its
+// value 1 + ½ 0.3² where b = 0, by SWASHES (arXiv:1110.0288), equation 8, within
+// `SHALLOW_WATER_STEADY_BERNOULLI_ROUNDING`; the bed is 0 at the wrap and 0.022 high at the crest;
+// and the Froude number u/c is largest there, 0.3/0.75^1.5 < 0.462.
+#[test]
+fn the_steady_flow_satisfies_bernoullis_relation_and_stays_subcritical() {
+    let allowed = SHALLOW_WATER_STEADY_BERNOULLI_ROUNDING * f64::EPSILON;
+    let near = |found: f64, expected: f64, name: &str| {
+        let error = (found - expected).abs();
+        assert!(error <= allowed, "{name} is {found}, not {expected}, off by {error:e}");
+    };
+    let mut fastest = 0.0;
+    for place in 0..=256_u32 {
+        let profile = bump(f64::from(place) / 256.0);
+        let [depth, along, across, bed] = steady_flow(profile);
+        near(GRAVITY * along, 0.3, "g hu");
+        near(GRAVITY * depth, 1.0 - profile / 4.0, "g h");
+        assert_eq!(across.to_bits(), 0.0_f64.to_bits(), "no transverse flow");
+        let state = State { depth, velocity: [along / depth, 0.0] };
+        let [normal, _] = state.velocity;
+        near(0.5 * (normal * normal) + GRAVITY * (depth + bed), 1.045, "u²/2 + g (h + b)");
+        let froude = normal / state.celerity();
+        assert!(froude < 0.462, "φ = {profile}: the Froude number is {froude}");
+        fastest = larger(fastest, froude);
+    }
+    let [_, _, _, start] = steady_flow(0.0);
+    assert_eq!(start.to_bits(), 0.0_f64.to_bits(), "the bed starts at 0");
+    let [depth, along, _, height] = steady_flow(1.0);
+    assert!((0.0219..0.022).contains(&height), "the bump is {height} high");
+    let crest = State { depth, velocity: [along / depth, 0.0] };
+    let expected = crest.velocity[0] / crest.celerity();
+    assert_eq!(fastest.to_bits(), expected.to_bits(), "the flow is fastest over the crest");
+}
+
+/// Asserts that the `averages` in `cell` are the composite Simpson rule on 32 intervals of the
+/// solution `sampled` at a position, whose error on each variable is at most `coefficient` times
+/// the fourth power of the rule's step.
+fn is_simpson_of<V: Fn(f64) -> [f64; 4]>(
+    averages: &[Box<[f64]>; 4],
+    cell: GridCell,
+    sampled: V,
+    coefficient: f64,
+) {
+    assert!(cell.index < cell.count, "{cell:?} lies on its grid");
+    let nodes = 32.0 * f64::from(cell.count);
+    let mut quadrature = [0.0; 4];
+    for node in 0..=32_u32 {
+        let weight = match node {
+            0 | 32 => 1.0,
+            inner if inner.is_multiple_of(2) => 2.0,
+            _ => 4.0,
+        };
+        let values = sampled(f64::from(32 * cell.index + node) / nodes);
+        for (total, value) in quadrature.iter_mut().zip(values) {
+            *total += weight / 96.0 * value;
+        }
+    }
+    let square = nodes.recip() * nodes.recip();
+    let rounding = SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING * f64::from(cell.count) * f64::EPSILON;
+    let allowed = coefficient * (square * square) + rounding;
+    assert!(quadrature[0] > 0.0, "the weights add up, and the solution has water");
+    for (row, expected) in averages.iter().zip(quadrature) {
+        let found = row[CellCount::new(cell.index).to_usize()];
+        let error = (found - expected).abs();
+        assert!(error <= allowed, "{cell:?}: {found} is {expected}, off by {error:e}");
+    }
+}
+
+/// Asserts that the mean of the exact averages `row` of the variable `name` is `total`.
+fn has_the_total(row: &[f64], total: f64, name: &str) {
+    assert!(!row.is_empty(), "{name} has averages");
+    let cells = f64::from(CellCount::from_usize(row.len()).value());
+    let mean = sum_compensated(row.iter().copied()) / cells;
+    let error = (mean - total).abs();
+    let allowed = SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING * f64::EPSILON;
+    assert!(error <= allowed, "N = {cells}: the total of {name} is {mean}, not {total}");
+}
+
+/// h, hu, hv and b of the steady flow at `position`, with b solved from Bernoulli's relation.
+fn sampled_steady_flow(position: f64) -> [f64; 4] {
+    let depth = (1.0 - bump(position) / 4.0) / GRAVITY;
+    let normal = 0.3 / (GRAVITY * depth);
+    assert!(normal < 0.41, "the flow over the crest is the fastest, not {normal}");
+    let bed = (1.045 - 0.5 * (normal * normal)) / GRAVITY - depth;
+    assert!(bed.abs() < 0.022, "the bed is {bed} high");
+    [depth, depth * normal, 0.0, bed]
+}
+
+// Goal: the averages of the steady flow, h⁻² among them, are those of the flow that Bernoulli's
+// relation gives, so a wrong node, share or cell is caught. Method: on every cell of N = 64, 128
+// and 256, composite Simpson with step h = Δx/32, whose error is at most
+// `SHALLOW_WATER_STEADY_QUADRATURE_COEFFICIENT` h⁴; the averages at t = ¼ are the initial ones, bit
+// for bit; and the totals of h and hu are (1 − ¼ · 8/15)/g and 0.3/g, from the moment 8/15 of φ.
+#[test]
+fn the_steady_averages_match_a_quadrature_of_the_flow() {
+    let coefficient = SHALLOW_WATER_STEADY_QUADRATURE_COEFFICIENT;
+    for count in super::smooth::RESOLUTIONS {
+        let [averages, later] = [0.0, END_TIME]
+            .map(|time| exact_smooth_averages(SmoothWave::Steady, CellCount::new(count), time));
+        for index in 0..count {
+            is_simpson_of(&averages, GridCell { index, count }, sampled_steady_flow, coefficient);
+        }
+        for (row, kept) in averages.iter().flatten().zip(later.iter().flatten()) {
+            assert_eq!(row.to_bits(), kept.to_bits(), "N = {count}: the flow is steady");
+        }
+        let [depth, along, ..] = &averages;
+        has_the_total(depth, (1.0 - 2.0 / 15.0) / GRAVITY, "h");
+        has_the_total(along, 0.3 / GRAVITY, "hu");
+    }
+}
+
+/// h, hu, hv and b of the wave on a slope at `point`, as the M3 plan's Problems state it: h =
+/// H(X, t) and u = U(X, t) + g s t at X = x − ½ g s t², H and U the simple wave's, over the bed
+/// b = s (1 − x) with g s = 2.
+fn sampled_wave_on_a_slope(point: Point) -> [f64; 4] {
+    let Point { position, time } = point;
+    let behind = position - time * time;
+    assert!((-0.25..=1.0).contains(&behind), "X = {behind} lies in the wave or the period before");
+    let within = if behind < 0.0 { behind + 1.0 } else { behind };
+    let [depth, momentum, ..] = sampled_simple_wave(Point { position: within, time });
+    let normal = momentum / depth + 2.0 * time;
+    let state = State { depth, velocity: [normal, 0.0] };
+    let [height, along, across, _] = state.conserved();
+    assert_eq!(across.to_bits(), 0.0_f64.to_bits(), "no transverse flow");
+    [height, along, across, 2.0 / GRAVITY * (1.0 - position)]
+}
+
+// Goal: the averages of the wave on a slope are those of the solution that Problems states, so a
+// wrong shift, gain of velocity, bed or wrap is caught. Method: on every cell of N = 64, 128 and
+// 256 at t = 0 and ⅛, composite Simpson with step h = Δx/32 on the sampled solution. Its error on h
+// is at most `SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT` h⁴, that on hu at most 1 + 2t times
+// as much, since hu is the simple wave's plus 2t h, and b is linear. The kink, at x = t + t², lies
+// on a cell edge. The totals are the simple wave's, from the moments 8/15, 128/315 and 1024/3003 of
+// φ, with 2t times that of h added to that of hu, and 1/g for b.
+#[test]
+fn the_averages_on_a_slope_match_a_quadrature_of_the_solution() {
+    for count in super::smooth::RESOLUTIONS {
+        for time in [0.0, SLOPE_END_TIME] {
+            let averages = exact_smooth_averages(SmoothWave::Slope, CellCount::new(count), time);
+            let sampled = |position: f64| sampled_wave_on_a_slope(Point { position, time });
+            let coefficient = (1.0 + 2.0 * time) * SHALLOW_WATER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT;
+            for index in 0..count {
+                is_simpson_of(&averages, GridCell { index, count }, sampled, coefficient);
+            }
+            assert_eq!(averages[0].len(), CellCount::new(count).to_usize(), "every cell is read");
+            let [depth, along, _, bed] = &averages;
+            let water = 1.0 + 2.0 / 15.0 + 2.0 / 315.0;
+            let own = 2.0 / 15.0 + 8.0 / 315.0 + 4.0 / 3003.0;
+            has_the_total(depth, water / GRAVITY, "h");
+            has_the_total(along, (own + 2.0 * time * water) / GRAVITY, "hu");
+            has_the_total(bed, GRAVITY.recip(), "b");
+        }
+    }
+}
+
+/// A cell and an interval of time, over which a balance law is integrated.
+#[derive(Clone, Copy, Debug)]
+struct SpaceTime {
+    /// The cell, in x.
+    place: Part,
+    /// The interval, in t.
+    period: Part,
+}
+
+/// The residuals of the mass and momentum balance of the wave on a slope over a cell of width 1/64
+/// and an interval of ½ of that, divided by the width: what the cell gains, plus what flows out
+/// less what flows in, less the bed's force.
+fn balance_on_a_slope(region: SpaceTime) -> [f64; 2] {
+    let SpaceTime { place, period } = region;
+    let (width, length) = (place.end - place.start, period.end - period.start);
+    assert_eq!(width.to_bits(), (1.0_f64 / 64.0).to_bits(), "the cell's width");
+    assert_eq!(length.to_bits(), (0.5 * width).to_bits(), "the interval is half of it");
+    let sample = |position: f64, time: f64| sampled_wave_on_a_slope(Point { position, time });
+    let held = |time: f64| mean_over(place, |position| sample(position, time));
+    let passed = |position: f64| {
+        mean_over(period, |time| {
+            let [depth, along, ..] = sample(position, time);
+            State { depth, velocity: [along / depth, 0.0] }.flux()
+        })
+    };
+    let ([depth_before, along_before, ..], [depth_after, along_after, ..]) =
+        (held(period.start), held(period.end));
+    let ([mass_in, push_in, ..], [mass_out, push_out, ..]) =
+        (passed(place.start), passed(place.end));
+    let [depth, ..] = mean_over(period, held);
+    // −g ∂b/∂x, from the bed itself.
+    let fall = GRAVITY * (slope_bed(place.start) - slope_bed(place.end)) * 64.0;
+    let force = length * fall * depth;
+    assert!(force > 1.0e-3, "the bed pushes the water: {force}");
+    [
+        (depth_after - depth_before) + 0.5 * (mass_out - mass_in),
+        (along_after - along_before) + 0.5 * (push_out - push_in) - force,
+    ]
+}
+
+// Goal: the wave on a slope is a solution of the shallow water equations with the bed's force, so a
+// wrong shift, velocity or slope in the statement of the problem is caught (the plan,
+// `m3-reference-bed`). Method: the mass and momentum balances over cells of width 1/64 and
+// intervals of 1/128 up to t = ⅛, each integral by the Gauss–Legendre rule on eight nodes, within
+// `SHALLOW_WATER_SLOPE_BALANCE_ROUNDING`. The cells are those from x = 9/64 on, the window's among
+// them: the kink that the profile's wrap carries reaches t + t² = 9/64, and behind it the rule's
+// error is not bounded.
+#[test]
+fn the_wave_on_a_slope_satisfies_the_balance_laws() {
+    let allowed = SHALLOW_WATER_SLOPE_BALANCE_ROUNDING * f64::EPSILON;
+    for interval in 0..16_u32 {
+        let period =
+            Part { start: f64::from(interval) / 128.0, end: f64::from(interval + 1) / 128.0 };
+        assert!(period.end <= SLOPE_END_TIME, "the run's times");
+        for cell in 9..64_u32 {
+            let place = Part { start: f64::from(cell) / 64.0, end: f64::from(cell + 1) / 64.0 };
+            let region = SpaceTime { place, period };
+            for (residual, law) in balance_on_a_slope(region).into_iter().zip(["h", "hu"]) {
+                assert!(
+                    residual.abs() <= allowed,
+                    "{region:?}: {law} is out of balance by {residual:e}",
+                );
+            }
+        }
+    }
+    assert_eq!(FALL.to_bits(), 2.0_f64.to_bits(), "the exact averages have the same slope");
+}
+
+// Goal: the window of the wave on a slope sees nothing of the boundaries, where the solution is not
+// exact, but for the scheme's own signals. Method: |u| + c is at most 3 · 9/8 − 2 + 2 · ⅛ = 1.625,
+// c being at most 9/8 and u at most 2 (c − 1) + 2t, which the solution sampled at 65 places and 17
+// times keeps to and reaches at the crest at t = ⅛. At that speed a characteristic from a boundary
+// goes 0.203 by then, and the window that the error reads starts and ends ¼ inside.
+#[test]
+fn no_characteristic_from_a_boundary_reaches_the_window() {
+    let bound = 1.625;
+    let rounding = SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING * f64::EPSILON;
+    let mut fastest = 0.0;
+    for moment in 0..=16_u32 {
+        let time = SLOPE_END_TIME * f64::from(moment) / 16.0;
+        for place in 0..=64_u32 {
+            let point = Point { position: f64::from(place) / 64.0, time };
+            let [depth, along, ..] = sampled_wave_on_a_slope(point);
+            let state = State { depth, velocity: [along / depth, 0.0] };
+            fastest = larger(fastest, state.velocity[0].abs() + state.celerity());
+        }
+    }
+    assert!((fastest - bound).abs() <= rounding, "the fastest signal has the speed {fastest}");
+    let reach = bound * SLOPE_END_TIME;
+    assert!(reach < 0.204, "a characteristic from a boundary goes {reach}");
+    for cells in super::smooth::RESOLUTIONS {
+        let edges: Box<[f64]> = (0..cells).map(|cell| f64::from(cell) / f64::from(cells)).collect();
+        let window = SmoothWave::Slope.judged(&edges);
+        let (first, last) = (window[0], window[window.len() - 1] + f64::from(cells).recip());
+        assert_eq!(first.to_bits(), 0.25_f64.to_bits(), "the window starts at ¼");
+        assert_eq!(last.to_bits(), 0.75_f64.to_bits(), "and ends at ¾");
+        assert!(reach < first, "nothing from x = 0 reaches the window");
+        assert!(1.0 - reach > last, "nor from x = 1");
+    }
+}
+
+/// The initial averages of the wave on a slope on [−½, 3/2] with cells of width 1/`cells`: the
+/// periodic continuation of the depth and the momenta, over the same slope.
+fn wide_slope(cells: u32) -> ShallowWaterInitial {
+    let narrow = SmoothRun::new(SmoothWave::Slope, cells).initial();
+    let half = CellCount::new(cells.div_euclid(2)).to_usize();
+    let rows = ShallowWaterVariable::ALL.map(|variable| -> Box<[f64]> {
+        let row = narrow.averages(variable);
+        if variable == ShallowWaterVariable::Bed {
+            let middle = |cell: u32| (f64::from(cell) + 0.5) / f64::from(cells) - 0.5;
+            (0..2 * cells).map(|cell| slope_bed(middle(cell))).collect()
+        } else {
+            row[half..].iter().chain(row).chain(&row[..half]).copied().collect()
+        }
+    });
+    let [_, _, _, bed] = &rows;
+    let own = narrow.averages(ShallowWaterVariable::Bed);
+    assert_eq!(&bed[half..half + own.len()], own, "the middle half is the narrow domain");
+    assert_eq!(bed.len(), 2 * own.len(), "the domain is twice as wide");
+    ShallowWaterInitial::new(GRAVITY, Boundary::Outflow, rows)
+}
+
+/// The averages of the control `S` for the wave on a slope on the narrow domain's cells, from a run
+/// on [−½, 3/2]. A contract's domain is [0, 1], so the run is that of x′ = (x + ½)/2 to half the
+/// time, under which the equations and every step of a scheme keep their form.
+fn wide_averages<S: ShallowWaterScheme>(cells: u32) -> [Box<[f64]>; 4] {
+    let initial = wide_slope(cells);
+    let problem = ShallowWaterProblem::new(Axis::AlongX, Courant(COURANT_NUMBER), &initial);
+    let ended = run_to_end::<SteppedShallowWater<S>>(
+        &problem,
+        0.5 * SLOPE_END_TIME,
+        Check::Finite,
+        "wide slope",
+    );
+    let averages = ended.unwrap_or_else(|failure| panic!("a control fails: {failure}")).averages;
+    let (half, whole) =
+        (CellCount::new(cells.div_euclid(2)).to_usize(), CellCount::new(cells).to_usize());
+    assert_eq!(averages.len(), 8 * whole, "twice the cells, of four variables");
+    assert_eq!(half + half, whole, "the narrow domain is the middle half");
+    ShallowWaterVariable::ALL
+        .map(|variable| shallow_water_row(&averages, variable)[half..half + whole].into())
+}
+
+/// Asserts that the boundaries move the averages of the control `S` in the window by at most
+/// `SHALLOW_WATER_WINDOW_SHARE` of their error at every N, and so change the error by no more.
+fn the_window_is_clean<S: ShallowWaterScheme>() {
+    let slope = SmoothWave::Slope;
+    for cells in super::smooth::RESOLUTIONS {
+        let run = SmoothRun::new(slope, cells);
+        let (own, wide) = (smooth_averages_of::<S>(run), wide_averages::<S>(cells));
+        let [error, alone] = [&own, &wide].map(|rows| {
+            run.error(rows.each_ref().map(|row| &**row))
+                .unwrap_or_else(|message| panic!("the runs are finite: {message}"))
+        });
+        let moved = own.iter().zip(&wide).flat_map(|(one, other)| {
+            let pairs = slope.judged(one).iter().zip(slope.judged(other));
+            pairs.map(|(near, far)| (near - far).abs())
+        });
+        let added = sum_compensated(moved) / f64::from(cells);
+        assert!(added > 0.0, "N = {cells}: the runs differ, as their boundaries do");
+        assert!(
+            added <= SHALLOW_WATER_WINDOW_SHARE * alone,
+            "N = {cells}: the boundaries move the window by {added:e}, of an error of {alone:e}",
+        );
+        let change = (error - alone).abs();
+        let rounding = f64::EPSILON;
+        assert!(change <= added + rounding, "N = {cells}: the error changes by {change:e}");
+    }
+}
+
+/// What a test asserts of each family of controls, chosen at compile time.
+trait Claim {
+    /// Asserts it of donor cell with forward Euler and each of its fluxes.
+    fn donor_cell();
+    /// Asserts it of PLM with `L` and `I` and each Riemann solver.
+    fn plm<L: Slope, I: Stages>();
+}
+
+/// Asserts the claim `C` of every family of controls. The families share nothing and each is
+/// deterministic, so a thread for each changes the test's time alone.
+fn holds_for_every_family<C: Claim>() {
+    let finished = thread::scope(|scope| {
+        let running = [
+            scope.spawn(C::donor_cell),
+            scope.spawn(C::plm::<Minmod, Rk2>),
+            scope.spawn(C::plm::<Minmod, Rk3>),
+            scope.spawn(C::plm::<VanLeer, Rk2>),
+            scope.spawn(C::plm::<VanLeer, Rk3>),
+            scope.spawn(C::plm::<Central, Rk2>),
+            scope.spawn(C::plm::<Central, Rk3>),
+        ];
+        running
+            .into_iter()
+            .map(|family| family.join().unwrap_or_else(|failure| resume_unwind(failure)))
+            .count()
+    });
+    assert_eq!(finished, 7, "every family ran to its end");
+}
+
+/// Claims that the boundaries leave the window of the wave on a slope alone
+/// ([`the_window_is_clean`]).
+struct CleanWindow;
+
+impl Claim for CleanWindow {
+    fn donor_cell() {
+        assert_eq!(DONOR_CELL.formal_order, 1, "donor cell is of order 1");
+        assert_eq!(
+            SmoothWave::Slope.boundary(),
+            Boundary::Outflow,
+            "boundaries that are not exact"
+        );
+        the_window_is_clean::<DonorCell<Llf>>();
+        the_window_is_clean::<DonorCell<Hlle>>();
+        the_window_is_clean::<DonorCell<Godunov>>();
+    }
+
+    fn plm<L: Slope, I: Stages>() {
+        assert_eq!(plm_properties::<L, I>().formal_order, 2, "PLM is of order 2");
+        assert_eq!(
+            SmoothWave::Slope.boundary(),
+            Boundary::Outflow,
+            "boundaries that are not exact"
+        );
+        the_window_is_clean::<Plm<L, I, Llf>>();
+        the_window_is_clean::<Plm<L, I, Hlle>>();
+    }
+}
+
+// Goal: the error in the window of the wave on a slope is the scheme's own and not the boundaries',
+// so its order and its ceilings judge the scheme (the plan, `m3-reference-bed`, The window's
+// margin). Method: each control again on [−½, 3/2], whose boundaries lie ½ further from the window.
+// The L1 distance of the two runs in the window, which bounds the change of the error, is at most
+// `SHALLOW_WATER_WINDOW_SHARE` of the wide run's error at N = 64, 128 and 256. It is largest for
+// minmod with SSP-RK2: 7.9 %, 2.0 % and 0.2 %.
+#[test]
+fn the_boundaries_add_little_to_the_error_in_the_window() {
+    const { assert!(SHALLOW_WATER_WINDOW_SHARE < 1.0, "the error is mostly the scheme's") };
+    holds_for_every_family::<CleanWindow>();
+}
+
+/// Asserts that the control `S` with `properties` and `solver` passes every check over a bed that
+/// they select.
+fn passes_every_bed_check<S: ShallowWaterScheme>(properties: &Properties, solver: RiemannSolver) {
+    let ceilings = if properties.formal_order == 1 { 0 } else { 2 };
+    let selected = bed_checks(properties, solver);
+    assert_eq!(selected.len(), 2 + ceilings, "the order on both solutions, and the ceilings");
+    let failures = check_shallow_water_bed::<S>(properties, solver);
+    let lines: Vec<String> = failures.iter().map(ToString::to_string).collect();
+    let method = properties.method;
+    assert!(lines.is_empty(), "{method} with {solver:?} fails:\n{}", lines.join("\n"));
+}
+
+/// Claims that the controls with the bed's force pass every check over a bed.
+struct PassesOverABed;
+
+impl Claim for PassesOverABed {
+    /// Order 1 has no ceiling over a bed, so Godunov's flux needs no solver of its own.
+    fn donor_cell() {
+        assert_eq!(DONOR_CELL.formal_order, 1, "donor cell is of order 1");
+        let selected = bed_checks(&DONOR_CELL, Hlle::SOLVER);
+        assert!(selected.iter().all(|check| check.name() == "order"), "no ceiling: {selected:?}");
+        passes_every_bed_check::<DonorCell<Llf>>(&DONOR_CELL, Llf::SOLVER);
+        passes_every_bed_check::<DonorCell<Hlle>>(&DONOR_CELL, Hlle::SOLVER);
+        passes_every_bed_check::<DonorCell<Godunov>>(&DONOR_CELL, Hlle::SOLVER);
+    }
+
+    fn plm<L: Slope, I: Stages>() {
+        let properties = plm_properties::<L, I>();
+        assert_eq!(properties.formal_order, 2, "PLM is of order 2");
+        assert_ne!(Llf::SOLVER, Hlle::SOLVER, "each solver has a ceiling of its own");
+        passes_every_bed_check::<Plm<L, I, Llf>>(&properties, Llf::SOLVER);
+        passes_every_bed_check::<Plm<L, I, Hlle>>(&properties, Hlle::SOLVER);
+    }
+}
+
+// Goal: the checks over a bed that is not flat pass a correct scheme, so an order, a ceiling or an
+// exact average that fails everything is caught. Method: donor cell with LLF, HLLE and Godunov's
+// flux, and PLM with each limiter and each of LLF and HLLE under SSP-RK2 and SSP-RK3, against every
+// check of `bed_checks`. `every_smooth_control_passes_every_check_of_its_properties` runs the same
+// controls against all the others.
+#[test]
+fn every_bed_control_passes_every_check_of_its_properties() {
+    let both = [SmoothWave::OVER_A_FLAT_BED, SmoothWave::OVER_A_BED].concat();
+    assert_eq!(both, SmoothWave::ALL, "each solution is checked here or among the smooth waves");
+    holds_for_every_family::<PassesOverABed>();
+}
+
+/// Asserts that the averages of the control `S`, with twice their error, are above the ceiling over
+/// each bed of the row with `properties` and `solver`, at one N at least.
+fn twice_the_error_fails<S: ShallowWaterScheme>(properties: &Properties, solver: RiemannSolver) {
+    let Properties { formal_order, method, .. } = *properties;
+    let selected = bed_checks(properties, solver);
+    for wave in SmoothWave::OVER_A_BED {
+        let check = ShallowWaterCheck::ErrorCeiling { wave, formal_order, method, solver };
+        assert!(selected.contains(&check), "the row selects {check}");
+        let verdicts = super::smooth::RESOLUTIONS.map(|cells| {
+            let run = SmoothRun::new(wave, cells);
+            let (averages, exact) = (smooth_averages_of::<S>(run), run.exact());
+            let doubled = [0, 1, 2, 3].map(|part| -> Box<[f64]> {
+                let pairs = averages[part].iter().zip(&exact[part]);
+                pairs.map(|(average, truth)| truth + 2.0 * (average - truth)).collect()
+            });
+            ceiling_verdict(check, run, doubled.each_ref().map(|row| &**row))
+        });
+        let above = |failure: &ShallowWaterFailure| failure.message.contains("above the ceiling");
+        assert!(
+            verdicts.iter().any(|verdict| verdict.as_ref().is_err_and(above)),
+            "{method} with {solver:?}: twice the error on the {} passes at every N",
+            wave.label(),
+        );
+    }
+}
+
+/// Claims that twice the error of each PLM control is above its row's ceilings over a bed.
+struct FailsWithTwiceTheError;
+
+impl Claim for FailsWithTwiceTheError {
+    /// Order 1 has no ceiling over a bed, so none can fail it.
+    fn donor_cell() {
+        let run = SmoothRun::new(SmoothWave::Slope, 64);
+        let exact = run.exact();
+        let rows = exact.each_ref().map(|row| &**row);
+        for solver in [Llf::SOLVER, Hlle::SOLVER] {
+            let none = error_ceiling_on_averages(&DONOR_CELL, solver, run, rows)
+                .expect_err("order 1 has no ceiling over a bed");
+            assert!(none.message.contains("no error ceiling"), "it says so: {none}");
+        }
+        assert_eq!(DONOR_CELL.formal_order, 1, "donor cell is of order 1");
+    }
+
+    fn plm<L: Slope, I: Stages>() {
+        let properties = plm_properties::<L, I>();
+        assert_eq!(properties.formal_order, 2, "PLM is of order 2");
+        assert_ne!(Llf::SOLVER, Hlle::SOLVER, "each solver has a ceiling of its own");
+        twice_the_error_fails::<Plm<L, I, Llf>>(&properties, Llf::SOLVER);
+        twice_the_error_fails::<Plm<L, I, Hlle>>(&properties, Hlle::SOLVER);
+    }
+}
+
+// Goal: each ceiling over a bed catches a scheme that converges at the right order with too large
+// an error (ADR-0007), so one that is too high, or read from another column of the table, is
+// caught. Method: the exact averages plus twice the error of each PLM control. The ceiling is 1.5
+// times the control's largest error · N², so twice the error is above it at the N of that largest
+// one, for both solutions and every row. The controls themselves pass
+// (`every_bed_control_passes_every_check_of_its_properties`).
+#[test]
+fn twice_the_error_fails_each_ceiling_over_a_bed() {
+    const { assert!(ERROR_CEILING_FACTOR < 2.0, "twice the error is above the ceiling") };
+    holds_for_every_family::<FailsWithTwiceTheError>();
+}
+
+/// Asserts that the control `S`, which changes nothing, fails every check on the wave on a slope
+/// that a row with `properties` and `solver` runs, and none on the steady flow.
+fn fails_on_the_slope_alone<S: ShallowWaterScheme>(properties: &Properties, solver: RiemannSolver) {
+    let selected = bed_checks(properties, solver);
+    let expected: Vec<ShallowWaterCheck> =
+        selected.iter().copied().filter(|check| check.wave() == Some(SmoothWave::Slope)).collect();
+    assert_eq!(2 * expected.len(), selected.len(), "each solution has the same checks");
+    let failures = check_shallow_water_bed::<S>(properties, solver);
+    let failed: Vec<ShallowWaterCheck> = failures.iter().map(|failure| failure.check).collect();
+    assert_eq!(failed, expected, "{} with {solver:?}: {failures:?}", properties.method);
+}
+
+// Goal: a scheme that changes nothing is caught over a bed. The steady flow cannot catch it, since
+// the exact averages do not move, so the wave on a slope has to (ADR-0042, point 2). Method: donor
+// cell, and PLM with minmod and SSP-RK2, with neither a flux nor the bed's force. Each fails the
+// order on the wave on a slope, and PLM the ceiling there too. Neither fails on the steady flow,
+// where the averages keep their bits and so have no error.
+#[test]
+fn a_scheme_that_changes_nothing_fails_on_the_slope_alone() {
+    type Nothing = DonorCell<Still, AsDeclared, NoForce>;
+    fails_on_the_slope_alone::<Nothing>(&DONOR_CELL, Llf::SOLVER);
+    let second = plm_properties::<Minmod, Rk2>();
+    fails_on_the_slope_alone::<Plm<Minmod, Rk2, Still, NoForce>>(&second, Llf::SOLVER);
+    let run = SmoothRun::new(SmoothWave::Slope, 64);
+    let (kept, initial) = (smooth_averages_of::<Nothing>(run), run.initial());
+    for (row, variable) in kept.iter().zip(ShallowWaterVariable::ALL) {
+        assert_eq!(&**row, initial.averages(variable), "{variable:?} does not change");
+    }
+}
+
+/// Claims that the controls without the bed's force fail the order over both beds.
+struct FailsWithoutASource;
+
+impl Claim for FailsWithoutASource {
+    fn donor_cell() {
+        let Properties { formal_order, method, .. } = DONOR_CELL;
+        assert_eq!(formal_order, 1, "donor cell is of order 1");
+        assert_eq!(method.stages(), 1, "forward Euler has one stage");
+        for wave in SmoothWave::OVER_A_BED {
+            fails_the_order::<DonorCell<Llf, AsDeclared, NoForce>>(wave, formal_order, method);
+            fails_the_order::<DonorCell<Hlle, AsDeclared, NoForce>>(wave, formal_order, method);
+        }
+    }
+
+    fn plm<L: Slope, I: Stages>() {
+        let Properties { formal_order, method, .. } = plm_properties::<L, I>();
+        assert_eq!(formal_order, 2, "PLM is of order 2");
+        assert_eq!(method.stages(), I::INTEGRATOR.stages(), "the row's method");
+        for wave in SmoothWave::OVER_A_BED {
+            fails_the_order::<Plm<L, I, Llf, NoForce>>(wave, formal_order, method);
+            fails_the_order::<Plm<L, I, Hlle, NoForce>>(wave, formal_order, method);
+        }
+    }
+}
+
+// Goal: a scheme whose water does not feel the bed is caught by the order on each of the two
+// solutions (the plan, `m3-reference-bed`, Negative controls). Method: donor cell and PLM, each
+// limiter, solver and integrator, without the source. Their errors do not shrink: the finest pair's
+// ratio is 0.99 to 1.00, where order 1 needs 1.866. With the source the same code passes
+// (`every_bed_control_passes_every_check_of_its_properties`).
+#[test]
+fn a_control_without_the_bed_source_fails_the_order_over_both_beds() {
+    assert_eq!(NoForce::in_stage(&[1.0], &[2.0]), None, "the control applies no force");
+    holds_for_every_family::<FailsWithoutASource>();
+}
+
+/// Asserts that PLM with `L`, `I` and `F` and the source of each step's first stage fails the order
+/// on the wave on a slope, and passes it on the steady flow, which cannot see the flaw.
+fn first_stage_source_fails<L: Slope, I: Stages, F: Flux>() {
+    let method = method_of::<L, I>();
+    assert!(method.stages() >= 2, "a later stage exists");
+    fails_the_order::<Plm<L, I, F, FirstStageForce>>(SmoothWave::Slope, 2, method);
+    let steady = ShallowWaterCheck::Order { wave: SmoothWave::Steady, formal_order: 2, method };
+    let blind = run_exact_check::<Plm<L, I, F, FirstStageForce>>(steady);
+    assert_eq!(blind, Ok(()), "{method}: a steady flow has the same source in every stage");
+}
+
+/// Claims that the source of a step's first stage in every stage fails the order on a slope for a
+/// method of more than one stage.
+struct FailsWithTheFirstStagesSource;
+
+impl Claim for FailsWithTheFirstStagesSource {
+    /// Forward Euler's one stage is its first, so its source is right.
+    fn donor_cell() {
+        assert_eq!(DONOR_CELL.method.stages(), 1, "forward Euler has one stage");
+        let failures = check_shallow_water_bed::<DonorCell<Hlle, AsDeclared, FirstStageForce>>(
+            &DONOR_CELL,
+            Hlle::SOLVER,
+        );
+        assert!(failures.is_empty(), "the first stage is the only one: {failures:?}");
+    }
+
+    fn plm<L: Slope, I: Stages>() {
+        assert!(L::LIMITER.is_some(), "a row's limiter");
+        assert!(I::INTEGRATOR.stages() >= 2, "a later stage exists");
+        first_stage_source_fails::<L, I, Llf>();
+        first_stage_source_fails::<L, I, Hlle>();
+    }
+}
+
+// Goal: a source that a scheme computes once a step, from the water the step starts from, is
+// caught, which neither the lake at rest nor the steady flow can do (the plan, What each source
+// check can and cannot see). Method: PLM with each limiter, solver and integrator and the source of
+// the first stage in every stage. On the wave on a slope the finest pair's error ratio is 2.07 to
+// 2.60, where order 2 needs 3.482 with minmod and 3.732 with the others. Donor cell, whose first
+// stage is its only one, passes with it.
+#[test]
+fn a_source_kept_from_the_first_stage_fails_the_order_on_a_slope() {
+    let (own, first) = ([1.0], [2.0]);
+    assert_eq!(BedForce::in_stage(&own, &first), Some(&own[..]), "a sound scheme's own stage");
+    assert_eq!(FirstStageForce::in_stage(&own, &first), Some(&first[..]), "the control's first");
+    holds_for_every_family::<FailsWithTheFirstStagesSource>();
+}
+
+// Goal: a shallow water row that lacks a boundary type that a solution over a bed needs is
+// refused, not left without its checks. Method: a periodic row, which could not run the wave on a
+// slope; the selection panics.
+#[test]
+#[should_panic(expected = "declares periodic and outflow boundaries")]
+fn a_shallow_water_row_without_outflow_is_refused_over_a_bed() {
+    let periodic = Properties { boundaries: &[Boundary::Periodic], ..DONOR_CELL };
+    let selected = bed_checks(&periodic, RiemannSolver::Llf);
+    assert!(selected.is_empty(), "unreachable: the row must be refused");
 }

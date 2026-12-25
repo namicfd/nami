@@ -480,7 +480,8 @@ fn check_parts(
 
 /// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget and
 /// its rows (`expect-listed`), read from `policy_root` if given, each crate's assertion density,
-/// `MODULE.bazel.lock`'s digests, and `crate-header` on the roots of the nami crates.
+/// `MODULE.bazel.lock`'s digests, `crate-header` on the roots of the nami crates, and `tier-tag` on
+/// the tests of `crates/reference`.
 fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
     let paths = files_below(root, Path::new(""))?;
     let mut tally = workspace::Tally::new();
@@ -500,6 +501,19 @@ fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Viol
     }
     violations.extend(workspace::check_bazel_lockfile(root)?);
     violations.extend(crate_header_violations(root, &paths)?);
+    violations.extend(tier_tag_violations(root, &paths)?);
+    Ok(violations)
+}
+
+/// `tier-tag` on each Rust source of `paths` below `root` that lies in `crates/reference`.
+fn tier_tag_violations(root: &Path, paths: &[PathBuf]) -> io::Result<Vec<Violation>> {
+    let mut violations = Vec::new();
+    let is_source = |path: &&PathBuf| FileKind::of_path(path) == FileKind::RustSource;
+    let below = paths.iter().filter(|path| path.starts_with("crates/reference"));
+    for relative in below.filter(is_source) {
+        let text = fs::read_to_string(root.join(relative))?;
+        violations.extend(text::tier_tag(relative, &text));
+    }
     Ok(violations)
 }
 
@@ -1019,6 +1033,9 @@ mod tests {
         let long = format!("fn a() {{\n{}}}\n", "    let _x = 1;\n".repeat(9));
         scratch.write("crates/demo/src/lib.rs", &long);
         scratch.write("crates/demo/src/a.snap.new", "");
+        // A reference test whose goal comment names no tier.
+        scratch.write("crates/reference/Cargo.toml", "[package]\nname = \"reference\"\n");
+        scratch.write("crates/reference/tests/a.rs", "// Goal: x.\n#[test]\nfn a() {}\n");
         scratch.write("Cargo.toml", "[workspace.dependencies]\nlibm = { package = \"serde\" }\n");
         // A digest that is not the manifest's: the lockfile is stale.
         let stale = format!("\"FILE:@@//Cargo.toml {}\",\n", "0".repeat(64));
@@ -1095,7 +1112,7 @@ mod tests {
             ["runtime-dependency", "bazel-lockfile-fresh", "assertion-density"]
                 .into_iter()
                 .chain(["runtime-dependency", "orphan-module", "unbounded-loop"])
-                .chain(["snapshot-draft", "crate-header", "orphan-module", "rules-doc"])
+                .chain(["snapshot-draft", "crate-header", "orphan-module", "tier-tag", "rules-doc"])
                 .chain(["adr-kind", "adr-status", "adr-in-force", "adr-index-doc"])
                 .chain(["adr-id", "document-suppression", "adr-number"])
                 .chain(["adr-section"; 6])

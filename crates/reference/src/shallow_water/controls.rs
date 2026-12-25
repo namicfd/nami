@@ -1,6 +1,7 @@
 //! The donor-cell controls of the shallow water checks against the exact solution, positive ones
-//! and ones with a wrong flux, wrong ghost cells or twice the dissipation, written in `reference`
-//! independently of `kernels` (the M3 plan, `m3-reference-riemann` and `m3-reference-smooth`).
+//! and ones with a wrong flux, wrong ghost cells, a wrong source or twice the dissipation, written
+//! in `reference` independently of `kernels` (the M3 plan, `m3-reference-riemann`,
+//! `m3-reference-smooth` and `m3-reference-bed`).
 //!
 //! A control is an [`Update`] in a [`Stepping`], which steps at ν Δx / max(|ū| + c) of the averages
 //! at the start of each step, the last shortened to end exactly at the time asked for. The PLM
@@ -29,6 +30,10 @@
 //! equation on the shear wave, which the order-1 error ceilings exist to catch. [`StillAcross`] is
 //! an update that leaves the transverse momentum as it was, which the checks on the shear wave
 //! exist to catch.
+//!
+//! The source is a [`Force`] marker: the bed's own ([`BedForce`]), or a wrong one, which the checks
+//! over a bed that is not flat exist to catch: none ([`NoForce`]), or that of a step's first stage
+//! in every stage ([`FirstStageForce`]).
 
 use core::marker::PhantomData;
 
@@ -388,25 +393,82 @@ impl Rows {
     }
 }
 
+/// The force of the bed that a stage applies, chosen at compile time.
+pub(crate) trait Force {
+    /// The forces on the cells in a stage, from `own`, those of the water that the stage starts
+    /// from, and `first`, those of the step's first stage, both in units of a flux difference, or
+    /// `None` if the water feels no force.
+    fn in_stage<'force>(own: &'force [f64], first: &'force [f64]) -> Option<&'force [f64]>;
+}
+
+/// Marks the bed's force on the water that each stage starts from.
+#[derive(Debug)]
+pub(crate) struct BedForce;
+
+impl Force for BedForce {
+    fn in_stage<'force>(own: &'force [f64], first: &'force [f64]) -> Option<&'force [f64]> {
+        assert_eq!(own.len(), first.len(), "every stage has the same cells");
+        assert!(!own.is_empty(), "a row has cells");
+        Some(own)
+    }
+}
+
+/// Marks no force: the water does not feel the bed.
+#[derive(Debug)]
+pub(crate) struct NoForce;
+
+impl Force for NoForce {
+    fn in_stage<'force>(own: &'force [f64], first: &'force [f64]) -> Option<&'force [f64]> {
+        assert_eq!(own.len(), first.len(), "every stage has the same cells");
+        assert!(!own.is_empty(), "a row has cells");
+        None
+    }
+}
+
+/// Marks the bed's force on the water that a step starts from, in every stage of it.
+#[derive(Debug)]
+pub(crate) struct FirstStageForce;
+
+impl Force for FirstStageForce {
+    fn in_stage<'force>(own: &'force [f64], first: &'force [f64]) -> Option<&'force [f64]> {
+        assert_eq!(own.len(), first.len(), "every stage has the same cells");
+        assert!(!own.is_empty(), "a row has cells");
+        Some(first)
+    }
+}
+
 /// One forward-Euler step of `rows` in flux-difference form with the flux `F`, hydrostatic
 /// reconstruction and `ratio` = Δt / Δx, from `cells`, the water at the faces of each cell and of
-/// one ghost cell at each end.
-pub(crate) fn advance<F: Flux>(rows: &mut Rows, cells: &[CellFaces], ratio: f64) {
+/// one ghost cell at each end. `first` holds the forces of the step's first stage, which this one
+/// fills in if it is empty, for the force `S`.
+pub(crate) fn advance<F: Flux, S: Force>(
+    rows: &mut Rows,
+    cells: &[CellFaces],
+    ratio: f64,
+    first: &mut Option<Box<[f64]>>,
+) {
     assert!(ratio > 0.0, "a step moves time forward");
-    let first = rows.ghosts.to_usize();
-    assert_eq!(cells.len() + 2 * first, rows.padded[0].len() + 2, "one ghost cell at each end");
+    let ghosts = rows.ghosts.to_usize();
+    assert_eq!(cells.len() + 2 * ghosts, rows.padded[0].len() + 2, "one ghost cell at each end");
     let faces: Box<[Face]> = cells
         .iter()
         .zip(cells.iter().skip(1))
         .map(|(before, after)| Face::over_one_bed(before.high, after.low))
         .collect();
     let fluxes: Box<[[f64; 4]]> = faces.iter().map(|face| F::flux_in_step(face, ratio)).collect();
-    let sides = faces.iter().zip(&fluxes);
-    let inner = cells.iter().skip(1).zip(sides.clone().zip(sides.skip(1)));
-    for (cell, (water, ((low, inflow), (high, outflow)))) in (first..).zip(inner) {
-        let forces = [0.0, water.source(low, high), 0.0, 0.0];
+    let sides = faces.iter().zip(faces.iter().skip(1));
+    let own: Box<[f64]> = cells
+        .iter()
+        .skip(1)
+        .zip(sides)
+        .map(|(water, (low, high))| water.source(low, high))
+        .collect();
+    let forces = S::in_stage(&own, first.get_or_insert_with(|| own.clone()));
+    for (cell, pair) in fluxes.windows(2).enumerate() {
+        let &[inflow, outflow] = pair else { unreachable!("a window of two holds two fluxes") };
+        let source = [0.0, forces.map_or(0.0, |all| all[cell]), 0.0, 0.0];
         for (part, row) in rows.padded.iter_mut().enumerate() {
-            row[cell] -= ratio * (outflow[part] - inflow[part] - forces[part]);
+            row[ghosts + cell] -= ratio * (outflow[part] - inflow[part] - source[part]);
         }
     }
     let finite = rows.padded.iter().flatten().all(|average| average.is_finite());
@@ -503,17 +565,18 @@ impl<U: Update> ShallowWaterScheme for Stepping<U> {
     }
 }
 
-/// The donor-cell update with the flux `F` and the ghost cells `E`.
+/// The donor-cell update with the flux `F`, the ghost cells `E` and the force `S`.
 #[derive(Debug)]
-pub(crate) struct Donor<F, E> {
-    /// The flux and the ghost cells.
-    choice: PhantomData<(F, E)>,
+pub(crate) struct Donor<F, E, S = BedForce> {
+    /// The flux, the ghost cells and the force.
+    choice: PhantomData<(F, E, S)>,
 }
 
-/// Donor cell with forward Euler, hydrostatic reconstruction, the flux `F` and the ghost cells `E`.
-pub(crate) type DonorCell<F, E = AsDeclared> = Stepping<Donor<F, E>>;
+/// Donor cell with forward Euler, hydrostatic reconstruction, the flux `F`, the ghost cells `E` and
+/// the force `S`.
+pub(crate) type DonorCell<F, E = AsDeclared, S = BedForce> = Stepping<Donor<F, E, S>>;
 
-impl<F: Flux, E: Ends> Update for Donor<F, E> {
+impl<F: Flux, E: Ends, S: Force> Update for Donor<F, E, S> {
     const GHOSTS: u32 = 1;
 
     fn step(rows: &mut Rows, ratio: f64) {
@@ -523,7 +586,7 @@ impl<F: Flux, E: Ends> Update for Donor<F, E> {
         let cells: Box<[CellFaces]> =
             water.iter().map(|&own| CellFaces { low: own, high: own }).collect();
         assert_eq!(cells.len(), rows.padded[0].len(), "every cell and ghost has two faces");
-        advance::<F>(rows, &cells, ratio);
+        advance::<F, S>(rows, &cells, ratio, &mut None);
     }
 }
 

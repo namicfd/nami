@@ -1,4 +1,4 @@
-//! `cargo xtask test-integrity --base <ref>`: tests change only with a human's consent
+//! `cargo xtask test-integrity --base <ref>`: tests change only with the code owner's consent
 //! (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046).
 //!
 //! The check compares the tests of the head, the tree at `--root` (the workspace by default),

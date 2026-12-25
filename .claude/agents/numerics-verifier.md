@@ -90,5 +90,5 @@ END
 
 Rules for the block:
 - Use a line of the PR head for each finding, preferably a changed line.
-- Wrong mathematics, a wrong boundary, a reference that a broken solver passes, or a loosened threshold is blocking.
+- Wrong mathematics, a wrong boundary, a reference that a broken solver passes, or a loosened threshold is blocking. So is a loosened tolerance, a changed reference value, an added clamp or a test edited to match new output, unless the PR proves that the old value was wrong. That the PR declares one of these as a loosening settles nothing (ADR-20261202-1638, point 7).
 - If the PR has no numerical content, or everything checks out, write `FINDINGS` and `END` with nothing between them. Say in one line above the block what you verified.

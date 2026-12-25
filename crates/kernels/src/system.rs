@@ -86,7 +86,7 @@ pub trait FaceFrame: Copy {
 /// A state whose components can be checked to be finite.
 ///
 /// Every conserved state implements it, and so every flux, so that a generic Riemann solver can
-/// assert that its flux is finite (ADR-0004, Pair assertions across boundaries).
+/// fold into its flag that its flux is finite (ADR-0004, Pair assertions across boundaries).
 pub trait Finite {
     /// Returns true if every component is finite.
     fn is_finite(&self) -> bool;
@@ -131,7 +131,8 @@ pub trait EquationSystem {
         parameters: &Self::Parameters,
     ) -> Self::Primitive;
 
-    /// The conserved variables of a primitive state.
+    /// The conserved variables of a primitive state. A system may return those that are too large
+    /// for an `f64` as they are, not finite, as [`EquationSystem::flux_physical`] may.
     fn conserved_from_primitive(
         primitive: Self::Primitive,
         parameters: &Self::Parameters,
@@ -139,6 +140,11 @@ pub trait EquationSystem {
 
     /// The physical flux F·n along the face normal, the first component of the face frame, for
     /// a state and parameters in the face frame.
+    ///
+    /// Where the flux of an admissible state is too large for an `f64`, a system may return it as
+    /// it is, not finite, only if every Riemann solver used with it folds into its flag that its
+    /// flux is finite (`crate::riemann`, A flux that is not finite). LLF, HLLE and HLLC do.
+    /// `ExactBurgers` does not, so Burgers must assert that its flux is finite.
     fn flux_physical(primitive: Self::Primitive, parameters: &Self::Parameters) -> Self::Conserved;
 
     /// A guaranteed upper bound on the magnitude of every signal speed along the face normal,

@@ -14,6 +14,8 @@
   the index is printed and not written (ADR-20261201-1517)
 - Changed: 2026-12-23, #1123, ruled by the maintainer: point 4 and the known gap, since no other
   ADR's text still waits for acceptance
+- Changed: 2026-12-25, #1310, ruled by the maintainer: point 1, the code owner's approver may
+  give the approval (ADR-0033, point 7)
 
 ## Context
 
@@ -34,7 +36,9 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
    decision. Rejecting it means closing the pull request. For a policy ADR, the code owner's
    approval of the merge is the maintainer's decision (ADR-0008, CODEOWNERS on `docs/design/`); a
    technical ADR is decided by the approval that merges it (ADR-20261129-0742, which amends
-   ADR-0008's "Decisions" line for it).
+   ADR-0008's "Decisions" line for it). The code owner's approver may give a policy ADR's
+   approval, but passes a policy choice that no ruling covers to the maintainer (ADR-0033,
+   point 7).
 2. **No ADR has a `Proposed`, `Accepted` or `Deprecated` status.** An ADR has no status line,
    with one exception: when a new ADR supersedes it, the pull request that merges the new ADR
    adds `- Status: Superseded by ADR-<id>` to the old one. A decision that is withdrawn with

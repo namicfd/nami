@@ -106,7 +106,7 @@
         "reference::shallow_water::tests::a_source_kept_from_the_first_stage_fails_the_order_on_a_slope",
         "reference::thresholds::tests::the_measured_ceilings_over_a_bed_match_their_controls"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-reference-rows",
