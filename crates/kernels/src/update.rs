@@ -19,17 +19,21 @@
 //! Cartesian coordinates the 1D form `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (ADR-0042, point 4). It updates
 //! the row in place, so the sweeps along x, y and z add their flux differences to the same state.
 //! With Cartesian coordinates, a sweep whose fluxes are uniform leaves the row bitwise unchanged.
+//!
+//! [`add_source_row`] adds a source term (`crate::source`) to such a row, by
+//! [`Coordinates::source_change`], after the sweep whose face states gave it.
 
 use base::index::{CellCount, CellIndex};
 
-use crate::coordinates::{CellFluxes, CellPosition, Coordinates};
+use crate::coordinates::{CellFluxes, CellPosition, CellSource, Coordinates};
 use crate::reduce::all_finite;
 use crate::system::Direction;
 
-/// One sweep of [`update_row`]: the time step, and where the updated cells lie in the block.
+/// One sweep of [`update_row`] or [`add_source_row`]: the time step, and where the updated cells
+/// lie in the block.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sweep {
-    /// The time step `Δt` that the fluxes act over: positive and finite.
+    /// The time step `Δt` that the fluxes or the source act over: positive and finite.
     pub time_step: f64,
     /// The position in the block of the first updated cell; the others follow it along x.
     pub cell_first: CellPosition,
@@ -89,6 +93,28 @@ impl<'a> FaceFluxes<'a> {
     }
 }
 
+/// The source of one variable in each cell of a row, from the face states of a sweep, in units of
+/// a flux difference (`crate::source`).
+///
+/// The constructor asserts that every value is finite, once per row and in every build.
+#[derive(Clone, Copy, Debug)]
+pub struct SourceRow<'a> {
+    /// The direction of the sweep whose face states gave the source.
+    direction: Direction,
+    /// The source in each cell.
+    values: &'a [f64],
+}
+
+impl<'a> SourceRow<'a> {
+    /// The source `values`, one per cell of the row, of a sweep along `direction`.
+    #[must_use]
+    pub fn new(direction: Direction, values: &'a [f64]) -> Self {
+        assert!(!values.is_empty(), "a row has at least one cell, so one source");
+        assert!(all_finite(values), "the source must be finite; NaN is always a bug (ADR-0005)");
+        Self { direction, values }
+    }
+}
+
 /// Applies the conservative update `ū_i ← ū_i − (Δt/V_i) (A_{i+½} F_{i+½} − A_{i−½} F_{i−½})`
 /// to one row, in place, for the sweep direction of `fluxes`.
 ///
@@ -145,6 +171,47 @@ pub fn update_row<C: Coordinates>(
     assert!(all_finite(state), "updated state must be finite; NaN is always a bug (ADR-0005)");
 }
 
+/// Adds the source term of one row, `ū_i ← ū_i + (Δt/V_i) S_i`, in place.
+///
+/// `state` holds the cells of the row from `sweep.cell_first` on along x, and `source` one value
+/// for each of them, with the sign of the right-hand side. Each cell's change comes from
+/// [`Coordinates::source_change`], with the factor by which [`update_row`] multiplies a flux
+/// difference. Its flags are folded with `&` and asserted once after the loop, in every build
+/// (ADR-20261215-1518).
+pub fn add_source_row<C: Coordinates>(
+    coordinates: &C,
+    sweep: Sweep,
+    source: SourceRow<'_>,
+    state: &mut [f64],
+) {
+    let (direction, first) = (source.direction, sweep.cell_first);
+    assert_eq!(source.values.len(), state.len(), "one source value for each cell");
+    assert!(sweep.time_step > 0.0, "time step must be positive");
+    assert!(sweep.time_step.is_finite(), "time step must be finite");
+    let count = CellCount::from_usize(state.len());
+    let end = first.along_x.value().checked_add(count.value());
+    assert!(end.is_some(), "the row's positions fit in u32 (ADR-0002): {first:?}, {count:?}");
+    assert!(coordinates.cell_volume(direction, first) > 0.0, "a cell volume must be positive");
+
+    let mut checks_pass = true;
+    for ((value, &cell_source), offset) in state.iter_mut().zip(source.values).zip(count.indices())
+    {
+        let along_x = CellIndex::new(first.along_x.value() + offset.value());
+        let cell = CellPosition { along_x, ..first };
+        let acting = CellSource { source: cell_source, time_step: sweep.time_step };
+        let cell_change = coordinates.source_change(direction, cell, acting);
+        checks_pass &= cell_change.checks_pass;
+        *value += cell_change.change;
+    }
+
+    assert!(
+        checks_pass,
+        "{direction:?} sweep, source of the row from {first:?}: a cell failed the coordinates' \
+         checks on its volume and time step; a release-checked build names the check",
+    );
+    assert!(all_finite(state), "updated state must be finite; NaN is always a bug (ADR-0005)");
+}
+
 #[cfg(test)]
 mod tests {
     use std::panic::catch_unwind;
@@ -152,7 +219,7 @@ mod tests {
     use base::index::CellIndex;
     use base::rows::RowPosition;
 
-    use super::{FaceFluxes, Sweep, update_row};
+    use super::{FaceFluxes, SourceRow, Sweep, add_source_row, update_row};
     use crate::coordinates::{Cartesian, CellFluxes, CellPosition, CheckedChange, Coordinates};
     use crate::reduce::sum_compensated;
     use crate::system::{Direction, EquationSystem};
@@ -447,6 +514,103 @@ mod tests {
         for (name, update) in others {
             assert_ne!(bits(&order(update)), bits(&one_dimensional), "the data tell apart {name}");
         }
+    }
+
+    // Goal: a source is added with its sign, by each cell's own Δt/V and the spacing of its own
+    // direction. Method: by hand, in powers of two: Cartesian with Δt/Δx = 0.5, 1 and 0.125, then
+    // `Graded` from x = 1, whose volumes are 4, 2 and 4 at Δt = 1.
+    #[test]
+    fn a_source_row_matches_hand_computed_values() {
+        let coordinates = Cartesian::new([0.5, 0.25, 2.0]);
+        let (state, source) = ([1.0, 2.0, 4.0], [2.0, -4.0, 8.0]);
+        let expected = [[2.0, 0.0, 8.0], [3.0, -2.0, 12.0], [1.25, 1.5, 5.0]];
+        for (direction, values) in Direction::ALL.into_iter().zip(expected) {
+            let mut row = state;
+            let sourced = SourceRow::new(direction, &source);
+            add_source_row(&coordinates, from_origin(0.25), sourced, &mut row);
+            assert_eq!(bits(&row), bits(&values), "along {direction:?}");
+        }
+        let sweep = Sweep { time_step: 1.0, cell_first: position([1, 2, 0]) };
+        let mut graded = state;
+        add_source_row(&Graded, sweep, SourceRow::new(Direction::AlongX, &source), &mut graded);
+        assert_eq!(bits(&graded), bits(&[1.5, 0.0, 6.0]), "each cell's own volume");
+    }
+
+    // Goal: a source that equals the flux difference undoes the update of a state of zero to the
+    // bit, which is what a scheme that is balanced at rest needs. Method: 1001 pseudo-random fluxes
+    // and inexact spacings, along x, y and z; the update alone moves the state.
+    #[test]
+    fn a_source_equal_to_the_flux_difference_balances_it_bitwise() {
+        let coordinates = Cartesian::new([0.7, 0.3, 0.1]);
+        let flux = sequence(3, 1001);
+        let source: Vec<f64> = flux.array_windows::<2>().map(|&[low, high]| high - low).collect();
+        for direction in Direction::ALL {
+            let fluxes = match direction {
+                Direction::AlongX => FaceFluxes::along_row(&flux),
+                Direction::AlongY | Direction::AlongZ => {
+                    FaceFluxes::across_rows(direction, &flux[..1000], &flux[1..])
+                }
+            };
+            let mut row = vec![0.0; 1000];
+            update_row(&coordinates, from_origin(0.045), fluxes, &mut row);
+            assert!(row.iter().any(|value| value.abs() > 0.0), "the fluxes move the state");
+            let sourced = SourceRow::new(direction, &source);
+            add_source_row(&coordinates, from_origin(0.045), sourced, &mut row);
+            assert_eq!(bits(&row), bits(&[0.0; 1000]), "{direction:?}");
+        }
+    }
+
+    // Goal: a source that is not finite is refused before the update, in every build.
+    #[test]
+    #[should_panic(expected = "the source must be finite")]
+    fn a_source_that_is_not_finite_is_rejected() {
+        let source = SourceRow::new(Direction::AlongX, &[0.0, f64::NAN]);
+        unreachable!("SourceRow::new must panic, not return {source:?}");
+    }
+
+    // Goal: an empty source row, which would change no cell, is refused.
+    #[test]
+    #[should_panic(expected = "a row has at least one cell, so one source")]
+    fn an_empty_source_row_is_rejected() {
+        let source = SourceRow::new(Direction::AlongX, &[]);
+        unreachable!("SourceRow::new must panic, not return {source:?}");
+    }
+
+    // Goal: a source for another number of cells than the row holds is refused before the loop.
+    #[test]
+    #[should_panic(expected = "one source value for each cell")]
+    fn source_row_length_is_asserted() {
+        let mut row = [1.0];
+        let source = SourceRow::new(Direction::AlongX, &[0.0, 0.0]);
+        add_source_row(&Cartesian::new([1.0; 3]), from_origin(0.5), source, &mut row);
+        unreachable!("add_source_row must panic, not leave {row:?}");
+    }
+
+    // Goal: a source whose change overflows the state stops at the row's assertion.
+    #[test]
+    #[should_panic(expected = "updated state must be finite")]
+    fn a_source_that_overflows_the_state_is_rejected() {
+        let mut row = [f64::MAX];
+        let source = SourceRow::new(Direction::AlongX, &[f64::MAX]);
+        add_source_row(&Cartesian::new([1.0; 3]), from_origin(1.0), source, &mut row);
+        unreachable!("add_source_row must panic, not leave {row:?}");
+    }
+
+    // Goal: a time step that underflows to zero over a huge volume, which would drop the source, is
+    // refused. The check is a per-cell `debug_assert!`, off without debug assertions (ADR-0004);
+    // there the assertion of the folded flag, which always runs, fires instead.
+    #[test]
+    #[cfg_attr(debug_assertions, should_panic(expected = "Δt/V must be positive"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "a cell failed the coordinates' checks on its volume")
+    )]
+    fn an_underflowing_time_step_drops_no_source() {
+        let mut row = [1.0];
+        let source = SourceRow::new(Direction::AlongX, &[1.0]);
+        let coordinates = Cartesian::new([1.0e300, 1.0, 1.0]);
+        add_source_row(&coordinates, from_origin(1.0e-300), source, &mut row);
+        unreachable!("add_source_row must panic, not leave {row:?}");
     }
 
     // Goal: a flux row too short to hold a face on each side of a cell is refused.

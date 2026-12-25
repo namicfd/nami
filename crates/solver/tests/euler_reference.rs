@@ -39,6 +39,7 @@ use kernels::integrator::{FORWARD_EULER, SSP_RK2, SSP_RK3, Table};
 use kernels::limiter::{Minmod, MonotonizedCentral, VanLeer};
 use kernels::reconstruct::{DonorCell, Plm};
 use kernels::riemann::{self, CheckedFlux, Hlle, LocalLaxFriedrichs};
+use kernels::source::NoSource;
 use mesh::block::BlockMut;
 use reference::checks::run_euler_checks;
 use reference::combinations::{self, Combination as CombinationName, TABLE};
@@ -813,6 +814,7 @@ impl Combination for DonorCellDraining {
     type Coordinates = Cartesian;
     type Reconstruction = DonorCell;
     type Riemann = Draining;
+    type Source = NoSource;
     type System = Euler;
 
     const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];

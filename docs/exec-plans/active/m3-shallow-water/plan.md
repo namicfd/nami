@@ -494,8 +494,10 @@ existing combination as it is.
   first stage does not. A failed flag stops the run at its row. A combination without a source
   allocates what it does today.
 
-Every existing implementation of `Combination`, in `time_loop.rs`'s tests and in two test files,
-gets its `Source`. The existing determinism lines must not change.
+Every existing implementation of `Combination`, in `time_loop.rs`'s tests and in three test files,
+gets its `Source`: `boundaries.rs`, `restart.rs` and `euler_reference.rs`, whose implementation came
+with `m2-combinations` and which is not in the owner paths. The existing determinism lines must not
+change.
 
 ### m3-hydrostatic
 
