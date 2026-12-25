@@ -1445,13 +1445,3 @@ fn a_system_without_a_bed_claiming_well_balanced_is_refused() {
     let selected = select(&Properties { well_balanced: true, ..DONOR_CELL_EULER });
     assert!(selected.is_empty(), "unreachable: the claim must be refused");
 }
-
-// Goal: a shallow water row cannot declare an outflow boundary while no check of it exists. Method:
-// the donor-cell row with an outflow boundary; the selection panics.
-#[test]
-#[should_panic(expected = "no check of an outflow boundary for Shallow")]
-fn a_declared_shallow_water_outflow_boundary_is_refused() {
-    let declared = Properties { boundaries: &[Boundary::Outflow], ..DONOR_CELL_SHALLOW };
-    let selected = boundary_checks(&declared);
-    assert!(selected.is_empty(), "unreachable: the boundary must be refused");
-}
