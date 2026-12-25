@@ -235,7 +235,7 @@
         "solver::shallow_example::the_shear_wave_meets_its_rows_error_ceiling",
         "xtask::determinism::tests::the_canonical_set_covers_every_m3_component"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-interface-review",

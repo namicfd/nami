@@ -190,6 +190,7 @@ determinism_hash(
         "advection",
         "burgers",
         "euler",
+        "shallow",
     ],
     examples_package = "crates/solver",
     hashes = "determinism.txt",
