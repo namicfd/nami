@@ -1,4 +1,4 @@
-# The GUI apps on macOS: taskui (ADR-20261201-2115, point 5) and the viewer, with viewer-core
+# The gpui apps on macOS: taskui (ADR-20261201-2115, point 5) and the viewer, with viewer-core
 # (ADR-20261217-0004, Enforcement, point 7). `ci` builds and tests the apps on Linux with the
 # rest of the workspace; these jobs check the macOS build, the tests and the headless render.
 #
@@ -13,7 +13,7 @@
 # view switcher's bar above a scene.
 #
 # It runs when something the apps build from changes, and is not a required check.
-name: taskui
+name: gpui apps
 
 on:
   pull_request:
@@ -30,7 +30,7 @@ on:
       - 'rust-toolchain.toml'
       - '.cargo/**'
       - '.github/actions/bazel-macos/**'
-      - '.github/workflows/taskui.yml'
+      - '.github/workflows/gpui-apps.yml'
       - 'MODULE.bazel'
       - 'MODULE.bazel.lock'
       - '.bazelrc'
@@ -52,7 +52,7 @@ on:
       - 'rust-toolchain.toml'
       - '.cargo/**'
       - '.github/actions/bazel-macos/**'
-      - '.github/workflows/taskui.yml'
+      - '.github/workflows/gpui-apps.yml'
       - 'MODULE.bazel'
       - 'MODULE.bazel.lock'
       - '.bazelrc'
@@ -65,7 +65,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: taskui-${{ github.ref }}
+  group: gpui-apps-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

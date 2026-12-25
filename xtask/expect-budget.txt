@@ -1,4 +1,4 @@
-202
+206
 apps/viewer-core/src/axes.rs gamma 14
 apps/viewer-core/src/request.rs gamma 1
 apps/viewer-core/src/run.rs gamma 1
@@ -24,8 +24,9 @@ crates/ndf/src/names.rs gamma 4
 crates/ndf/src/read.rs gamma 2
 crates/ndf/src/toml.rs gamma 17
 crates/ndf/src/write.rs gamma 15
-crates/reference/src/burgers.rs gamma 10
+crates/reference/src/burgers.rs gamma 12
 crates/reference/src/burgers/exact.rs gamma 7
+crates/reference/src/checks.rs gamma 2
 crates/solver/src/burgers.rs gamma 3
 crates/solver/src/cast.rs clippy::as_conversions,clippy::cast_possible_truncation 1
 crates/solver/src/cli.rs gamma 20

@@ -6,19 +6,19 @@
 //! part of the run. The counts are per thread, and the test harness runs each test on a thread of
 //! its own, so tests in parallel do not disturb each other.
 //!
-//! It misses: more than one block, or a block of more than one active axis; a boundary
-//! other than periodic; `Solver::restore`, output and diagnostics; the error paths of a step, which
-//! format their message and so allocate; frees, which the guard does not check; and allocations on
-//! any thread but the caller's.
+//! It misses: more than one block, or a block of more than one active axis; `Solver::restore`,
+//! output and diagnostics; the error paths of a step, which format their message and so allocate;
+//! frees, which the guard does not check; and allocations on any thread but the caller's.
 
 use core::any;
 use core::marker::PhantomData;
 
 use alloc_guard::{CountingAllocator, assert_no_allocations};
 use base::index::{CellIndex, CellSliceMut};
-use base::rows::{AxisExtent, Extents, RowPosition, VariableIndex};
-use kernels::advection::{Advection, AdvectionParameters};
+use base::rows::{AxisExtent, Extents, RowPosition};
+use kernels::advection::{Advection, AdvectionParameters, Scalar};
 use kernels::burgers::{Burgers, BurgersParameters};
+use kernels::euler::{Euler, EulerConserved, EulerParameters, EulerPrimitive};
 use kernels::system::EquationSystem;
 use mesh::block::BlockMut;
 use reference::contract::Axis;
@@ -28,14 +28,20 @@ use solver::problem::{
     AdvectionPlmMcHlleSspRk3, AdvectionPlmMcLlfSspRk2, AdvectionPlmMcLlfSspRk3,
     AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
     AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
-    AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, BurgersDonorCellExact,
+    AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, Boundary, BurgersDonorCellExact,
     BurgersDonorCellHlle, BurgersDonorCellLlf, BurgersPlmMcExactSspRk2, BurgersPlmMcExactSspRk3,
     BurgersPlmMcHlleSspRk2, BurgersPlmMcHlleSspRk3, BurgersPlmMcLlfSspRk2, BurgersPlmMcLlfSspRk3,
     BurgersPlmMinmodExactSspRk2, BurgersPlmMinmodExactSspRk3, BurgersPlmMinmodHlleSspRk2,
     BurgersPlmMinmodHlleSspRk3, BurgersPlmMinmodLlfSspRk2, BurgersPlmMinmodLlfSspRk3,
     BurgersPlmVanLeerExactSspRk2, BurgersPlmVanLeerExactSspRk3, BurgersPlmVanLeerHlleSspRk2,
     BurgersPlmVanLeerHlleSspRk3, BurgersPlmVanLeerLlfSspRk2, BurgersPlmVanLeerLlfSspRk3,
-    COMBINATIONS, Combination, ParametersOf, Problem,
+    COMBINATIONS, Combination, EulerDonorCellHllc, EulerDonorCellHlle, EulerDonorCellLlf,
+    EulerPlmMcHllcSspRk2, EulerPlmMcHllcSspRk3, EulerPlmMcHlleSspRk2, EulerPlmMcHlleSspRk3,
+    EulerPlmMcLlfSspRk2, EulerPlmMcLlfSspRk3, EulerPlmMinmodHllcSspRk2, EulerPlmMinmodHllcSspRk3,
+    EulerPlmMinmodHlleSspRk2, EulerPlmMinmodHlleSspRk3, EulerPlmMinmodLlfSspRk2,
+    EulerPlmMinmodLlfSspRk3, EulerPlmVanLeerHllcSspRk2, EulerPlmVanLeerHllcSspRk3,
+    EulerPlmVanLeerHlleSspRk2, EulerPlmVanLeerHlleSspRk3, EulerPlmVanLeerLlfSspRk2,
+    EulerPlmVanLeerLlfSspRk3, ParametersOf, Problem, Variables,
 };
 use solver::time_loop::{
     InitError, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT,
@@ -86,20 +92,54 @@ const SCHEMA: [Key; 11] = [
 
 const _: () = assert!(SCHEMA.len() == SOLVER_KEYS.len() + 3, "the schema adds the velocity");
 
+/// The ratio of specific heats γ of the Euler equations.
+const KEY_GAMMA: Key = Key {
+    name: "euler.gamma",
+    kind: Kind::Float,
+    meaning: "the ratio of specific heats",
+    defines_problem: true,
+};
+
+/// The solver's keys and γ.
+const SCHEMA_EULER: [Key; 9] = [
+    KEY_CELLS_X,
+    KEY_CELLS_Y,
+    KEY_CELLS_Z,
+    KEY_BOUNDARY,
+    KEY_COURANT,
+    KEY_END,
+    KEY_BUDGET,
+    KEY_RUN_DIRECTORY,
+    KEY_GAMMA,
+];
+
+const _: () = assert!(SCHEMA_EULER.len() == SOLVER_KEYS.len() + 1, "the schema adds γ");
+
 /// The cells along the active axis.
 const CELLS: u32 = 32;
 
 /// The time the guarded run advances to, a quarter of a crossing at speed 1: about 18 steps of
 /// ν Δx = 0.45 / 32 for linear advection, and about 27 of 0.3 / 32 for Burgers' equation, whose
-/// largest speed starts at 1 and stays close to it.
+/// largest speed starts at 1 and stays close to it. The Euler equations' largest speed starts at
+/// 1.18, the sound speed on the dense side of Sod's jump, so they take at least as many steps as
+/// advection does while it stays above 1.
 const ADVANCE_TO: f64 = 0.25;
 
 /// The steps the guarded run must take at least, so that it is a time loop and not one step.
 const STEPS_MIN: u32 = 10;
 
-/// An equation system whose combinations the guarded run steps: its part of the configuration
-/// and the parameters it reads from it.
-trait GuardedSystem: EquationSystem {
+/// The half of the active axis that a cell lies in, on one side of the initial jump.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Half {
+    /// The lower half of the cells.
+    Lower,
+    /// The upper half of the cells.
+    Upper,
+}
+
+/// An equation system whose combinations the guarded run steps: its part of the configuration,
+/// the parameters it reads from it, and its initial data.
+trait GuardedSystem: EquationSystem + Variables {
     /// Every key of the run's configuration: the solver's keys and the system's own.
     const SCHEMA: &'static [Key];
 
@@ -116,6 +156,15 @@ trait GuardedSystem: EquationSystem {
 
     /// The system's parameters, read from the run's configuration.
     fn parameters_read(config: &Config) -> Self::Parameters;
+
+    /// The initial average of each cell of `half`.
+    fn initial(half: Half, parameters: &Self::Parameters) -> Self::Conserved;
+}
+
+/// The initial scalar of linear advection and of Burgers' equation: 1 in the lower half, 0 in the
+/// upper.
+fn scalar_of(half: Half) -> Scalar {
+    Scalar { value: if half == Half::Lower { 1.0 } else { 0.0 } }
 }
 
 impl GuardedSystem for Advection {
@@ -157,6 +206,10 @@ impl GuardedSystem for Advection {
         assert_eq!(speed.to_bits(), 1.0_f64.to_bits(), "the velocity reads speed 1: {velocity:?}");
         AdvectionParameters { velocity }
     }
+
+    fn initial(half: Half, _parameters: &AdvectionParameters) -> Scalar {
+        scalar_of(half)
+    }
 }
 
 impl GuardedSystem for Burgers {
@@ -182,11 +235,50 @@ impl GuardedSystem for Burgers {
         assert_eq!(courant.to_bits(), Self::COURANT.to_bits(), "the run's Courant number");
         BurgersParameters
     }
+
+    fn initial(half: Half, _parameters: &BurgersParameters) -> Scalar {
+        scalar_of(half)
+    }
 }
 
-/// A step along one axis, advected or moving as Burgers' equation moves it: 1 in the lower
-/// half of its cells, 0 in the upper. Under Burgers' equation its largest speed starts at 1 and
-/// stays close to it.
+/// The γ of the guarded runs of the Euler equations: a diatomic gas.
+const GAMMA: f64 = 1.4;
+
+impl GuardedSystem for Euler {
+    /// 0.45, below ½, the least Courant limit of a combination of the Euler equations (PLM's).
+    const COURANT: f64 = 0.45;
+    const SCHEMA: &'static [Key] = &SCHEMA_EULER;
+
+    /// γ, whatever the axis.
+    fn section(_active: Axis) -> String {
+        format!("[euler]\ngamma = {GAMMA:?}\n")
+    }
+
+    fn section_holds(config: &Config, active: Axis) {
+        let read = config.float(KEY_GAMMA.name);
+        assert_eq!(read.to_bits(), GAMMA.to_bits(), "axis {active}: γ reads {read}, not {GAMMA}");
+        assert!(EulerParameters::accepts(read), "the system takes γ = {read}");
+    }
+
+    fn parameters_read(config: &Config) -> EulerParameters {
+        EulerParameters::new(config.float(KEY_GAMMA.name))
+    }
+
+    /// Sod's two states at rest: density and pressure 1 in the lower half, 0.125 and 0.1 in the
+    /// upper.
+    fn initial(half: Half, parameters: &EulerParameters) -> EulerConserved {
+        let (density, pressure) = if half == Half::Lower { (1.0, 1.0) } else { (0.125, 0.1) };
+        let primitive = EulerPrimitive { density, velocity: [0.0; 3], pressure };
+        let conserved = Self::conserved_from_primitive(primitive, parameters);
+        assert_eq!(conserved.density.to_bits(), density.to_bits(), "the density is kept");
+        assert!(conserved.energy > pressure, "at rest E = p/(γ − 1), above p as γ < 2");
+        conserved
+    }
+}
+
+/// A step along one axis, advected or moving as its system moves it: 1 in the lower
+/// half of its cells, 0 in the upper, for a scalar, and Sod's states for the Euler equations. Under
+/// Burgers' equation its largest speed starts at 1 and stays close to it.
 #[derive(Debug)]
 struct StepProfile<C> {
     /// The combination it runs with.
@@ -212,25 +304,29 @@ where
 
     fn initial_conditions(
         &self,
-        _parameters: &ParametersOf<C>,
+        parameters: &ParametersOf<C>,
         _settings: &(),
         block: &mut BlockMut<'_>,
     ) {
         let layout = block.layout();
-        assert_eq!(layout.variables().value(), 1, "the system has one variable");
+        assert_eq!(layout.variables(), C::System::COUNT, "the block holds the system's variables");
         let extents = layout.shape().extents();
         let rows = block.state_mut();
         let mut written = 0_u32;
         for (position, cell, offset) in interior_cells(extents) {
-            let mut row = CellSliceMut::new(rows.row_mut(SCALAR, position));
-            row[cell] = if offset < CELLS_LOWER { 1.0 } else { 0.0 };
+            let half = if offset < CELLS_LOWER { Half::Lower } else { Half::Upper };
+            let average = <C::System as GuardedSystem>::initial(half, parameters);
+            C::System::conserved_store(average, |variable, value| {
+                let mut row = CellSliceMut::new(rows.row_mut(variable, position));
+                row[cell] = value;
+            });
             written += 1;
         }
         assert_eq!(written, CELLS, "every interior cell along the active axis is set");
     }
 }
 
-/// The cells of the lower half of the active axis, where the step is 1.
+/// The cells of the lower half of the active axis.
 const CELLS_LOWER: u32 = 16;
 
 const _: () = assert!(CELLS_LOWER * 2 == CELLS, "the step lies at the middle of the axis");
@@ -257,9 +353,6 @@ fn interior_cells(extents: Extents) -> impl Iterator<Item = (RowPosition, CellIn
         })
 }
 
-/// The one variable of linear advection and of Burgers' equation: the scalar u.
-const SCALAR: VariableIndex = VariableIndex::new(0);
-
 /// The interior cells along an axis with `extent`, as positions within the block.
 fn interior(extent: AxisExtent) -> impl Iterator<Item = CellIndex> + Clone {
     let start = extent.ghosts.value();
@@ -278,15 +371,17 @@ fn offset_of(extent: AxisExtent, cell: CellIndex) -> u32 {
 }
 
 /// The configuration of a run of the system `S` with [`CELLS`] cells along `active` and one
-/// along the other axes, at `S`'s Courant number, with `S`'s own section.
-fn configuration<S: GuardedSystem>(active: Axis) -> Config {
+/// along the other axes, at `S`'s Courant number, with `boundary` at every face and `S`'s own
+/// section.
+fn configuration<S: GuardedSystem>(active: Axis, boundary: Boundary) -> Config {
     let is_active = Axis::ALL.map(|axis| axis == active);
     let [cells_x, cells_y, cells_z] = is_active.map(|is_on| if is_on { CELLS } else { 1 });
     let text = format!(
         "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\
-         boundary = \"periodic\"\n\n\
+         boundary = {:?}\n\n\
          [time]\ncourant = {:?}\nend = 1.0\n\n[memory]\nbudget_bytes = 1048576\n\n\
          [run]\ndirectory = \".\"\n\n{}",
+        boundary.name(),
         S::COURANT,
         S::section(active),
     );
@@ -301,14 +396,19 @@ fn configuration<S: GuardedSystem>(active: Axis) -> Config {
     config
 }
 
-/// Initialises a solver of the combination `C` along each axis in turn, then advances it
-/// through at least [`STEPS_MIN`] steps inside `assert_no_allocations`.
+/// Initialises a solver of the combination `C` along each axis in turn, with each of the
+/// boundaries that `C` allows, then advances it through at least [`STEPS_MIN`] steps inside
+/// `assert_no_allocations`.
 fn steps_without_allocating<C: Combination>()
 where
     C::System: GuardedSystem,
 {
-    for active in Axis::ALL {
-        let config = configuration::<C::System>(active);
+    assert!(!C::BOUNDARIES.is_empty(), "a combination allows a boundary");
+    let runs = Axis::ALL
+        .into_iter()
+        .flat_map(|active| C::BOUNDARIES.iter().map(move |boundary| (active, *boundary)));
+    for (active, boundary) in runs {
+        let config = configuration::<C::System>(active, boundary);
         let problem = StepProfile::<C> { combination: PhantomData };
         let mut solver = Solver::init(&config, problem).expect("the test run initialises");
         assert_eq!(solver.steps().value(), 0, "a new solver has taken no step");
@@ -352,10 +452,10 @@ where
 }
 
 /// Runs [`steps_without_allocating`] on the combination whose type `type_name` names, through
-/// one `match` arm per entry of `solver::problem::COMBINATIONS`, each through [`guarded`]. It
-/// fails a name that the list does not hold exactly once, since an entry listed twice could
-/// stand in for a combination the list misses, a name that no arm has, and an arm that runs
-/// another type than its name.
+/// one `match` arm per entry of `solver::problem::COMBINATIONS`, each through [`guarded`], those of
+/// the Euler equations in [`euler_steps_without_allocating_by_name`]. It fails a name that the list
+/// does not hold exactly once, since an entry listed twice could stand in for a combination the
+/// list misses, a name that no arm has, and an arm that runs another type than its name.
 fn steps_without_allocating_by_name(type_name: &str) {
     let listed = COMBINATIONS.iter().filter(|other| **other == type_name).count();
     assert_eq!(listed, 1, "`solver::problem::COMBINATIONS` lists `{type_name}` {listed} times");
@@ -395,6 +495,7 @@ fn steps_without_allocating_by_name(type_name: &str) {
         "BurgersPlmMcHlleSspRk3" => guarded::<BurgersPlmMcHlleSspRk3>(type_name),
         "BurgersPlmMcExactSspRk2" => guarded::<BurgersPlmMcExactSspRk2>(type_name),
         "BurgersPlmMcExactSspRk3" => guarded::<BurgersPlmMcExactSspRk3>(type_name),
+        euler if euler.starts_with("Euler") => euler_steps_without_allocating_by_name(euler),
         unmatched => panic!(
             "no arm of the `match` of `steps_without_allocating_by_name` runs `{unmatched}`: add \
              one that calls `guarded::<{unmatched}>` (ADR-0003)"
@@ -402,15 +503,49 @@ fn steps_without_allocating_by_name(type_name: &str) {
     }
 }
 
-// Goal: every combination that `solver::problem::COMBINATIONS` lists, M0's, M0b's and M1's, runs
+/// Runs [`steps_without_allocating`] on the combination of the Euler equations whose type
+/// `type_name` names, for [`steps_without_allocating_by_name`], through one `match` arm per
+/// combination.
+fn euler_steps_without_allocating_by_name(type_name: &str) {
+    assert!(type_name.starts_with("Euler"), "`{type_name}` is of the Euler equations");
+    match type_name {
+        "EulerDonorCellLlf" => guarded::<EulerDonorCellLlf>(type_name),
+        "EulerDonorCellHlle" => guarded::<EulerDonorCellHlle>(type_name),
+        "EulerDonorCellHllc" => guarded::<EulerDonorCellHllc>(type_name),
+        "EulerPlmMinmodLlfSspRk2" => guarded::<EulerPlmMinmodLlfSspRk2>(type_name),
+        "EulerPlmMinmodLlfSspRk3" => guarded::<EulerPlmMinmodLlfSspRk3>(type_name),
+        "EulerPlmMinmodHlleSspRk2" => guarded::<EulerPlmMinmodHlleSspRk2>(type_name),
+        "EulerPlmMinmodHlleSspRk3" => guarded::<EulerPlmMinmodHlleSspRk3>(type_name),
+        "EulerPlmMinmodHllcSspRk2" => guarded::<EulerPlmMinmodHllcSspRk2>(type_name),
+        "EulerPlmMinmodHllcSspRk3" => guarded::<EulerPlmMinmodHllcSspRk3>(type_name),
+        "EulerPlmVanLeerLlfSspRk2" => guarded::<EulerPlmVanLeerLlfSspRk2>(type_name),
+        "EulerPlmVanLeerLlfSspRk3" => guarded::<EulerPlmVanLeerLlfSspRk3>(type_name),
+        "EulerPlmVanLeerHlleSspRk2" => guarded::<EulerPlmVanLeerHlleSspRk2>(type_name),
+        "EulerPlmVanLeerHlleSspRk3" => guarded::<EulerPlmVanLeerHlleSspRk3>(type_name),
+        "EulerPlmVanLeerHllcSspRk2" => guarded::<EulerPlmVanLeerHllcSspRk2>(type_name),
+        "EulerPlmVanLeerHllcSspRk3" => guarded::<EulerPlmVanLeerHllcSspRk3>(type_name),
+        "EulerPlmMcLlfSspRk2" => guarded::<EulerPlmMcLlfSspRk2>(type_name),
+        "EulerPlmMcLlfSspRk3" => guarded::<EulerPlmMcLlfSspRk3>(type_name),
+        "EulerPlmMcHlleSspRk2" => guarded::<EulerPlmMcHlleSspRk2>(type_name),
+        "EulerPlmMcHlleSspRk3" => guarded::<EulerPlmMcHlleSspRk3>(type_name),
+        "EulerPlmMcHllcSspRk2" => guarded::<EulerPlmMcHllcSspRk2>(type_name),
+        "EulerPlmMcHllcSspRk3" => guarded::<EulerPlmMcHllcSspRk3>(type_name),
+        unmatched => panic!(
+            "no arm of the `match` of `euler_steps_without_allocating_by_name` runs \
+             `{unmatched}`: add one that calls `guarded::<{unmatched}>` (ADR-0003)"
+        ),
+    }
+}
+
+// Goal: every combination that `solver::problem::COMBINATIONS` lists, M0's to M2's, runs
 // its time loop without allocating, along x, y and z, once `Solver::init` has allocated
 // everything (ADR-0003), so that PLM's wider ghost zone and the multi-stage integrators'
 // registers all come from init. Method: for each entry, in the list's order, run the step
 // profile of `time_loop_does_not_allocate` within every combination's Courant limit, at
-// ν = 0.45 for advection and 0.3 for Burgers' equation, about 18 and 27 steps inside
-// `assert_no_allocations`; a new entry with no arm fails, and so do an entry listed twice, which
-// could stand in for a combination the list misses, and an arm that runs another type than its
-// name.
+// ν = 0.45 for advection and the Euler equations and 0.3 for Burgers' equation, about 18 steps or
+// more inside `assert_no_allocations`; a new entry with no arm fails, and so do an entry listed
+// twice, which could stand in for a combination the list misses, and an arm that runs another type
+// than its name.
 #[test]
 fn every_combination_steps_without_allocating() {
     assert!(!COMBINATIONS.is_empty(), "the solver lists its combinations");
@@ -420,16 +555,21 @@ fn every_combination_steps_without_allocating() {
 }
 
 /// The type names of the twenty-one combinations that M1 adds for Burgers' equation (the M1
-/// plan, decision 1), built from their components: donor cell under forward Euler, and PLM with
-/// each limiter under SSP-RK2 or SSP-RK3, each with LLF, HLLE and the exact Riemann solver.
+/// plan, decision 1): [`type_names`] with LLF, HLLE and the exact Riemann solver.
 fn burgers_type_names() -> Vec<String> {
-    let solvers = ["Llf", "Hlle", "Exact"];
+    type_names("Burgers", ["Llf", "Hlle", "Exact"])
+}
+
+/// The type names of the twenty-one combinations of `system` with each of `solvers`, built from
+/// their components: donor cell under forward Euler, and PLM with each limiter under SSP-RK2 or
+/// SSP-RK3.
+fn type_names(system: &str, solvers: [&str; 3]) -> Vec<String> {
     let mut names: Vec<String> =
-        solvers.iter().map(|solver| format!("BurgersDonorCell{solver}")).collect();
+        solvers.iter().map(|solver| format!("{system}DonorCell{solver}")).collect();
     for limiter in ["Minmod", "VanLeer", "Mc"] {
         for solver in solvers {
             for integrator in ["SspRk2", "SspRk3"] {
-                names.push(format!("BurgersPlm{limiter}{solver}{integrator}"));
+                names.push(format!("{system}Plm{limiter}{solver}{integrator}"));
             }
         }
     }
@@ -456,4 +596,22 @@ fn every_burgers_combination_steps_without_allocating() {
     }
     let listed = COMBINATIONS.iter().filter(|entry| entry.starts_with("Burgers")).count();
     assert_eq!(listed, names.len(), "COMBINATIONS lists M1's Burgers combinations and no other");
+}
+
+// Goal: every combination that M2 adds for the Euler equations runs its time loop without
+// allocating, along x, y and z, with periodic and with outflow boundaries, once `Solver::init` has
+// allocated everything (ADR-0003), and none is missing from `solver::problem::COMBINATIONS`: the
+// pools and the scratch rows are sized for five variables at init. Method: build the twenty-one
+// type names from the plan's components, apart from COMBINATIONS, find each there, and run each by
+// name: Sod's states, whose waves the runs follow for a quarter of a time unit, at ν = 0.45, below
+// PLM's limit of ½, the least of them, inside `assert_no_allocations`.
+#[test]
+fn every_euler_combination_steps_without_allocating() {
+    let names = type_names("Euler", ["Llf", "Hlle", "Hllc"]);
+    for name in &names {
+        assert!(COMBINATIONS.contains(&name.as_str()), "M2's `{name}` is an entry of COMBINATIONS");
+        steps_without_allocating_by_name(name);
+    }
+    let listed = COMBINATIONS.iter().filter(|entry| entry.starts_with("Euler")).count();
+    assert_eq!(listed, names.len(), "COMBINATIONS lists M2's Euler combinations and no other");
 }

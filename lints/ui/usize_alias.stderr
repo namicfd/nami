@@ -1,0 +1,164 @@
+error: `usize` in the associated type `Position` that this `impl` sets, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:25:21
+   |
+LL |     type Position = usize;
+   |                     ^^^^^
+   |
+note: the lint level is defined here
+  --> $DIR/usize_alias.rs:7:9
+   |
+LL | #![deny(nami_usize_alias)]
+   |         ^^^^^^^^^^^^^^^^
+
+error: `usize` in the type of the field `cells`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:36:16
+   |
+LL |     pub cells: Idx,
+   |                ^^^
+
+error: `usize` in the type of the field `ghosts`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:37:13
+   |
+LL |     ghosts: Idx,
+   |             ^^^
+
+error: `usize` in the type of the field `offsets`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:38:14
+   |
+LL |     offsets: Box<[Idx]>,
+   |              ^^^^^^^^^^
+
+error: `usize` in the type of the field `last`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:39:11
+   |
+LL |     last: <Cells as Space>::Position,
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `usize` in the type of the field `0`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:42:14
+   |
+LL | struct Tuple(Idx, u32);
+   |              ^^^
+
+error: `usize` in the type of the field `0`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:46:13
+   |
+LL |     Shifted(Idx),
+   |             ^^^
+
+error: `usize` in the type of the field `offset`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:47:21
+   |
+LL |     Named { offset: Option<Idx> },
+   |                     ^^^^^^^^^^^
+
+error: `usize` in the type of the field `position`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:51:15
+   |
+LL |     position: Idx,
+   |               ^^^
+
+error: `usize` in the type of the field `count`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:56:12
+   |
+LL |     count: usize,
+   |            ^^^^^
+
+error: `usize` in a parameter of the public function `parameter`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:60:28
+   |
+LL | pub fn parameter(position: Idx) -> u32 {
+   |                            ^^^
+
+error: `usize` in the return type of the public function `returned`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:64:22
+   |
+LL | pub fn returned() -> Idx {
+   |                      ^^^
+
+error: `usize` in a parameter of the public function `both`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:68:20
+   |
+LL | pub fn both(first: Idx, weight: f64, positions: &Positions) -> Option<Idx> {
+   |                    ^^^
+
+error: `usize` in a parameter of the public function `both`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:68:49
+   |
+LL | pub fn both(first: Idx, weight: f64, positions: &Positions) -> Option<Idx> {
+   |                                                 ^^^^^^^^^^
+
+error: `usize` in the return type of the public function `both`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:68:64
+   |
+LL | pub fn both(first: Idx, weight: f64, positions: &Positions) -> Option<Idx> {
+   |                                                                ^^^^^^^^^^^
+
+error: `usize` in a parameter of the public function `associated`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:72:29
+   |
+LL | pub fn associated(position: <Cells as Space>::Position) -> bool {
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `usize` in a parameter of the public function `pointer`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:76:26
+   |
+LL | pub fn pointer(callback: fn(Idx) -> u32) -> u32 {
+   |                          ^^^^^^^^^^^^^^
+
+error: `usize` in a parameter of the public function `array_of`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:80:28
+   |
+LL | pub fn array_of(positions: [Idx; 2]) -> bool {
+   |                            ^^^^^^^^
+
+error: `usize` in a parameter of the public function `crate_wide`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:85:40
+   |
+LL |     pub(crate) fn crate_wide(position: super::Idx) -> bool {
+   |                                        ^^^^^^^^^^
+
+error: `usize` in a parameter of the public function `parent_wide`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:89:41
+   |
+LL |     pub(super) fn parent_wide(position: super::Idx) -> bool {
+   |                                         ^^^^^^^^^^
+
+error: `usize` in the return type of the public function `cell_count`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:100:33
+   |
+LL |     pub fn cell_count(&self) -> Idx {
+   |                                 ^^^
+
+error: `usize` in a parameter of the public function `locate`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:111:32
+   |
+LL |     fn locate(&self, position: Idx) -> u32;
+   |                                ^^^
+
+error: `usize` in the return type of the public function `provided`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:113:27
+   |
+LL |     fn provided(&self) -> Idx {
+   |                           ^^^
+
+error: `usize` in the associated type `Item` that this `impl` sets, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:181:17
+   |
+LL |     type Item = Idx;
+   |                 ^^^
+
+error: `usize` in the associated type `Item` that this `impl` sets, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:192:17
+   |
+LL |     type Item = (usize, f64);
+   |                 ^^^^^^^^^^^^
+
+error: `usize` in the associated type `Item` that this `impl` sets, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias.rs:204:17
+   |
+LL |     type Item = Idx;
+   |                 ^^^
+
+error: aborting due to 26 previous errors
+

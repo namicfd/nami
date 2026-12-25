@@ -39,7 +39,17 @@
 //! test has set. It turns a value that is not finite into an [`InitError`] or a [`StepError`]
 //! that names the block, before a kernel reads it. The state that a run ends with, after its
 //! last step, is checked by no backstop: the kernels' assertions cover every value a step writes,
-//! so a backstop after the stages would find nothing that they let through, and there is none.
+//! so a backstop after the stages would find no value that is not finite, and there is none.
+//!
+//! **What catches a state that is not admissible,** such as one of negative pressure
+//! (`kernels::system::AdmissibleStates`). Nothing changes such a state to admit it. The per-block
+//! backstop refuses one as it refuses a value that is not finite, with an error that names the
+//! block, the cell and the variable: in the initial conditions, in a checkpoint, and in the state
+//! that a step starts from. Within a step, each stage converts the cells that it reads, ghost cells
+//! included, and the conversion loop folds each one's admissibility into a flag that it asserts
+//! once per row, in every build (ADR-20261215-1518). So a state that a stage makes inadmissible
+//! stops the run in the next stage, and one that the last stage makes is refused by the next step.
+//! No check sees the state that a run ends with: it may be inadmissible, though it is finite.
 //!
 //! **The time step** is Δt = ν Δx / s, where s is the largest signal speed of any interior cell
 //! along the active axis (`EquationSystem::signal_speed_max`), a maximum over blocks that does
@@ -66,7 +76,10 @@ use kernels::integrator::{Stage, combine_registers};
 use kernels::reconstruct::{FaceRow, Reconstruction as _};
 use kernels::reduce::all_finite;
 use kernels::riemann::RiemannSolver;
-use kernels::system::{Direction, EquationSystem as _, FaceFrame as _, WaveSpeedBounds as _};
+use kernels::system::{
+    AdmissibleStates as _, Direction, EquationSystem as _, FaceFrame as _, InadmissibleVariable,
+    WaveSpeedBounds as _,
+};
 use kernels::update::{FaceFluxes, Sweep, update_row};
 use mesh::block::{AxisGeometry, Block, BlockLayout, Geometry, InteriorCells};
 use mesh::ghost::{Face, OutflowFill, PeriodicFill};
@@ -221,8 +234,11 @@ pub struct InitError {
 pub enum InitReason {
     /// A configuration value that its kind allows but the run cannot use.
     Configuration,
-    /// The initial conditions hold a value that is not finite.
+    /// The initial conditions, or a checkpoint's state, hold a value that is not finite.
     NonFinite,
+    /// The initial conditions, or a checkpoint's state, are finite, but the state of a cell is not
+    /// admissible, such as one of negative pressure.
+    Inadmissible,
 }
 
 /// A step that [`Solver::step`] could not take, or that went wrong.
@@ -239,6 +255,9 @@ pub struct StepError {
 pub enum StepReason {
     /// A block holds a value that is not finite: the per-block backstop.
     NonFinite,
+    /// A block's values are finite, but the state of a cell is not admissible, such as one of
+    /// negative pressure: the per-block backstop.
+    Inadmissible,
     /// The run has taken [`STEPS_MAX`] steps.
     StepLimit,
     /// The time step is zero or not finite: the signal speed is zero, or too small or too large
@@ -317,31 +336,67 @@ struct FaceStates<'scratch> {
     right: RowsMut<'scratch, f64>,
 }
 
-/// The first value of a block's interior that is not finite, as the backstop finds it.
+/// The first cell of a block's interior that the backstop refuses, and why.
 #[derive(Clone, Copy, Debug)]
-struct NonFinite {
+struct Refused {
     /// The block.
     block: BlockIndex,
-    /// The variable.
-    variable: VariableIndex,
     /// The cell, counted from the block's first interior cell along x, y and z.
     cell: [u32; 3],
-    /// The value.
-    value: f64,
+    /// What is wrong with it.
+    fault: Fault,
 }
 
-impl fmt::Display for NonFinite {
+/// Why the backstop refuses a cell.
+#[derive(Clone, Copy, Debug)]
+enum Fault {
+    /// A variable of the block holds a value that is not finite.
+    NonFinite {
+        /// The variable.
+        variable: VariableIndex,
+        /// The value.
+        value: f64,
+    },
+    /// The cell's values are finite, but its state is not admissible, because of this variable.
+    Inadmissible(InadmissibleVariable),
+}
+
+impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        assert!(!self.value.is_finite(), "the backstop reports a value that is not finite");
-        let [along_x, along_y, along_z] = self.cell;
-        write!(
-            f,
-            "block {}: variable {} of interior cell ({along_x}, {along_y}, {along_z}) is {}",
-            self.block.value(),
-            self.variable.value(),
-            self.value,
-        )
+        let Self { block, cell: [along_x, along_y, along_z], fault } = self;
+        let place = format_args!("interior cell ({along_x}, {along_y}, {along_z})");
+        match fault {
+            Fault::NonFinite { variable, value } => {
+                assert!(!value.is_finite(), "the backstop reports a value that is not finite");
+                write!(
+                    f,
+                    "block {}: variable {} of {place} is {value}",
+                    block.value(),
+                    variable.value()
+                )
+            }
+            Fault::Inadmissible(InadmissibleVariable { name, value }) => {
+                assert!(
+                    !name.is_empty(),
+                    "the variable that makes a state inadmissible has a name"
+                );
+                write!(f, "block {}: the {name} of {place} is {value}", block.value())
+            }
+        }
     }
+}
+
+/// The error with which init or a restore refuses the state that `subject` describes, such as
+/// "the initial conditions are", for what the backstop found in it.
+fn state_error(subject: &str, refused: Refused) -> InitError {
+    assert!(!subject.is_empty(), "the message says whose state is refused");
+    let (reason, wanted) = match refused.fault {
+        Fault::NonFinite { .. } => (InitReason::NonFinite, "finite"),
+        Fault::Inadmissible(_) => (InitReason::Inadmissible, "admissible"),
+    };
+    let message = format!("{subject} not {wanted}: {refused}");
+    assert!(!message.contains('\n'), "a refused state's message is one line");
+    InitError { reason, message: message.into() }
 }
 
 /// A solver for the problem `P`: its pools, its scratch space, and the time it has reached.
@@ -403,7 +458,8 @@ impl<P: Problem> Solver<P> {
     /// [`Combination::BOUNDARIES`] does not list, a run's directory that is empty or too long, or a
     /// time step that is not a positive finite number. The problem's own refusal of a parameter
     /// or setting, from [`Problem::parameters`], as it returned it. And one that names the
-    /// block, for initial conditions that are not finite.
+    /// block, the cell and the variable, for initial conditions that are not finite or not
+    /// admissible.
     pub fn init(config: &Config, problem: P) -> Result<Self, InitError> {
         assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
         let settings = settings_read::<P::Combination>(config)?;
@@ -426,10 +482,8 @@ impl<P: Problem> Solver<P> {
         for (_, mut block) in state.blocks_mut() {
             problem.initial_conditions(&parameters, &problem_settings, &mut block);
         }
-        if let Err(found) = backstop(&state) {
-            let message = format!("the initial conditions are not finite: {found}");
-            return Err(InitError { reason: InitReason::NonFinite, message: message.into() });
-        }
+        backstop::<P::Combination>(&state, &parameters)
+            .map_err(|refused| state_error("the initial conditions are", refused))?;
 
         let values = layout.values().to_usize();
         let scratch = Scratch {
@@ -494,7 +548,9 @@ impl<P: Problem> Solver<P> {
     ///
     /// [`InitReason::Configuration`] when `time` is not before the end time, which leaves the
     /// run no step to take; [`InitReason::NonFinite`], naming the block, when an interior value
-    /// is not finite. The time and the steps then stay those of the initial conditions.
+    /// is not finite; [`InitReason::Inadmissible`], naming the block, the cell and the variable,
+    /// when the state of an interior cell is not admissible. The time and the steps then stay
+    /// those of the initial conditions.
     pub fn restore(
         &mut self,
         time: f64,
@@ -526,10 +582,8 @@ impl<P: Problem> Solver<P> {
             assert!(rows.remainder().is_empty(), "the values are whole rows");
         }
         assert!(sources.next().is_none(), "every block of values is restored");
-        if let Err(found) = backstop(&self.state) {
-            let message = format!("the checkpoint's state is not finite: {found}");
-            return Err(InitError { reason: InitReason::NonFinite, message: message.into() });
-        }
+        backstop::<P::Combination>(&self.state, &self.parameters)
+            .map_err(|refused| state_error("the checkpoint's state is", refused))?;
         self.time = time;
         self.steps = steps;
         Ok(())
@@ -568,10 +622,12 @@ impl<P: Problem> Solver<P> {
     /// [`StepReason::NonFinite`], naming the block, if the state that the step reads holds a
     /// value that is not finite: state set from outside a step, such as a restart's. A value
     /// that the step itself makes non-finite is a bug and panics in the kernels' assertions
-    /// (see the module documentation). [`StepReason::StepLimit`] if the run has taken
-    /// [`STEPS_MAX`] steps; [`StepReason::TimeStep`] if the time step is not a positive finite
-    /// number, or is too short to move the time. The state, the time and the steps then stay
-    /// those before the step.
+    /// (see the module documentation). [`StepReason::Inadmissible`], naming the block, the cell
+    /// and the variable, if the state of a cell that the step reads is not admissible, such as one
+    /// that the step before left with a negative pressure. [`StepReason::StepLimit`] if the run has
+    /// taken [`STEPS_MAX`] steps; [`StepReason::TimeStep`] if the time step is not a positive
+    /// finite number, or is too short to move the time. The state, the time and the steps then
+    /// stay those before the step.
     pub fn step(&mut self, end: f64) -> Result<f64, StepError> {
         assert!(end.is_finite(), "a step goes toward a finite time: {end}");
         assert!(end > self.time, "a step goes toward a later time: {end} <= {}", self.time);
@@ -624,14 +680,22 @@ impl<P: Problem> Solver<P> {
     /// Runs the per-block backstop on the state that the step reads, before its stages.
     fn backstop_step(&self) -> Result<(), StepError> {
         assert!(self.time.is_finite(), "the time reached is finite");
-        backstop(&self.state).map_err(|found| {
+        backstop::<P::Combination>(&self.state, &self.parameters).map_err(|refused| {
+            let (reason, rule) = match refused.fault {
+                Fault::NonFinite { .. } => {
+                    (StepReason::NonFinite, "NaN is always a bug (ADR-0005)")
+                }
+                Fault::Inadmissible(_) => (
+                    StepReason::Inadmissible,
+                    "the state is not admissible, and nothing changes it to admit it",
+                ),
+            };
             let message = format!(
-                "step {} at time {:e}, before its stages: {found}; NaN is always a bug \
-                 (ADR-0005)",
+                "step {} at time {:e}, before its stages: {refused}; {rule}",
                 self.steps.value(),
                 self.time,
             );
-            StepError { reason: StepReason::NonFinite, message: message.into() }
+            StepError { reason, message: message.into() }
         })
     }
 
@@ -1098,32 +1162,68 @@ fn scatter(rows: &mut RowsMut<'_, f64>, variable: VariableIndex, cell: CellPosit
     row[cell.along_x] = value;
 }
 
-/// The per-block backstop: the first value of a block's interior that is not finite.
-fn backstop(state: &Pool) -> Result<(), NonFinite> {
+/// The per-block backstop: the first cell of a block's interior that holds a value that is not
+/// finite, or, in a block whose values are all finite, whose state is not admissible under
+/// `parameters`, the system's in the global frame.
+fn backstop<C: Combination>(state: &Pool, parameters: &ParametersOf<C>) -> Result<(), Refused> {
     assert!(state.taken().value() > 0, "a run has a block");
     assert!(state.taken() <= state.capacity(), "no more blocks are taken than fit");
     for (block, contents) in state.blocks() {
         let layout = contents.layout();
-        let extents = layout.shape().extents();
         let rows = contents.state();
-        for (variable, position) in interior_rows(layout) {
-            let cells = interior_of(rows.row(variable, position), extents.row);
-            if all_finite(cells) {
-                continue;
-            }
-            let mut found = cells.iter().zip(interior(extents.row));
-            let (value, along_x) = found
-                .find(|(value, _)| !value.is_finite())
-                .expect("a row that is not all finite holds a value that is not finite");
+        let found =
+            non_finite(layout, rows).or_else(|| inadmissible::<C>(layout, rows, parameters));
+        if let Some((CellPosition { row, along_x }, fault)) = found {
+            let extents = layout.shape().extents();
             let cell = [
                 along_x.value() - extents.row.ghosts.value(),
-                position.along_y.value() - extents.along_y.ghosts.value(),
-                position.along_z.value() - extents.along_z.ghosts.value(),
+                row.along_y.value() - extents.along_y.ghosts.value(),
+                row.along_z.value() - extents.along_z.ghosts.value(),
             ];
-            return Err(NonFinite { block, variable, cell, value: *value });
+            let interior = [extents.row, extents.along_y, extents.along_z];
+            let inside =
+                cell.iter().zip(interior).all(|(offset, axis)| *offset < axis.interior.value());
+            assert!(inside, "the refused cell {cell:?} lies in the interior");
+            return Err(Refused { block, cell, fault });
         }
     }
     Ok(())
+}
+
+/// The first value of the interior of a block with `layout` and `rows` that is not finite, with its
+/// cell: the variables in order, each one's cells in memory order.
+fn non_finite(layout: BlockLayout, rows: Rows<'_, f64>) -> Option<(CellPosition, Fault)> {
+    let extent = layout.shape().extents().row;
+    assert_eq!(rows.shape(), layout.shape(), "the rows are the block's");
+    let mut positions = interior_rows(layout);
+    let (variable, row) = positions
+        .find(|(variable, row)| !all_finite(interior_of(rows.row(*variable, *row), extent)))?;
+    let cells = interior_of(rows.row(variable, row), extent);
+    let (value, along_x) = cells
+        .iter()
+        .zip(interior(extent))
+        .find(|(value, _)| !value.is_finite())
+        .expect("a row that is not all finite holds a value that is not finite");
+    Some((CellPosition { row, along_x }, Fault::NonFinite { variable, value: *value }))
+}
+
+/// The first cell, in memory order, of the interior of a block with `layout` and finite `rows`
+/// whose state is not admissible under `parameters`, with the variable that makes it so.
+fn inadmissible<C: Combination>(
+    layout: BlockLayout,
+    rows: Rows<'_, f64>,
+    parameters: &ParametersOf<C>,
+) -> Option<(CellPosition, Fault)> {
+    let extents = layout.shape().extents();
+    assert_eq!(rows.shape(), layout.shape(), "the rows are the block's");
+    assert_eq!(layout.variables(), SystemOf::<C>::COUNT, "the block holds the system's variables");
+    let mut cells = interior_positions(extents)
+        .flat_map(|row| interior(extents.row).map(move |along_x| CellPosition { row, along_x }));
+    cells.find_map(|cell| {
+        let conserved = SystemOf::<C>::conserved_load(|index| gather(rows, index, cell));
+        let found = SystemOf::<C>::inadmissible_variable(conserved, parameters)?;
+        Some((cell, Fault::Inadmissible(found)))
+    })
 }
 
 /// The equation system's parameters for the faces normal to one direction: in the global frame,
@@ -1190,7 +1290,7 @@ fn fluxes_compute<C: Combination>(
     );
     for ((_, block), (_, mut flux_block)) in state.blocks().zip(fluxes.blocks_mut()) {
         let mut primitive_rows = RowsMut::new(shape, count, primitive);
-        primitives_compute::<C>(block.state(), &mut primitive_rows, &frame.global);
+        primitives_compute::<C>(block.state(), &mut primitive_rows, frame);
         let mut faces = FaceStates {
             left: RowsMut::new(shape, count, left),
             right: RowsMut::new(shape, count, right),
@@ -1205,25 +1305,52 @@ fn fluxes_compute<C: Combination>(
     }
 }
 
-/// Writes the primitive variables of every cell of `state`, ghost cells included.
+/// The message of the assertion, once per row and in every build, that every cell of a row
+/// converted to an admissible state, so that a negative pressure that a stage leaves stops a
+/// release run too (ADR-20261215-1518).
+#[derive(Clone, Copy, Debug)]
+struct RowInadmissible {
+    /// The direction of the sweep that the row was converted for.
+    direction: Direction,
+    /// The row whose cells were converted, a ghost row included.
+    row: RowPosition,
+}
+
+impl fmt::Display for RowInadmissible {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { direction, row } = self;
+        write!(
+            f,
+            "a cell converted to a state that is not admissible in the {direction:?} sweep, row \
+             {row:?}, such as one of negative density or pressure; a checked build \
+             (`release-checked`) names the check",
+        )
+    }
+}
+
+/// Writes the primitive variables of every cell of `state`, ghost cells included, for the sweep of
+/// `frame`, and asserts once per row, in every build, that each cell's state is admissible.
 fn primitives_compute<C: Combination>(
     state: Rows<'_, f64>,
     primitive: &mut RowsMut<'_, f64>,
-    parameters: &ParametersOf<C>,
+    frame: &Frame<C>,
 ) {
     let extents = state.shape().extents();
     assert_eq!(primitive.shape(), state.shape(), "the primitive variables have the state's shape");
     let all = |extent: AxisExtent| 0..extent.interior.value() + 2 * extent.ghosts.value();
     for row in rows_of(RowSpans { along_y: all(extents.along_y), along_z: all(extents.along_z) }) {
+        let mut admissible = true;
         for along_x in all(extents.row).map(CellIndex::new) {
             let cell = CellPosition { row, along_x };
             let conserved = SystemOf::<C>::conserved_load(|index| gather(state, index, cell));
-            let converted = SystemOf::<C>::primitive_from_conserved(conserved, parameters);
+            let converted = SystemOf::<C>::primitive_from_conserved(conserved, &frame.global);
+            admissible &= SystemOf::<C>::is_admissible(converted, &frame.global);
             SystemOf::<C>::primitive_store(converted, |index, value| {
                 // #[gamma::skip(call_result.default, reason = "the call stays; its result is ()")]
                 scatter(primitive, index, cell, value);
             });
         }
+        assert!(admissible, "{}", RowInadmissible { direction: frame.direction, row });
     }
     assert_eq!(primitive.as_rows().shape(), state.shape(), "the shapes stay the same");
 }
@@ -1510,11 +1637,14 @@ mod tests {
     use base::rows::{RowPosition, VariableCount, VariableIndex};
     use kernels::advection::{Advection, AdvectionParameters, Scalar};
     use kernels::coordinates::{Cartesian, CellPosition};
-    use kernels::integrator::{FORWARD_EULER, Stage, Table};
+    use kernels::integrator::{FORWARD_EULER, SSP_RK2, Stage, Table};
     use kernels::limiter::{Differences, Limiter};
     use kernels::reconstruct::{DonorCell, FaceRow, Plm, Reconstruction};
     use kernels::riemann::{CheckedFlux, LocalLaxFriedrichs, RiemannSolver};
-    use kernels::system::{Direction, EquationSystem, SignalSpeeds, WaveSpeedBounds};
+    use kernels::system::{
+        AdmissibleStates, Direction, EquationSystem, InadmissibleVariable, SignalSpeeds,
+        WaveSpeedBounds,
+    };
     use mesh::block::BlockMut;
 
     use super::{
@@ -1572,7 +1702,8 @@ mod tests {
         KEY_VELOCITY_Z,
     ];
 
-    /// Linear advection whose initial averages are given cell by cell along the active axis.
+    /// Linear advection, or a test's system over its parameters, whose initial averages are given
+    /// cell by cell along the active axis.
     #[derive(Debug)]
     struct Profile<C> {
         /// The initial average of each interior cell, in order along the active axis.
@@ -1581,8 +1712,9 @@ mod tests {
         combination: PhantomData<C>,
     }
 
-    impl<C: Combination<System: EquationSystem<Parameters = AdvectionParameters>>> Problem
-        for Profile<C>
+    impl<C> Problem for Profile<C>
+    where
+        C: Combination<System: EquationSystem<Parameters = AdvectionParameters>>,
     {
         type Combination = C;
         type Settings = ();
@@ -1721,11 +1853,14 @@ mod tests {
     }
 
     /// Initialises `run` with the combination `C`, the initial `averages` and `overrides`.
-    fn init_with<C: Combination<System: EquationSystem<Parameters = AdvectionParameters>>>(
+    fn init_with<C>(
         run: Run,
         averages: &[f64],
         overrides: &[&str],
-    ) -> Result<Solver<Profile<C>>, InitError> {
+    ) -> Result<Solver<Profile<C>>, InitError>
+    where
+        C: Combination<System: EquationSystem<Parameters = AdvectionParameters>>,
+    {
         let text = run.text();
         assert!(schema_holds_solver_keys(&SCHEMA), "the test schema lists the solver keys");
         let input = Input { file: "run.toml", text: &text, overrides };
@@ -2056,6 +2191,198 @@ mod tests {
         }
     }
 
+    /// The largest value that [`Capped`] admits.
+    const ADMITTED_MAX: f64 = 2.5;
+
+    /// Linear advection that admits no state above [`ADMITTED_MAX`]. It stands in for a system with
+    /// states that are not admissible, such as those of negative pressure: the Euler equations
+    /// would fail the `debug_assert!`s of their conversion first, in the builds that tests run
+    /// in, so the row's assertion would not be reached. Its own conversion checks nothing. Its
+    /// signal speed for the time step is half of advection's, so that at ν = 1 a step moves the
+    /// data by two cells, which upwind does not keep within the range of its averages. The
+    /// bounds on the fan and the flux are advection's.
+    #[derive(Debug)]
+    struct Capped;
+
+    impl EquationSystem for Capped {
+        type Conserved = Scalar;
+        type Parameters = AdvectionParameters;
+        type Primitive = Scalar;
+
+        fn primitive_from_conserved(conserved: Scalar, _: &AdvectionParameters) -> Scalar {
+            conserved
+        }
+
+        fn conserved_from_primitive(primitive: Scalar, _: &AdvectionParameters) -> Scalar {
+            primitive
+        }
+
+        fn flux_physical(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+            Advection::flux_physical(primitive, parameters)
+        }
+
+        fn signal_speed_max(primitive: Scalar, parameters: &AdvectionParameters) -> f64 {
+            0.5 * Advection::signal_speed_max(primitive, parameters)
+        }
+    }
+
+    impl WaveSpeedBounds for Capped {
+        fn signal_speeds(
+            left: Scalar,
+            right: Scalar,
+            parameters: &AdvectionParameters,
+        ) -> SignalSpeeds {
+            Advection::signal_speeds(left, right, parameters)
+        }
+
+        fn signal_range(primitive: Scalar, parameters: &AdvectionParameters) -> SignalSpeeds {
+            Advection::signal_range(primitive, parameters)
+        }
+    }
+
+    impl AdmissibleStates for Capped {
+        fn is_admissible(primitive: Scalar, _: &AdvectionParameters) -> bool {
+            primitive.value <= ADMITTED_MAX
+        }
+
+        fn inadmissible_variable(
+            conserved: Scalar,
+            _: &AdvectionParameters,
+        ) -> Option<InadmissibleVariable> {
+            let refused = InadmissibleVariable { name: "u", value: conserved.value };
+            (conserved.value > ADMITTED_MAX).then_some(refused)
+        }
+    }
+
+    impl Variables for Capped {
+        const COUNT: VariableCount = <Advection as Variables>::COUNT;
+
+        fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
+            Advection::conserved_load(value)
+        }
+
+        fn primitive_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
+            Advection::primitive_load(value)
+        }
+
+        fn conserved_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, store: Write) {
+            Advection::conserved_store(state, store);
+        }
+
+        fn primitive_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, store: Write) {
+            Advection::primitive_store(state, store);
+        }
+    }
+
+    /// Donor cell, LLF and SSP-RK2 over [`Capped`].
+    #[derive(Debug)]
+    struct CappedHeun;
+
+    impl Combination for CappedHeun {
+        type Coordinates = Cartesian;
+        type Reconstruction = DonorCell;
+        type Riemann = LocalLaxFriedrichs;
+        type System = Capped;
+
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
+        /// The largest that a combination may declare: the test's stage must leave the range of its
+        /// averages.
+        const COURANT_MAX: f64 = 1.0;
+        const INTEGRATOR: Table = SSP_RK2;
+    }
+
+    /// The averages after one step along `direction` of the averages `low`, 2 `low`, `low` and
+    /// `low` with [`CappedHeun`] at a = 1 and ν = 1. The step is Δx / ½, so a stage moves each
+    /// average u of a cell whose upwind neighbour's is w to u − 2 (u − w) = 2w − u: the first stage
+    /// takes the four averages to `low`, 0, 3 `low` and `low`.
+    fn capped_step(direction: Direction, low: f64) -> Vec<f64> {
+        let run = Run { direction, cells: 4, speed: 1.0, courant: 1.0, end: 1.0 };
+        let initialised = init_with::<CappedHeun>(run, &[low, 2.0 * low, low, low], &[]);
+        let mut solver = initialised.expect("the backstop accepts the initial averages");
+        let step = solver.step(1.0).expect("the backstop accepts the state the step reads");
+        assert_eq!(step.to_bits(), 0.5_f64.to_bits(), "Δt = ν Δx / ½ = ½");
+        averages(&solver)
+    }
+
+    // Goal: a cell that a stage takes out of the admissible set stops the run in the next stage, at
+    // the conversion loop's assertion of its row, which runs in every build (ADR-20261215-1518),
+    // with a message that names the sweep and the row. A loop without that assertion takes the
+    // step, since the system's own conversion checks nothing. Method: at `low` = 1 every
+    // average that the step reads is at most 2, which the backstop accepts, and the first of
+    // SSP-RK2's two stages takes the third cell to 3, above 2.5. The row along x is the block's
+    // only one, at j = k = 0.
+    #[test]
+    #[should_panic(
+        expected = "a cell converted to a state that is not admissible in the AlongX sweep, row \
+                    RowPosition { along_y: CellIndex(0), along_z: CellIndex(0) }"
+    )]
+    fn a_cell_that_leaves_the_admissible_set_mid_step_stops_its_row() {
+        let averages = capped_step(Direction::AlongX, 1.0);
+        unreachable!("the step must panic, not give {averages:?}");
+    }
+
+    // Goal: the same in a sweep across rows, where the row named is the cell's own: the third along
+    // z, at k = 3 behind donor cell's one ghost cell.
+    #[test]
+    #[should_panic(
+        expected = "a cell converted to a state that is not admissible in the AlongZ sweep, row \
+                    RowPosition { along_y: CellIndex(0), along_z: CellIndex(3) }"
+    )]
+    fn a_cell_that_leaves_the_admissible_set_mid_step_stops_its_row_across_rows() {
+        let averages = capped_step(Direction::AlongZ, 1.0);
+        unreachable!("the step must panic, not give {averages:?}");
+    }
+
+    // Goal: the positive space. At `low` = ½ the first stage takes the third cell to 1.5 only,
+    // which is admissible, so the same step passes both stages' assertions. Method: its result,
+    // worked by hand: the first stage gives ½, 0, 1.5 and ½, and the second averages the start,
+    // ½, 1, ½ and ½, with 2w − u of that, ½, 1, −1.5 and 2.5.
+    #[test]
+    fn a_step_whose_stages_stay_admissible_passes_the_rows_assertions() {
+        for direction in Direction::ALL {
+            let stepped = capped_step(direction, 0.5);
+            assert_eq!(bits(&stepped), bits(&[0.5, 1.0, -0.5, 1.5]), "{direction:?}");
+        }
+    }
+
+    // Goal: the per-block backstop refuses a finite state that is not admissible, with its own
+    // reason and an error that names the block, the cell and the variable: in the initial
+    // conditions, in a checkpoint, and in the state that a step reads. Method: the value 3,
+    // above what [`Capped`] admits, in the third cell.
+    #[test]
+    fn the_backstop_refuses_a_state_that_is_not_admissible() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let named = "block 0: the u of interior cell (2, 0, 0) is 3";
+        let refused = init_with::<CappedHeun>(run, &[1.0, 2.0, 3.0, 1.0], &[]);
+        let initial = refused.expect_err("init refuses the initial conditions");
+        assert_eq!(initial.reason, InitReason::Inadmissible, "{}", initial.message);
+        assert!(initial.message.contains("conditions are not admissible"), "{}", initial.message);
+        assert!(initial.message.contains(named), "{}", initial.message);
+
+        let initialise = || init_with::<CappedHeun>(run, &[1.0, 2.0, 1.0, 1.0], &[]);
+        let mut restored = initialise().expect("the run initialises");
+        let blocks: [Box<[f64]>; 1] = [[1.0, 2.0, 3.0, 1.0].into()];
+        let restore = restored.restore(0.5, StepCount::new(3), &blocks);
+        let checkpoint = restore.expect_err("the checkpoint is refused");
+        assert_eq!(checkpoint.reason, InitReason::Inadmissible, "{}", checkpoint.message);
+        assert!(checkpoint.message.contains(named), "{}", checkpoint.message);
+
+        let mut solver = initialise().expect("the run initialises");
+        {
+            let (_, mut block) = solver.state.blocks_mut().next().expect("the run's block");
+            let origin = CellIndex::new(0);
+            let row = RowPosition { along_y: origin, along_z: origin };
+            let cell = CellPosition { row, along_x: CellIndex::new(1 + 2) };
+            scatter(block.state_mut(), VariableIndex::new(0), cell, 3.0);
+        }
+        let error = solver.step(1.0).expect_err("the step refuses the state it reads");
+        assert_eq!(error.reason, StepReason::Inadmissible, "{}", error.message);
+        assert!(error.message.contains(named), "{}", error.message);
+        assert!(error.message.contains("the state is not admissible"), "{}", error.message);
+        assert_eq!(solver.steps(), StepCount::new(0), "the failed step is not counted");
+    }
+
     /// Linear advection whose fan has no finite bounds at a face whose left state is above
     /// [`FLAGGED_ABOVE`]. It stands in for Euler where two streams collide too fast for an `f64`.
     #[derive(Clone, Copy, Debug)]
@@ -2098,6 +2425,19 @@ mod tests {
 
         fn signal_range(primitive: Scalar, parameters: &AdvectionParameters) -> SignalSpeeds {
             Advection::signal_range(primitive, parameters)
+        }
+    }
+
+    impl AdmissibleStates for TooFast {
+        fn is_admissible(primitive: Scalar, parameters: &AdvectionParameters) -> bool {
+            Advection::is_admissible(primitive, parameters)
+        }
+
+        fn inadmissible_variable(
+            conserved: Scalar,
+            parameters: &AdvectionParameters,
+        ) -> Option<InadmissibleVariable> {
+            Advection::inadmissible_variable(conserved, parameters)
         }
     }
 
