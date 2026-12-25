@@ -14,7 +14,7 @@ with a growing generic argument. A value past the bound is reported: the lint ha
 its drop is free of recursion. No ADR recorded the bound, which was 2,000.
 
 The task `lints-nightly-port` makes the dylint lints run on `apps/taskui` and `apps/viewer`, which
-use gpui. gpui's own types, such as `Window`, hold more than 2,000 types, so the lint made 100
+use gpui. gpui's own types, such as `Window`, hold more than 2,000 types, so the lint made 112
 reports there, on functions that mostly just borrow such a value. The apps cannot make gpui's types
 smaller.
 
@@ -57,8 +57,9 @@ changes.
 
 ## Evidence
 
-On 2026-12-25, on `nightly-2026-10-15`, over all targets of `apps/taskui` and `apps/viewer`:
+On 2026-12-25, on `nightly-2026-10-15`, over all targets of `apps/taskui` and `apps/viewer`,
+with `main` at 247121ca merged:
 
-- At 2,000, 100 reports name the limit: 51 in `taskui` and 49 in `viewer`.
+- At 2,000, the lint names the limit at 112 places: 51 in `taskui` and 61 in `viewer`.
 - At 5,000 and at 10,000, none does.
 - At 5,000, every UI case of the lints is still reported.
