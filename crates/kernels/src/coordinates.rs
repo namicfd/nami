@@ -386,9 +386,9 @@ mod tests {
         let (difference, time_step) = (0.37, 0.045);
         let mut others_differ = [false; 2];
         for (direction, length) in Direction::ALL.into_iter().zip(spacing) {
-            let source = CellSource { source: difference, time_step };
+            let balancing = CellSource { source: difference, time_step };
             let fluxes = CellFluxes { flux_low: 0.0, flux_high: difference, time_step };
-            let by_source = inexact.source_change(direction, cell, source);
+            let by_source = inexact.source_change(direction, cell, balancing);
             let by_fluxes = inexact.flux_change(direction, cell, fluxes);
             assert_eq!(by_source.change.to_bits(), by_fluxes.change.to_bits(), "{direction:?}");
             let others: [f64; 2] =

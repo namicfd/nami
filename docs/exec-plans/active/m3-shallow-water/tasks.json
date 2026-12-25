@@ -170,7 +170,7 @@
         "solver::time_loop::tests::a_failed_source_check_stops_its_row",
         "solver::time_loop::tests::a_combination_without_a_source_allocates_no_source_pool"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m3-hydrostatic",

@@ -3295,7 +3295,7 @@ mod tests {
         const PRESENT: bool = true;
 
         fn source(faces: CellFaces<Scalar>, _: &AdvectionParameters) -> CheckedSource<Scalar> {
-            let own = 0.5 * (faces.low.right.value + faces.high.left.value);
+            let own = f64::midpoint(faces.low.right.value, faces.high.left.value);
             CheckedSource { source: Scalar { value: -own }, checks_pass: own <= FLAGGED_ABOVE }
         }
     }
