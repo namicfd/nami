@@ -275,10 +275,10 @@ f(s) = 16z²(1 − z)² with z the fraction of s.
   slow shock on each side of a contact. So the exact solution is eight constant states and seven
   speeds. They are written into `reference` as constants, and a test holds each jump to the
   Rankine–Hugoniot conditions, each shock to its compression, and the speeds to their order. That
-  needs no iterative solver. The text of RJ that the planner read labels the fifth number E. It must
-  be the pressure: as an energy it would leave a negative one. Prototype, HLLD on 40 000 cells: the
-  densities between the waves are 1.4903, 1.4905, 1.6345, 1.4734, 1.309 and 1.309. The first two
-  are equal in the exact solution, as a rotational discontinuity does not change ρ.
+  needs no iterative solver. The text of RJ that the planner read calls 0.95 and 1 the energy E.
+  They must be the pressures: as an energy, 0.95 would leave a negative pressure. Prototype, HLLD on
+  40 000 cells: the densities between the waves are 1.4903, 1.4905, 1.6345, 1.4734, 1.309 and 1.309.
+  The first two are equal in the exact solution, as a rotational discontinuity does not change ρ.
 - **The Alfvén wave of finite amplitude.** B_⊥ = ½(cos φ, sin φ) with tan(φ/2) = f(s), so that the
   cosine and sine are rational; v_⊥ = −B_⊥/√ρ, v_x = ½, B_x = ρ = p = 1. |B| and p are constant, so
   the wave moves at v_x plus the Alfvén speed, 3/2, without changing, however large. It is exact,
@@ -286,7 +286,6 @@ f(s) = 16z²(1 − z)² with z the fraction of s.
 - **The seven linear waves** on ρ = 1, p = 3/5, B = (1, 3/2, 0), whose speeds are ½, 1 and 2, with
   GS08's eigenvectors (Eq. A.1 of the arXiv version), amplitude 10⁻⁶ and profile f. The entropy wave
   has v_x = 1.
-- **Uniform flow.**
 
 **In 2D and 3D:**
 
@@ -304,15 +303,15 @@ f(s) = 16z²(1 − z)² with z the fraction of s.
   axes (1, −1, 0)/√2 and (1, 1, −2)/√6.
 - **The field loop:** the vortex's B_θ with κ = 10⁻³, in a uniform flow (1, ½, 1). B_z must stay
   zero, which GS08 use as a test of the consistency of the edge fields with the fluxes.
-- **Every 1D problem,** embedded.
+- **Every 1D problem,** embedded, and **uniform flow.**
 
 ### Checks
 
 **In 1D** they are those of M2 on MHD's contract: finite, determinism, admissible, conservation,
-step rule, wave-speed bound, mirror, rotation, uniform flow, outflow, moved correctly, order and
-ceilings. The mirror changes the sign of v_x and B_x alone, which is a symmetry since −B solves the
-equations when B does. "Wave-speed bound" checks the reported speed of the cells against |v| + c_f
-from `reference`'s own formula. It says nothing on the fan.
+step rule, wave-speed bound, mirror, rotation, translation invariance, outflow, moved correctly,
+order and ceilings. The mirror changes the sign of v_x and B_x alone, which is a symmetry since −B
+solves the equations when B does. "Wave-speed bound" checks the reported speed of the cells against
+|v| + c_f from `reference`'s own formula. It says nothing on the fan.
 
 - **Test 2a:** moved correctly, and the position of each fast shock as M2 does it, from a window
   whose ends lie in constant states.
@@ -602,8 +601,8 @@ already, with one more value along their axis; the solver's writers use only cel
 ### m5-mhd-example
 
 The example `mhd`, with a configuration for each of its problems: a shock tube with free left and
-right states (RJ's test 2a, and Brio and Wu's without a reference), the vortex, the field loop, and
-the Alfvén wave in 3D.
+right states (RJ's test 2a, and their test 5a, which is Brio and Wu's with γ = 5/3 in place of 2,
+without a reference), the vortex, the field loop, and the Alfvén wave in 3D.
 
 - Tests through `solver::cli::execute`, on several blocks and threads: the vortex meets its row's
   public ceiling, and the 3D wave passes the public moved-correctly check.
@@ -620,8 +619,9 @@ Its plan will hold these, with what is known today:
   predictor of half a step and a corrector with PLM. The integrator's table then names a
   reconstruction per stage. It waits for CT, since its edge fields come at the half step.
 - **Benchmarks with stored data** (ADR-0042, point 5): Brio–Wu, Orszag–Tang, the rotor, the MHD
-  blast and the field loop, compared with pinned Athena++. They need a tool that makes the data and
-  its provenance, which does not exist yet.
+  blast and the field loop, compared with pinned Athena++. Brio and Wu's γ is 2, above what part 1
+  accepts, so part 2 either runs both codes at 5/3 or widens the range. They need a tool that makes
+  the data and its provenance, which does not exist yet.
 - **Linear waves in 3D against pinned Athena++** on a uniform grid with VL2, if question 4 is
   answered so. Its published thresholds belong to runs with static refinement, so nami can run those
   no earlier than M8.
