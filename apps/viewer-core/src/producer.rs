@@ -147,11 +147,6 @@ const PARTING_FASTEST: f64 = 4.375;
 /// factor of about 2¹³ from there.
 const SOUND_SHORTEST: f64 = 1.0 / 1_099_511_627_776.0;
 
-/// The narrowest piece of a cell that [`ShockTube`] lets the right rarefaction fill, 2⁻⁵⁰ of the
-/// domain. `reference::euler::exact` mirrors the ends of that piece about the jump, which rounds
-/// each by up to 3 · 2⁻⁵⁴, so it takes one below 3 · 2⁻⁵³ for empty at some places, and asserts.
-const PIECE_NARROWEST: f64 = 4.0 * f64::EPSILON;
-
 /// The axes, in the order of the mesh's arrays.
 const AXES: [Axis; 3] = [Axis::AlongX, Axis::AlongY, Axis::AlongZ];
 
@@ -388,22 +383,25 @@ impl Producer for ShockTube {
 }
 
 impl ShockTube {
-    /// Checks that at `time` the right rarefaction fills no piece of a cell that is narrower than
-    /// [`PIECE_NARROWEST`], but for none at all.
+    /// Checks that at `time` the right rarefaction fills no piece of a cell whose two ends round to
+    /// one place when they are mirrored about the jump. `reference::euler::exact` mirrors them so,
+    /// by the same operations, and asserts that the mirrored piece is not empty.
     fn refuse_sliver(&self, time: f64) -> anyhow::Result<()> {
         assert!(time >= 0.0, "the time was checked, got {time}");
-        let [tail, head] = self.right_wave.map(|speed| self.problem.origin + time * speed);
+        let origin = self.problem.origin;
+        let [tail, head] = self.right_wave.map(|speed| origin + time * speed);
         assert!(tail <= head, "the head of a wave runs ahead of its tail: {tail}, {head}");
+        let mirrored = |place: f64| origin - (place - origin);
         let count = f64::from(self.cells.value());
         for cell in self.cells.indices() {
-            let low = f64::from(cell.value()) / count;
-            let high = f64::from(cell.value() + 1) / count;
-            let width = math::min(high, head) - math::max(low, tail);
-            if width > 0.0 && width < PIECE_NARROWEST {
+            let start = math::max(f64::from(cell.value()) / count, tail);
+            let end = math::min(f64::from(cell.value() + 1) / count, head);
+            if start < end && mirrored(end) >= mirrored(start) {
                 bail!(
-                    "at t = {time:?} a rarefaction reaches into cell {} by {width:e} only, which \
-                     the exact solution cannot tell from rounding: ask for another time",
-                    cell.value()
+                    "at t = {time:?} the part of cell {} that a rarefaction fills, {:e} wide, is \
+                     lost to rounding in the exact solution: another time may do",
+                    cell.value(),
+                    end - start
                 );
             }
         }
@@ -1316,7 +1314,7 @@ mod tests {
         for time in (-512..512).map(|steps| 0.0625 + f64::from(steps) * step) {
             if let Err(error) = producer.averages("density", cells, time) {
                 let message = error.to_string();
-                assert!(message.contains("a rarefaction reaches into cell 3"), "{message}");
+                assert!(message.contains("the part of cell 3 that a rarefaction"), "{message}");
                 assert!(time < 0.0625, "the head has passed the edge at {time:?}");
                 refused += 1;
             }
