@@ -1,7 +1,8 @@
 //! Orchestration for nami: the control plane (`TIGER_STYLE.md`, Performance).
 //!
 //! What each module holds, and in which order it is built, is planned in
-//! `docs/exec-plans/active/m0-advection/plan.md`, for [`burgers`] in
+//! `docs/exec-plans/active/m0-advection/plan.md`, for [`advection`] in its task `m0-cli`, for
+//! [`burgers`] in
 //! `docs/exec-plans/active/m1-burgers/plan.md`, task `m1-example`, for [`euler`] in
 //! `docs/exec-plans/active/m2-euler/plan.md`, task `m2-example`, and for [`shallow`] in
 //! `docs/exec-plans/active/m3-shallow-water/plan.md`, task `m3-example`.
@@ -13,6 +14,7 @@
 )]
 #![doc(test(attr(deny(warnings))))]
 
+pub mod advection;
 pub mod build_fields;
 pub mod burgers;
 pub mod cast;

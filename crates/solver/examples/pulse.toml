@@ -1,0 +1,41 @@
+# A square pulse that crosses the periodic domain once, for the example `advection`. Its
+# documentation (crates/solver/examples/advection.rs) explains the keys. From the root of the
+# checkout:
+#
+#   bazel/bazel.sh run --config=release //crates/solver:advection_example -- \
+#     run crates/solver/examples/pulse.toml
+
+[mesh]
+cells_x = 256
+cells_y = 1
+cells_z = 1
+boundary = "periodic"
+
+[time]
+courant = 0.45
+end = 1.0
+
+[memory]
+budget_bytes = 1048576
+
+[run]
+directory = "runs/pulse"
+
+[output.restart]
+kind = "checkpoint"
+time_interval = 0.05
+
+[output.log]
+kind = "scalars"
+step_interval = 1
+
+[scheme]
+reconstruction = "PLM MC"
+riemann_solver = "LLF"
+integrator = "SSP-RK2"
+
+[advection]
+speed = 1.0
+profile = "pulse"
+pulse_start = 0.3
+pulse_end = 0.45

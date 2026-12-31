@@ -22,13 +22,15 @@ exports_files([
 ])
 
 # What a checkout holds besides the sources and the documents, and never a test input: git's
-# directory, worktrees, the machine-local Bazel settings and the outputs of cargo and mutants.
+# directory, worktrees, the machine-local Bazel settings and the outputs of cargo, of mutants and
+# of the examples' runs.
 NOT_CHECKED_IN = [
     ".git",
     ".claude/worktrees/**",
     ".bazelrc.local",
     "target/**",
     "tools-local/**",
+    "runs/**",
     "mutants.out*/**",
 ]
 

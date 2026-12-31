@@ -2,53 +2,32 @@
 //! ADR-0041).
 //!
 //! The problem, its keys and its profiles live in the library, in `solver::burgers`, so that its
-//! tests run the same problem (`crates/solver/tests/burgers_example.rs`). Run it with
-//! `cargo run --locked --example burgers -- run <config>`, or `check <config>`, and a
-//! configuration such as:
+//! tests run the same problem (`crates/solver/tests/burgers_example.rs`).
 //!
-//! ```toml
-//! [mesh]
-//! cells_x = 64
-//! cells_y = 1
-//! cells_z = 1
-//! boundary = "periodic"
+//! `crates/solver/examples/rarefaction.toml` is a configuration of a transonic rarefaction. From
+//! the root of the checkout, this runs it:
 //!
-//! [time]
-//! courant = 0.3
-//! end = 0.25
-//!
-//! [memory]
-//! budget_bytes = 1048576
-//!
-//! [run]
-//! directory = "burgers-run"
-//!
-//! [output.restart]
-//! kind = "checkpoint"
-//! time_interval = 0.125
-//!
-//! [output.log]
-//! kind = "scalars"
-//! step_interval = 1
-//!
-//! [scheme]
-//! reconstruction = "donor cell"
-//! riemann_solver = "exact"
-//! integrator = "forward Euler"
-//!
-//! [burgers]
-//! profile = "riemann"
-//! offset = 1.0
-//! bump = 0.5
-//! state_a = -1.0
-//! state_b = 1.0
+//! ```sh
+//! bazel/bazel.sh run --config=release //crates/solver:burgers_example -- \
+//!   run crates/solver/examples/rarefaction.toml
 //! ```
 //!
-//! It writes the checkpoints `burgers-run/restart/000000.ndf` to `000002.ndf` and the totals of
-//! every step to `burgers-run/log.jsonl`.
+//! It writes checkpoints to `runs/rarefaction/restart/`, from `000000.ndf` on, and the totals of
+//! every step to `runs/rarefaction/log.jsonl`. `check` in the place of `run` only checks the
+//! configuration.
 //!
-//! The profile `riemann` starts from `state_a` on [0, ½) and `state_b` on [½, 1); the one above
-//! opens a transonic rarefaction at ½. The profile `smooth` starts from
+//! `--set key=value` changes a value for one run. This one compares another scheme with the exact
+//! Riemann solver, in a directory of its own, and the viewer overlays the two:
+//!
+//! ```sh
+//! bazel/bazel.sh run --config=release //crates/solver:burgers_example -- \
+//!   run crates/solver/examples/rarefaction.toml \
+//!   --set 'scheme.riemann_solver="LLF"' --set 'run.directory="runs/rarefaction_llf"'
+//! bazel/bazel.sh run --config=release //apps/viewer -- open runs/rarefaction runs/rarefaction_llf
+//! ```
+//!
+//! The profile `riemann` starts from `state_a` on [0, ½) and `state_b` on [½, 1); that of
+//! `rarefaction.toml` opens a transonic rarefaction at ½. The profile `smooth` starts from
 //! `offset` + `bump` · 16 x² (1 − x)². The keys have no default, so a configuration gives the
 //! values of both.
 //!

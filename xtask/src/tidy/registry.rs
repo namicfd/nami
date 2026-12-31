@@ -424,7 +424,7 @@ pub const RULES: &[Rule] = &[
                  found. It reads a raw macro name (`r#env!`) as the plain one, reports every \
                  `include!` whatever its argument, and otherwise looks at the first argument \
                  when that is a string literal, raw strings included. The walk skips the \
-                 root's `.git/`, `target/`, `docs/`, `.claude/` and `.bazel/`, \
+                 root's `.git/`, `target/`, `docs/`, `.claude/`, `.bazel/` and `runs/`, \
                  `lints/target/`, tidy's fixtures (`xtask/fixtures/`), and every nested \
                  checkout, a directory that \
                  holds a `.git` file or directory; any other directory is read, such as a \
@@ -538,8 +538,8 @@ pub const RULES: &[Rule] = &[
                  `docs/`, `.claude/` and tidy's fixtures included, but the root's `.git/` \
                  or `.git` file and, unless git tracks the file, nested checkouts and the paths \
                  that the root's `.gitignore` names: `target/`, \
-                 `lints/target/`, `.bazel/`, `.claude/worktrees/`, `tools-local/` and \
-                 `.bazelrc.local` at the root, and `.DS_Store` anywhere. Any of the three \
+                 `lints/target/`, `.bazel/`, `.claude/worktrees/`, `tools-local/`, `runs/` \
+                 and `.bazelrc.local` at the root, and `.DS_Store` anywhere. Any of the three \
                  executable bits counts. Its code is core, in `xtask/src/tidy.rs`, since a \
                  workspace case sets no mode.",
         reference: "TIGER_STYLE.md, Tooling",

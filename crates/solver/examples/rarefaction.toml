@@ -1,0 +1,42 @@
+# A transonic rarefaction, and a shock at rest across the periodic wrap, for the example
+# `burgers`. Its documentation (crates/solver/examples/burgers.rs) explains the keys. From the
+# root of the checkout:
+#
+#   bazel/bazel.sh run --config=release //crates/solver:burgers_example -- \
+#     run crates/solver/examples/rarefaction.toml
+
+[mesh]
+cells_x = 256
+cells_y = 1
+cells_z = 1
+boundary = "periodic"
+
+[time]
+courant = 0.3
+end = 0.25
+
+[memory]
+budget_bytes = 1048576
+
+[run]
+directory = "runs/rarefaction"
+
+[output.restart]
+kind = "checkpoint"
+time_interval = 0.0125
+
+[output.log]
+kind = "scalars"
+step_interval = 1
+
+[scheme]
+reconstruction = "donor cell"
+riemann_solver = "exact"
+integrator = "forward Euler"
+
+[burgers]
+profile = "riemann"
+offset = 1.0
+bump = 0.5
+state_a = -1.0
+state_b = 1.0
