@@ -99,7 +99,7 @@
         "mesh::ghost::tests::a_layer_packed_and_unpacked_equals_a_direct_copy",
         "mesh::ghost::tests::an_outflow_face_fills_in_the_turn_of_its_axis"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m4-team",
