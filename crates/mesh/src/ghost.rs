@@ -860,9 +860,10 @@ mod tests {
     }
 
     /// `blocks` in an order that a fixed linear congruential sequence draws (Fisher and Yates).
+    /// Its seed is one that moves every block of each domain of `SPLITS`.
     fn shuffled(blocks: &[BlockNumber]) -> Vec<BlockNumber> {
         let mut order = blocks.to_vec();
-        let mut generator = 38_u64;
+        let mut generator = 116_u64;
         for last in (1..order.len()).rev() {
             generator = generator.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             let choices = u64::try_from(last + 1).unwrap();
@@ -888,17 +889,17 @@ mod tests {
     // Goal: the ghost cells do not depend on the order in which the blocks are processed
     // (ADR-0038, point 6). Method: the exchange walks a pool in the order of its slots, so the
     // blocks take the slots once in the tree's order and once in an order shuffled from a fixed
-    // seed, for each domain of `SPLITS`, periodic and with outflow. Each block ends with the same
-    // bits, which are those of one block over the domain.
+    // seed, in which every block has another slot, for each domain of `SPLITS`, periodic and with
+    // outflow. Each block ends with the same bits, which are those of one block over the domain.
     #[test]
     fn a_shuffled_block_order_fills_the_same_bits() {
-        let mut moved = 0;
         for (domain, block) in SPLITS {
             for topology in [Topology::Periodic, Topology::Bounded] {
                 let tree = tree(domain, block, topology);
                 let blocks = every_block(&tree);
                 let order = shuffled(&blocks);
-                moved += order.iter().zip(&blocks).filter(|(left, right)| left != right).count();
+                let moved = order.iter().zip(&blocks).all(|(left, right)| left != right);
+                assert!(moved, "the shuffle moves every block: {order:?}");
                 let mut in_order = numbered_pool(&tree, &blocks);
                 let mut in_disorder = numbered_pool(&tree, &order);
                 exchange_all(&tree, &mut in_order, &blocks);
@@ -908,7 +909,6 @@ mod tests {
                 assert_eq!(bits_by_number(&in_disorder, &order), expected, "{:?}", tree.grid());
             }
         }
-        assert!(moved > 52, "the shuffle moves most of the 104 blocks, not {moved}");
     }
 
     /// The value that a copy without a slice gives `position` of a block of `layout`: that of
