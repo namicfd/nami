@@ -38,7 +38,9 @@
 //! constants too. Those of the signal speeds bound the speed along one axis, whichever it is; that
 //! of the step rule holds for the least step over the axes, since a minimum does not round; and
 //! that of the bed counts the combinations of registers, which are the same. Of PLM's conservation
-//! and of the lake at rest the docs of the `MULTI_AXIS_*` constants and of the lake's say it.
+//! and of the lake at rest the docs of the `MULTI_AXIS_*` constants and of the lake's say it. The
+//! `VORTEX_*` and `OBLIQUE_*` constants serve the moving vortex and the oblique waves
+//! (`crate::multi_axis::exact`).
 //!
 //! Notation: ε is `f64::EPSILON` (2⁻⁵²) and u = ε/2 is the unit round-off, the largest relative
 //! error of one rounding. ν is the Courant number, t the end time. FVM is R. J. `LeVeque`'s
@@ -951,6 +953,113 @@ pub const MULTI_AXIS_CONSERVATION_CONSTANT_EULER: f64 = 40.0;
 /// has the source of one axis, and that constant covers it.
 pub const MULTI_AXIS_CONSERVATION_CONSTANT_SHALLOW_WATER: f64 = 16.0;
 
+/// How much the averages of the vortex may change when the quadrature's nodes are doubled: at most
+/// this share of the smallest error that a control has on the same grid (the M4 plan,
+/// `m4-reference-vortex`).
+///
+/// A chosen bound: it leaves the measured ceilings and the error ratios three digits that do not
+/// depend on the quadrature, where [`ERROR_CEILING_FACTOR`] leaves them half.
+pub const VORTEX_QUADRATURE_SHARE: f64 = 1.0e-3;
+
+/// The residual of the balance laws on the vortex, over a cell of width ⅛ and an interval of ⅛ in
+/// time, per volume of the cell: at most this, for each conserved variable.
+///
+/// The residual is Ū(t + ⅛) − Ū(t) + Σₐ (F̄ₐ,high − F̄ₐ,low), as Δt/Δx = 1, of means over the cell
+/// and over its faces and the interval. For cells inside r < R it is that of polynomials, so two
+/// errors are left:
+///
+/// - **the quadrature's,** below 3 · 10⁻¹⁵ in all. Each mean takes the rule of eight nodes, exact
+///   to degree 15, on 8 parts along each of its two directions. Within ¼ of a part's middle, along
+///   one coordinate or the time made complex, |B| ≤ 3½, and no variable or flux passes 10⁸. By
+///   Taylor's series the rule misses the mean over a part of half-width 1/128 by at most 2 · 10⁸
+///   (1/32)¹⁶/(1 − 1/32) < 1.8 · 10⁻¹⁶, for each direction of each of six means;
+/// - **the rounding's.** A node's offset from the centre errs by at most 4u along each axis. The
+///   largest and steepest flux is (E + p)u, at most 8.8 and with a gradient of at most 71, by the
+///   product rule from the largest gradients of ρ, p, u and v, so a flux errs by at most 2 · 4 · 71
+///   u, and by its own roundings, at most 20u of 8.8. The shares add up to 1 within 4u, and the
+///   compensated sum adds 2u. So the four means of a flux err by less than 800u each, and the two
+///   of a variable by less.
+///
+/// 6 · 800 u = 2400 ε, rounded up to a power of 2. A flux with the wrong γ or half the gravity
+/// leaves more than 10⁹ times this in some cell.
+pub const VORTEX_BALANCE_ROUNDING: f64 = 4096.0 * f64::EPSILON;
+
+/// How far the error of a scheme on the vortex in the plane (z, x) may lie from that in (x, y), as
+/// a share of it, at N = 32.
+///
+/// The two runs solve the same problem, turned. A correct scheme adds the differences along the
+/// axes in the order x, y, z in both, so only the order of the sums differs, and the averages by
+/// round-off: some 150 stages, each of some 10 ε of values below 8, are below 3 · 10⁻¹², where the
+/// smallest error of a control is 8 · 10⁻³. The share of that is below 10⁻⁹. A scheme that takes
+/// full steps along the axes x, y, z in turn has another error in each plane, since (z, x) turned
+/// into (x, y) takes them in the other order. Measured once, with donor cell and PLM for Euler,
+/// each limiter, integrator and flux: the two errors differ by at least 3.4 · 10⁻³ of the one in
+/// (x, y), and by at least 1.3 · 10⁻² if the scheme takes the axes in turn in (z, x) alone. 10⁻³
+/// separates them from round-off. `a_control_split_by_axis_fails_the_order` of
+/// `crate::multi_axis` holds that donor cell with LLF, split in (z, x) alone, fails it.
+pub const VORTEX_PLANE_SHARE: f64 = 1.0e-3;
+
+/// The rounding of the averages of an oblique wave over the cells of a grid with N cells along each
+/// of its d axes: each average of f is within this · `N^d` ε of the exact one, f = 16z² (1 − z)².
+///
+/// An average is 8/15 plus `N^d` times a d-th difference of P (`crate::multi_axis`), at the sums of
+/// whole multiples of 1/N and a shift that is a multiple of 1/16, so the fractions z are exact. P
+/// is 8/15 B₆(z) in 2D and 8/105 B₇(z) in 3D, by Horner's rule: every partial value is at most 3½,
+/// and the roundings of all of them keep B₆ within 12u and B₇ within 17u, so P within 7.5u and
+/// 1.5u. The weights of the difference add up to 4 in 2D and to 8 in 3D in magnitude, so it errs by
+/// at most 30u or 12u. With `N^d` that is at most 15 `N^d` ε, and the sum with 8/15 adds less than
+/// ε. 16 covers both.
+///
+/// On the largest grids, N = 128 in 2D and N = 32 in 3D, that is 5.8 · 10⁻¹¹ and 1.2 · 10⁻¹⁰. Times
+/// the wave's amplitude over the variables, it is below 10⁻⁵ of the smallest error of a control.
+pub const OBLIQUE_AVERAGE_ROUNDING: f64 = 16.0;
+
+/// The leading term of Fromm's L1 error with SSP-RK2 on Euler's oblique wave in 2D at t = ⅛, summed
+/// over the conserved variables, as the coefficient of Δx² (`crate::multi_axis`).
+///
+/// The error is about this · Δx² with each flux. It anchors the unsplit controls that the field
+/// `vortex` of [`ERROR_CEILINGS_EULER_PLM`] is measured from (ADR-20261215-2128, rule 3).
+///
+/// The wave is ρ = 1 + ⅛ f(x + y − 3t/2) at the uniform velocity (1, ½) and p = 1/γ. The scheme
+/// keeps the velocity and p uniform, so it advects ρ. Along the axis a, Fromm's scheme leaves the
+/// spatial error uₐ Δx²/12 f‴ per unit of time, as in [`FROMM_ERROR_COEFFICIENT_SSP_RK2`], and
+/// every derivative of f along an axis is the same, so the two add up to (u + v) Δx²/12 f‴. In the
+/// unsplit scheme SSP-RK2 leaves (u + v) Δx² μ²/6 f‴, with μ = (u + v) Δt/Δx the Courant number of
+/// the sum. The step is ν Δx/2 with ν = 9/40, since the largest |u| + c is 1 + 1, so μ = 3/2 ·
+/// 9/80 = 0.16875. ‖f‴‖₁ is [`SMOOTH_THIRD_DERIVATIVE_L1_NORM`].
+///
+/// The amplitude is ⅛ in ρ and ρu, 1/16 in ρv, and ½ · 5/4 · ⅛ = 5/64 in E, 25/64 in all. So the
+/// term is ⅛ · 3/2 · 96 · 25/64 (1/12 + μ²/6), rounded to nine decimals.
+///
+/// The controls of both systems, with every flux and both integrators, measure 0.95 to 1.29 of
+/// their terms at N = 32 and 0.97 to 1.13 at N = 64, which
+/// `the_oblique_fromm_controls_match_their_leading_terms` holds within [`ERROR_CEILING_FACTOR`],
+/// and 0.98 to 1.05 at N = 128, measured once.
+pub const OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK2: f64 = 0.619_308_472;
+
+/// The leading term of Fromm's L1 error with SSP-RK3 on Euler's oblique wave in 2D at t = ⅛, as the
+/// coefficient of Δx².
+///
+/// As [`OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK2`], but SSP-RK3's time error is of a higher
+/// order, which leaves the spatial term, ⅛ · 3/2 · 96 · 25/64 / 12 = 75/128, exactly.
+pub const OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK3: f64 = 0.585_937_5;
+
+/// The leading term of Fromm's L1 error with SSP-RK2 on the oblique wave of the shallow water
+/// equations at t = ⅛, as [`OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK2`] is Euler's.
+///
+/// The wave is the velocity (½, ½) + ⅛ f(x + y − t) (1, −1) at h = 1/g over a flat bed. u + v is
+/// uniform, so nothing flows together: h stays, and u and v are advected along the diagonal at the
+/// speed u + v = 1. The largest |u| + c is ⅝ + 1, so μ = 9/40 / (13/8) = 9/65. hu and hv have the
+/// amplitude ⅛/g each. So the term is ⅛ · 96 · ¼/g (1/12 + μ²/6), rounded to nine decimals.
+pub const OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK2: f64 = 0.026_488_347;
+
+/// The leading term of Fromm's L1 error with SSP-RK3 on the oblique wave of the shallow water
+/// equations at t = ⅛, as the coefficient of Δx².
+///
+/// It is the spatial term of [`OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK2`] alone, ¼/g,
+/// rounded to nine decimals.
+pub const OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK3: f64 = 0.025_510_204;
+
 /// One unit in the last digit of the star states and wave speeds that anchor the exact Riemann
 /// solver of the shallow water equations (`crate::shallow_water`), printed to four decimals.
 ///
@@ -1230,8 +1339,8 @@ pub const SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2: f64 = 0.106_632_6
 /// The controls measure 1.00 to 1.13 of it.
 pub const SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK3: f64 = 0.102_040_816;
 
-/// The measured error ceilings of one shallow water PLM row on the four smooth solutions, each as
-/// the coefficient of Δx².
+/// The measured error ceilings of one shallow water PLM row on the four smooth solutions and on the
+/// vortex, each as the coefficient of Δx².
 #[derive(Clone, Copy, Debug)]
 pub struct ShallowWaterCeilings {
     /// The row's limiter.
@@ -1248,13 +1357,16 @@ pub struct ShallowWaterCeilings {
     pub steady: f64,
     /// The ceiling on the wave on a slope, over its window.
     pub slope: f64,
+    /// The ceiling on the moving vortex in 2D.
+    pub vortex: f64,
 }
 
 /// The error ceilings of the 12 shallow water PLM rows on the four smooth solutions at their end
-/// times, t = ⅛ for the wave on a slope and ¼ for the others, as coefficients of Δx².
+/// times, t = ⅛ for the wave on a slope and ¼ for the others, and on the vortex, as coefficients of
+/// Δx².
 ///
-/// Every L1 error on N = 64, 128 and 256, summed over the four variables and, on the slope, over
-/// the cells of the window, is at most its coefficient · Δx².
+/// Every L1 error on the four on N = 64, 128 and 256, summed over the four variables and, on the
+/// slope, over the cells of the window, is at most its coefficient · Δx².
 ///
 /// Measured, as [`ERROR_CEILING_PLM_MINMOD_SSP_RK2`] is for advection (ADR-20261215-2128):
 /// [`ERROR_CEILING_FACTOR`] times the largest error · N² of `reference`'s own PLM control with the
@@ -1266,27 +1378,36 @@ pub struct ShallowWaterCeilings {
 /// source, which is zero there. No derived term is known for the simple wave, the steady flow or
 /// the wave on a slope.
 ///
+/// **The vortex.** The field `vortex` is that of the moving vortex in 2D at t = ⅛, for the errors
+/// on N × N cells with N = 32, 64 and 128 (the ADR's point 6), at the Courant number
+/// [`MULTI_AXIS_COURANT_SHARE`] of the limit for two axes, 9/40. Its controls are those of
+/// `crate::multi_axis`, unsplit and written independently of `kernels` too. With Fromm's slope
+/// the same code is held to [`OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK2`] and its like
+/// on the oblique wave, with each flux. No derived term is known for the vortex.
+///
 /// The controls' largest errors · N² were:
 ///
-/// | Limiter | Solver | Integrator | Shear wave | Simple wave | Steady flow | Slope |
-/// |---|---|---|---|---|---|---|
-/// | minmod | LLF | SSP-RK2 | 2.1626 | 1.0295 | 0.1070 | 0.2772 |
-/// | minmod | LLF | SSP-RK3 | 2.1613 | 0.9957 | 0.1070 | 0.2675 |
-/// | minmod | HLLE | SSP-RK2 | 1.4537 | 1.0295 | 0.0651 | 0.2772 |
-/// | minmod | HLLE | SSP-RK3 | 1.4524 | 0.9957 | 0.0651 | 0.2674 |
-/// | van Leer | LLF | SSP-RK2 | 0.6119 | 0.4473 | 0.0223 | 0.1312 |
-/// | van Leer | LLF | SSP-RK3 | 0.6069 | 0.3899 | 0.0222 | 0.1111 |
-/// | van Leer | HLLE | SSP-RK2 | 0.4653 | 0.4473 | 0.0153 | 0.1312 |
-/// | van Leer | HLLE | SSP-RK3 | 0.4602 | 0.3899 | 0.0153 | 0.1111 |
-/// | MC | LLF | SSP-RK2 | 0.2592 | 0.3357 | 0.0088 | 0.1008 |
-/// | MC | LLF | SSP-RK3 | 0.2538 | 0.2644 | 0.0088 | 0.0817 |
-/// | MC | HLLE | SSP-RK2 | 0.2481 | 0.3331 | 0.0087 | 0.1008 |
-/// | MC | HLLE | SSP-RK3 | 0.2436 | 0.2643 | 0.0086 | 0.0817 |
+/// | Limiter | Solver | Integrator | Shear wave | Simple wave | Steady flow | Slope | Vortex |
+/// |---|---|---|---|---|---|---|---|
+/// | minmod | LLF | SSP-RK2 | 2.1626 | 1.0295 | 0.1070 | 0.2772 | 2.4001 |
+/// | minmod | LLF | SSP-RK3 | 2.1613 | 0.9957 | 0.1070 | 0.2675 | 2.3995 |
+/// | minmod | HLLE | SSP-RK2 | 1.4537 | 1.0295 | 0.0651 | 0.2772 | 1.5356 |
+/// | minmod | HLLE | SSP-RK3 | 1.4524 | 0.9957 | 0.0651 | 0.2674 | 1.5351 |
+/// | van Leer | LLF | SSP-RK2 | 0.6119 | 0.4473 | 0.0223 | 0.1312 | 0.7671 |
+/// | van Leer | LLF | SSP-RK3 | 0.6069 | 0.3899 | 0.0222 | 0.1111 | 0.7655 |
+/// | van Leer | HLLE | SSP-RK2 | 0.4653 | 0.4473 | 0.0153 | 0.1312 | 0.5796 |
+/// | van Leer | HLLE | SSP-RK3 | 0.4602 | 0.3899 | 0.0153 | 0.1111 | 0.5778 |
+/// | MC | LLF | SSP-RK2 | 0.2592 | 0.3357 | 0.0088 | 0.1008 | 0.4736 |
+/// | MC | LLF | SSP-RK3 | 0.2538 | 0.2644 | 0.0088 | 0.0817 | 0.4720 |
+/// | MC | HLLE | SSP-RK2 | 0.2481 | 0.3331 | 0.0087 | 0.1008 | 0.3998 |
+/// | MC | HLLE | SSP-RK3 | 0.2436 | 0.2643 | 0.0086 | 0.0817 | 0.3974 |
 ///
 /// Provenance: measured on 2026-12-25, and re-measured on every run by
 /// `the_shallow_water_measured_ceilings_match_their_controls` and
 /// `the_measured_ceilings_over_a_bed_match_their_controls`, which fail if a control's error moves a
-/// rounded value.
+/// rounded value; the vortex's on 2026-12-31, and re-measured by
+/// `the_vortex_ceilings_match_their_controls` and, on every grid, by
+/// `every_vortex_control_passes_every_check_of_its_properties` of `crate::multi_axis`.
 pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
     ShallowWaterCeilings {
         limiter: Limiter::Minmod,
@@ -1296,6 +1417,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 1.545,
         steady: 0.161,
         slope: 0.416,
+        vortex: 3.601,
     },
     ShallowWaterCeilings {
         limiter: Limiter::Minmod,
@@ -1305,6 +1427,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 1.494,
         steady: 0.161,
         slope: 0.402,
+        vortex: 3.600,
     },
     ShallowWaterCeilings {
         limiter: Limiter::Minmod,
@@ -1314,6 +1437,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 1.545,
         steady: 0.098,
         slope: 0.416,
+        vortex: 2.304,
     },
     ShallowWaterCeilings {
         limiter: Limiter::Minmod,
@@ -1323,6 +1447,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 1.494,
         steady: 0.098,
         slope: 0.402,
+        vortex: 2.303,
     },
     ShallowWaterCeilings {
         limiter: Limiter::VanLeer,
@@ -1332,6 +1457,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 0.671,
         steady: 0.034,
         slope: 0.197,
+        vortex: 1.151,
     },
     ShallowWaterCeilings {
         limiter: Limiter::VanLeer,
@@ -1341,6 +1467,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 0.585,
         steady: 0.034,
         slope: 0.167,
+        vortex: 1.149,
     },
     ShallowWaterCeilings {
         limiter: Limiter::VanLeer,
@@ -1350,6 +1477,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 0.671,
         steady: 0.023,
         slope: 0.197,
+        vortex: 0.870,
     },
     ShallowWaterCeilings {
         limiter: Limiter::VanLeer,
@@ -1359,6 +1487,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 0.585,
         steady: 0.023,
         slope: 0.167,
+        vortex: 0.867,
     },
     ShallowWaterCeilings {
         limiter: Limiter::MonotonizedCentral,
@@ -1368,6 +1497,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 0.504,
         steady: 0.014,
         slope: 0.152,
+        vortex: 0.711,
     },
     ShallowWaterCeilings {
         limiter: Limiter::MonotonizedCentral,
@@ -1377,6 +1507,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 0.397,
         steady: 0.014,
         slope: 0.123,
+        vortex: 0.709,
     },
     ShallowWaterCeilings {
         limiter: Limiter::MonotonizedCentral,
@@ -1386,6 +1517,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 0.5,
         steady: 0.013,
         slope: 0.152,
+        vortex: 0.600,
     },
     ShallowWaterCeilings {
         limiter: Limiter::MonotonizedCentral,
@@ -1395,6 +1527,7 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         simple: 0.397,
         steady: 0.013,
         slope: 0.123,
+        vortex: 0.597,
     },
 ];
 
@@ -1435,9 +1568,10 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
 pub const EULER_EXACT_AVERAGE_ROUNDING: f64 = 256.0;
 
 /// The largest ratio of a scheme's L1 distance to the exact averages over the initial averages'
-/// that the moved-correctly check of an Euler Riemann problem admits (`crate::euler`).
+/// that a moved-correctly check of Euler admits.
 ///
-/// Both distances are summed over the five conserved variables.
+/// The checks are those of a Riemann problem (`crate::euler`) and of the oblique wave in 3D
+/// (`crate::multi_axis`). Both distances are summed over the five conserved variables.
 ///
 /// A no-op has ratio 1. A consistent scheme smears each wave over some cells, so its distance falls
 /// as N grows. `reference`'s donor-cell controls measure at most 0.215 (LLF on sheared
@@ -1451,6 +1585,9 @@ pub const EULER_EXACT_AVERAGE_ROUNDING: f64 = 256.0;
 /// on sheared Sod at 0.350 at most, measured once and held by no test, and passes the shock
 /// position, outflow and the generic checks too. The shear wave (`crate::euler::smooth`) judges
 /// them: such a scheme fails its observed order.
+///
+/// On the oblique wave at N = 32, the prototype of the M4 plan (The references) is at 0.014 for a
+/// correct scheme, and at 0.27 for one that skips y or z, which passes.
 pub const EULER_MOVED_CORRECTLY_RATIO: f64 = 0.5;
 
 /// The largest distance, in cells, between an isolated shock's position as the integrals of ρ, ρu
@@ -1629,8 +1766,8 @@ pub const EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2: f64 = 2.712_423_049;
 /// order, which leaves the spatial term, (5/2)(¼)(48)/12 = 5/2.
 pub const EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK3: f64 = 2.5;
 
-/// The measured error ceilings of one Euler PLM row on the three smooth waves, each as the
-/// coefficient of Δx².
+/// The measured error ceilings of one Euler PLM row on the three smooth waves and on the vortex,
+/// each as the coefficient of Δx².
 #[derive(Clone, Copy, Debug)]
 pub struct EulerCeilings {
     /// The row's limiter.
@@ -1645,13 +1782,15 @@ pub struct EulerCeilings {
     pub shear: f64,
     /// The ceiling on the simple wave.
     pub simple: f64,
+    /// The ceiling on the moving vortex in 2D.
+    pub vortex: f64,
 }
 
-/// The error ceilings of the 18 Euler PLM rows on the smooth waves at t = ¼, as coefficients of
-/// Δx².
+/// The error ceilings of the 18 Euler PLM rows on the smooth waves at t = ¼ and on the vortex, as
+/// coefficients of Δx².
 ///
-/// Every L1 error on N = 64, 128 and 256, summed over the five conserved variables, is at most its
-/// coefficient · Δx².
+/// Every L1 error on the waves on N = 64, 128 and 256, summed over the five conserved variables, is
+/// at most its coefficient · Δx².
 ///
 /// Measured, as [`ERROR_CEILING_PLM_MINMOD_SSP_RK2`] is for advection (ADR-20261215-2128):
 /// [`ERROR_CEILING_FACTOR`] times the largest error · N² of `reference`'s own PLM control with the
@@ -1660,32 +1799,41 @@ pub struct EulerCeilings {
 /// fails the control with twice its error. The control with Fromm's slope is held to
 /// [`EULER_ENTROPY_FROMM_ERROR_COEFFICIENT_SSP_RK2`] and its like by the same code, with each flux.
 ///
+/// **The vortex.** The field `vortex` is that of the moving vortex in 2D at t = ⅛, for the errors
+/// on N × N cells with N = 32, 64 and 128 (the ADR's point 6), at the Courant number
+/// [`MULTI_AXIS_COURANT_SHARE`] of the limit for two axes, 9/40. Its controls are those of
+/// `crate::multi_axis`, unsplit and written independently of `kernels` too. With Fromm's slope
+/// the same code is held to [`OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK2`] and its like on
+/// the oblique wave, with each flux. No derived term is known for the vortex.
+///
 /// The controls' largest errors · N² were:
 ///
-/// | Limiter | Solver | Integrator | Entropy wave | Shear wave | Simple wave |
-/// |---|---|---|---|---|---|
-/// | minmod | LLF | SSP-RK2 | 37.245 | 53.615 | 30.745 |
-/// | minmod | LLF | SSP-RK3 | 37.196 | 53.539 | 29.595 |
-/// | minmod | HLLE | SSP-RK2 | 20.561 | 29.481 | 30.764 |
-/// | minmod | HLLE | SSP-RK3 | 20.512 | 29.393 | 29.614 |
-/// | minmod | HLLC | SSP-RK2 | 18.803 | 27.204 | 30.759 |
-/// | minmod | HLLC | SSP-RK3 | 18.689 | 27.032 | 29.614 |
-/// | van Leer | LLF | SSP-RK2 | 10.859 | 15.728 | 13.525 |
-/// | van Leer | LLF | SSP-RK3 | 10.654 | 15.418 | 11.761 |
-/// | van Leer | HLLE | SSP-RK2 | 7.951 | 11.475 | 13.524 |
-/// | van Leer | HLLE | SSP-RK3 | 7.696 | 11.095 | 11.760 |
-/// | van Leer | HLLC | SSP-RK2 | 7.672 | 11.113 | 13.524 |
-/// | van Leer | HLLC | SSP-RK3 | 7.402 | 10.714 | 11.760 |
-/// | MC | LLF | SSP-RK2 | 5.607 | 8.107 | 10.177 |
-/// | MC | LLF | SSP-RK3 | 5.275 | 7.620 | 7.989 |
-/// | MC | HLLE | SSP-RK2 | 5.434 | 7.850 | 10.143 |
-/// | MC | HLLE | SSP-RK3 | 5.099 | 7.361 | 7.974 |
-/// | MC | HLLC | SSP-RK2 | 5.402 | 7.808 | 10.143 |
-/// | MC | HLLC | SSP-RK3 | 5.064 | 7.315 | 7.974 |
+/// | Limiter | Solver | Integrator | Entropy wave | Shear wave | Simple wave | Vortex |
+/// |---|---|---|---|---|---|---|
+/// | minmod | LLF | SSP-RK2 | 37.245 | 53.615 | 30.745 | 59.784 |
+/// | minmod | LLF | SSP-RK3 | 37.196 | 53.539 | 29.595 | 59.773 |
+/// | minmod | HLLE | SSP-RK2 | 20.561 | 29.481 | 30.764 | 39.074 |
+/// | minmod | HLLE | SSP-RK3 | 20.512 | 29.393 | 29.614 | 39.064 |
+/// | minmod | HLLC | SSP-RK2 | 18.803 | 27.204 | 30.759 | 32.979 |
+/// | minmod | HLLC | SSP-RK3 | 18.689 | 27.032 | 29.614 | 32.969 |
+/// | van Leer | LLF | SSP-RK2 | 10.859 | 15.728 | 13.525 | 18.937 |
+/// | van Leer | LLF | SSP-RK3 | 10.654 | 15.418 | 11.761 | 18.904 |
+/// | van Leer | HLLE | SSP-RK2 | 7.951 | 11.475 | 13.524 | 14.227 |
+/// | van Leer | HLLE | SSP-RK3 | 7.696 | 11.095 | 11.760 | 14.190 |
+/// | van Leer | HLLC | SSP-RK2 | 7.672 | 11.113 | 13.524 | 12.787 |
+/// | van Leer | HLLC | SSP-RK3 | 7.402 | 10.714 | 11.760 | 12.749 |
+/// | MC | LLF | SSP-RK2 | 5.607 | 8.107 | 10.177 | 10.817 |
+/// | MC | LLF | SSP-RK3 | 5.275 | 7.620 | 7.989 | 10.779 |
+/// | MC | HLLE | SSP-RK2 | 5.434 | 7.850 | 10.143 | 9.115 |
+/// | MC | HLLE | SSP-RK3 | 5.099 | 7.361 | 7.974 | 9.073 |
+/// | MC | HLLC | SSP-RK2 | 5.402 | 7.808 | 10.143 | 8.708 |
+/// | MC | HLLC | SSP-RK3 | 5.064 | 7.315 | 7.974 | 8.661 |
 ///
 /// Provenance: measured on 2026-12-23, and re-measured on every run by
 /// `the_euler_measured_ceilings_match_their_controls`, which fails if a control's error moves a
-/// rounded value.
+/// rounded value; the vortex's on 2026-12-31, and re-measured by
+/// `the_vortex_ceilings_match_their_controls` and, on every grid, by
+/// `every_vortex_control_passes_every_check_of_its_properties` of `crate::multi_axis`.
 pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
     EulerCeilings {
         limiter: Limiter::Minmod,
@@ -1694,6 +1842,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 55.87,
         shear: 80.43,
         simple: 46.12,
+        vortex: 89.68,
     },
     EulerCeilings {
         limiter: Limiter::Minmod,
@@ -1702,6 +1851,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 55.8,
         shear: 80.31,
         simple: 44.4,
+        vortex: 89.67,
     },
     EulerCeilings {
         limiter: Limiter::Minmod,
@@ -1710,6 +1860,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 30.85,
         shear: 44.23,
         simple: 46.15,
+        vortex: 58.62,
     },
     EulerCeilings {
         limiter: Limiter::Minmod,
@@ -1718,6 +1869,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 30.77,
         shear: 44.09,
         simple: 44.43,
+        vortex: 58.60,
     },
     EulerCeilings {
         limiter: Limiter::Minmod,
@@ -1726,6 +1878,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 28.21,
         shear: 40.81,
         simple: 46.14,
+        vortex: 49.47,
     },
     EulerCeilings {
         limiter: Limiter::Minmod,
@@ -1734,6 +1887,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 28.04,
         shear: 40.55,
         simple: 44.43,
+        vortex: 49.46,
     },
     EulerCeilings {
         limiter: Limiter::VanLeer,
@@ -1742,6 +1896,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 16.29,
         shear: 23.6,
         simple: 20.29,
+        vortex: 28.41,
     },
     EulerCeilings {
         limiter: Limiter::VanLeer,
@@ -1750,6 +1905,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 15.99,
         shear: 23.13,
         simple: 17.65,
+        vortex: 28.36,
     },
     EulerCeilings {
         limiter: Limiter::VanLeer,
@@ -1758,6 +1914,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 11.93,
         shear: 17.22,
         simple: 20.29,
+        vortex: 21.35,
     },
     EulerCeilings {
         limiter: Limiter::VanLeer,
@@ -1766,6 +1923,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 11.55,
         shear: 16.65,
         simple: 17.65,
+        vortex: 21.29,
     },
     EulerCeilings {
         limiter: Limiter::VanLeer,
@@ -1774,6 +1932,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 11.51,
         shear: 16.67,
         simple: 20.29,
+        vortex: 19.19,
     },
     EulerCeilings {
         limiter: Limiter::VanLeer,
@@ -1782,6 +1941,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 11.11,
         shear: 16.08,
         simple: 17.65,
+        vortex: 19.13,
     },
     EulerCeilings {
         limiter: Limiter::MonotonizedCentral,
@@ -1790,6 +1950,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 8.42,
         shear: 12.16,
         simple: 15.27,
+        vortex: 16.23,
     },
     EulerCeilings {
         limiter: Limiter::MonotonizedCentral,
@@ -1798,6 +1959,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 7.92,
         shear: 11.43,
         simple: 11.99,
+        vortex: 16.17,
     },
     EulerCeilings {
         limiter: Limiter::MonotonizedCentral,
@@ -1806,6 +1968,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 8.16,
         shear: 11.78,
         simple: 15.22,
+        vortex: 13.68,
     },
     EulerCeilings {
         limiter: Limiter::MonotonizedCentral,
@@ -1814,6 +1977,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 7.65,
         shear: 11.05,
         simple: 11.97,
+        vortex: 13.61,
     },
     EulerCeilings {
         limiter: Limiter::MonotonizedCentral,
@@ -1822,6 +1986,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 8.11,
         shear: 11.72,
         simple: 15.22,
+        vortex: 13.07,
     },
     EulerCeilings {
         limiter: Limiter::MonotonizedCentral,
@@ -1830,6 +1995,7 @@ pub const ERROR_CEILINGS_EULER_PLM: [EulerCeilings; 18] = [
         entropy: 7.6,
         shear: 10.98,
         simple: 11.97,
+        vortex: 13.00,
     },
 ];
 
@@ -2118,6 +2284,8 @@ const _: () = assert!(ERROR_RATIO_FIRST_ORDER > 1.0, "2^(1 − δ) must be above
 mod tests {
     use core::cmp::Ordering;
     use core::f64::consts::LN_2;
+    use std::panic::resume_unwind;
+    use std::thread;
 
     use base::index::{CellCount, CellIndex};
 
@@ -2160,9 +2328,14 @@ mod tests {
         FROMM_ERROR_COEFFICIENT_SSP_RK2, FROMM_ERROR_COEFFICIENT_SSP_RK3,
         MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO,
         MULTI_AXIS_CONSERVATION_CONSTANT_EULER, MULTI_AXIS_CONSERVATION_CONSTANT_SHALLOW_WATER,
-        MULTI_AXIS_COURANT_SHARE, ORDER_SHORTFALL, ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT,
-        OVERSHOOT_CONSTANT_BURGERS, OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE,
-        OVERSHOOT_CONSTANT_PLM_STAGE, SHALLOW_WATER_ANCHOR_UNIT, SHALLOW_WATER_BED_ROUNDING,
+        MULTI_AXIS_COURANT_SHARE, OBLIQUE_AVERAGE_ROUNDING,
+        OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK2,
+        OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK3,
+        OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK2,
+        OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK3, ORDER_SHORTFALL,
+        ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_BURGERS,
+        OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE, OVERSHOOT_CONSTANT_PLM_STAGE,
+        SHALLOW_WATER_ANCHOR_UNIT, SHALLOW_WATER_BED_ROUNDING,
         SHALLOW_WATER_EXACT_AVERAGE_ROUNDING, SHALLOW_WATER_LAKE_ROUNDING,
         SHALLOW_WATER_MOVED_CORRECTLY_RATIO, SHALLOW_WATER_OUTFLOW_RATIO,
         SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE, SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF,
@@ -2173,7 +2346,8 @@ mod tests {
         SHALLOW_WATER_SMOOTH_AVERAGE_ROUNDING, SHALLOW_WATER_SPEED_ROUNDING,
         SHALLOW_WATER_STEADY_BERNOULLI_ROUNDING, SHALLOW_WATER_STEADY_QUADRATURE_COEFFICIENT,
         SHALLOW_WATER_WINDOW_SHARE, SMOOTH_CURVATURE_L1_NORM, SMOOTH_THIRD_DERIVATIVE_L1_NORM,
-        STEP_COUNT_ROUNDING, STEP_RULE_ROUNDING, ShallowWaterCeilings,
+        STEP_COUNT_ROUNDING, STEP_RULE_ROUNDING, ShallowWaterCeilings, VORTEX_BALANCE_ROUNDING,
+        VORTEX_PLANE_SHARE, VORTEX_QUADRATURE_SHARE,
     };
     use crate::advection::{RESOLUTIONS_ORDER_TWO, smooth_errors};
     use crate::burgers::controls::{
@@ -2187,9 +2361,11 @@ mod tests {
     use crate::checks::rusanov::{KeepsAverages, PrimitiveUpdate, Rusanov, WrongGas};
     use crate::checks::steps::STEP_LIMIT;
     use crate::checks::{Check, SPEEDS};
+    use crate::combinations::{Row, TABLE};
     use crate::contract::{
-        BurgersScheme, EulerScheme, EulerVariable, ShallowWaterScheme, ShallowWaterVariable,
-        euler_row, largest_magnitude, shallow_water_row,
+        BurgersScheme, EulerScheme, EulerVariable, Limiter, Method, ShallowWaterScheme,
+        ShallowWaterVariable, SspRungeKutta, System, euler_row, largest_magnitude,
+        shallow_water_row,
     };
     use crate::euler::controls::{
         DonorCell as EulerCell, DoubleDissipation as EulerDoubled, Ends, Godunov as EulerGodunov,
@@ -2203,6 +2379,13 @@ mod tests {
         Flow, ISOLATED_SHOCKS, OUTFLOW_END_TIME, RESOLUTIONS, RiemannProblem, RiemannSolver,
         shock_errors,
     };
+    use crate::multi_axis::exact::{
+        RESOLUTIONS as BOX_RESOLUTIONS, oblique_error, vortex_ceiling, vortex_errors,
+    };
+    use crate::multi_axis::oblique::Oblique;
+    use crate::multi_axis::plm::{Fluid, GasChoice, Recipe, Reconstruction, Sweep, WaterChoice};
+    use crate::multi_axis::vortex::Whirl;
+    use crate::multi_axis::{Euler, ShallowWater};
     use crate::shallow_water::controls::{
         DonorCell as WaterCell, DoubleDissipation as WaterDoubled, Godunov as WaterGodunov,
         HalfGravity, Hlle as WaterHlle, Llf as WaterLlf, Solver as WaterFlux, Still,
@@ -2217,16 +2400,19 @@ mod tests {
     };
     use crate::shallow_water::{
         Flow as WaterFlow, ISOLATED_SHOCKS as WATER_SHOCKS, RESOLUTIONS as WATER_RESOLUTIONS,
-        RiemannProblem as WaterProblem, shock_errors as water_shock_errors,
+        RiemannProblem as WaterProblem, RiemannSolver as WaterSolver,
+        shock_errors as water_shock_errors,
     };
 
     /// Every threshold with its name, for the checks that apply to all of them. Every `pub const`
     /// of this file belongs in this list, but the tables [`ERROR_CEILINGS_EULER_PLM`] and
     /// [`ERROR_CEILINGS_SHALLOW_WATER_PLM`], whose every value
     /// `the_euler_measured_ceilings_match_their_controls`,
-    /// `the_shallow_water_measured_ceilings_match_their_controls` and
-    /// `the_measured_ceilings_over_a_bed_match_their_controls` check.
-    const THRESHOLDS: [(&str, f64); 99] = [
+    /// `the_shallow_water_measured_ceilings_match_their_controls`,
+    /// `the_measured_ceilings_over_a_bed_match_their_controls`,
+    /// `the_vortex_ceilings_match_their_controls` and, of `crate::multi_axis`,
+    /// `every_vortex_control_passes_every_check_of_its_properties` check.
+    const THRESHOLDS: [(&str, f64); 107] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("BURGERS_COURANT_NUMBER", BURGERS_COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
@@ -2360,6 +2546,26 @@ mod tests {
         (
             "MULTI_AXIS_CONSERVATION_CONSTANT_SHALLOW_WATER",
             MULTI_AXIS_CONSERVATION_CONSTANT_SHALLOW_WATER,
+        ),
+        ("VORTEX_QUADRATURE_SHARE", VORTEX_QUADRATURE_SHARE),
+        ("VORTEX_BALANCE_ROUNDING", VORTEX_BALANCE_ROUNDING),
+        ("VORTEX_PLANE_SHARE", VORTEX_PLANE_SHARE),
+        ("OBLIQUE_AVERAGE_ROUNDING", OBLIQUE_AVERAGE_ROUNDING),
+        (
+            "OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK2",
+            OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK2,
+        ),
+        (
+            "OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK3",
+            OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK3,
+        ),
+        (
+            "OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK2",
+            OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK2,
+        ),
+        (
+            "OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK3",
+            OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK3,
         ),
         ("SHALLOW_WATER_ANCHOR_UNIT", SHALLOW_WATER_ANCHOR_UNIT),
         ("SHALLOW_WATER_EXACT_AVERAGE_ROUNDING", SHALLOW_WATER_EXACT_AVERAGE_ROUNDING),
@@ -5288,5 +5494,245 @@ mod tests {
         let bound = SHALLOW_WATER_SLOPE_BALANCE_ROUNDING;
         assert!(total <= 2.0 * bound, "the bound covers it");
         assert_eq!(bound.to_bits(), 10.0_f64.to_bits(), "10");
+    }
+
+    // Goal: each vortex ceiling is what ADR-20261215-2128 records: 1.5 times the largest error · N²
+    // of `reference`'s own unsplit control with the row's limiter, Riemann solver and integrator,
+    // rounded up to two decimals for Euler and three for shallow water, so a change to a control or
+    // a constant fails. Method: re-measure each control and compare bitwise, on the grids that
+    // hold its largest: minmod's on all three, as it is at N = 128, and van Leer's and MC's at
+    // N = 32 and 64, as it is at N = 32.
+    // `every_vortex_control_passes_every_check_of_its_properties` of `crate::multi_axis`
+    // compares those over all three too. Each system has a thread, which changes the test's
+    // time alone.
+    #[test]
+    fn the_vortex_ceilings_match_their_controls() {
+        let differing: Vec<String> = thread::scope(|scope| {
+            let of_gas = scope.spawn(|| {
+                let rows = ERROR_CEILINGS_EULER_PLM.iter();
+                rows.filter_map(gas_vortex_differs).collect::<Vec<_>>()
+            });
+            let rows = ERROR_CEILINGS_SHALLOW_WATER_PLM.iter();
+            let water: Vec<_> = rows.filter_map(water_vortex_differs).collect();
+            let gas = of_gas.join().unwrap_or_else(|failure| resume_unwind(failure));
+            gas.into_iter().chain(water).collect()
+        });
+        assert!(differing.is_empty(), "the recorded ceilings differ:\n{}", differing.join("\n"));
+    }
+
+    /// The row of `system` with `limiter`, `integrator` and the Riemann solver that ends in
+    /// `solver`.
+    fn plm_row(
+        system: System,
+        limiter: Limiter,
+        integrator: SspRungeKutta,
+        solver: &str,
+    ) -> &'static Row {
+        let method = Method::Plm { limiter, integrator };
+        let mut rows = TABLE.iter().filter(|row| {
+            let ours = row.properties.system == system && row.properties.method == method;
+            ours && row.combination.riemann_solver.ends_with(solver)
+        });
+        let row = rows.next().expect("every ceiling is a row's");
+        assert_eq!(row.properties.formal_order, 2, "{method} is of order 2");
+        assert!(rows.next().is_none(), "{method} with {solver} has one row");
+        row
+    }
+
+    /// What the control of the Euler row of `ceilings` measures on the vortex, if it is not the
+    /// recorded ceiling.
+    fn gas_vortex_differs(ceilings: &EulerCeilings) -> Option<String> {
+        let EulerCeilings { limiter, solver, integrator, vortex, .. } = *ceilings;
+        let name = match solver {
+            RiemannSolver::Llf => "LLF",
+            RiemannSolver::Hlle => "HLLE",
+            RiemannSolver::Hllc => "HLLC",
+        };
+        assert!(vortex > 0.0, "a ceiling is positive");
+        let row = plm_row(System::Euler, limiter, integrator, name);
+        let plm = Some(Reconstruction { limiter: Some(limiter), integrator });
+        let recipe = Recipe { plm, flux: GasChoice::Row(solver), sweep: Sweep::Together };
+        let measured = measured_vortex_ceiling::<Euler, 5>(row, recipe, 100.0);
+        (measured.to_bits() != vortex.to_bits()).then(|| {
+            format!("Euler {limiter:?} {solver:?} {integrator:?}: {vortex}, not {measured}")
+        })
+    }
+
+    /// What [`gas_vortex_differs`] says, for the shallow water row of `ceilings`.
+    fn water_vortex_differs(ceilings: &ShallowWaterCeilings) -> Option<String> {
+        let ShallowWaterCeilings { limiter, solver, integrator, vortex, .. } = *ceilings;
+        let name = match solver {
+            WaterSolver::Llf => "LLF",
+            WaterSolver::Hlle => "HLLE",
+        };
+        assert!(vortex > 0.0, "a ceiling is positive");
+        let row = plm_row(System::ShallowWater, limiter, integrator, name);
+        let plm = Some(Reconstruction { limiter: Some(limiter), integrator });
+        let recipe = Recipe { plm, flux: WaterChoice::Row(solver), sweep: Sweep::Together };
+        let measured = measured_vortex_ceiling::<ShallowWater, 4>(row, recipe, 1000.0);
+        (measured.to_bits() != vortex.to_bits()).then(|| {
+            format!("shallow water {limiter:?} {solver:?} {integrator:?}: {vortex}, not {measured}")
+        })
+    }
+
+    /// The ceiling that the errors on the vortex of the PLM control `recipe` of `row` give, rounded
+    /// up to a multiple of 1/`scale`, from the grids that hold its largest error · N²: N = 128 is
+    /// left out but for minmod, as every other limiter's is at N = 32.
+    fn measured_vortex_ceiling<M, const VARIABLES: usize>(
+        row: &Row,
+        recipe: Recipe<M::Flux>,
+        scale: f64,
+    ) -> f64
+    where
+        M: Fluid<VARIABLES> + Whirl<VARIABLES>,
+    {
+        let limiter = recipe.plm.and_then(|plm| plm.limiter);
+        let measured = if limiter == Some(Limiter::Minmod) {
+            let errors = vortex_errors::<M, VARIABLES, 3>(row, recipe, BOX_RESOLUTIONS);
+            vortex_ceiling(&errors, scale)
+        } else {
+            vortex_ceiling(&vortex_errors::<M, VARIABLES, 2>(row, recipe, [32, 64]), scale)
+        };
+        assert!(limiter.is_some(), "a row of order 2 has a limiter");
+        assert!(measured.is_finite(), "the errors are finite");
+        measured
+    }
+
+    // Goal: the unsplit controls, from which the vortex's ceilings come, are anchored to theory
+    // (ADR-20261215-2128, rule 3): with Fromm's slope their leading error on the oblique wave is
+    // derived. Method: the four coefficients recomputed to nine decimals; and the error · N² of the
+    // control with Fromm's slope, each flux and each integrator, at N = 32 and 64, within a factor
+    // 1.5 of its coefficient either way, SSP-RK2's the larger, as its time error predicts.
+    #[test]
+    fn the_oblique_fromm_controls_match_their_leading_terms() {
+        let courant = MULTI_AXIS_COURANT_SHARE * 0.25;
+        // The sum of the two velocities, the largest |u| + c, and the amplitude over all variables.
+        let gas = [1.5, 2.0, 0.125 * (1.0 + 1.0 + 0.5 + 0.5 * 1.25)];
+        let water = [1.0, 1.625, 0.125 * 2.0 / GRAVITY];
+        let derived = [gas, water].map(|[speed, fastest, amplitude]| {
+            let number = speed * courant / fastest;
+            let size = 0.125 * speed * SMOOTH_THIRD_DERIVATIVE_L1_NORM * amplitude;
+            [size * (1.0 / 12.0 + number * number / 6.0), size / 12.0]
+        });
+        let recorded = [
+            [
+                OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK2,
+                OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK3,
+            ],
+            [
+                OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK2,
+                OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK3,
+            ],
+        ];
+        for (value, exact) in recorded.iter().flatten().zip(derived.iter().flatten()) {
+            let rounded = rounded_to_nine_decimals(*value, *exact);
+            assert!(rounded, "{value} must be {exact} to nine decimals");
+        }
+        for solver in [RiemannSolver::Llf, RiemannSolver::Hlle, RiemannSolver::Hllc] {
+            oblique_fromm::<Euler, 5>(GasChoice::Row(solver), recorded[0]);
+        }
+        for solver in [WaterSolver::Llf, WaterSolver::Hlle] {
+            oblique_fromm::<ShallowWater, 4>(WaterChoice::Row(solver), recorded[1]);
+        }
+    }
+
+    /// The controls of `M` with Fromm's slope and the flux `flux` are held on the oblique wave to
+    /// Fromm's derived coefficients, that with SSP-RK2 and that with SSP-RK3.
+    fn oblique_fromm<M, const VARIABLES: usize>(flux: M::Flux, coefficients: [f64; 2])
+    where
+        M: Fluid<VARIABLES> + Oblique,
+    {
+        let [with_two, with_three] = coefficients;
+        assert!(with_two > with_three, "SSP-RK2's time error adds to Fromm's");
+        assert!(with_three > 0.0, "Fromm's scheme errs");
+        let scaled = [SspRungeKutta::Two, SspRungeKutta::Three].map(|integrator| {
+            let plm = Some(Reconstruction { limiter: None, integrator });
+            let recipe = Recipe { plm, flux, sweep: Sweep::Together };
+            [32, 64].map(|count| {
+                let error = oblique_error::<M, VARIABLES>(recipe, CellCount::new(count));
+                error * f64::from(count) * f64::from(count)
+            })
+        });
+        for (errors, coefficient) in scaled.iter().zip(coefficients) {
+            let ratios = errors.map(|error| error / coefficient);
+            holds_to_the_derived(&ratios, &format!("Fromm with {flux:?}"));
+        }
+        let [second, third] = scaled;
+        for (larger_one, smaller_one) in second.into_iter().zip(third) {
+            assert!(larger_one > smaller_one, "SSP-RK2's time error adds to Fromm's");
+        }
+    }
+
+    /// The largest gradient of the flux (E + p)u of Euler's vortex, and its largest value, each
+    /// bounded from the largest values of its factors.
+    ///
+    /// With B = 1 − 4r², ω = 4 and each maximum over r at the root of the derivative:
+    ///
+    /// - the turning speed 4rB³ is the largest at B = 6/7;
+    /// - |∇ρ| = 12rB² is, at B = 4/5;
+    /// - |∇p| = 16ρrB⁶ is at most 24rB⁶, the largest at B = 12/13;
+    /// - |∇u| and |∇v| are at most 4B³ + 96r²B², the largest at B = 4/5.
+    fn vortex_energy_flux_bounds() -> [f64; 2] {
+        let at_bump = |bump: f64| 0.5 * square_root(1.0 - bump);
+        let cube = |value: f64| value * value * value;
+        let turning = 4.0 * at_bump(6.0 / 7.0) * cube(6.0 / 7.0);
+        let of_density = 12.0 * at_bump(0.8) * 0.64;
+        let of_pressure = 24.0 * at_bump(12.0 / 13.0) * cube(12.0 / 13.0) * cube(12.0 / 13.0);
+        let of_velocity = 4.0 * cube(0.8) + 96.0 * at_bump(0.8) * at_bump(0.8) * 0.64;
+        let (along, across) = (1.0 + turning, 0.5 + turning);
+        let speed = square_root(1.25) + turning;
+        // (E + p)u = 7/2 pu + ½ρu(u² + v²), with ρ ≤ 3/2 and p ≤ 1.
+        let internal = 3.5 * (of_pressure * along + of_velocity);
+        let denser = 0.5 * of_density * along * speed * speed;
+        let turned = speed * speed * of_velocity + 2.0 * along * (along + across) * of_velocity;
+        let steepest = internal + denser + 0.75 * turned;
+        let highest = (3.5 + 0.75 * speed * speed) * along;
+        assert!(turning < 0.5, "the vortex turns slower than its drift along y");
+        assert!(steepest > highest, "the flux changes over less than the vortex's width");
+        [steepest, highest]
+    }
+
+    // Goal: the bounds of the averages of the vortex and of the oblique waves have the values that
+    // their doc comments derive, so an edited value or count fails. Method: redo the counts from
+    // their terms, in units of u, and the quadrature's from the size of the fluxes at complex
+    // places.
+    #[test]
+    fn the_vortex_and_oblique_bounds_match_their_derivations() {
+        assert_eq!(VORTEX_QUADRATURE_SHARE.to_bits(), 1.0e-3_f64.to_bits(), "a thousandth");
+        assert_eq!(VORTEX_PLANE_SHARE.to_bits(), 1.0e-3_f64.to_bits(), "a thousandth");
+        // |B| within ¼ of a place inside the circle, along x, and in time at the drift (1, ½).
+        let along_x = 1.0 + 4.0 * (0.25 + 0.25 + 0.0625);
+        let in_time = 1.0 + 4.0 * (0.25 + 0.25 * square_root(1.25) + 1.25 * 0.0625);
+        let bump = larger(along_x, in_time);
+        assert!(bump <= 3.5, "|B| is at most {bump}");
+        let cube = 3.5 * 3.5 * 3.5_f64;
+        let seventh = cube * cube * 3.5;
+        let pressure = 1.0 + 2.0 * (seventh / 7.0 + seventh * cube / 20.0);
+        let (density, velocity) = (1.0 + 0.5 * cube, 1.0 + 4.0 * 0.75 * cube);
+        let energy = 2.5 * pressure + density * velocity * velocity;
+        let largest = (energy + pressure) * velocity;
+        assert!(largest <= 1.0e8, "no variable and no flux passes {largest:e}");
+        let missed = 2.0e8 * sixteenth_power(1.0 / 32.0) / (1.0 - 1.0 / 32.0);
+        assert!(12.0 * missed <= 3.0e-15, "the rule misses two directions of six means");
+        let [steepest, highest] = vortex_energy_flux_bounds();
+        assert!(steepest <= 71.0, "the gradient of (E + p)u is at most {steepest}");
+        assert!(highest <= 8.8, "(E + p)u is at most {highest}");
+        let rounding = 6.0 * (2.0 * 4.0 * 71.0 + (20.0 + 4.0 + 2.0) * 8.8);
+        assert!(rounding <= 6.0 * 800.0, "the means round by {rounding} u");
+        let total = 0.5 * rounding + 3.0e-15 / f64::EPSILON;
+        let bound = VORTEX_BALANCE_ROUNDING / f64::EPSILON;
+        assert!(total <= bound, "the bound covers {total}");
+        assert!(bound <= 2.0 * 2400.0, "and is the next power of 2");
+        assert_eq!(bound.to_bits(), 4096.0_f64.to_bits(), "4096");
+        // The roundings of B₆ and of B₇ by Horner's rule, each partial value with its largest size.
+        let plane_roundings = sum_compensated([3.0, 2.0, 2.5, 0.5, 2.5, 0.5, 0.5, 0.1]);
+        let space_roundings = sum_compensated([3.5, 2.5, 3.5, 1.0, 3.5, 1.2, 1.2, 0.2, 0.2]);
+        assert!(plane_roundings <= 12.0, "B₆ errs by {plane_roundings} u");
+        assert!(space_roundings <= 17.0, "B₇ errs by {space_roundings} u");
+        let plane = 4.0 * (8.0 / 15.0 * plane_roundings + 0.1);
+        let space = 8.0 * (8.0 / 105.0 * space_roundings + 0.1);
+        let most = 0.5 * larger(plane, space) + 1.0;
+        assert!(most <= OBLIQUE_AVERAGE_ROUNDING, "the averages err by {most} N^d ε");
+        assert_eq!(OBLIQUE_AVERAGE_ROUNDING.to_bits(), 16.0_f64.to_bits(), "16");
     }
 }

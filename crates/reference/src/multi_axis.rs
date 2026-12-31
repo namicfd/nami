@@ -29,21 +29,30 @@
 //!   water has no third axis, and so no such check;
 //! - **uniform flow** stays as it is.
 //!
+//! **The checks against exact solutions** are those of [`exact`]: on the moving vortex the observed
+//! order, for every row, and the error ceiling, for a row of order 2; and the oblique wave in 3D
+//! moved correctly. None of
+//! the checks above compares a run with an exact solution that changes in time, so a scheme that
+//! never changes its averages passes them all, and those of [`exact`] fail it.
+//!
 //! Known limits: conservation is held on periodic runs only, as what flows in through the faces of
-//! a box is not accounted for; the lake at rest runs on at most 32 × 64 cells, since the round-off
-//! of a correct scheme over a hill builds up faster on finer grids, for which no bound is derived
-//! ([`SHALLOW_WATER_LAKE_ROUNDING`]); and no check here compares a run with an exact solution that
-//! changes in time, so a scheme that never changes its averages passes them all. The vortex of
-//! `m4-reference-vortex` brings the checks that fail it.
+//! a box is not accounted for; and the lake at rest runs on at most 32 × 64 cells, since the
+//! round-off of a correct scheme over a hill builds up faster on finer grids, for which no bound is
+//! derived ([`SHALLOW_WATER_LAKE_ROUNDING`]).
 
 mod bitwise;
 mod cases;
 #[cfg(test)]
 mod controls;
+pub mod exact;
+pub(crate) mod oblique;
+#[cfg(test)]
+pub(crate) mod plm;
 mod stepped;
 mod systems;
 #[cfg(test)]
 mod tests;
+pub(crate) mod vortex;
 
 use core::fmt;
 use core::marker::PhantomData;

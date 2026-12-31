@@ -196,7 +196,7 @@
         "reference::thresholds::tests::the_oblique_fromm_controls_match_their_leading_terms",
         "reference::thresholds::tests::the_vortex_ceilings_match_their_controls"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m4-reference-rows",
