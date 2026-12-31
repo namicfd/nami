@@ -68,7 +68,8 @@ fn program(member: &mut Member<'_>) -> Result<(), Stop<Infallible>> {
 fn no_member_allocates_after_the_first_round() {
     for members in [1, 2, 3, 7] {
         let sizes = vec![CellCount::from_usize(LAYER); usize::try_from(members).unwrap()];
-        let capacity = Capacity { agreed: CellCount::from_usize(LIMBS), buffers: &sizes };
+        let (maxima, limbs) = (CellCount::new(3), CellCount::from_usize(LIMBS));
+        let capacity = Capacity { maxima, limbs, buffers: &sizes };
         let values = Team::run(members, capacity, program).expect("no member fails");
         assert_eq!(values.len(), usize::try_from(members).unwrap(), "every member ended");
     }

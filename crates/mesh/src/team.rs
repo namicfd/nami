@@ -14,9 +14,13 @@
 //!
 //! A member may still read what the last phase wrote when another already writes for the next
 //! wait. So all shared values exist twice, for the odd and the even rounds: a round's values are
-//! overwritten two rounds later, after a wait that every reader has made. Each buffer holds the
-//! number of the round that filled it, so that a read of values that nobody wrote in this round
-//! fails instead of giving those of an earlier one.
+//! overwritten two rounds later, after a wait that every reader has made.
+//!
+//! Members that meet with different calls are a bug in the program. Each buffer holds the number
+//! of the round that filled it and of the values it got, and maxima and sums have buffers of their
+//! own. So a member that would read values that nobody gave it in this round panics instead of
+//! reading those of an earlier one. Nothing detects a member that makes fewer waits than the
+//! others: they wait for it for ever.
 //!
 //! # Failures and panics
 //!
@@ -35,7 +39,7 @@
 //! panics abort, the first one ends the process.
 
 use core::iter;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Barrier, BarrierWaitResult, mpsc};
 use std::{io, panic, thread};
 
@@ -67,12 +71,14 @@ impl BufferIndex {
 /// How many values the members share, all allocated before the program starts.
 ///
 /// They take 16 bytes for each value of [`Capacity::buffers`], and 16 bytes for each member and
-/// value of [`Capacity::agreed`], since each exists twice, besides a few words for each buffer and
-/// member. The caller takes them out of the run's memory budget.
+/// value of [`Capacity::maxima`] and [`Capacity::limbs`], since each exists twice, besides a few
+/// words for each buffer and member. The caller takes them out of the run's memory budget.
 #[derive(Clone, Copy, Debug)]
 pub struct Capacity<'sizes> {
-    /// The most values that one call of [`Member::maximum`] or [`Member::sum`] agrees on.
-    pub agreed: CellCount,
+    /// The most values that one call of [`Member::maximum`] agrees on.
+    pub maxima: CellCount,
+    /// The most limbs that one call of [`Member::sum`] adds up.
+    pub limbs: CellCount,
     /// The values that each buffer of [`Member::put`] holds, at least one.
     pub buffers: &'sizes [CellCount],
 }
@@ -121,8 +127,10 @@ pub struct Team {
     barrier: Barrier,
     /// The least number of a wait that ends a phase in which a member failed, or [`UNMARKED`].
     mark: AtomicU64,
-    /// For each member, what it contributes to an agreement. Their rounds are the waits.
-    agreed: Buffers,
+    /// For each member, what it gives to a maximum. Their rounds are the waits.
+    maxima: Buffers,
+    /// For each member, what it gives to a sum. Their rounds are the waits.
+    limbs: Buffers,
     /// The buffers of [`Capacity::buffers`]. Their rounds are the exchanges.
     exchanged: Buffers,
 }
@@ -164,7 +172,8 @@ impl Team {
             members,
             barrier: Barrier::new(waiting),
             mark: AtomicU64::new(UNMARKED),
-            agreed: Buffers::new(&vec![capacity.agreed; waiting]),
+            maxima: Buffers::new(&vec![capacity.maxima; waiting]),
+            limbs: Buffers::new(&vec![capacity.limbs; waiting]),
             exchanged: Buffers::new(capacity.buffers),
         }
     }
@@ -207,6 +216,8 @@ impl Team {
             Ok(iter::once(first).chain(others).collect::<Vec<_>>())
         })?;
         assert_eq!(u32::try_from(ended.len()), Ok(self.members), "every member has ended");
+        let is_marked = self.mark.load(Ordering::Relaxed) != UNMARKED;
+        assert!(ended.iter().all(|end| end.is_err() == is_marked), "a failure reaches all or none");
         values_of(ended)
     }
 
@@ -225,6 +236,10 @@ impl Team {
         let ended = program(&mut own);
         let closed = own.close(ended);
         assert!(!own.running, "no other member waits for one that has closed");
+        if closed.is_err() {
+            let mark = self.mark.load(Ordering::Relaxed);
+            assert_eq!(mark, own.waits, "every member stops at the wait that is marked");
+        }
         closed
     }
 }
@@ -314,7 +329,7 @@ impl Member<'_> {
     ///
     /// The values are finite and have no sign, not even that of `-0.0`: the bits of such numbers
     /// are in the order of the numbers. Every member gives equally many, at most
-    /// [`Capacity::agreed`].
+    /// [`Capacity::maxima`].
     ///
     /// # Errors
     ///
@@ -325,11 +340,12 @@ impl Member<'_> {
             assert!(value.is_finite(), "a value to agree on is finite, got {value} (ADR-0005)");
             assert!(value.is_sign_positive(), "a value to agree on has no sign, got {value}");
         }
-        self.contribute(values.iter().map(|value| value.to_bits()));
+        self.contribute(&self.team.maxima, values.iter().map(|value| value.to_bits()));
         self.wait()?;
+        let count = CellCount::from_usize(values.len());
         values.fill(0.0);
-        for of_member in self.contributions() {
-            for (value, bits) in values.iter_mut().zip(of_member.words(self.waits)) {
+        for of_member in self.team.maxima.of_round(self.waits) {
+            for (value, bits) in values.iter_mut().zip(of_member.words(self.waits, count)) {
                 *value = f64::from_bits(value.to_bits().max(bits));
             }
         }
@@ -341,7 +357,7 @@ impl Member<'_> {
     ///
     /// The additions wrap, so the sums do not depend on the number of members or their order. The
     /// limbs of an exact sum are added in this way. Every member gives equally many, at most
-    /// [`Capacity::agreed`], so the limbs of several sums can go in one call.
+    /// [`Capacity::limbs`], so the limbs of several sums can go in one call.
     ///
     /// # Errors
     ///
@@ -349,11 +365,12 @@ impl Member<'_> {
     pub fn sum(&mut self, limbs: &mut [i64]) -> Result<(), Stopped> {
         assert!(self.running, "a member that has stopped adds nothing up");
         assert!(!limbs.is_empty(), "the members agree on at least one sum");
-        self.contribute(limbs.iter().map(|limb| limb.cast_unsigned()));
+        self.contribute(&self.team.limbs, limbs.iter().map(|limb| limb.cast_unsigned()));
         self.wait()?;
+        let count = CellCount::from_usize(limbs.len());
         limbs.fill(0);
-        for of_member in self.contributions() {
-            for (limb, bits) in limbs.iter_mut().zip(of_member.words(self.waits)) {
+        for of_member in self.team.limbs.of_round(self.waits) {
+            for (limb, bits) in limbs.iter_mut().zip(of_member.words(self.waits, count)) {
                 *limb = limb.wrapping_add(bits.cast_signed());
             }
         }
@@ -383,7 +400,6 @@ impl Member<'_> {
     pub fn exchange(&mut self) -> Result<Incoming<'_>, Stopped> {
         self.wait()?;
         self.exchanges += 1;
-        assert!(self.running, "a wait that succeeds leaves the member running");
         assert!(self.exchanges <= self.waits, "each exchange makes one wait");
         Ok(Incoming { team: self.team, round: self.exchanges })
     }
@@ -408,18 +424,10 @@ impl Member<'_> {
         closed
     }
 
-    /// Puts what this member contributes to the agreement of the next wait.
-    fn contribute<Words: ExactSizeIterator<Item = u64>>(&self, words: Words) {
+    /// Puts `words` into this member's buffer of `shared`, for the round of the next wait.
+    fn contribute<Words: ExactSizeIterator<Item = u64>>(&self, shared: &Buffers, words: Words) {
         let round = self.waits + 1;
-        let own = self.team.agreed.buffer(round, BufferIndex::new(self.share.member));
-        own.fill(round, words);
-    }
-
-    /// What each member contributed to the agreement of the last wait.
-    fn contributions(&self) -> &[Buffer] {
-        let of_members = self.team.agreed.of_round(self.waits);
-        assert_eq!(u32::try_from(of_members.len()), Ok(self.share.members), "one per member");
-        of_members
+        shared.buffer(round, BufferIndex::new(self.share.member)).fill(round, words);
     }
 
     /// Records that this member failed in the phase that its next wait ends.
@@ -481,8 +489,8 @@ impl Incoming<'_> {
     pub fn take(&self, buffer: BufferIndex, values: &mut [f64]) {
         let shared = self.team.exchanged.buffer(self.round, buffer);
         assert_eq!(values.len(), shared.words.len(), "the values are all of {buffer:?}");
-        assert!(self.round > 0, "an exchange has a number");
-        for (value, bits) in values.iter_mut().zip(shared.words(self.round)) {
+        let count = CellCount::from_usize(values.len());
+        for (value, bits) in values.iter_mut().zip(shared.words(self.round, count)) {
             *value = f64::from_bits(bits);
         }
     }
@@ -527,6 +535,8 @@ impl Buffers {
 struct Buffer {
     /// The round that last filled the buffer, or zero.
     round: AtomicU64,
+    /// How many values that round gave, from the first on.
+    given: AtomicU32,
     /// The values, as bits.
     words: Box<[AtomicU64]>,
 }
@@ -536,25 +546,32 @@ impl Buffer {
     fn new(size: CellCount) -> Self {
         let words: Box<[AtomicU64]> = size.indices().map(|_| AtomicU64::new(0)).collect();
         assert_eq!(words.len(), size.to_usize(), "the buffer has its size");
-        Self { round: AtomicU64::new(0), words }
+        Self { round: AtomicU64::new(0), given: AtomicU32::new(0), words }
     }
 
     /// Writes `words`, at most as many as the buffer holds, as the content of `round`.
     fn fill<Words: ExactSizeIterator<Item = u64>>(&self, round: u64, words: Words) {
-        let (given, room) = (words.len(), self.words.len());
-        assert!(given <= room, "the buffer has room for the values: {given} of {room}");
+        let given = CellCount::from_usize(words.len());
+        let room = self.words.len();
+        assert!(
+            given.to_usize() <= room,
+            "the buffer has room for the values: {given:?} of {room}"
+        );
         let before = self.round.swap(round, Ordering::Relaxed);
         assert!(before < round, "a buffer is filled once in a round: {before}, then {round}");
+        self.given.store(given.value(), Ordering::Relaxed);
         for (shared, word) in self.words.iter().zip(words) {
             shared.store(word, Ordering::Relaxed);
         }
     }
 
-    /// Iterates over the content, which `round` wrote.
-    fn words(&self, round: u64) -> impl Iterator<Item = u64> {
+    /// Iterates over the content: the `count` values that `round` gave.
+    fn words(&self, round: u64, count: CellCount) -> impl Iterator<Item = u64> {
         let filled = self.round.load(Ordering::Relaxed);
         assert_eq!(filled, round, "a buffer that is read was filled in the same round");
-        self.words.iter().map(|word| word.load(Ordering::Relaxed))
+        let given = self.given.load(Ordering::Relaxed);
+        assert_eq!(given, count.value(), "a buffer is read for as many values as it got");
+        self.words.iter().take(count.to_usize()).map(|word| word.load(Ordering::Relaxed))
     }
 }
 
@@ -593,15 +610,22 @@ mod tests {
     /// Pauses of a millisecond after which a test gives up on an event of another member.
     const PAUSES_MAX: u32 = 60_000;
 
+    /// No values.
+    const NONE: CellCount = CellCount::new(0);
+
     /// A team that shares no values.
-    const NOTHING: Capacity<'static> = Capacity { agreed: CellCount::new(0), buffers: &[] };
+    const NOTHING: Capacity<'static> = Capacity { maxima: NONE, limbs: NONE, buffers: &[] };
+
+    /// A team that agrees on up to four maxima or sums.
+    const AGREEMENTS: Capacity<'static> =
+        Capacity { maxima: CellCount::new(4), limbs: CellCount::new(4), buffers: &[] };
 
     /// The one buffer of [`ONE_BUFFER`].
     const SHARED: BufferIndex = BufferIndex::new(0);
 
     /// A team with one buffer of one value.
     const ONE_BUFFER: Capacity<'static> =
-        Capacity { agreed: CellCount::new(0), buffers: &[CellCount::new(1)] };
+        Capacity { maxima: NONE, limbs: NONE, buffers: &[CellCount::new(1)] };
 
     /// A run in which one member fails.
     #[derive(Clone, Copy, Debug)]
@@ -687,8 +711,7 @@ mod tests {
     #[test]
     fn every_member_gets_the_same_maximum() {
         for members in MEMBERS {
-            let capacity = Capacity { agreed: CellCount::new(3), buffers: &[] };
-            let run = Team::run(members, capacity, program_maximum);
+            let run = Team::run(members, AGREEMENTS, program_maximum);
             assert_eq!(run.unwrap().len(), usize::try_from(members).unwrap(), "all have ended");
         }
     }
@@ -698,9 +721,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "a value to agree on has no sign")]
     fn a_negative_zero_has_no_maximum() {
-        let capacity = Capacity { agreed: CellCount::new(1), buffers: &[] };
         let run =
-            Team::run::<_, Infallible, _>(1, capacity, |member| Ok(member.maximum(&mut [-0.0])?));
+            Team::run::<_, Infallible, _>(1, AGREEMENTS, |member| Ok(member.maximum(&mut [-0.0])?));
         assert!(run.is_err(), "the assertion comes first");
     }
 
@@ -800,10 +822,41 @@ mod tests {
     #[test]
     fn a_sum_of_limbs_does_not_depend_on_the_members() {
         for members in MEMBERS {
-            let capacity = Capacity { agreed: CellCount::new(4), buffers: &[] };
-            let run = Team::run(members, capacity, program_sum);
+            let run = Team::run(members, AGREEMENTS, program_sum);
             assert!(run.is_ok(), "every member has the sums");
         }
+    }
+
+    /// Goal: members that give different numbers of values to a sum do not add old values up.
+    /// Method: after rounds in which both members gave three limbs, one gives two. Without the
+    /// check the other would add a limb of two rounds before.
+    #[test]
+    #[should_panic(expected = "a buffer is read for as many values as it got")]
+    fn a_sum_of_unequally_many_limbs_is_refused() {
+        let run = Team::run::<_, Infallible, _>(2, AGREEMENTS, |member| {
+            member.sum(&mut [100; 3])?;
+            member.sum(&mut [100; 3])?;
+            let mut limbs = [1; 3];
+            let given = if member.share().member == 0 { 2 } else { 3 };
+            Ok(member.sum(&mut limbs[..given])?)
+        });
+        assert!(run.is_err(), "the assertion comes first");
+    }
+
+    /// Goal: a member that adds up does not read what another gave to a maximum.
+    /// Method: two members meet in one wait, one with a maximum and the other with a sum.
+    #[test]
+    #[should_panic(expected = "a buffer that is read was filled in the same round")]
+    fn a_maximum_that_meets_a_sum_is_refused() {
+        let run = Team::run::<_, Infallible, _>(2, AGREEMENTS, |member| {
+            if member.share().member == 0 {
+                member.maximum(&mut [1.0])?;
+            } else {
+                member.sum(&mut [1])?;
+            }
+            Ok(())
+        });
+        assert!(run.is_err(), "the assertion comes first");
     }
 
     /// The values that a member puts into its buffer in a round.
@@ -838,7 +891,7 @@ mod tests {
     fn a_layer_reaches_the_member_that_needs_it() {
         for members in MEMBERS {
             let sizes = vec![CellCount::new(4); usize::try_from(members).unwrap()];
-            let capacity = Capacity { agreed: CellCount::new(0), buffers: &sizes };
+            let capacity = Capacity { buffers: &sizes, ..NOTHING };
             let run = Team::run(members, capacity, program_ring);
             assert!(run.is_ok(), "every member took every layer");
         }
