@@ -972,12 +972,13 @@ pub const VORTEX_QUADRATURE_SHARE: f64 = 1.0e-3;
 ///   to degree 15, on 8 parts along each of its two directions. Within ¼ of a part's middle, along
 ///   one coordinate or the time made complex, |B| ≤ 3½, and no variable or flux passes 10⁸. By
 ///   Taylor's series the rule misses the mean over a part of half-width 1/128 by at most 2 · 10⁸
-///   (1/32)¹⁶/(1 − 1/32) = 1.8 · 10⁻¹⁶, for each direction of each of six means;
-/// - **the rounding's.** A node's offset from the centre errs by at most 4u along each axis. No
-///   flux changes faster than at the rate 71 with the place, that of (E + p)u, so a flux errs by at
-///   most 2 · 4 · 71 u, and by its own roundings, at most 20u of the largest flux, 8.8. The shares
-///   add up to 1 within 4u, and the compensated sum adds 2u. So the four means of a flux err by
-///   less than 800u each, and the two of a variable by less.
+///   (1/32)¹⁶/(1 − 1/32) < 1.8 · 10⁻¹⁶, for each direction of each of six means;
+/// - **the rounding's.** A node's offset from the centre errs by at most 4u along each axis. The
+///   largest and steepest flux is (E + p)u, at most 8.8 and with a gradient of at most 71, by the
+///   product rule from the largest gradients of ρ, p, u and v, so a flux errs by at most 2 · 4 · 71
+///   u, and by its own roundings, at most 20u of 8.8. The shares add up to 1 within 4u, and the
+///   compensated sum adds 2u. So the four means of a flux err by less than 800u each, and the two
+///   of a variable by less.
 ///
 /// 6 · 800 u = 2400 ε, rounded up to a power of 2. A flux with the wrong γ or half the gravity
 /// leaves more than 10⁹ times this in some cell.
@@ -1009,7 +1010,7 @@ pub const VORTEX_PLANE_SHARE: f64 = 1.0e-3;
 /// at most 30u or 12u. With `N^d` that is at most 15 `N^d` ε, and the sum with 8/15 adds less than
 /// ε. 16 covers both.
 ///
-/// On the largest grids, N = 128 in 2D and N = 32 in 3D, that is 5.9 · 10⁻¹¹ and 1.2 · 10⁻¹⁰. Times
+/// On the largest grids, N = 128 in 2D and N = 32 in 3D, that is 5.8 · 10⁻¹¹ and 1.2 · 10⁻¹⁰. Times
 /// the wave's amplitude over the variables, it is below 10⁻⁵ of the smallest error of a control.
 pub const OBLIQUE_AVERAGE_ROUNDING: f64 = 16.0;
 
@@ -5646,6 +5647,35 @@ mod tests {
         }
     }
 
+    /// The largest gradient of the flux (E + p)u of Euler's vortex, and its largest value, each
+    /// bounded from the largest values of its factors.
+    ///
+    /// With B = 1 − 4r², ω = 4 and each maximum over r at the root of the derivative:
+    ///
+    /// - the turning speed 4rB³ is the largest at B = 6/7;
+    /// - |∇ρ| = 12rB² is, at B = 4/5;
+    /// - |∇p| = 16ρrB⁶ is at most 24rB⁶, the largest at B = 12/13;
+    /// - |∇u| and |∇v| are at most 4B³ + 96r²B², the largest at B = 4/5.
+    fn vortex_energy_flux_bounds() -> [f64; 2] {
+        let at_bump = |bump: f64| 0.5 * square_root(1.0 - bump);
+        let cube = |value: f64| value * value * value;
+        let turning = 4.0 * at_bump(6.0 / 7.0) * cube(6.0 / 7.0);
+        let of_density = 12.0 * at_bump(0.8) * 0.64;
+        let of_pressure = 24.0 * at_bump(12.0 / 13.0) * cube(12.0 / 13.0) * cube(12.0 / 13.0);
+        let of_velocity = 4.0 * cube(0.8) + 96.0 * at_bump(0.8) * at_bump(0.8) * 0.64;
+        let (along, across) = (1.0 + turning, 0.5 + turning);
+        let speed = square_root(1.25) + turning;
+        // (E + p)u = 7/2 pu + ½ρu(u² + v²), with ρ ≤ 3/2 and p ≤ 1.
+        let internal = 3.5 * (of_pressure * along + of_velocity);
+        let denser = 0.5 * of_density * along * speed * speed;
+        let turned = speed * speed * of_velocity + 2.0 * along * (along + across) * of_velocity;
+        let steepest = internal + denser + 0.75 * turned;
+        let highest = (3.5 + 0.75 * speed * speed) * along;
+        assert!(turning < 0.5, "the vortex turns slower than its drift along y");
+        assert!(steepest > highest, "the flux changes over less than the vortex's width");
+        [steepest, highest]
+    }
+
     // Goal: the bounds of the averages of the vortex and of the oblique waves have the values that
     // their doc comments derive, so an edited value or count fails. Method: redo the counts from
     // their terms, in units of u, and the quadrature's from the size of the fluxes at complex
@@ -5668,6 +5698,9 @@ mod tests {
         assert!(largest <= 1.0e8, "no variable and no flux passes {largest:e}");
         let missed = 2.0e8 * sixteenth_power(1.0 / 32.0) / (1.0 - 1.0 / 32.0);
         assert!(12.0 * missed <= 3.0e-15, "the rule misses two directions of six means");
+        let [steepest, highest] = vortex_energy_flux_bounds();
+        assert!(steepest <= 71.0, "the gradient of (E + p)u is at most {steepest}");
+        assert!(highest <= 8.8, "(E + p)u is at most {highest}");
         let rounding = 6.0 * (2.0 * 4.0 * 71.0 + (20.0 + 4.0 + 2.0) * 8.8);
         assert!(rounding <= 6.0 * 800.0, "the means round by {rounding} u");
         let total = 0.5 * rounding + 3.0e-15 / f64::EPSILON;

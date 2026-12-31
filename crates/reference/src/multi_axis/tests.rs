@@ -392,8 +392,10 @@ fn cells_inside() -> Box<[[u32; 2]]> {
     cells
 }
 
-// Goal: the vortices solve their equations, so a wrong profile, pressure or drift fails before any
-// scheme runs on them. Method: over each cell of 8 × 8 inside the vortex and the whole run, the
+// Goal: the vortices solve their equations, so a pressure or depth that does not balance the turn,
+// or a centre that does not move with the flow, fails before any scheme runs on them. Another drift
+// or ω that the whole vortex follows is another solution and passes here: the ceilings, compared
+// bitwise, hold those. Method: over each cell of 8 × 8 inside the vortex and the whole run, the
 // change of the averages balances the fluxes through the faces, by a rule of 64 nodes along each
 // direction, up to the derived error of the quadrature. Across the circle r = R the solution is
 // continuously differentiable, and outside it is uniform. A flux with the wrong γ or g does not

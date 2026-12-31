@@ -10,11 +10,11 @@
 //! variables. A row selects ([`vortex_checks`]):
 //!
 //! - **order:** the finest pair's error ratio is at least 2^(p − δ), as in 1D. It is what catches
-//!   PLM that takes a full step along one axis after the other, which passes every generic check
-//!   and embedding. For Euler, the error in the plane (z, x) also is that in (x, y) up to
-//!   [`VORTEX_PLANE_SHARE`], on the coarsest grid: there the runs agree up to round-off only, since
-//!   the update adds the axes in the order x, y, z, so rotation does not compare their bits. That
-//!   comparison also catches donor cell that takes the axes in turn;
+//!   PLM with SSP-RK2 that takes a full step along one axis after the other, which passes every
+//!   generic check and embedding. For Euler, the error in the plane (z, x) also is that in (x, y)
+//!   up to [`VORTEX_PLANE_SHARE`], on the coarsest grid: there the runs agree up to round-off only,
+//!   since the update adds the axes in the order x, y, z, so rotation does not compare their bits.
+//!   That comparison also catches donor cell that takes the axes in turn;
 //! - **error ceiling,** for order 2: measured from `reference`'s own controls, the field `vortex`
 //!   of [`ERROR_CEILINGS_EULER_PLM`] and [`ERROR_CEILINGS_SHALLOW_WATER_PLM`]. Order 1 has none,
 //!   since no error term is derived for the vortex. Its ceilings in 1D stay.
@@ -23,10 +23,12 @@
 //! on averages alone ([`euler_wave_moved_correctly`]), so that a test can apply them to a program's
 //! own output.
 //!
-//! `reference`'s controls that take the axes in turn, or that never change an average, pass every
-//! check of [`checks`](super::checks) in both systems, run once and held by no test. Those that
-//! never change an average fail here, and so do those that take the axes in turn, but for donor
-//! cell in shallow water.
+//! `reference`'s controls that never change an average, and those of donor cell and of PLM with
+//! SSP-RK2 that take the axes in turn, pass every check of [`checks`](super::checks) in both
+//! systems, run once and held by no test. With SSP-RK3 the axes in turn fail the embedding, by
+//! round-off alone: its weights ⅓ and ⅔ do not give back the bits of an average that a sweep leaves
+//! unchanged. Here a control that never changes an average fails, and so does one that takes the
+//! axes in turn, but for donor cell in shallow water.
 //!
 //! Known limits: donor cell for shallow water that takes the axes in turn passes every check, here
 //! and in [`checks`](super::checks). Its order is 1 either way, with finest ratios of 1.875 for LLF
@@ -94,8 +96,8 @@ pub fn vortex_checks(properties: &Properties) -> Box<[BoxCheck]> {
 /// Runs every check of [`vortex_checks`] that the Euler row `row`, with the Riemann solver
 /// `solver`, selects on the scheme `S`, and returns the failures, at most one per check.
 ///
-/// A run that leaves a value that is not finite or a state that is not admissible is the one
-/// failure.
+/// A run in the plane (x, y) that leaves a value that is not finite or a state that is not
+/// admissible is the one failure. In the plane (z, x) that is the order's failure.
 #[must_use]
 pub fn check_euler_vortex<S: BoxScheme<System = Euler>>(
     row: &Row,

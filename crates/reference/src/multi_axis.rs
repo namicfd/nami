@@ -29,8 +29,9 @@
 //!   water has no third axis, and so no such check;
 //! - **uniform flow** stays as it is.
 //!
-//! **The checks against exact solutions** are those of [`exact`]: the observed order and the error
-//! ceiling on the moving vortex, for every row, and the oblique wave in 3D moved correctly. None of
+//! **The checks against exact solutions** are those of [`exact`]: on the moving vortex the observed
+//! order, for every row, and the error ceiling, for a row of order 2; and the oblique wave in 3D
+//! moved correctly. None of
 //! the checks above compares a run with an exact solution that changes in time, so a scheme that
 //! never changes its averages passes them all, and those of [`exact`] fail it.
 //!
