@@ -523,8 +523,9 @@ mod tests {
 
     // Goal: a total is the exact sum of all cells, rounded once, times the cell volume, for one
     // block and for several. Method: 1 + 2^-53 + 2^-106 lies just above the middle between 1 and
-    // the next number, 1 + 2^-52, and so rounds up. Rounding before the last term is added, as
-    // the compensated sum or a sum for each block does, leaves the middle, which rounds to 1.
+    // the next number, 1 + 2^-52, and so rounds up. The compensated sum rounds 2^-53 + 2^-106 to
+    // 2^-53, and so gives 1. Adding a rounded sum of each block gives 1 too, in every cut into
+    // several blocks.
     #[test]
     fn the_total_is_the_exact_sum_rounded_once_times_the_volume() {
         let half = f64::EPSILON / 2.0;

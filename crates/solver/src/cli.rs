@@ -2440,7 +2440,7 @@ fn configuration_error(message: String) -> CommandError {
 fn cells_of<P: Problem>(solver: &Solver<P>) -> [u32; 3] {
     let mut blocks = solver.blocks();
     let (_, block) = blocks.next().expect("a solver holds a block");
-    // Several blocks need a key each, and ADR-0039's exact accumulator for their totals.
+    // Several blocks need a key each.
     assert!(blocks.next().is_none(), "M0 runs one block");
     let extents = block.layout().shape().extents();
     let cells = [extents.row, extents.along_y, extents.along_z].map(|axis| axis.interior.value());
