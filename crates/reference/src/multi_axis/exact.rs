@@ -9,11 +9,12 @@
 //! limit for two axes. The errors are L1 distances to its cell averages, summed over the conserved
 //! variables. A row selects ([`vortex_checks`]):
 //!
-//! - **order:** the finest pair's error ratio is at least 2^(p − δ), as in 1D. It is what catches a
-//!   scheme that takes a full step along one axis after the other, which passes every generic check
+//! - **order:** the finest pair's error ratio is at least 2^(p − δ), as in 1D. It is what catches
+//!   PLM that takes a full step along one axis after the other, which passes every generic check
 //!   and embedding. For Euler, the error in the plane (z, x) also is that in (x, y) up to
 //!   [`VORTEX_PLANE_SHARE`], on the coarsest grid: there the runs agree up to round-off only, since
-//!   the update adds the axes in the order x, y, z, so rotation does not compare their bits;
+//!   the update adds the axes in the order x, y, z, so rotation does not compare their bits. That
+//!   comparison also catches donor cell that takes the axes in turn;
 //! - **error ceiling,** for order 2: measured from `reference`'s own controls, the field `vortex`
 //!   of [`ERROR_CEILINGS_EULER_PLM`] and [`ERROR_CEILINGS_SHALLOW_WATER_PLM`]. Order 1 has none,
 //!   since no error term is derived for the vortex. Its ceilings in 1D stay.
@@ -23,13 +24,18 @@
 //! own output.
 //!
 //! `reference`'s controls that take the axes in turn, or that never change an average, pass every
-//! check of [`checks`](super::checks) in both systems, run once and held by no test. They fail
-//! here.
+//! check of [`checks`](super::checks) in both systems, run once and held by no test. Those that
+//! never change an average fail here, and so do those that take the axes in turn, but for donor
+//! cell in shallow water.
 //!
-//! Known limits: no order is measured in 3D. The leading error of taking the axes in turn is a sum
-//! over pairs of axes, and each pair has the vortex in its plane, (y, z) by the rotation. The
-//! oblique wave does not show that every axis is updated: a scheme that skips y or z is at 0.27 of
-//! its initial distance by the plan's prototype, under the ½. The embedding shows it.
+//! Known limits: donor cell for shallow water that takes the axes in turn passes every check, here
+//! and in [`checks`](super::checks). Its order is 1 either way, with finest ratios of 1.875 for LLF
+//! and 1.925 for HLLE, measured once; order 1 has no ceiling; and the system has no plane (z, x).
+//! Only PLM's rows judge the sweep of a shallow water scheme. No order is measured in 3D. The
+//! leading error of taking the axes in turn is a sum over pairs of axes, and each pair has the
+//! vortex in its plane, (y, z) by the rotation. The oblique wave does not show that every axis is
+//! updated: a scheme that skips y or z is at 0.27 of its initial distance by the plan's prototype,
+//! under the ½. The embedding shows it.
 
 use base::index::CellCount;
 

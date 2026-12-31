@@ -12,7 +12,7 @@
 //! conserved variables are linear in f, so their averages follow from those of f.
 //!
 //! **The averages of f.** f = 8/15 + 16 B₄(z), with B₄ the Bernoulli polynomial. The periodic
-//! function B₄(z) is d times the derivative of 4!/(4 + d)! B₍₄₊d₎(z), which is periodic too. So the
+//! function B₄(z) is the d-th derivative of 4!/(4 + d)! B₍₄₊d₎(z), which is periodic too. So the
 //! average over a cube with d axes and the edge h, whose lowest corner has the sum s of its
 //! coordinates, is 8/15 plus the d-th difference Σₖ (−1)^(d − k) C(d, k) P(s + kh) over h^d, with
 //! P = 16 · 4!/(4 + d)! B₍₄₊d₎: 8/15 B₆ in 2D and 8/105 B₇ in 3D. Each average is within

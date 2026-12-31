@@ -990,9 +990,11 @@ pub const VORTEX_BALANCE_ROUNDING: f64 = 4096.0 * f64::EPSILON;
 /// axes in the order x, y, z in both, so only the order of the sums differs, and the averages by
 /// round-off: some 150 stages, each of some 10 ε of values below 8, are below 3 · 10⁻¹², where the
 /// smallest error of a control is 8 · 10⁻³. The share of that is below 10⁻⁹. A scheme that takes
-/// full steps along the axes in turn has another error: that of `reference`'s PLM controls for
-/// Euler, with each limiter, integrator and flux, moves by at least 7 · 10⁻³ of itself, measured
-/// once in (x, y). 10⁻³ separates the two. `a_control_split_by_axis_fails_the_order` of
+/// full steps along the axes x, y, z in turn has another error in each plane, since (z, x) turned
+/// into (x, y) takes them in the other order. Measured once, with donor cell and PLM for Euler,
+/// each limiter, integrator and flux: the two errors differ by at least 3.4 · 10⁻³ of the one in
+/// (x, y), and by at least 1.3 · 10⁻² if the scheme takes the axes in turn in (z, x) alone. 10⁻³
+/// separates them from round-off. `a_control_split_by_axis_fails_the_order` of
 /// `crate::multi_axis` holds that donor cell with LLF, split in (z, x) alone, fails it.
 pub const VORTEX_PLANE_SHARE: f64 = 1.0e-3;
 
@@ -1029,9 +1031,9 @@ pub const OBLIQUE_AVERAGE_ROUNDING: f64 = 16.0;
 /// term is ⅛ · 3/2 · 96 · 25/64 (1/12 + μ²/6), rounded to nine decimals.
 ///
 /// The controls of both systems, with every flux and both integrators, measure 0.95 to 1.29 of
-/// their terms at N = 32 and 0.96 to 1.13 at N = 64, which
+/// their terms at N = 32 and 0.97 to 1.13 at N = 64, which
 /// `the_oblique_fromm_controls_match_their_leading_terms` holds within [`ERROR_CEILING_FACTOR`],
-/// and 0.98 to 1.06 at N = 128, measured once.
+/// and 0.98 to 1.05 at N = 128, measured once.
 pub const OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK2: f64 = 0.619_308_472;
 
 /// The leading term of Fromm's L1 error with SSP-RK3 on Euler's oblique wave in 2D at t = ⅛, as the
@@ -1565,9 +1567,10 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
 pub const EULER_EXACT_AVERAGE_ROUNDING: f64 = 256.0;
 
 /// The largest ratio of a scheme's L1 distance to the exact averages over the initial averages'
-/// that the moved-correctly check of an Euler Riemann problem admits (`crate::euler`).
+/// that a moved-correctly check of Euler admits.
 ///
-/// Both distances are summed over the five conserved variables.
+/// The checks are those of a Riemann problem (`crate::euler`) and of the oblique wave in 3D
+/// (`crate::multi_axis`). Both distances are summed over the five conserved variables.
 ///
 /// A no-op has ratio 1. A consistent scheme smears each wave over some cells, so its distance falls
 /// as N grows. `reference`'s donor-cell controls measure at most 0.215 (LLF on sheared
@@ -1581,6 +1584,9 @@ pub const EULER_EXACT_AVERAGE_ROUNDING: f64 = 256.0;
 /// on sheared Sod at 0.350 at most, measured once and held by no test, and passes the shock
 /// position, outflow and the generic checks too. The shear wave (`crate::euler::smooth`) judges
 /// them: such a scheme fails its observed order.
+///
+/// On the oblique wave at N = 32, the prototype of the M4 plan (The references) is at 0.014 for a
+/// correct scheme, and at 0.27 for one that skips y or z, which passes.
 pub const EULER_MOVED_CORRECTLY_RATIO: f64 = 0.5;
 
 /// The largest distance, in cells, between an isolated shock's position as the integrals of ρ, ρu
@@ -2396,8 +2402,10 @@ mod tests {
     /// of this file belongs in this list, but the tables [`ERROR_CEILINGS_EULER_PLM`] and
     /// [`ERROR_CEILINGS_SHALLOW_WATER_PLM`], whose every value
     /// `the_euler_measured_ceilings_match_their_controls`,
-    /// `the_shallow_water_measured_ceilings_match_their_controls` and
-    /// `the_measured_ceilings_over_a_bed_match_their_controls` check.
+    /// `the_shallow_water_measured_ceilings_match_their_controls`,
+    /// `the_measured_ceilings_over_a_bed_match_their_controls`,
+    /// `the_vortex_ceilings_match_their_controls` and, of `crate::multi_axis`,
+    /// `every_vortex_control_passes_every_check_of_its_properties` check.
     const THRESHOLDS: [(&str, f64); 107] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("BURGERS_COURANT_NUMBER", BURGERS_COURANT_NUMBER),
