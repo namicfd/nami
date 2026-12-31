@@ -65,7 +65,7 @@ process. ADR-0038 fixes blocks, a Morton-ordered tree and bulk-synchronous phase
   threads, and from M7 the same with in-process ranks, must give identical output hashes. It
   blocks merging, like the same-seed rerun of ADR-0005.
 - `alloc-guard`: the communication layer allocates only at init. The planned `alloc-after-init`
-  test covers every step after it, rebalancing included, and counts allocations on every thread
+  test covers every step after it, rebalancing included, and each thread checks its own steps
   (ADR-0038).
 - Scaling targets: none yet; scaling runs start with M7.
 
