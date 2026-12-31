@@ -154,9 +154,12 @@ This is the design that the code owner chose in question 1.
   - the sum of the totals' limbs, with wrapping integer addition;
   - buffers of `AtomicU64` for the ghost layers between blocks on different threads.
 - **The ghost exchange.** For each axis, every thread copies the layers that others need into the
-  buffers, all wait, and every thread copies out what it needs. Blocks on the same thread copy
-  directly. The atomics need no ordering of their own (`Relaxed`), since the barrier orders the
-  phases.
+  buffers, all wait, and every thread copies out what it needs. The atomics need no ordering of
+  their own (`Relaxed`), since the barrier orders the phases.
+- **Blocks on the same thread** exchange through the buffers of `mesh::ghost::Exchange`, one layer
+  for each block, because `Pool` lends its blocks only in a walk over all of them. `m4-blocks` takes
+  these buffers out of the run's memory budget. If part 2 measures that the second copy matters,
+  `Pool` gets an accessor for two slots then, and `Exchange`'s interface can stay.
 - **Outputs.** Thread 0 writes them. Where it needs a block of another thread, it asks through
   the team, the owner packs the block into a shared buffer, and the others serve until it is done.
   The output kinds and their writers do not change.
@@ -291,6 +294,7 @@ CPU time for each row, by the planner's guess.
 The three `m4-reference-*` tasks are references (ADR-0007): a session that claims one claims no
 other task of this plan but a reference. The other tasks do not edit `crates/reference/`, with one
 exception: `m4-shallow-combinations` lists finished rows in the table, and changes none of them.
+It also raises the row counts that the tests there assert.
 
 ## Order
 
@@ -341,7 +345,7 @@ app's approval; the table names what it needs beyond that.
 | `m4-multi-axis` | no | none |
 | `m4-blocks` | no | none for results; perhaps `changes-tests` |
 | `m4-threads` | no | none for results; perhaps `changes-tests` |
-| `m4-shallow-combinations` | yes: `crates/reference/`, one list | perhaps `changes-tests`; the results keep their bits |
+| `m4-shallow-combinations` | yes: `crates/reference/`, one list, and the row counts in the tests of `combinations.rs`, `shallow_water/tests.rs` and `multi_axis/tests.rs` | perhaps `changes-tests`; the results keep their bits |
 | `m4-example` | no | none: new hash lines only (ADR-20261217-1026) |
 
 A task that edits an existing test asks for `changes-tests` only if `cargo xtask test-integrity`
@@ -566,6 +570,7 @@ Many blocks in the solver, on one thread.
 - Every phase runs over all blocks. A stage sets the ghost cells of all blocks to NaN, in builds
   with debug assertions (`ghost-nan-fill`), then exchanges, then computes. Errors name the block
   and its cells in the domain.
+- The buffers of `mesh::ghost::Exchange` come out of the run's memory budget ("Threads").
 - Outputs, `cast` and restart write and read one record per block. `determinism.rs` reads them
   already: it hashes in the domain's order, whatever the blocks.
 - `crates/solver/tests/decomposition.rs` (new): one problem in 1D, 2D and 3D gives the same bits for
@@ -599,7 +604,15 @@ The solver on `mesh::team`.
   with PLM MC and SSP-RK2 (`m4-reference-rows` says why). `every_m2_component_has_a_row`
   asserts the length of the whole table, so that number goes up by seven, and so does M3's count of
   the shallow water rows, if its test has one.
-- The rows go in a commit of their own, since `crates/reference/` is protected.
+- **Two more test files of `reference` count the table's rows,** and their counts grow with it:
+  - `shallow_water/tests.rs`: `every_shallow_water_row_holds_on_its_control` expects 14 rows;
+  - `multi_axis/tests.rs`: `every_row_of_a_system_selects_the_checks_of_a_box` expects 35, and
+    `every_vortex_control_passes_every_check_of_its_properties` expects as many shallow water rows
+    as it runs controls with LLF and HLLE.
+
+  The controls with HLLC exist, in tests of their own. The new counts change existing assertions,
+  so the PR may need `changes-tests`.
+- The rows and the counts go in a commit of their own, since `crates/reference/` is protected.
 
 ### m4-example
 

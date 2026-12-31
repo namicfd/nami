@@ -310,6 +310,8 @@
       "depends_on": ["m4-threads", "m4-shallow-hllc", "m4-reference-rows"],
       "owner_paths": [
         "crates/reference/src/combinations.rs",
+        "crates/reference/src/shallow_water/tests.rs",
+        "crates/reference/src/multi_axis/tests.rs",
         "crates/solver/src/problem.rs",
         "crates/solver/src/shallow.rs",
         "crates/solver/examples/shallow.rs",
