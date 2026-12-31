@@ -654,8 +654,10 @@ impl Solution {
 /// - the waves part from each other in `f64`, and after t = 0 the places in a fan tell its speeds
 ///   apart: velocities far above the sound speed, or a time so short that the waves have moved by
 ///   no more than the rounding of their places, can break this;
-/// - no cell holds a piece of the right rarefaction so narrow, below about 2⁻⁵¹, that its two ends
-///   round to one place when they are mirrored about the jump.
+/// - no cell holds a piece of the right rarefaction so narrow that its two ends round to one place
+///   when they are mirrored about the jump. A piece can be that narrow up to a few times the
+///   spacing of `f64` at the jump and at the mirrored places, so the width grows with the jump's
+///   distance from 0 and from the cell.
 #[must_use]
 pub fn exact_cell_averages(problem: Riemann, cells: CellCount, time: f64) -> [Box<[f64]>; 5] {
     let count = cells.value();
