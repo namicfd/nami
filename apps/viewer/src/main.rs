@@ -6,10 +6,14 @@
 //!   the directory, as `<n>.json`, `<n>.txt` and `<n>.png`, where `<n>` is the action's place in
 //!   the script, from `001`. An export with a relative path lands there too, and is overwritten if
 //!   it has the name of one of those files;
-//! - `viewer open [<script>]` opens the app in a window, on Linux on a Wayland desktop, and ends
-//!   when the window is closed. With a script it runs that first, and opens the window on the state
-//!   it leaves. It writes no files but the script's exports, whose relative paths are taken from
-//!   the directory that the command was started in.
+//! - `viewer open <run>...` opens the app in a window, on Linux on a Wayland desktop, and ends when
+//!   the window is closed. It shows the runs in those directories ([`viewer::runs`]): their
+//!   profiles overlaid, at their last time, and in the other views the first run's space-time
+//!   diagram and scalars;
+//! - `viewer open [<script>]` does the same with the state that a script leaves, which it runs
+//!   first, or without one with the app's first state. A lone argument is a run if it is a
+//!   directory, and a script otherwise. It writes no files but the script's exports, whose relative
+//!   paths are taken from the directory that the command was started in.
 //!
 //! It renders on the main thread, which macOS's headless renderer needs. It exits non-zero on
 //! any failure, a headless render of one colour included, so a run is judged by its exit code.
@@ -22,17 +26,19 @@ use std::{env, fs};
 
 use anyhow::{Context as _, Result, anyhow, ensure};
 use gpui::{QuitMode, WindowHandle};
-use viewer::app::State;
+use viewer::app::{Action, State};
 #[cfg(target_os = "linux")]
 use viewer::display;
 use viewer::headless::{measurer, refuse_blank, render_state};
 use viewer::window::AppView;
-use viewer::{script, snapshot, window};
+use viewer::{runs, script, snapshot, window};
 
 /// The usage message for arguments that are no command, an empty PNG path aside.
 const USAGE: &str = "usage: viewer render <png>: renders the app's first state to that PNG file\n\
                      usage: viewer run <script> <directory>: runs a script of actions, and \
                      writes each step's state, text and PNG to that directory\n\
+                     usage: viewer open <run>...: opens a window on the runs in those \
+                     directories\n\
                      usage: viewer open [<script>]: opens a window, on the state that the script \
                      of actions leaves";
 
@@ -41,7 +47,7 @@ const EMPTY_PATH: &str = "usage: viewer render <png>: the PNG path is empty";
 
 fn main() -> ExitCode {
     let done = match (open_arguments(env::args()), run_paths(env::args())) {
-        (Some(given), _) => open(given.script.as_deref().map(Path::new)),
+        (Some(given), _) => open(&given.paths),
         (None, Some((script, directory))) => run(Path::new(&script), Path::new(&directory)),
         (None, None) => match render_path(env::args()) {
             Ok(output) => write_render(State::initial(), Path::new(&output)),
@@ -58,19 +64,19 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Opens the app in a window, on the state that the script in the file `script` leaves, or on the
-/// first state without one, and returns once the window is closed. On macOS it does not return:
-/// gpui ends the process itself then, with exit code 0.
+/// Opens the app in a window, on the state that the actions of `paths` leave ([`actions_of`]), or
+/// on the first state without any, and returns once the window is closed. On macOS it does not
+/// return: gpui ends the process itself then, with exit code 0.
 ///
 /// If gpui cannot make the window, as without a graphics driver, it panics with the reason: gpui
 /// is running by then, and passes no error on.
 ///
 /// # Errors
 ///
-/// A script that cannot be read, is refused or fails, no display to open a window on, or a window
+/// Those of [`actions_of`], an action that fails, no display to open a window on, or a window
 /// that ends without being closed, as when the compositor goes away.
-fn open(script: Option<&Path>) -> Result<()> {
-    let actions = script.map_or_else(|| Ok(Vec::new()), script::read)?;
+fn open(paths: &[Box<str>]) -> Result<()> {
+    let actions = actions_of(paths)?;
     #[cfg(target_os = "linux")]
     display::check(&gpui::GraphicalEnvironment::detect())?;
     let application = window::application().with_quit_mode(QuitMode::LastWindowClosed);
@@ -84,6 +90,21 @@ fn open(script: Option<&Path>) -> Result<()> {
     });
     ensure!(closed.get(), "the connection to the compositor ended before the window was closed");
     Ok(())
+}
+
+/// The actions that `viewer open` does with `paths` before it opens the window: none without a
+/// path, those of the script in a lone path that is no directory, and those that show the runs
+/// otherwise.
+///
+/// # Errors
+///
+/// A script that cannot be read or is refused, or runs that [`runs::actions`] refuses.
+fn actions_of(paths: &[Box<str>]) -> Result<Vec<Action>> {
+    match paths {
+        [] => Ok(Vec::new()),
+        [script] if !Path::new(&**script).is_dir() => script::read(Path::new(&**script)),
+        directories => runs::actions(directories),
+    }
 }
 
 /// Runs the script in the file `script`, and writes each step's files to `directory`, which it
@@ -124,29 +145,25 @@ fn write_render(state: State, output: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The arguments of `viewer open [<script>]`.
+/// The arguments of `viewer open`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OpenArguments {
-    /// The path of the script to run first, if one was given.
-    script: Option<String>,
+    /// The paths of the runs, or of the one script, in the order given.
+    paths: Box<[Box<str>]>,
 }
 
-/// The arguments of `viewer open [<script>]`, read from the binary's arguments, the program's path
-/// first; `None` for any other arguments, or if the script's path is empty.
+/// The arguments of `viewer open`, read from the binary's arguments, the program's path first;
+/// `None` for any other arguments, or if a path is empty.
 fn open_arguments<Arguments>(arguments: Arguments) -> Option<OpenArguments>
 where
     Arguments: Iterator<Item = String>,
 {
-    // One more than the longest form takes, so that an argument too many is seen and refused.
-    // #[gamma::skip(literal.int_increment, reason = "any argument too many is refused")]
-    let read_max = 3;
-    match arguments.skip(1).take(read_max).collect::<Vec<String>>().as_slice() {
-        [command] if command == "open" => Some(OpenArguments { script: None }),
-        [command, script] if command == "open" && !script.is_empty() => {
-            Some(OpenArguments { script: Some(script.clone()) })
-        }
-        _ => None,
+    let mut given = arguments.skip(1);
+    if given.next()? != "open" {
+        return None;
     }
+    let paths: Box<[Box<str>]> = given.map(String::into_boxed_str).collect();
+    paths.iter().all(|path| !path.is_empty()).then_some(OpenArguments { paths })
 }
 
 /// The script's path and the output directory of `viewer run <script> <directory>`, read from
@@ -234,22 +251,24 @@ mod tests {
         }
     }
 
-    // Goal: `viewer open` takes no script or one, and no other form is taken for it, so that a
-    // mistyped command prints the usage instead of opening a window.
+    // Goal: `viewer open` takes no path, a script or run, or several runs, in their order, and no
+    // other form is taken for it, so that a mistyped command prints the usage instead of opening a
+    // window.
     #[test]
-    fn the_open_command_takes_at_most_one_script() {
+    fn the_open_command_takes_a_script_or_runs() {
         let given =
             |arguments: &[&str]| open_arguments(arguments.iter().map(|&one| one.to_owned()));
-        let plain = Some(OpenArguments { script: None });
-        assert_eq!(given(&["viewer", "open"]), plain, "no script");
-        let scripted = Some(OpenArguments { script: Some("steps.txt".to_owned()) });
-        assert_eq!(given(&["viewer", "open", "steps.txt"]), scripted, "a script");
+        for paths in [&[][..], &["steps.txt"], &["runs/b", "runs/a"]] {
+            let expected = OpenArguments { paths: paths.iter().map(|&path| path.into()).collect() };
+            let arguments = [&["viewer", "open"], paths].concat();
+            assert_eq!(given(&arguments), Some(expected), "{paths:?}");
+        }
         for refused in [
             &["viewer"][..],
             &["viewer", "render", "open"],
             &["viewer", "run", "open", "out"],
             &["viewer", "open", ""],
-            &["viewer", "open", "steps.txt", "more"],
+            &["viewer", "open", "runs/a", ""],
         ] {
             assert_eq!(given(refused), None, "{refused:?}");
         }

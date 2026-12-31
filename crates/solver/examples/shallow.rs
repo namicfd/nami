@@ -2,55 +2,32 @@
 //! (ADR-0037, ADR-0041).
 //!
 //! The problem, its keys and its profiles live in the library, in `solver::shallow`, so that its
-//! tests run the same problem (`crates/solver/tests/shallow_example.rs`). Run it with
-//! `cargo run --locked --example shallow -- run <config>`, or `check <config>`, and a configuration
-//! such as a dam break:
+//! tests run the same problem (`crates/solver/tests/shallow_example.rs`).
 //!
-//! ```toml
-//! [mesh]
-//! cells_x = 64
-//! cells_y = 1
-//! cells_z = 1
-//! boundary = "outflow"
+//! `crates/solver/examples/dam_break.toml` is a configuration of a dam break. From the root of the
+//! checkout, this runs it:
 //!
-//! [time]
-//! courant = 0.45
-//! end = 0.1
-//!
-//! [memory]
-//! budget_bytes = 1048576
-//!
-//! [run]
-//! directory = "shallow-run"
-//!
-//! [output.restart]
-//! kind = "checkpoint"
-//! time_interval = 0.05
-//!
-//! [output.log]
-//! kind = "scalars"
-//! step_interval = 1
-//!
-//! [scheme]
-//! reconstruction = "PLM MC"
-//! riemann_solver = "hydrostatic HLLE"
-//! integrator = "SSP-RK2"
-//!
-//! [shallow]
-//! gravity = 9.8
-//! profile = "dam break"
-//! jump = 0.5
-//! left_depth = 1.0
-//! left_u = 0.0
-//! left_v = 0.5
-//! right_depth = 0.7
-//! right_u = 0.0
-//! right_v = -0.25
+//! ```sh
+//! bazel/bazel.sh run --config=release //crates/solver:shallow_example -- \
+//!   run crates/solver/examples/dam_break.toml
 //! ```
 //!
-//! It writes the checkpoints `shallow-run/restart/000000.ndf` to `000002.ndf` and the totals of
-//! every step to `shallow-run/log.jsonl`. The outputs hold the conserved variables `h`, the depth,
-//! `hu` and `hv`, the momenta along x and y, and `b`, the height of the bed.
+//! It writes checkpoints to `runs/dam_break/restart/`, from `000000.ndf` on, and the totals of
+//! every step to `runs/dam_break/log.jsonl`. `check` in the place of `run` only checks the
+//! configuration.
+//!
+//! The outputs hold the conserved variables `h`, the depth, `hu` and `hv`, the momenta along x and
+//! y, and `b`, the height of the bed.
+//!
+//! `--set key=value` changes a value for one run. This one compares another scheme with hydrostatic
+//! HLLE, in a directory of its own, and the viewer overlays the two:
+//!
+//! ```sh
+//! bazel/bazel.sh run --config=release //crates/solver:shallow_example -- \
+//!   run crates/solver/examples/dam_break.toml \
+//!   --set 'scheme.riemann_solver="hydrostatic LLF"' --set 'run.directory="runs/dam_break_llf"'
+//! bazel/bazel.sh run --config=release //apps/viewer -- open runs/dam_break runs/dam_break_llf
+//! ```
 //!
 //! The profile `dam break` starts from the `left_*` state below the position `jump` and the
 //! `right_*` state above it, over a flat bed. The velocity u is along the active axis, x or y, and

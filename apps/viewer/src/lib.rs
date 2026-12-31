@@ -4,7 +4,7 @@
 //! that `viewer-core` builds ([`window`], [`paint`]). Every state also renders headlessly to PNG
 //! ([`headless`]) and writes as JSON ([`snapshot`]), so that agents, who cannot see a window, can
 //! test it; any view exports as SVG ([`export`]). On a desktop, [`window::open`] shows the view
-//! in a window.
+//! in a window, such as that of the runs that [`runs`] opens.
 //!
 //! The views so far are the test scene in [`app`], [`views::profile`], [`views::scalars`],
 //! [`views::compare`], [`views::convergence`] and [`views::spacetime`].
@@ -16,6 +16,7 @@ pub mod export;
 mod frame;
 pub mod headless;
 pub mod paint;
+pub mod runs;
 pub mod script;
 pub mod snapshot;
 pub mod views;

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::process::Command;
-use std::{env, process};
+use std::{env, fs, process};
 
 /// The `viewer` binary built for these tests: cargo names it in `CARGO_BIN_EXE_viewer`, nextest
 /// and Bazel in `NEXTEST_BIN_EXE_viewer`.
@@ -41,4 +41,26 @@ fn open_with_a_missing_script_exits_with_the_error() {
     assert_eq!(output.status.code(), Some(1), "the command fails: {messages}");
     let expected = format!("viewer: read {}: ", script.display());
     assert!(messages.starts_with(&expected), "{messages}");
+}
+
+// Goal: a lone directory is opened as a run, not read as a script, and several paths are runs too:
+// one that holds no run ends the command with its path, before it looks for a display. Method: an
+// empty directory, alone and twice, without a Wayland display, whose refusal would come next.
+#[test]
+fn open_with_a_directory_that_is_no_run_exits_with_the_error() {
+    let directory = env::temp_dir().join(format!("viewer-open-empty-{}", process::id()));
+    fs::create_dir_all(&directory).expect("a directory for the test");
+    let outputs = [1, 2].map(|count| {
+        let mut command = Command::new(binary());
+        let paths = [&directory, &directory].into_iter().take(count);
+        let _: &mut Command = command.arg("open").args(paths).env_remove("WAYLAND_DISPLAY");
+        command.output().expect("the binary starts")
+    });
+    fs::remove_dir(&directory).expect("the test's directory is removed");
+    for output in outputs {
+        let messages = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "the command fails: {messages}");
+        let expected = format!("viewer: {} holds no finished output", directory.display());
+        assert!(messages.starts_with(&expected), "{messages}");
+    }
 }

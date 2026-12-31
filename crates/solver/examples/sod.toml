@@ -1,0 +1,52 @@
+# Sod's shock tube, for the example `euler`. Its documentation
+# (crates/solver/examples/euler.rs) explains the keys. From the root of the checkout:
+#
+#   bazel/bazel.sh run --config=release //crates/solver:euler_example -- \
+#     run crates/solver/examples/sod.toml
+
+[mesh]
+cells_x = 256
+cells_y = 1
+cells_z = 1
+boundary = "outflow"
+
+[time]
+courant = 0.45
+end = 0.25
+
+[memory]
+budget_bytes = 1048576
+
+[run]
+directory = "runs/sod"
+
+[output.restart]
+kind = "checkpoint"
+time_interval = 0.0125
+
+[output.log]
+kind = "scalars"
+step_interval = 1
+
+[scheme]
+reconstruction = "PLM MC"
+riemann_solver = "HLLC"
+integrator = "SSP-RK2"
+
+[euler]
+gamma = 1.4
+profile = "shock tube"
+jump = 0.5
+left_density = 1.0
+left_u = 0.0
+left_v = 0.0
+left_w = 0.0
+left_pressure = 1.0
+right_density = 0.125
+right_u = 0.0
+right_v = 0.0
+right_w = 0.0
+right_pressure = 0.1
+wave_density = 0.5
+wave_v = 0.0
+wave_w = 0.0

@@ -1,0 +1,45 @@
+# A dam break over a flat bed, for the example `shallow`. Its documentation
+# (crates/solver/examples/shallow.rs) explains the keys. From the root of the checkout:
+#
+#   bazel/bazel.sh run --config=release //crates/solver:shallow_example -- \
+#     run crates/solver/examples/dam_break.toml
+
+[mesh]
+cells_x = 256
+cells_y = 1
+cells_z = 1
+boundary = "outflow"
+
+[time]
+courant = 0.45
+end = 0.1
+
+[memory]
+budget_bytes = 1048576
+
+[run]
+directory = "runs/dam_break"
+
+[output.restart]
+kind = "checkpoint"
+time_interval = 0.005
+
+[output.log]
+kind = "scalars"
+step_interval = 1
+
+[scheme]
+reconstruction = "PLM MC"
+riemann_solver = "hydrostatic HLLE"
+integrator = "SSP-RK2"
+
+[shallow]
+gravity = 9.8
+profile = "dam break"
+jump = 0.5
+left_depth = 1.0
+left_u = 0.0
+left_v = 0.5
+right_depth = 0.7
+right_u = 0.0
+right_v = -0.25

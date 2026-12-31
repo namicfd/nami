@@ -92,6 +92,12 @@ build:release --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Cdebug-
 build:release --@rules_rust//rust/settings:extra_rustc_flag=-Coverflow-checks=on
 build:release --@rules_rust//rust/settings:extra_exec_rustc_flag=-Coverflow-checks=on
 
+# `bazel run` starts a program in its runfiles; with this it starts in the directory that bazel was
+# started in, which bazel/bazel.sh makes the checkout's root, so that the paths given to an example
+# or the viewer are taken from there (README.md, First run). Only for this config: the scripts of
+# //:ratchet, //:test_integrity and //:determinism_write find xtask in the runfiles through $PWD.
+run:release --run_in_cwd
+
 # --config=release-checked: Cargo.toml's profile, release with debug assertions.
 build:release-checked --config=release
 build:release-checked --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=on

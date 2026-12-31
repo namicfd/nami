@@ -2,62 +2,31 @@
 //! (ADR-0037, ADR-0041).
 //!
 //! The problem, its keys and its profiles live in the library, in `solver::euler`, so that its
-//! tests run the same problem (`crates/solver/tests/euler_example.rs`). Run it with
-//! `cargo run --locked --example euler -- run <config>`, or `check <config>`, and a configuration
-//! such as Sod's shock tube:
+//! tests run the same problem (`crates/solver/tests/euler_example.rs`).
 //!
-//! ```toml
-//! [mesh]
-//! cells_x = 64
-//! cells_y = 1
-//! cells_z = 1
-//! boundary = "outflow"
+//! `crates/solver/examples/sod.toml` is a configuration of Sod's shock tube. From the root of the
+//! checkout, this runs it:
 //!
-//! [time]
-//! courant = 0.45
-//! end = 0.25
-//!
-//! [memory]
-//! budget_bytes = 1048576
-//!
-//! [run]
-//! directory = "euler-run"
-//!
-//! [output.restart]
-//! kind = "checkpoint"
-//! time_interval = 0.125
-//!
-//! [output.log]
-//! kind = "scalars"
-//! step_interval = 1
-//!
-//! [scheme]
-//! reconstruction = "PLM MC"
-//! riemann_solver = "HLLC"
-//! integrator = "SSP-RK2"
-//!
-//! [euler]
-//! gamma = 1.4
-//! profile = "shock tube"
-//! jump = 0.5
-//! left_density = 1.0
-//! left_u = 0.0
-//! left_v = 0.0
-//! left_w = 0.0
-//! left_pressure = 1.0
-//! right_density = 0.125
-//! right_u = 0.0
-//! right_v = 0.0
-//! right_w = 0.0
-//! right_pressure = 0.1
-//! wave_density = 0.5
-//! wave_v = 0.0
-//! wave_w = 0.0
+//! ```sh
+//! bazel/bazel.sh run --config=release //crates/solver:euler_example -- \
+//!   run crates/solver/examples/sod.toml
 //! ```
 //!
-//! It writes the checkpoints `euler-run/restart/000000.ndf` to `000002.ndf` and the totals of every
-//! step to `euler-run/log.jsonl`. The outputs hold the conserved variables `density`,
-//! `momentum_x`, `momentum_y`, `momentum_z` and `energy`.
+//! It writes checkpoints to `runs/sod/restart/`, from `000000.ndf` on, and the totals of every
+//! step to `runs/sod/log.jsonl`. `check` in the place of `run` only checks the configuration.
+//!
+//! The outputs hold the conserved variables `density`, `momentum_x`, `momentum_y`, `momentum_z` and
+//! `energy`.
+//!
+//! `--set key=value` changes a value for one run. This one compares another scheme with HLLC,
+//! in a directory of its own, and the viewer overlays the two:
+//!
+//! ```sh
+//! bazel/bazel.sh run --config=release //crates/solver:euler_example -- \
+//!   run crates/solver/examples/sod.toml \
+//!   --set 'scheme.riemann_solver="LLF"' --set 'run.directory="runs/llf"'
+//! bazel/bazel.sh run --config=release //apps/viewer -- open runs/sod runs/llf
+//! ```
 //!
 //! The profile `shock tube` starts from the `left_*` state below x = `jump` and the `right_*` state
 //! above it. The velocity u is along the active axis, and v and w along the next two in cyclic

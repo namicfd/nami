@@ -216,7 +216,8 @@ done
 if [[ -z "$bazelisk" ]]; then
   echo "bazel.sh: no bazelisk with the pinned sha256 on PATH or in tools-local/: install" >&2
   echo "bazelisk v1.31.0 (github.com/bazelbuild/bazelisk/releases, $asset," >&2
-  echo "sha256 $pinned)" >&2
+  echo "sha256 $pinned)." >&2
+  echo "README.md, Prerequisites, has the commands." >&2
   exit 1
 fi
 export BAZELISK_HOME="$cache/bazelisk"

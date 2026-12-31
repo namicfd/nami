@@ -85,6 +85,11 @@ const WORKTREE_DIRECTORY: &str = ".claude/worktrees";
 /// `.gitignore` names beside Bazel's machine-local settings.
 const LOCAL_TOOLS_DIRECTORY: &str = "tools-local";
 
+/// Skipped only at the root: what the examples' configurations write, which the root's `.gitignore`
+/// names. A run holds a directory for each output time, so a long one could exceed
+/// [`DIRECTORIES_MAX`].
+const RUNS_DIRECTORY: &str = "runs";
+
 /// Files that the tree walk skips at the root: the `.git` file of a worktree, and Bazel's
 /// machine-local settings, which the root's `.gitignore` names.
 const ROOT_LOCAL_FILES: [&str; 2] = [".git", ".bazelrc.local"];
@@ -726,9 +731,9 @@ pub(crate) fn entries_of(root: &Path, directory: &str) -> io::Result<Vec<PathBuf
 }
 
 /// Lists every file below the directory `start` of `root` as a path relative to `root`, in
-/// sorted order. Skips the root's `.git/`, `target/`, `docs/`, `.claude/` and `.bazel/` (Bazel's
-/// links), `lints/target/`, tidy's fixtures (`xtask/fixtures/`), and every nested checkout: a
-/// directory that holds a `.git` file or directory.
+/// sorted order. Skips the root's `.git/`, `target/`, `docs/`, `.claude/`, `.bazel/` (Bazel's
+/// links) and `runs/`, `lints/target/`, tidy's fixtures (`xtask/fixtures/`), and every nested
+/// checkout: a directory that holds a `.git` file or directory.
 pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>> {
     walk(root, start, is_skipped)
 }
@@ -737,9 +742,9 @@ pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>>
 /// `root`, sorted: `docs/`, `.claude/` and tidy's fixtures included, which [`files_below`]
 /// skips. The walk skips the root's `.git/`, every nested checkout, the root's `.git` file of a
 /// worktree, and the paths that the root's `.gitignore` names: its `target/`, `lints/target/`,
-/// `.bazel/`, `.bazelrc.local`, `.claude/worktrees/` and `tools-local/`, and `.DS_Store`
-/// anywhere. Every file that git tracks is listed all the same ([`tracked_files`]), so the
-/// skips only keep out what git does not track: a file that `git add -f` commits below them is
+/// `.bazel/`, `.bazelrc.local`, `.claude/worktrees/`, `tools-local/` and `runs/`, and
+/// `.DS_Store` anywhere. Every file that git tracks is listed all the same ([`tracked_files`]), so
+/// the skips only keep out what git does not track: a file that `git add -f` commits below them is
 /// judged, and a tracked entry that tidy refuses to judge is an error.
 ///
 /// # Errors
@@ -867,6 +872,7 @@ fn is_skipped_in_tree(root: &Path, relative: &Path) -> bool {
         WORKTREE_DIRECTORY,
         BAZEL_LINK_DIRECTORY,
         LOCAL_TOOLS_DIRECTORY,
+        RUNS_DIRECTORY,
     ];
     let is_excluded = excluded.map(Path::new).contains(&relative);
     is_checkout || is_excluded
@@ -920,9 +926,9 @@ pub fn is_walked(root: &Path, relative: &Path) -> bool {
 /// True if the walk skips the directory at `relative` below `root`: another checkout, or one of
 /// the excluded directories that ADR-20261202-1021 (point 6) names, the root's `.git/` and
 /// `target/` and `lints/target/`, or the root's `docs/`, tidy's fixtures and the root's
-/// `.claude/`, or the root's `.bazel/`, Bazel's links (ADR-20261204-1031 amends point 6 with
-/// it). Any other directory is read, whatever its name, such as a module directory
-/// `src/target/` or an action's directory `docs/`.
+/// `.claude/`, or the root's `.bazel/`, Bazel's links, or `runs/`, the examples' outputs
+/// (ADR-20261204-1031 has both). Any other directory is read, whatever its name, such as a module
+/// directory `src/target/` or an action's directory `docs/`.
 fn is_skipped(root: &Path, relative: &Path) -> bool {
     assert!(relative.is_relative(), "the walk names directories relative to the root");
     // A nested `.git` (a directory, or the file a worktree has) marks another checkout.
@@ -935,6 +941,7 @@ fn is_skipped(root: &Path, relative: &Path) -> bool {
         FIXTURE_DIRECTORY,
         ROOT_AGENT_DIRECTORY,
         BAZEL_LINK_DIRECTORY,
+        RUNS_DIRECTORY,
     ];
     let is_excluded = excluded.map(Path::new).contains(&relative);
     is_checkout || is_excluded
@@ -1543,6 +1550,19 @@ mod tests {
         for module in modules {
             assert!(!super::is_skipped(&root, Path::new(module)), "{module} is read");
         }
+    }
+
+    // Goal: neither walk enters the root's `runs/`, where the examples' configurations write, and
+    // both read a directory of that name elsewhere. Method: a source file in each, listed by both.
+    #[test]
+    fn the_runs_at_the_root_are_skipped() {
+        let scratch = Scratch::new("runs-walk");
+        scratch.write("runs/sod/restart/000000.ndf/a.rs", "\n");
+        scratch.write("crates/a/src/runs/b.rs", "\n");
+        let read = [Path::new("crates/a/src/runs/b.rs")];
+        let source = super::files_below(scratch.root(), Path::new("")).unwrap();
+        assert_eq!(source, read, "the source walk");
+        assert_eq!(super::tree_files(scratch.root()).unwrap(), read, "the tree walk");
     }
 
     // Goal: paths map to the scopes whose rules apply to them.

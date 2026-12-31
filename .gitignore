@@ -7,3 +7,6 @@
 /.bazel/
 /.bazelrc.local
 /tools-local/
+
+# What the examples' configurations write (README.md, First run).
+/runs/

@@ -2,8 +2,16 @@
 
 load("//bazel:cargo_package.bzl", "cargo_package")
 
+# The examples' configurations, which `tests/example_configurations.rs` runs. An integration test
+# reads only its package's `data` under Bazel.
 cargo_package(
     name = "solver",
+    data = [
+        "examples/dam_break.toml",
+        "examples/pulse.toml",
+        "examples/rarefaction.toml",
+        "examples/sod.toml",
+    ],
     workspace_deps = [
         "//crates/base",
         "//crates/kernels",

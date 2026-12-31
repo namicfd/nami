@@ -50,6 +50,7 @@ The configs are in `.bazelrc`.
 | dylint | `bazel build --config=dylint -- //crates/... //apps/... -//apps/taskui/... -//apps/viewer/...` |
 | cargo deny | `bazel test //:deny_workspace //:deny_apps` |
 | The bare-metal build | `bazel build //bazel:bare_metal` |
+| Run an example or the viewer | `bazel run --config=release //crates/solver:euler_example -- run <config>`, `bazel run --config=release //apps/viewer -- open <run>...`; this config starts the program in the directory of the call (`--run_in_cwd`), so paths are taken from there |
 | The determinism hash | `bazel test //:determinism`; `bazel run //:determinism_write` writes the file |
 | The ratchet | `bazel run //:ratchet -- ...` |
 | test-integrity | `bazel run //:test_integrity -- ...` |
@@ -64,7 +65,7 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `MODULE.bazel.lock` | What the module extensions resolved, each crate with its sha256 |
 | `.bazelrc` | Shared settings and the configs; `.bazelrc.local` is the machine's |
 | `.bazelversion`, `.bazeliskrc` | Bazel's version and sha256 |
-| `.bazelignore` | `.bazel/`, where the convenience links go (`.bazel/bin`, `.bazel/testlogs`); the worktrees, which are other checkouts; cargo's `target/` and `tools-local/` |
+| `.bazelignore` | `.bazel/`, where the convenience links go (`.bazel/bin`, `.bazel/testlogs`); the worktrees, which are other checkouts; cargo's `target/`, `tools-local/`, and `runs/`, where the examples' configurations write |
 | `BUILD.bazel` | The checkout's file groups, tidy, deny, the ratchet and test-integrity |
 | `<package>/BUILD.bazel` | One `cargo_package` per workspace package |
 | `bazel/cargo_package.bzl` | The macro that makes a package's targets as cargo finds them |

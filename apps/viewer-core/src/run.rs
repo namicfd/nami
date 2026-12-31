@@ -14,6 +14,7 @@ use std::time::SystemTime;
 use ndf::error::{Error, FIX_READ};
 use ndf::index::Moment;
 use ndf::listing::{self, OutputTime, Scalars};
+use ndf::names::DirectoryName;
 use ndf::read::Output;
 
 /// A run's directory and its finished outputs, as last listed.
@@ -121,6 +122,22 @@ impl Run {
     #[must_use]
     pub fn scalars(&self) -> &[Scalars] {
         &self.scalars
+    }
+
+    /// The names of the variables of `output`, one of this run's, in the order of a block's record,
+    /// as the index of its first time says.
+    ///
+    /// # Errors
+    ///
+    /// `ndf`'s, when that output time cannot be read or is damaged.
+    pub fn variables(&self, output: &RunOutput) -> Result<Box<[Box<str>]>, Error> {
+        let first = output.times.first().expect("a listed output holds a finished time");
+        let name = DirectoryName { number: first.number, suffix: "" }.to_string();
+        let index = Output::open(&self.directory.join(&*output.name).join(name))?.index;
+        let names: Box<[Box<str>]> =
+            index.description.variables.iter().map(|variable| variable.name.clone()).collect();
+        assert!(!names.is_empty(), "an output holds a variable");
+        Ok(names)
     }
 
     /// The output named `name`, if the run holds a finished time of it.
@@ -343,6 +360,21 @@ mod tests {
         assert_eq!(run.output("coarse"), None);
         let scalars: Vec<&str> = run.scalars().iter().map(|output| &*output.name).collect();
         assert_eq!(scalars, ["totals"]);
+    }
+
+    // Goal: a run names the variables of an output, from its first time, whatever its number.
+    #[test]
+    fn a_run_names_the_variables_of_an_output() {
+        let directory = scratch("a_run_names");
+        let field = Written::new(Values::F64(&[1.0, 2.0]));
+        write(&directory.0, &Written { number: 3, ..field });
+        let run = Run::open(&directory.0).expect("the run can be opened");
+        let output = run.output("field").expect("the output is listed");
+        let names = run.variables(output).expect("the index is read");
+        assert_eq!(names.iter().map(|name| &**name).collect::<Vec<_>>(), ["density"]);
+        fs::remove_dir_all(directory.0.join("field")).expect("the output can be removed");
+        let error = run.variables(output).expect_err("the output is gone");
+        assert!(error.message.contains("000003.ndf"), "the path is named: {error}");
     }
 
     // Goal: a poll sees an output time finished since the last one, and one written again under
