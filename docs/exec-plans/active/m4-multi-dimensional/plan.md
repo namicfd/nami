@@ -569,6 +569,7 @@ Many blocks in the solver, on one thread.
 - Every phase runs over all blocks. A stage sets the ghost cells of all blocks to NaN, in builds
   with debug assertions (`ghost-nan-fill`), then exchanges, then computes. Errors name the block
   and its cells in the domain.
+- The buffers of `mesh::ghost::Exchange` come out of the run's memory budget ("Threads").
 - Outputs, `cast` and restart write and read one record per block. `determinism.rs` reads them
   already: it hashes in the domain's order, whatever the blocks.
 - `crates/solver/tests/decomposition.rs` (new): one problem in 1D, 2D and 3D gives the same bits for
