@@ -31,9 +31,9 @@
 //! Known limits: conservation is held on periodic runs only, as what flows in through the faces of
 //! a box is not accounted for; the lake at rest runs on at most 32 × 64 cells, since the round-off
 //! of a correct scheme over a hill builds up faster on finer grids, for which no bound is derived
-//! ([`SHALLOW_WATER_LAKE_ROUNDING`]); and no check here compares a run with an exact solution, so a
-//! scheme that never changes its averages passes them all. The vortex of `m4-reference-vortex`
-//! brings the checks that fail it.
+//! ([`SHALLOW_WATER_LAKE_ROUNDING`]); and no check here compares a run with an exact solution that
+//! changes in time, so a scheme that never changes its averages passes them all. The vortex of
+//! `m4-reference-vortex` brings the checks that fail it.
 
 mod bitwise;
 mod cases;

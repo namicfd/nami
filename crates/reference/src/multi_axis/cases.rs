@@ -266,7 +266,7 @@ impl Common<'_> {
         assert!(!label.is_empty(), "a case has a name");
         let initials = grids.map(Grid::new).map(|grid| self.problem(grid, state(grid)));
         let [first, second] = &initials;
-        assert_ne!(first.grid, second.grid, "the grids differ in the axis of their smallest cells");
+        assert_ne!(first.grid, second.grid, "the case runs on two grids");
         Case::new(label, END_TIME, initials.into())
     }
 

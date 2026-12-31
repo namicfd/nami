@@ -887,7 +887,8 @@ pub const SHALLOW_WATER_BED_ROUNDING: f64 = 2.0 * f64::EPSILON;
 /// 3/2 assumed above, below 31.6 n ≤ 48 n and 40.4 n ≤ 72 n. Those figures were computed once:
 /// `m4_margins_match_their_derivations` recomputes them on 16 × 16 cells, where they are 12.6, 12.9
 /// and 16.8. **It is derived for these grids only.** Unlike in 1D, the build-up grows with the
-/// cells: computed once on 64 × 64, donor cell's is 21.3, and 21.3 n + 3.8 is above 24 n at n = 1.
+/// cells: computed once on 64 × 64, donor cell's is 21.3, and with the rest, which is no smaller
+/// there than 3.8, that is above 24 n at n = 1.
 ///
 /// A centred source without the hydrostatic step gives |hu|/√g = 0.016 at N = 64 (the M3 plan,
 /// Checks), more than 10¹⁰ times this bound after 200 stages.
