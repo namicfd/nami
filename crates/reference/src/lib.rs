@@ -5,8 +5,9 @@
 //! implementing that feature. The modules hold the references of milestone M0
 //! (`docs/exec-plans/active/m0-advection/plan.md`), for Burgers' equation of M1
 //! (`docs/exec-plans/active/m1-burgers/plan.md`), for the Euler equations of M2
-//! (`docs/exec-plans/active/m2-euler/plan.md`) and for the shallow water equations of M3
-//! (`docs/exec-plans/active/m3-shallow-water/plan.md`):
+//! (`docs/exec-plans/active/m2-euler/plan.md`), for the shallow water equations of M3
+//! (`docs/exec-plans/active/m3-shallow-water/plan.md`), and for runs of these two systems with
+//! several active axes, of M4 (`docs/exec-plans/active/m4-multi-dimensional/plan.md`):
 //!
 //! - [`thresholds`]: every test tolerance, as a documented constant;
 //! - [`contract`]: one contract per equation system (ADR-0042): the [`contract::Scheme`] trait that
@@ -37,7 +38,11 @@
 //!   over a flat bed and its cell averages for five problems, the exact cell averages of two smooth
 //!   waves over a flat bed and of two solutions over a bed that is not flat, and the checks against
 //!   them of milestone M3: moved correctly, the shock position and the outflow boundary on Riemann
-//!   problems, and the observed order and, where one is recorded, the error ceiling on the others.
+//!   problems, and the observed order and, where one is recorded, the error ceiling on the others;
+//! - [`multi_axis`]: the contract of a run in a box, with several active axes, for the Euler and
+//!   the shallow water equations ([`multi_axis::BoxScheme`]), and the generic checks on it: those
+//!   that a run along one axis has too, the embedding of a problem of fewer axes, the rotation of a
+//!   plane, uniform flow, and the lake at rest over a hill.
 //!
 //! Manufactured solutions and reference data are planned to live here too. Every reference is to be
 //! anchored to something outside the agent swarm, such as published tables (Toro), generated source
@@ -60,5 +65,6 @@ pub mod checks;
 pub mod combinations;
 pub mod contract;
 pub mod euler;
+pub mod multi_axis;
 pub mod shallow_water;
 pub mod thresholds;

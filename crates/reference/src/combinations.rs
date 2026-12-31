@@ -56,6 +56,71 @@ pub struct Row {
     pub courant_limit: f64,
 }
 
+impl Row {
+    /// The Courant number ν up to which a run with `axes_active` active axes is stepped: the row's
+    /// [`courant_limit`](Self::courant_limit) divided by their number d.
+    ///
+    /// ν is the largest of Δt max(|ūₐ| + c) / Δxₐ over the active axes a. With one active axis the
+    /// limit is the row's own, bit for bit.
+    ///
+    /// **Why.** The scheme is unsplit: a forward-Euler stage takes the differences of the fluxes
+    /// along every active axis from one state. So with δₐ the difference along the axis a,
+    /// U′ = U − Σₐ (Δt/Δxₐ) δₐ = (1/d) Σₐ [U − d (Δt/Δxₐ) δₐ].
+    ///
+    /// That is the mean of d stages in 1D, each at d times the Courant number. Each of them is
+    /// within what the row proves in 1D when dν is at most the row's limit.
+    ///
+    /// **What it proves.** A row of a system proves its limit on the linearised equations, field by
+    /// field, and the axes do not share their fields: the matrices Aₐ of the fluxes do not commute.
+    /// They do share a symmetriser, so let U be the variables in which every Aₐ is symmetric. The
+    /// dissipation Dₐ has the eigenvectors of Aₐ, and |a| ≤ d ≤ s in each field. The bed's source,
+    /// linearised, does not depend on the water, so it drops out of the difference of two
+    /// solutions. With λ = d Δt/Δxₐ, a bracket weighs its values by symmetric matrices, which
+    /// add to the identity:
+    ///
+    /// - donor cell weighs the averages of the cell and its two neighbours along the axis by I −
+    ///   λDₐ and ½λ (Dₐ ± Aₐ);
+    /// - PLM weighs the four face states beside the cell's two faces by ½I − ½λ (Dₐ ± Aₐ) and ½λ
+    ///   (Dₐ ± Aₐ).
+    ///
+    /// None has a negative eigenvalue when dν is at most the row's limit, 1 for donor cell and ½
+    /// for PLM. For such matrices Mₖ and any values uₖ, |Σ Mₖuₖ|² ≤ Σ uₖ·Mₖuₖ. Summed over the
+    /// cells of a periodic grid, the matrices that weigh one value add up again, which gives:
+    ///
+    /// - donor cell: Σ |U′|² ≤ Σ |U|², so the linearised scheme is stable in L2;
+    /// - PLM: Σ |U′|² is at most the sum over the cells of the mean of |face state|² over a cell's
+    ///   2d face states. That bounds a stage by its face states and not by the averages, so it is
+    ///   no proof of stability. An SSP Runge–Kutta step is a convex combination of such stages.
+    ///
+    /// **What it does not prove.** No bound holds cell by cell, as one does in 1D for each field:
+    /// at a single cell the norm can grow. Nor does anything follow for the nonlinear scheme at
+    /// a strong shock, which holds in 1D too. The runs of the references are the evidence
+    /// there.
+    ///
+    /// **What it costs.** PLM may step at ν ≤ ¼ with two active axes and at ν ≤ ⅙ with three. The
+    /// limit is what this argument supports, not the largest stable ν.
+    ///
+    /// # Panics
+    ///
+    /// If the row's system does not run with `axes_active` active axes: Euler has up to three,
+    /// shallow water up to two, as z is its vertical, and the scalar laws have one.
+    #[must_use]
+    pub fn courant_limit_for(&self, axes_active: u32) -> f64 {
+        let system = self.properties.system;
+        let most = match system {
+            System::Advection | System::Burgers => 1,
+            System::ShallowWater => 2,
+            System::Euler => 3,
+        };
+        assert!(axes_active >= 1, "a run has an active axis");
+        assert!(axes_active <= most, "{system} runs with at most {most} active axes");
+        let limit = self.courant_limit / f64::from(axes_active);
+        assert!(limit > 0.0, "a run steps forward");
+        assert!(limit <= self.courant_limit, "more axes never allow a longer step");
+        limit
+    }
+}
+
 /// The supported combinations, one row each: M0's row first, then M0b's, M1's, M2's and M3's.
 ///
 /// M0 has one (`M0_ROW`). M0b (`docs/exec-plans/active/m0b-higher-order/plan.md`, open
@@ -1428,5 +1493,56 @@ mod tests {
                 assert_eq!(limit.to_bits(), expected.to_bits(), "{combination}: M0b's limit");
             }
         }
+    }
+
+    // Goal: the Courant limit for d active axes is what the derivation supports, the row's own over
+    // d, for every row and every d its system has, and it keeps the 1D limit's bits. Method: with
+    // L the row's limit and s = 1, the smallest weight of a bracket is L − dν up to a positive
+    // factor, which must not be negative at the limit and must be a tenth above it; thirds are
+    // rounded, so compare 3ν with L exactly in integers of the last place; and compare with the
+    // limits written out.
+    #[test]
+    fn the_courant_limit_falls_with_the_active_axes() {
+        let thirds = |limit: f64| {
+            // m 2ᵉ with an integer m of 53 bits, whose triple is exact in `u64`.
+            let whole = (limit.to_bits() & ((1 << 52) - 1)) | (1 << 52);
+            let exponent = limit.to_bits() >> 52;
+            (3 * whole, exponent)
+        };
+        for row in &TABLE {
+            let (name, system) = (row.combination, row.properties.system);
+            let written: &[f64] = match (system, row.properties.method) {
+                (System::Euler, Method::DonorCellForwardEuler) => &[1.0, 0.5, 1.0 / 3.0],
+                (System::Euler, Method::Plm { .. }) => &[0.5, 0.25, 1.0 / 6.0],
+                (System::ShallowWater, Method::DonorCellForwardEuler) => &[1.0, 0.5],
+                (System::ShallowWater, Method::Plm { .. }) => &[0.5, 0.25],
+                (System::Advection | System::Burgers, _) => &[row.courant_limit],
+            };
+            for (axes, expected) in (1_u32..).zip(written) {
+                let limit = row.courant_limit_for(axes);
+                assert_eq!(limit.to_bits(), expected.to_bits(), "{name}: {axes} active axes");
+                let weight = |courant: f64| row.courant_limit - f64::from(axes) * courant;
+                assert!(weight(limit) >= 0.0, "{name}: no weight is negative at the limit");
+                assert!(weight(1.1 * limit) < 0.0, "{name}: one is above it");
+            }
+            assert_eq!(row.courant_limit_for(1).to_bits(), row.courant_limit.to_bits(), "{name}");
+        }
+        for (limit, exponent) in [(1.0 / 3.0, 1021), (1.0 / 6.0, 1020)] {
+            let (triple, found) = thirds(limit);
+            assert_eq!(found, exponent, "{limit} lies between two powers of two");
+            assert!(triple < 1 << 54, "{limit} is rounded down, so three times it stays below");
+        }
+    }
+
+    // Goal: a number of active axes that a system does not have is refused, rather than given a
+    // limit that nothing derives. Method: ask shallow water's first row for three.
+    #[test]
+    #[should_panic(expected = "Shallow runs with at most 2 active axes")]
+    fn shallow_water_has_no_limit_for_three_active_axes() {
+        let mut rows = TABLE.iter().filter(|row| row.properties.system == System::ShallowWater);
+        let row = rows.next().expect("shallow water has rows");
+        assert!(row.courant_limit_for(2) > 0.0, "two are fine");
+        let limit = row.courant_limit_for(3);
+        assert!(limit > 0.0, "not reached");
     }
 }
