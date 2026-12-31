@@ -553,9 +553,11 @@ The rows fix the names the solver uses: `Euler` for the system and `HLLC` for th
 the rest are M0b's. `every_m2_component_has_a_row` checks the Euler rows as
 `every_m1_component_has_a_row` checks Burgers': 21 rows, 6 uses of each limiter, 7 of each
 Riemann solver and 9 of each SSP integrator, each combination once, donor cell exactly with
-forward Euler, and HLLC with Euler only. `every_euler_row_holds_on_its_control` runs, for each
-Euler row, the positive control with that row's scheme against every check that the row's
-properties select. `every_euler_row_lists_both_boundaries_and_neither_tvd_nor_monotone` checks
+forward Euler, and HLLC with Euler only. The seven tests
+`every_euler_row_of_*_holds_on_its_control`, one per method, run, for each Euler row, the positive
+control with that row's scheme against every check that the row's properties select, and
+`every_euler_row_holds_on_its_control` checks that every Euler row is of exactly one of their
+methods. `every_euler_row_lists_both_boundaries_and_neither_tvd_nor_monotone` checks
 the third rule on every row, and `the_euler_courant_limits_match_their_derivations` checks each
 row's Courant limit against its derivation's arithmetic, as `thresholds.rs`'s tests check its
 constants. Existing tests that count the whole table come to count their own system's rows, as

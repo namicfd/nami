@@ -265,9 +265,9 @@ use rustc_structures::Limit;
 use crate::solver::{self, Resolution};
 
 /// Upper bound on the instances expanded in the search from one function. A function whose calls
-/// reach more is reported. Above the instances of a chain `CALL_DEPTH_MAX` deep, and well above
-/// the most that a function of the workspace reaches (ADR-20261208-1045), yet small enough that
-/// a search cut off here ends in seconds.
+/// reach more is reported. Above the instances of a chain `CALL_DEPTH_MAX` deep, yet small enough
+/// that a search cut off here ends in seconds (ADR-20261208-1045). A test that runs many controls
+/// through generic checks can come near it without a cycle: split such a test.
 const INSTANCES_PER_ROOT_MAX: usize = 2_048;
 
 /// Upper bound on the calls between the start of a search and any instance it expands. Generic
@@ -447,8 +447,10 @@ enum Outcome<'tcx> {
     Acyclic,
     /// One shortest call path from the function back to itself, both ends included.
     Cycle(Vec<Step<'tcx>>),
-    /// The search hit `INSTANCES_PER_ROOT_MAX` or `CALL_DEPTH_MAX`, in this function.
-    Unbounded(LocalDefId),
+    /// The search hit `INSTANCES_PER_ROOT_MAX`, in this function.
+    TooManyInstances(LocalDefId),
+    /// The search hit `CALL_DEPTH_MAX`, in this function.
+    TooDeepCalls(LocalDefId),
     /// This function calls a function of another crate, the second, whose bounds lead to more than
     /// `INSTANCES_PER_ROOT_MAX` functions and traits.
     UnboundedCallbacks(LocalDefId, DefId),
@@ -471,6 +473,26 @@ enum DropUnknown {
     Unnormalized,
 }
 
+/// The message for `name`, whose search hit `INSTANCES_PER_ROOT_MAX` in `stopped_in`.
+fn too_many_instances_message(name: &str, stopped_in: &str) -> String {
+    format!(
+        "`{name}` cannot be shown to be free of recursion: its calls reach more than \
+         {INSTANCES_PER_ROOT_MAX} function instances. The search stopped in `{stopped_in}`. If a \
+         function on the way there calls itself with generic arguments that grow with every call, \
+         rewrite that one as a bounded loop. If there is no such cycle, `{name}` calls too many \
+         instances of generic functions: split it, so that each part reaches fewer (ADR-0006)"
+    )
+}
+
+/// The message for `name`, whose search hit `CALL_DEPTH_MAX` in `stopped_in`.
+fn too_deep_calls_message(name: &str, stopped_in: &str) -> String {
+    format!(
+        "`{name}` cannot be shown to be free of recursion: its calls nest more than \
+         {CALL_DEPTH_MAX} deep. The search stopped in `{stopped_in}`, which probably calls itself \
+         with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)"
+    )
+}
+
 /// Reports every function of the crate that can reach itself.
 pub fn check_crate(context: &LateContext<'_>, lint: &'static Lint) {
     let tcx = context.tcx;
@@ -480,13 +502,12 @@ pub fn check_crate(context: &LateContext<'_>, lint: &'static Lint) {
         let message = match search(tcx, &graph, root) {
             Outcome::Acyclic => continue,
             Outcome::Cycle(path) => cycle_message(tcx, &name, &path),
-            Outcome::Unbounded(stopped_in) => format!(
-                "`{name}` cannot be shown to be free of recursion: its calls reach more than \
-                 {INSTANCES_PER_ROOT_MAX} function instances, or nest more than {CALL_DEPTH_MAX} \
-                 deep. The search stopped in `{}`, which probably calls itself with generic \
-                 arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)",
-                tcx.def_path_str(stopped_in.to_def_id())
-            ),
+            Outcome::TooManyInstances(stopped_in) => {
+                too_many_instances_message(&name, &tcx.def_path_str(stopped_in.to_def_id()))
+            }
+            Outcome::TooDeepCalls(stopped_in) => {
+                too_deep_calls_message(&name, &tcx.def_path_str(stopped_in.to_def_id()))
+            }
             Outcome::UnboundedCallbacks(caller, foreign) => format!(
                 "`{name}` cannot be shown to be free of recursion: the search reached `{}`, \
                  which calls `{}` of another crate, whose bounds lead to more than \
@@ -1181,8 +1202,11 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
             return Outcome::Acyclic;
         };
         let function = instance.0;
-        if index == INSTANCES_PER_ROOT_MAX || depth == CALL_DEPTH_MAX {
-            return Outcome::Unbounded(function);
+        if index == INSTANCES_PER_ROOT_MAX {
+            return Outcome::TooManyInstances(function);
+        }
+        if depth == CALL_DEPTH_MAX {
+            return Outcome::TooDeepCalls(function);
         }
         let mut callees = Callees::default();
         let scope = Scope { tcx, graph, typing_env };

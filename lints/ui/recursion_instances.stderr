@@ -1,4 +1,4 @@
-error: `past_the_bound` cannot be shown to be free of recursion: its calls reach more than 2048 function instances, or nest more than 500 deep. The search stopped in `level0`, which probably calls itself with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
+error: `past_the_bound` cannot be shown to be free of recursion: its calls reach more than 2048 function instances. The search stopped in `level0`. If a function on the way there calls itself with generic arguments that grow with every call, rewrite that one as a bounded loop. If there is no such cycle, `past_the_bound` calls too many instances of generic functions: split it, so that each part reaches fewer (ADR-0006)
   --> $DIR/recursion_instances.rs:65:1
    |
 LL | fn past_the_bound() {
