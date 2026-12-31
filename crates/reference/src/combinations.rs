@@ -73,10 +73,10 @@ impl Row {
     /// **What it proves.** A row of a system proves its limit on the linearised equations, field by
     /// field, and the axes do not share their fields: the matrices Aₐ of the fluxes do not commute.
     /// They do share a symmetriser, so let U be the variables in which every Aₐ is symmetric. The
-    /// dissipation Dₐ has the eigenvectors of Aₐ, and |a| ≤ d ≤ s in each field. The bed's source,
-    /// linearised, does not depend on the water, so it drops out of the difference of two
-    /// solutions. With λ = d Δt/Δxₐ, a bracket weighs its values by symmetric matrices, which
-    /// add to the identity:
+    /// dissipation Dₐ has the eigenvectors of Aₐ, and in each field its eigenvalue β is at least
+    /// the size |α| of that of Aₐ and at most the signal speed sₐ. The bed's source, linearised,
+    /// does not depend on the water, so it drops out of the difference of two solutions. With λ =
+    /// d Δt/Δxₐ, a bracket weighs its values by symmetric matrices, which add to the identity:
     ///
     /// - donor cell weighs the averages of the cell and its two neighbours along the axis by I −
     ///   λDₐ and ½λ (Dₐ ± Aₐ);

@@ -37,8 +37,8 @@
 //! traits (`contracts`, `steps`), but for the wave-speed bound, of which advection has its own.
 //! Each system has its own runner: [`run_check`] for advection, [`run_burgers_check`] for Burgers,
 //! [`run_euler_check`] for Euler and [`run_shallow_water_check`] for shallow water. In a report of
-//! several checks ([`run_checks`] and its like), the checks that need only what a finished run
-//! along x left behind, or what was read of its steps, share that run (`Shared`).
+//! several checks ([`run_checks`] and its like), the checks that need only what a case's own run
+//! left behind, or what was read of its steps, share that run (`Shared`).
 //!
 //! The checks that compare with an exact solution come with the system's references, and set up
 //! their own runs: moved correctly, the observed order and the error ceiling for linear
@@ -844,8 +844,9 @@ pub(crate) struct Run {
     pub(crate) strides: Box<[Stride]>,
 }
 
-/// The runs that the checks of one report share: the cases' own runs along x to their end times,
-/// in the order in which [`each_run`] makes them, each once [`finished`] has made it.
+/// The runs that the checks of one report share: the cases' own runs ([`Contract::problems`]) to
+/// their end times, in the order in which [`each_run`] makes them, each once [`finished`] has made
+/// it.
 ///
 /// A run depends on its problem alone, which determinism holds the scheme to with two runs of its
 /// own. So a check that reads what a finished run left behind, or the [`Stride`]s of its steps,
@@ -861,7 +862,7 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    /// An empty place for every run of `cases` along x, `runs_each` at each resolution
+    /// An empty place for every one of the own runs of `cases`, `runs_each` from each initial data
     /// ([`Contract::problems`]): one for each sign of the speed for advection, else one.
     pub(crate) fn new<I: InitialAverages>(cases: &[Case<I>], runs_each: u32) -> Self {
         assert!(!cases.is_empty(), "a report runs at least one case");
@@ -874,8 +875,8 @@ impl Shared {
     }
 }
 
-/// The run of `problem`, one of `case`'s own along x, to its end time: the one that `place` holds,
-/// or a new one, which it keeps.
+/// The run of `problem`, one of `case`'s own ([`Contract::problems`]), to its end time: the one
+/// that `place` holds, or a new one, which it keeps.
 ///
 /// # Errors
 ///
@@ -959,9 +960,9 @@ pub(crate) fn describe(problem: &Problem<'_>, label: &str) -> String {
     )
 }
 
-/// Calls `body` for every case, initial resolution and run of the contract `C` along x (both
-/// signs of the speed for advection, one run for each other system), with the run's place among
-/// the `shared` ones ([`finished`]), stopping at the first failure.
+/// Calls `body` for every case, initial data and own run of it ([`Contract::problems`]: both signs
+/// of the speed for advection, one run for each other system), with the run's place among the
+/// `shared` ones ([`finished`]), stopping at the first failure.
 pub(crate) fn each_run<C, F>(
     cases: &[Case<C::Initial>],
     shared: &mut Shared,

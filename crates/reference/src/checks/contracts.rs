@@ -86,9 +86,12 @@ pub(crate) trait Contract: Sized {
     /// A run that a check sets up, borrowing its initial averages.
     type Problem<'initial>: Copy;
 
-    /// The runs along x from `initial`, at the Courant number of the system's reference runs:
+    /// The own runs of a case from `initial`.
+    ///
+    /// In 1D they lie along x, at the Courant number of the system's reference runs:
     /// [`COURANT_NUMBER`] for advection, Euler and shallow water and [`BURGERS_COURANT_NUMBER`] for
-    /// Burgers.
+    /// Burgers. In a box (`crate::multi_axis`) there is one, along the axes that its cells give and
+    /// at the Courant number that it brings.
     fn problems(initial: &Self::Initial) -> Box<[Self::Problem<'_>]>;
 
     /// The axes that `problem` has a mirror image along: the one that it varies along, which is

@@ -105,13 +105,14 @@ fn a_source_along_one_axis_fails_the_lake_over_a_hill() {
     assert_fails(water::<WaterBox<SourceAlongX>>(check), check, "after step 1 ");
 }
 
-// Goal: conservation and mirror symmetry in a box see a flaw in one cell, so neither passes by
-// reading too little. Method: grow the density or depth of the first cell by a share of 2⁻²⁰ each
-// step, which is far above round-off and no mirror image of itself.
+// Goal: conservation, mirror symmetry and uniform flow in a box see a flaw in one cell, so none
+// passes by reading too little. Method: grow the density or depth of the first cell by a share of
+// 2⁻²⁰ each step, which is far above round-off and no mirror image of itself.
 #[test]
 fn a_scheme_that_fills_one_cell_fails_conservation_and_the_mirror() {
     let conservation = BoxCheck::Generic(Check::Conservation { method: METHOD });
-    for check in [conservation, BoxCheck::Generic(Check::MirrorSymmetry)] {
+    let mirror = BoxCheck::Generic(Check::MirrorSymmetry);
+    for check in [conservation, mirror, BoxCheck::UniformFlow] {
         assert_fails(euler::<EulerBox<FillsTheFirstCell>>(check), check, "cells");
         assert_fails(water::<WaterBox<FillsTheFirstCell>>(check), check, "cells");
     }

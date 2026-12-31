@@ -167,7 +167,8 @@ impl Laws for Euler {
 
     fn kept(averages: &[f64]) -> Box<[bool]> {
         assert!(!averages.is_empty(), "a run has at least one cell");
-        assert_eq!(Self::VARIABLES.len(), 5, "each variable of a gas has its total");
+        let whole = averages.len().is_multiple_of(Self::VARIABLES.len());
+        assert!(whole, "each variable of a gas has every cell");
         Box::new([true; 5])
     }
 }

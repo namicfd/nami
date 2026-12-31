@@ -32,8 +32,8 @@ const GRIDS_TWO: [[u32; 3]; 2] = [[32, 16, 1], [32, 64, 1]];
 /// The grids of the runs in 3D, whose smallest cells lie along x and along z.
 const GRIDS_THREE: [[u32; 3]; 2] = [[16, 8, 4], [8, 16, 32]];
 
-/// The grid of the planes that are embedded and turned: at least 8 times the transverse cells of a
-/// box along each axis.
+/// The grid of the planes that are embedded and turned, with at least 8 times the transverse cells
+/// of a box along each axis, and of the uniform water.
 const GRID_PLANE: [u32; 3] = [32, 32, 1];
 
 /// The grid of the uniform gas.
@@ -265,7 +265,8 @@ impl Common<'_> {
     {
         assert!(!label.is_empty(), "a case has a name");
         let initials = grids.map(Grid::new).map(|grid| self.problem(grid, state(grid)));
-        assert_eq!(initials.len(), grids.len(), "each grid has its run");
+        let [first, second] = &initials;
+        assert_ne!(first.grid, second.grid, "the grids differ in the axis of their smallest cells");
         Case::new(label, END_TIME, initials.into())
     }
 
@@ -371,8 +372,8 @@ impl Suite<ShallowWater> {
 }
 
 /// Every 1D problem of M3, on its coarsest grid: the Riemann problems with outflow boundaries and
-/// the periodic one (`crate::shallow_water::cases`), and the smooth solutions, two of them over a
-/// bed (`crate::shallow_water::smooth`).
+/// the periodic one (`crate::shallow_water::cases`), the smooth solutions, two of them over a bed
+/// (`crate::shallow_water::smooth`), and the lakes at rest ([`LAKES`]).
 fn shallow_water_lines() -> Box<[Start<ShallowWater>]> {
     let setting = |initial: &ShallowWaterInitial| Setting {
         constant: initial.gravity(),
@@ -389,8 +390,14 @@ fn shallow_water_lines() -> Box<[Start<ShallowWater>]> {
         let initial = water_smooth::SmoothRun::new(wave, coarsest).initial();
         line((wave.label(), wave.end_time()), setting(&initial), initial.values())
     });
-    let lines: Box<[Start<ShallowWater>]> = riemann.chain(waves).collect();
-    assert_eq!(lines.len(), cases.len() + water_smooth::SmoothWave::ALL.len(), "each problem");
+    let lakes = LAKES.iter().map(|lake| {
+        let case = lake.case();
+        let coarsest = case.initials().first().expect("a lake has initial data");
+        line((lake.label, LAKE_END_TIME), setting(coarsest), coarsest.values())
+    });
+    let lines: Box<[Start<ShallowWater>]> = riemann.chain(waves).chain(lakes).collect();
+    let problems = cases.len() + water_smooth::SmoothWave::ALL.len() + LAKES.len();
+    assert_eq!(lines.len(), problems, "each problem has its line");
     let outflow = lines.iter().any(|start| start.problem.setting.boundary == Boundary::Outflow);
     assert!(outflow, "some have outflow boundaries");
     lines

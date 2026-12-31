@@ -236,8 +236,9 @@ where
 /// `average` bit for bit.
 pub(super) fn is_returned_exactly(average: f64) -> bool {
     assert!(average.is_finite(), "the average {average} is finite");
-    let combinations = [(0.5, 0.5), (0.75, 0.25), (1.0 / 3.0, 2.0 / 3.0)];
-    assert_eq!(combinations.len(), 3, "one combination of SSP-RK2 and two of SSP-RK3");
+    let combinations: [(f64, f64); 3] = [(0.5, 0.5), (0.75, 0.25), (1.0 / 3.0, 2.0 / 3.0)];
+    let whole = combinations.iter().all(|(initial, stage)| (initial + stage - 1.0).abs() <= 0.0);
+    assert!(whole, "the weights of each combination add up to 1");
     combinations.into_iter().all(|(initial, stage)| {
         (initial * average + stage * average).to_bits() == average.to_bits()
     })

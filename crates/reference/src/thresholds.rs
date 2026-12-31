@@ -886,8 +886,8 @@ pub const SHALLOW_WATER_BED_ROUNDING: f64 = 2.0 * f64::EPSILON;
 /// 2.8, and the check's own sum adds 1. So donor cell stays below 21.5 n ≤ 24 n, and PLM, with the
 /// 3/2 assumed above, below 31.6 n ≤ 48 n and 40.4 n ≤ 72 n. Those figures were computed once:
 /// `m4_margins_match_their_derivations` recomputes them on 16 × 16 cells, where they are 12.6, 12.9
-/// and 16.8. **The bound holds on these grids only.** Unlike in 1D, the build-up grows with the
-/// cells: computed once on 64 × 64, donor cell's is 21.3, which with the rest passes 24.
+/// and 16.8. **It is derived for these grids only.** Unlike in 1D, the build-up grows with the
+/// cells: computed once on 64 × 64, donor cell's is 21.3, and 21.3 n + 3.8 is above 24 n at n = 1.
 ///
 /// A centred source without the hydrostatic step gives |hu|/√g = 0.016 at N = 64 (the M3 plan,
 /// Checks), more than 10¹⁰ times this bound after 200 stages.
@@ -3147,10 +3147,10 @@ mod tests {
     type Equation = Vec<(CellIndex, f64)>;
 
     /// How far errors reach over the hill of `bed`, as [`m3_reaches`] says, on 16 × 16 cells and
-    /// for as long as a run of twice the check's end time at the Courant number `courant`: the
-    /// sums of the magnitudes in the columns of e and in those of both momenta. A hill is its
-    /// own mirror image about its top along each axis, so the rows of a quarter of the cells
-    /// are enough.
+    /// for 32 steps at the Courant number 9/20 or 64 at 9/40, `courant`, about 1.3 times what a run
+    /// to the check's end time takes: the sums of the magnitudes in the columns of e and in those
+    /// of both momenta. A hill is its own mirror image about its top along each axis, so the rows
+    /// of a quarter of the cells are enough.
     fn m4_reaches(bed: LakeBed, courant: f64) -> Vec<Vec<[f64; 2]>> {
         let levels = LAKES.iter().filter(|lake| lake.bed == bed).map(|lake| lake.level);
         let level = levels.fold(1.0, smaller);
