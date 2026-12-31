@@ -13,6 +13,7 @@
   code owner, and a policy ADR for a longer one does (ADR-20261222-1353), and the test that pins it
 - Changed: 2026-12-23, #1149, ruled by the maintainer: Enforcement of point 4, the name of the test,
   and that the list also holds the tools (ADR-20261223-0701)
+- Changed: 2026-12-25, #1306, ruled by the maintainer: Enforcement of point 4, the skip has ended
 
 ## Context
 
@@ -97,7 +98,9 @@ edit relink the GUI stack, which was about half of the cache traffic. Of the 382
   every app but `taskui` and `viewer` until `lints-nightly-port` (point 4).
 - Point 3: the code owner's review of a new app's `Cargo.toml`, as for point 5 of
   ADR-20261201-2115.
-- Point 4: the skip list in `cargo xtask dylint` names each skipped package. That list has no code
+- Point 4 has ended: `lints-nightly-port` (#1306) moved the lints to a nightly that builds gpui, and
+  `xtask::dylint::tests::the_lints_run_on_the_apps` now pins that only the tools are skipped. Until
+  then: the skip list in `cargo xtask dylint` names each skipped package. That list has no code
   owner, but a name added to it loosens a check, so it needs a policy ADR (ADR-20261222-1353, point
   2), which the code owner approves.
   `xtask::dylint::tests::the_lints_skip_only_the_tools_taskui_and_viewer` (`xtask/src/dylint.rs`)

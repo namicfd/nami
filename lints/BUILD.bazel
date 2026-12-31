@@ -72,7 +72,7 @@ rust_clippy(
 genrule(
     name = "nami_lints_for_driver",
     srcs = [":nami_lints"],
-    outs = ["libnami_lints@nightly-2026-08-20-x86_64-unknown-linux-gnu.so"],
+    outs = ["libnami_lints@nightly-2026-10-15-x86_64-unknown-linux-gnu.so"],
     cmd = "cp $< $@",
     tags = ["manual"],
 )
@@ -80,7 +80,7 @@ genrule(
 genrule(
     name = "nami_lints_for_driver_macos",
     srcs = [":nami_lints"],
-    outs = ["libnami_lints@nightly-2026-08-20-aarch64-apple-darwin.dylib"],
+    outs = ["libnami_lints@nightly-2026-10-15-aarch64-apple-darwin.dylib"],
     cmd = "cp $< $@",
     tags = ["manual"],
 )

@@ -12,7 +12,7 @@ bazel_dep(name = "rules_cc", version = "0.2.17")
 # the stable release and the nightly's rustc-dev. From static.rust-lang.org's <archive>.sha256;
 # bazel/README.md says how to bump them. The nightly's other archives are in rules_rust's table.
 RUST_SHA256S = {
-    "2026-08-20/rustc-dev-nightly-x86_64-unknown-linux-gnu.tar.xz": "016dcce8be9466bf4f1aa8896844cd707024787e3d2be7081ed06da9bc0facf7",
+    "2026-10-15/rustc-dev-nightly-x86_64-unknown-linux-gnu.tar.xz": "c0db747421a320ca4a6f674a42b998a6079e32194e187722c184c02ce9a55b12",
     "cargo-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "7e29ce07d7c6e92d1826870575ba27d57fff6cb3e754aa57d99099cb88fab35d",
     "clippy-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "0d18df3bff6c852ef8243727fed075ecb33dbf93b8ab8c138c2f45e3f270102a",
     "llvm-tools-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "2c84cada1aef73339b1a2d101a35cd78d71072c8f6a3921bf1abb852c3f42ad3",
@@ -21,7 +21,7 @@ RUST_SHA256S = {
     "rustc-dev-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "d392d050c615f9aa85b46e6267c1d2a72ca41d8b2216a13895c872a2ee18cac6",
     "rustfmt-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "4c9389e4722b16499e5d47d89837ec84a4ef755f105ed2a84c038156064e01ab",
     # The same for the macOS jobs' aarch64-apple-darwin (ADR-20261205-1214).
-    "2026-08-20/rustc-dev-nightly-aarch64-apple-darwin.tar.xz": "5cf46c8f74e54c62f16100ca0b8cb72a44a82d7a4672e423edef310391e8a609",
+    "2026-10-15/rustc-dev-nightly-aarch64-apple-darwin.tar.xz": "0533ef1816737d357ad9cb6e1f21df303f685c900ad8695a6af21b120c3b99aa",
     "cargo-1.100.0-aarch64-apple-darwin.tar.xz": "7e18265d2d2cda8dec6cac4d0faa3bbafe927b401e5185350abc7d669f9adafb",
     "clippy-1.100.0-aarch64-apple-darwin.tar.xz": "fb57f639b5b9bcf1262df1ff81bcfc9e44338fbc729b0d5aad531b96493d6391",
     "llvm-tools-1.100.0-aarch64-apple-darwin.tar.xz": "855138deaa04b955a7dadef55e7d583c5bbefd9fb7db6879aac126c4e4c2e526",
@@ -43,10 +43,10 @@ rust.toolchain(
     # rustc-dev for the dylint library and driver, which link against the compiler.
     dev_components = True,
     edition = "2024",
-    rustfmt_version = "nightly/2026-08-20",
+    rustfmt_version = "nightly/2026-10-15",
     sha256s = RUST_SHA256S,
     # The nightly of lints/rust-toolchain.toml, selected by --config=dylint.
-    versions = ["1.100.0", "nightly/2026-08-20"],
+    versions = ["1.100.0", "nightly/2026-10-15"],
 )
 
 # The stable toolchain for x86_64-unknown-none, a target with no `std`, for //bazel:bare_metal,
@@ -61,7 +61,7 @@ rust.toolchain(
             name = "rust_bare_metal_" + host,
             edition = "2024",
             exec_triple = exec_triple,
-            rustfmt_version = "nightly/2026-08-20",
+            rustfmt_version = "nightly/2026-10-15",
             sha256s = RUST_SHA256S,
             target_compatible_with = ["@platforms//cpu:x86_64", "@platforms//os:none"],
             target_triple = "x86_64-unknown-none",
@@ -108,7 +108,7 @@ RUST_TOOLS = "@rust_{}__{}__{}_tools//:bin/cargo"
         sha256s = RUST_SHA256S,
         target = target,
         toolchains = {
-            RUST_TOOLS.format(host, target, "nightly"): "nightly-2026-08-20",
+            RUST_TOOLS.format(host, target, "nightly"): "nightly-2026-10-15",
             RUST_TOOLS.format(host, target, "stable"): "1.100.0",
         },
     )
@@ -224,7 +224,7 @@ use_repo(crate, "crates")
 
 # The dylint library's own workspace (lints/), on its nightly, and the dylint driver, which
 # `cargo dylint` would build itself.
-DYLINT_TOOLCHAIN = "nightly-2026-08-20-x86_64-unknown-linux-gnu"
+DYLINT_TOOLCHAIN = "nightly-2026-10-15-x86_64-unknown-linux-gnu"
 
 crate.from_cargo(
     name = "lint_crates",

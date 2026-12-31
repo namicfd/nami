@@ -60,13 +60,13 @@ error: `<Ticks as std::iter::Iterator>::next` is recursive: <Ticks as std::iter:
 LL |     fn next(&mut self) -> Option<u32> {
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `<Failure as std::convert::From<u32>>::from` is recursive: <Failure as std::convert::From<u32>>::from -> rejected -> <std::result::Result<T, F> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, E>>>::from_residual -> <Failure as std::convert::From<u32>>::from. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+error: `<Failure as std::convert::From<u32>>::from` is recursive: <Failure as std::convert::From<u32>>::from -> rejected -> <std::result::Result<T, F> as std::ops::FromResidual<std::result::Result<!, E>>>::from_residual -> <Failure as std::convert::From<u32>>::from. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
   --> $DIR/recursion_cross_crate.rs:152:5
    |
 LL |     fn from(code: u32) -> Failure {
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `rejected` is recursive: rejected -> <std::result::Result<T, F> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, E>>>::from_residual -> <Failure as std::convert::From<u32>>::from -> rejected. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
+error: `rejected` is recursive: rejected -> <std::result::Result<T, F> as std::ops::FromResidual<std::result::Result<!, E>>>::from_residual -> <Failure as std::convert::From<u32>>::from -> rejected. Rewrite it as a bounded loop (ADR-0006). The lint does not see the body of a function of another crate, so it takes the one on this path to call back every method of the traits that its bounds name. If it never calls the method shown, move that method's trait impl to a type of its own
   --> $DIR/recursion_cross_crate.rs:157:1
    |
 LL | fn rejected(code: u32) -> Result<(), Failure> {

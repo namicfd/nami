@@ -60,11 +60,9 @@
 //!   section names no pair.
 
 use clippy_utils::diagnostics::span_lint;
-use rustc_hir::attrs::AttributeKind;
+use rustc_attr_ir::{Attribute, AttributeKind};
 use rustc_hir::def_id::LocalDefId;
-use rustc_hir::{
-    Attribute, FnDecl, ImplItem, ImplItemKind, Item, ItemKind, TraitItem, TraitItemKind,
-};
+use rustc_hir::{FnDecl, ImplItem, ImplItemKind, Item, ItemKind, TraitItem, TraitItemKind};
 use rustc_lint::{LateContext, Lint};
 use rustc_middle::ty::{self, Ty};
 

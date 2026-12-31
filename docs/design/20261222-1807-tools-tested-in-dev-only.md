@@ -9,6 +9,8 @@
 - Changed: 2026-12-25, #1283, ruled by the maintainer: the Summary, points 1 and 3 and new point
   4, Enforcement and Consequences: the part `test-checked` is gone, and the macOS job runs the
   product's tests only, by the ruling of 2026-12-24
+- Changed: 2026-12-25, #1306, ruled by the maintainer: Consequences, the dylint lints now run on
+  `taskui` and `viewer`, so the items of theirs that only macOS compiles go unlinted
 
 ## Context
 
@@ -70,8 +72,8 @@ either system.
   - clippy and rustc's warnings on `crates/`, `viewer-core` and the tools. None of these packages
     of the product has an item that only macOS compiles, so what is lost there is a warning that
     only the absence of a Linux item causes, such as an unused import;
-  - the dylint lints. They never ran on `taskui` and `viewer`, so no item that only macOS compiles
-    loses them;
+  - the dylint lints. They run on Linux only, on `taskui` and `viewer` too since #1306. So they do
+    not lint the items of those two apps that only macOS compiles, which point 4 names;
   - formatting, tidy and cargo deny, which read the same files on Linux. cargo deny's graphs do not
     depend on the system it runs on;
   - the tools' tests. A tool that breaks only on macOS, such as xtask on a file system that ignores

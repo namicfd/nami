@@ -45,8 +45,6 @@ In `crates/` and `apps/`, do not report anything that rustfmt, clippy, tidy, dyl
 - `#[allow]`, `Default` and `Vec` fields in nami crates;
 - runtime dependencies.
 
-dylint does not run on `apps/taskui` and `apps/viewer`, so what only its lints check, such as recursion, is yours to find there.
-
 The tools (`xtask/`, `task-model/` and `lints/`) have a baseline only (ADR-20261223-0701). In them the machines flag formatting and line length, compiler warnings, clippy's pedantic group (function length included), `unwrap()`, `todo!`, `dbg!`, `#[allow]`, the bans of `clippy.toml`, the tidy rules that read every file, and dependencies. **No machine flags these in a tool:**
 - recursion, and a `loop` or `while` without a bound;
 - direct indexing, and an `as` cast that the pedantic group's cast lints let pass;

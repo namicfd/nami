@@ -83,6 +83,10 @@ struct Comparison<'image> {
 }
 
 /// Each channel's difference between two pixels.
+///
+/// # Symmetric
+///
+/// The absolute difference of two channels does not depend on their order.
 fn distance(ours: Rgba<u8>, theirs: Rgba<u8>) -> [u8; 4] {
     let [red, green, blue, alpha] = theirs.0;
     let [our_red, our_green, our_blue, our_alpha] = ours.0;

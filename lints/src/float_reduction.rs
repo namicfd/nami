@@ -305,7 +305,7 @@ fn sums_with_accumulator<'tcx>(
         "every accumulator binding lies in the first parameter of the fold's closure"
     );
     let mut finder = AdditionFinder { context, accumulators, sums: Vec::new() };
-    finder.visit_expr(body.value);
+    finder.visit_expr(&body.value);
     assert!(
         finder.sums.iter().all(|sum| lies_within(
             context.tcx,
@@ -402,7 +402,7 @@ impl<'tcx> Visitor<'tcx> for AdditionFinder<'_, 'tcx> {
         }
         if let ExprKind::Closure(closure) = ex.kind {
             // A nested closure shares the typeck results of the fold's closure.
-            self.visit_expr(self.context.tcx.hir_body(closure.body).value);
+            self.visit_expr(&self.context.tcx.hir_body(closure.body).value);
         } else {
             intravisit::walk_expr(self, ex);
         }
@@ -448,12 +448,12 @@ fn is_selection<'tcx>(context: &LateContext<'tcx>, body: &'tcx Body<'tcx>) -> bo
         parameters.extend(bindings(parameter.pat));
     }
     let mut exits = ExitFinder { context, parameters: &parameters, exits: Vec::new(), clean: true };
-    exits.visit_expr(body.value);
+    exits.visit_expr(&body.value);
     if !exits.clean {
         return false;
     }
     let mut pending = exits.exits;
-    pending.push(body.value);
+    pending.push(&body.value);
     for _ in 0..SELECTION_EXPRESSIONS_MAX {
         let Some(value) = pending.pop() else {
             return true;
@@ -629,7 +629,7 @@ fn is_compared_sum<'tcx>(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>, sum: &Expr<'
         return false;
     };
     let mut reads = ReadFinder { binding, reads: Vec::new() };
-    reads.visit_expr(body.value);
+    reads.visit_expr(&body.value);
     !reads.reads.is_empty() && reads.reads.iter().all(|read| is_compared(tcx, read))
 }
 
