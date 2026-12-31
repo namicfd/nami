@@ -94,7 +94,8 @@ mod tests {
     type Face = [ShallowWaterPrimitive; 2];
 
     /// Faces as (h, u, v) on the left and on the right, whose fans hold the face and move water:
-    /// two dam breaks, one of them into shallow water, two streams that meet and two that part.
+    /// two dam breaks, one of them into shallow water, a stream into
+    /// still water, two streams that meet and two that part.
     /// The data round, and v differs.
     const SUBSONIC: [[[f64; 3]; 2]; 5] = [
         [[1.0, 0.0, 0.3], [0.7, 0.0, -1.1]],
@@ -187,7 +188,8 @@ mod tests {
     }
 
     // Goal: the fluxes of the depth, the normal momentum and the bed are HLLE's, bit for bit, and
-    // so is the flag, for every kind of fan and both ways round.
+    // both flags are true, on fans that hold the face and fans that have passed it, both ways
+    // round.
     #[test]
     fn the_depth_and_normal_momentum_flux_is_hlles_bitwise() {
         let faces = SUBSONIC.into_iter().chain(SUPERSONIC).map(face);
