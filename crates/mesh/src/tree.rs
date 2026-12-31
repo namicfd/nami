@@ -232,7 +232,7 @@ impl BlockTree {
     /// compares a block's cells with the ghost width and the number of blocks with the memory
     /// budget, neither of which the tree knows. The keys of `u32::MAX` blocks, the most that
     /// this accepts, take 32 GiB, so a caller whose grid comes from the configuration refuses
-    /// blocks that pass the budget before it calls this.
+    /// blocks that exceed the budget before it calls this.
     ///
     /// # Errors
     ///
@@ -241,8 +241,8 @@ impl BlockTree {
     /// [`TreeError::BeyondCount`] if all blocks are too many for a [`BlockCount`].
     pub fn new(grid: RootGrid) -> Result<Self, TreeError> {
         grid.geometry.assert_admissible();
-        assert_upper_faces(&grid);
         let (blocks_along, count) = blocks_count(&grid)?;
+        assert_upper_faces(&grid);
         let [along_x, along_y, _] = blocks_along;
         let mut keys: Box<[Key]> = count
             .indices()
@@ -531,8 +531,9 @@ mod tests {
 
     // Goal: a block's origin has the bits of the face that a single block over the domain
     // computes, origin + cell · spacing, and its spacing is the domain's. Method: every block of a
-    // grid whose spacings 0.1 and 0.3 are not exact, with enough cells that a block's number times
-    // its rounded width, or a fused product, gives other bits, and its last block in numbers.
+    // grid whose spacings 0.1 and 0.3 are not exact, with enough cells that a block's place along
+    // the axis times its rounded width, or a fused product, gives other bits, and its last block
+    // in numbers.
     #[test]
     fn a_block_starts_at_a_face_of_the_domain() {
         let tree = BlockTree::new(grid([30, 6, 30], [3, 3, 3], Topology::Bounded)).unwrap();
