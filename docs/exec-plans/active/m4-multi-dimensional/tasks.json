@@ -48,7 +48,7 @@
         "base::morton::tests::keys_sort_along_the_morton_curve",
         "base::morton::tests::a_corner_beyond_the_finest_level_is_refused"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m4-exact-sum",
