@@ -5,9 +5,9 @@
 //! file, its offset in that file and its length in bytes, each a `u64`. A reader steps by
 //! `record_bytes` and skips the bytes after the fields it knows.
 //!
-//! A [`Key`] is ADR-0038's, point 2. [`base::morton`] encodes it, for `mesh` as for this
-//! crate, and this module re-exports it. The solver writes its blocks' keys with it, and the
-//! viewer places blocks with it and the index's `[mesh]`.
+//! A [`Key`] is ADR-0038's, point 2. It lives in [`base::morton`], so that `mesh` and this crate
+//! can share one encoder, and this module re-exports it. The solver writes its blocks' keys with
+//! it, and the viewer places blocks with it and the index's `[mesh]`.
 
 use base::morton::LEVEL_BITS;
 pub use base::morton::{COORDINATE_BITS, Key, LEVEL_MAX};
