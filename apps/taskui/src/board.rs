@@ -259,7 +259,6 @@ mod tests {
     use crate::app::{
         Action, Pan, Point, Scope, State as Shown, View, WINDOW, ZOOM_MAX, ZOOM_MIN, testing,
     };
-    #[cfg(not(target_os = "macos"))]
     use crate::headless::{SceneWindow, Shot};
     use crate::{model, snapshot};
 
@@ -370,7 +369,6 @@ mod tests {
 
     /// The state after `action` on `before`, as `window` then shows it: its text snapshot, and its
     /// picture.
-    #[cfg(not(target_os = "macos"))]
     fn act(window: &mut SceneWindow, before: &Shown, action: &Action) -> (Shown, String, Shot) {
         let after = before.after(action).expect("the action fits the board");
         let scene = after.scene(WINDOW);
@@ -380,7 +378,6 @@ mod tests {
     }
 
     /// The pixels of `shot` in the place `rect`.
-    #[cfg(not(target_os = "macos"))]
     fn part(shot: &Shot, rect: Rect) -> Vec<image::Rgba<u8>> {
         assert!(shot.scale.total_cmp(&2.0).is_eq(), "a headless window has two pixels per point");
         let across = u32::from(rect.left) * 2..u32::from(rect.left + rect.width) * 2;
@@ -395,7 +392,6 @@ mod tests {
     // board. Method: run the actions on a headless window. The test board gains a task that shares
     // only a dependency with the selected one, and one in the other plan that waits for it. The
     // state, the snapshot written out by hand, and the pixels of a card of each kind are checked.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn selecting_a_card_focuses_its_chain() {
         let mut plans = testing::state().board().plans().to_vec();
@@ -442,7 +438,6 @@ mod tests {
     // and section of `plan.md`, scrolls, and is gone without a selection. Method: run the actions
     // on a headless window and compare the panel's line of the snapshot with one written out by
     // hand; the panel's place holds the background before, and more colours after.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_details_show_the_plan_section_and_the_claim() {
         let mut plans = testing::state().board().plans().to_vec();

@@ -120,8 +120,7 @@ rustup_toolchains = repository_rule(
             doc = "The sha256 of each archive of `components`: MODULE.bazel's RUST_SHA256S.",
         ),
         "target": attr.string(
-            doc = "The target triple of every toolchain, the host's: `x86_64-unknown-linux-gnu` " +
-                  "or the macOS jobs' `aarch64-apple-darwin` (bazel/bazel.sh).",
+            doc = "The target triple of every toolchain, the host's: `x86_64-unknown-linux-gnu`.",
             mandatory = True,
         ),
         "toolchains": attr.label_keyed_string_dict(

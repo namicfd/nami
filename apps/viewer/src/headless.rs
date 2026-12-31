@@ -5,8 +5,8 @@
 //! is gpui's wgpu renderer, which in CI runs on Mesa's software Vulkan. The generic headless
 //! platform there lays text out but draws no glyphs, so the text system is gpui's cosmic-text
 //! system, with the system's fonts, as for taskui. On macOS the renderer is Metal, which renders
-//! headlessly only on the main thread: a test runs on a worker thread there, so the tests that
-//! render are compiled only off macOS, and the binary renders instead.
+//! headlessly only on the main thread, as the binary does: a test runs on a worker thread there, so
+//! the tests that render run on Linux only.
 //!
 //! gpui takes the text system as an `Arc<dyn PlatformTextSystem>`. tidy's `kernel-indirection`
 //! excuses that `dyn` only in this file's two variants of `text_system`
@@ -134,7 +134,7 @@ fn draw<View: Render>(
 
 /// Renders `state` as [`render_state`] does, after a left click at each of `clicks`, in order: a
 /// place in the window in logical pixels, from its top-left corner.
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 pub(crate) fn render_clicked(state: State, clicks: &[(f32, f32)]) -> anyhow::Result<Shot> {
     let inputs: Vec<_> = clicks.iter().flat_map(|&place| [press(place), release(place)]).collect();
     render_after(state, &inputs)
@@ -143,7 +143,7 @@ pub(crate) fn render_clicked(state: State, clicks: &[(f32, f32)]) -> anyhow::Res
 /// Renders `state` as [`render_state`] does, after a drag along each of `paths`, in order: the left
 /// button goes down at the path's first place, is held over the others and goes up at the last.
 /// Then the mouse moves to the first place of all with no button held.
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 pub(crate) fn render_dragged(state: State, paths: &[&[(f32, f32)]]) -> anyhow::Result<Shot> {
     let mut inputs = Vec::new();
     for path in paths {
@@ -161,7 +161,7 @@ pub(crate) fn render_dragged(state: State, paths: &[&[(f32, f32)]]) -> anyhow::R
 }
 
 /// The left button going down at `place`.
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 fn press((left, top): (f32, f32)) -> gpui::PlatformInput {
     gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
         button: gpui::MouseButton::Left,
@@ -173,7 +173,7 @@ fn press((left, top): (f32, f32)) -> gpui::PlatformInput {
 }
 
 /// The left button going up at `place`.
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 fn release((left, top): (f32, f32)) -> gpui::PlatformInput {
     gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
         button: gpui::MouseButton::Left,
@@ -184,7 +184,7 @@ fn release((left, top): (f32, f32)) -> gpui::PlatformInput {
 }
 
 /// The mouse arriving at `place` with `pressed_button` held.
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 fn moved(
     (left, top): (f32, f32),
     pressed_button: Option<gpui::MouseButton>,
@@ -197,7 +197,7 @@ fn moved(
 }
 
 /// Renders `state` as [`render_state`] does, after the mouse's `inputs`, in order.
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 fn render_after(state: State, inputs: &[gpui::PlatformInput]) -> anyhow::Result<Shot> {
     let WindowSize { width, height } = state.window;
     let bounds = size(px(f32::from(width)), px(f32::from(height)));
@@ -263,8 +263,7 @@ mod tests {
 
     // Goal: the binary writes only a render in which something was drawn. A shot of one colour
     // is refused with the reason that the binary prints, an empty image counts as one colour,
-    // and a shot that differs in one pixel, if only in alpha, passes unchanged. It renders
-    // nothing, so it runs on macOS too.
+    // and a shot that differs in one pixel, if only in alpha, passes unchanged.
     #[test]
     fn a_render_of_one_colour_is_refused() {
         let mut image = RgbaImage::from_pixel(3, 2, Rgba([13, 16, 23, 255]));
@@ -282,9 +281,7 @@ mod tests {
     // Goal: the fixed label renders at the window's size in device pixels, its logical size
     // times its scale factor as gpui rounds it, and its glyphs are drawn: the render is not one
     // colour, while the same window with an empty label is, so a text system that lays text out
-    // but draws no glyphs fails here. It renders, so it is compiled off macOS only, and what
-    // only it needs is named in full or imported inside it, since macOS would not use the imports.
-    #[cfg(not(target_os = "macos"))]
+    // but draws no glyphs fails here.
     #[test]
     fn a_fixed_label_renders_at_the_window_size() {
         use gpui::{ParentElement as _, Styled as _};

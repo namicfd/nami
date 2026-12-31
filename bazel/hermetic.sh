@@ -4,24 +4,20 @@
 # Bazel's own test runner keeps Bazel's PATH; the test program never sees it. A wrapper gives
 # the program a PATH of exactly one directory that it builds below $TEST_TMPDIR, or none at all:
 #
-# - the base: the programs of HERMETIC_BASE below, which every machine and executor image of its
-#   system has, linked from where the wrapper's own PATH finds them; on Linux also glibc 2.39 or
-#   later, which hermetic_check_glibc checks;
-# - the pinned tools that Bazel downloads by sha256: git, on Linux from the Ubuntu packages of
-#   @test_tools, on macOS from the conda-forge packages of @test_tools_macos; and rustup over
-#   the toolchains of @rustup_toolchains.
+# - the base: the programs of HERMETIC_BASE below, which every Linux machine and executor image
+#   has, linked from where the wrapper's own PATH finds them; and glibc 2.39 or later, which
+#   hermetic_check_glibc checks;
+# - the pinned tools that Bazel downloads by sha256: git, from the Ubuntu packages of @test_tools;
+#   and rustup over the toolchains of @rustup_toolchains.
 #
 # Nothing else, so no `cc` either (ADR-20261206-1406, point 4): a program outside them is not
-# found, and the test fails, naming it. The
-# variables a pinned tool needs to find its own files point into its tree, and no variable of
-# the host's environment reaches the test (hermetic_tools_env).
+# found, and the test fails, naming it. The variables a pinned tool needs to find its own files
+# point into its tree, and no variable of the host's environment reaches the test
+# (hermetic_tools_env).
 #
-# The wrappers work on Linux and on the macOS jobs' aarch64 macOS (bazel/bazel.sh), whose bash is
-# 3.2 and whose tools are BSD's. So this file and the wrappers keep to what bash 3.2 and both
-# GNU and BSD tools have: no `mapfile`, `${x^^}`, `sed -z`, `xargs -r` or `cp --parents`, and an
-# array that may be empty is expanded as `${a[@]+"${a[@]}"}`. Bash before 4.0 applies `set -e`
-# to simple commands only (4.0 adds pipelines, 4.1 any command), so every step that can fail is
-# a simple command, outside any subshell, pipeline or `||` but a hermetic_fail.
+# The wrappers run on Linux only (ADR-20261231-1643). Every step that can fail is a simple
+# command, outside any subshell, pipeline or `||` but a hermetic_fail, so that `set -e` stops the
+# wrapper there.
 #
 # Usage: `source "$PWD/bazel/hermetic.sh"` from a wrapper that Bazel runs in the runfiles of
 # the main repository, where //bazel:hermetic.sh is a declared input.
@@ -31,29 +27,21 @@ hermetic_fail() {
   exit 1
 }
 
-# The system: Linux or Darwin, the two that bazel/bazel.sh runs Bazel on.
-HERMETIC_OS="$(uname -s)"
+[[ "$(uname -s)" == Linux ]] || hermetic_fail "the wrappers run on Linux, not on $(uname -s)"
 
-# The programs of the base that both systems have: the coreutils programs that GNU and BSD both
-# ship (BSD's on macOS), find and xargs, grep, sed, bash, and the POSIX shell `sh`, which the
-# tests' fake programs name in `#!/bin/sh` lines.
+# The programs of the base: coreutils programs, find and xargs, grep, sed, bash, and the POSIX
+# shell `sh`, which the tests' fake programs name in `#!/bin/sh` lines. xtask's hook runs
+# `sha256sum`.
 HERMETIC_BASE=(
   base64 basename cat chmod comm cp cut date dd df dirname du echo env expr false head id
   install join ln ls mkdir mkfifo mktemp mv od paste printf pwd readlink realpath rm rmdir seq
-  sleep sort split stat tail tee test touch tr true uname uniq wc yes
+  sha256sum sleep sort split stat tail tee test touch tr true uname uniq wc yes
   find xargs
   grep
   sed
   bash
   sh
 )
-# And each system's own: a sha256 tool, which xtask's hook runs (`sha256sum`, or else macOS's
-# `shasum`, whose `#!/usr/bin/perl` needs no PATH).
-case "$HERMETIC_OS" in
-  Linux) HERMETIC_BASE+=(sha256sum) ;;
-  Darwin) HERMETIC_BASE+=(shasum) ;;
-  *) hermetic_fail "the wrappers run on Linux and Darwin, not on $HERMETIC_OS" ;;
-esac
 
 # The oldest glibc of the base: Ubuntu 24.04's, which the pinned packages need.
 HERMETIC_GLIBC_MIN=(2 39)
@@ -68,8 +56,7 @@ HERMETIC_NO_DOWNLOADS="https://static.rust-lang.invalid"
 # The programs that rustup runs as proxies for the toolchain's own: each is a link to rustup.
 HERMETIC_RUSTUP_PROXIES=(cargo cargo-clippy cargo-fmt clippy-driver rustc rustdoc rustfmt rustup)
 
-# Fails unless the base's glibc is HERMETIC_GLIBC_MIN or later, naming what it found. Linux
-# only: macOS has no glibc, and its libc comes with the system.
+# Fails unless the base's glibc is HERMETIC_GLIBC_MIN or later, naming what it found.
 hermetic_check_glibc() {
   local libc="" candidate banner version
   for candidate in "${HERMETIC_LIBC[@]}"; do
@@ -162,8 +149,8 @@ hermetic_copy() {
     hermetic_fail "declared files whose links point nowhere: $(tr '\n' ' ' < "$broken")"
   fi
   find -L . -type f ${leave_out[@]+"${leave_out[@]}"} -print0 > "$files"
-  # File by file: each file's directory first, writable, then `cp -p`, which on GNU and BSD cp
-  # alike follows a link given as its source and keeps the mode and times.
+  # File by file: each file's directory first, writable, then `cp -p`, which
+  # follows a link given as its source and keeps the mode and times.
   mkdir -p "$checkout"
   while IFS= read -r -d '' file; do
     if [[ ! -d "$checkout/${file%/*}" ]]; then
@@ -199,8 +186,7 @@ directory $scratch; move it, or give the wrapper another scratch parent"
 # hermetic_options <arguments...>: reads the wrapper's options up to `--`, into HERMETIC_*:
 #
 #   --scratch-parent <dir>  where the scratch directory goes (required)
-#   --tools <file>          the MARKER file of git's tree: @test_tools on Linux,
-#                           @test_tools_macos on macOS (required)
+#   --tools <file>          the MARKER file of git's tree, @test_tools (required)
 #   --toolchains <file>     the ROOT marker of @rustup_toolchains (required)
 #   --rustup <file>         rustup-init (required)
 #
@@ -240,26 +226,9 @@ hermetic_tools_env() {
   local scratch="$1"
   local bin="$TEST_TMPDIR/bin"
   hermetic_bin "$bin"
-  # git's tree: its programs, and the variables that point git, and on Linux its libraries, into
-  # it. On macOS git finds its libraries relative to itself (bazel/debs.bzl, conda_tree).
+  # git's tree: its programs, and below the variables that point git and its libraries into it.
   local tree="${HERMETIC_TOOLS%/*}/root"
-  local git_env=()
-  if [[ "$HERMETIC_OS" == Linux ]]; then
-    hermetic_link_programs "$bin" "$tree/usr/bin"
-    git_env=(
-      # git's libraries. Every program of the test loads them first, the base's too: a base
-      # program that needs a newer libpcre2 or zlib than the pinned ones fails to load, loudly.
-      "LD_LIBRARY_PATH=$tree/usr/lib/x86_64-linux-gnu"
-      "GIT_EXEC_PATH=$tree/usr/lib/git-core"
-      "GIT_TEMPLATE_DIR=$tree/usr/share/git-core/templates"
-    )
-  else
-    hermetic_link_programs "$bin" "$tree/bin"
-    git_env=(
-      "GIT_EXEC_PATH=$tree/libexec/git-core"
-      "GIT_TEMPLATE_DIR=$tree/share/git-core/templates"
-    )
-  fi
+  hermetic_link_programs "$bin" "$tree/usr/bin"
   local proxy
   for proxy in "${HERMETIC_RUSTUP_PROXIES[@]}"; do
     ln -sfn "$HERMETIC_RUSTUP" "$bin/$proxy"
@@ -269,9 +238,8 @@ hermetic_tools_env() {
   local toolchains="${HERMETIC_TOOLCHAINS%/*}"
   mkdir -p "$rustup_home/toolchains" "$scratch/cargo-home" "$scratch/real-tmp" "$TEST_TMPDIR/home"
   # TMPDIR is a symbolic link to a real directory, as on macOS, where it lies below /var, a link
-  # to /private/var: a test that compares a path below TMPDIR with the same path resolved, such
-  # as a shell's $PWD, fails on Linux too. For xtask's tests that is the only place in CI, as no
-  # macOS job runs them (ADR-20261222-1807).
+  # to /private/var: code that compares a path below TMPDIR with the same path resolved, such as
+  # a shell's $PWD, fails its test here, as no job runs on macOS (ADR-20261231-1643).
   ln -s "$scratch/real-tmp" "$scratch/tmp"
   for toolchain in "$toolchains"/toolchains/*; do
     ln -sfn "$toolchain" "$rustup_home/toolchains/${toolchain##*/}"
@@ -287,7 +255,11 @@ hermetic_tools_env() {
     "RUSTUP_AUTO_INSTALL=0"
     "RUSTUP_DIST_SERVER=$HERMETIC_NO_DOWNLOADS"
     "RUSTUP_UPDATE_ROOT=$HERMETIC_NO_DOWNLOADS/rustup"
-    ${git_env[@]+"${git_env[@]}"}
+    # git's libraries. Every program of the test loads them first, the base's too: a base
+    # program that needs a newer libpcre2 or zlib than the pinned ones fails to load, loudly.
+    "LD_LIBRARY_PATH=$tree/usr/lib/x86_64-linux-gnu"
+    "GIT_EXEC_PATH=$tree/usr/lib/git-core"
+    "GIT_TEMPLATE_DIR=$tree/usr/share/git-core/templates"
     "GIT_CONFIG_NOSYSTEM=1"
     # git must not find a repository above the copy: the output base may sit inside a checkout.
     "GIT_CEILING_DIRECTORIES=$scratch:$TEST_TMPDIR"
@@ -314,6 +286,4 @@ hermetic_test_variables() {
   done
 }
 
-if [[ "$HERMETIC_OS" == Linux ]]; then
-  hermetic_check_glibc
-fi
+hermetic_check_glibc

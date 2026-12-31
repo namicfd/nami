@@ -302,7 +302,7 @@ fn colour(ink: Colour) -> Hsla {
     rgb(u32::from_be_bytes([0, ink.red, ink.green, ink.blue])).into()
 }
 
-/// The tests that render nothing, so they run on macOS too.
+/// The tests that render nothing.
 #[cfg(test)]
 mod place_tests {
     use gpui::px;
@@ -335,9 +335,8 @@ mod place_tests {
     }
 }
 
-/// The tests that render, and one that only makes a measurer; on macOS only the main thread
-/// renders, so they are not compiled there.
-#[cfg(all(test, not(target_os = "macos")))]
+/// The tests that render, and one that only makes a measurer.
+#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 

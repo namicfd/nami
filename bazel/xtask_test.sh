@@ -40,7 +40,7 @@ environment="$TEST_TMPDIR/environment"
 printf '%s\0' "${HERMETIC_ENV[@]}" > "$environment"
 cd "$checkout"
 
-# Two simple commands, not a pipeline, so that a failed listing stops the script on bash 3.2.
+# Two simple commands, not a pipeline, so that a failed listing stops the script.
 env -i "${HERMETIC_ENV[@]}" "$test_binary" --list --format terse "$@" > "$TEST_TMPDIR/list.txt"
 sed -n 's/: test$//p' "$TEST_TMPDIR/list.txt" > "$TEST_TMPDIR/tests.txt"
 # BSD wc pads the count with spaces.

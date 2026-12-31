@@ -6,8 +6,8 @@
 //!   below the scratch parent they are given, dereferenced and with the files' modes and times, and
 //!   leave out their binaries; a declared link that points nowhere fails;
 //! - the test's `PATH` is one directory below `$TEST_TMPDIR`, holding the base programs that
-//!   `HERMETIC_BASE` lists for Linux, found on the caller's `PATH`, and the pinned tools; nothing
-//!   of the caller's `PATH` or environment reaches it;
+//!   `HERMETIC_BASE` lists, found on the caller's `PATH`, and the pinned tools; nothing of the
+//!   caller's `PATH` or environment reaches it;
 //! - rustup's and cargo's homes lie below the scratch directory, and the wrapper fails, naming the
 //!   file, when a cargo configuration lies above it;
 //! - `TMPDIR` is a symbolic link to a directory, as on macOS, so that a test that compares a path
@@ -47,27 +47,16 @@
 //! home directory or of the machine (`.bazelrc.local`, `~/.bazelrc`), are the machine's, not the
 //! checkout's: the guard does not see them.
 //!
-//! The wrappers' tests run on Linux, with its pinned trees. On macOS, CI runs
-//! `bazel/crate_test.sh` and `bazel/checkout_test.sh` themselves, with the product's tests and
-//! the determinism hash, but no test of xtask (ADR-20261206-1406, Enforcement).
+//! These tests, as all of nami's, run on Linux only (ADR-20261231-1643).
 
-#[cfg(target_os = "linux")]
 use std::ffi::OsString;
-use std::fs;
-#[cfg(target_os = "linux")]
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::Path;
-#[cfg(target_os = "linux")]
-use std::path::PathBuf;
-#[cfg(target_os = "linux")]
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-#[cfg(target_os = "linux")]
 use std::time::{Duration, SystemTime};
-#[cfg(target_os = "linux")]
-use std::{env, process};
+use std::{env, fs, process};
 
 /// The file that lists the base programs and builds the environment.
-#[cfg(target_os = "linux")]
 const HERMETIC: &str = "bazel/hermetic.sh";
 
 /// The macro that defines each package's tests, and taskui's test environment.
@@ -82,7 +71,6 @@ const VIEWER_SOURCES: &str = "apps/viewer/src";
 /// The fake test, which serves as the test binary and the xtask binary alike. It lists one test,
 /// and the test records where it ran, its arguments, a copy of its working directory, its
 /// variables, where each program resolves and every cargo configuration cargo would read.
-#[cfg(target_os = "linux")]
 const FAKE_TEST: &str = r#"
 if [[ "${1:-}" == --list ]]; then
   echo "copies: test"
@@ -123,7 +111,6 @@ echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 /// The fake crate test, for an empty `PATH`: only bash's builtins. It records its `PATH`, where
 /// `sed` resolves, its `TEST_TMPDIR` and `TMPDIR`, where that leads, and whether it is a link to
 /// an empty directory. It lists the directory first, as a doc test's record goes into it.
-#[cfg(target_os = "linux")]
 const FAKE_CRATE_TEST: &str = r#"
 shopt -s dotglob
 entries=("${TMPDIR-}"/*)
@@ -141,17 +128,13 @@ printf 'tmpdir-entries=%s\n' "$listed" >> "$TEST_TMPDIR/record"
 
 /// The fake test binary, the fake xtask binary and the fake crate test, relative to the
 /// runfiles.
-#[cfg(target_os = "linux")]
 const TEST_BINARY: &str = "xtask/fake_test";
-#[cfg(target_os = "linux")]
 const XTASK_BINARY: &str = "xtask/xtask";
-#[cfg(target_os = "linux")]
 const CRATE_TEST: &str = "crate/fake_test";
 
 /// The declared data of the fake runfiles tree, besides `bazel/hermetic.sh`, which links to the
 /// checkout's. Bazel's runfiles are symlinks: `linked/data.txt` links to a file and `tree` to a
 /// directory outside the tree, whose `tree/deep` is read-only.
-#[cfg(target_os = "linux")]
 const DECLARED: &[&str] = &[
     "Cargo.toml",
     "bazel/run.sh",
@@ -164,21 +147,18 @@ const DECLARED: &[&str] = &[
 ];
 
 /// Every file of the fake tree but `bazel/hermetic.sh` has this modification time, long past.
-#[cfg(target_os = "linux")]
 const MODIFIED_SECONDS: u64 = 1_000_000_000;
 
 /// The most directories a walk of a scratch tree visits.
 const WALK_DIRECTORIES_MAX: u32 = 64;
 
 /// The fake toolchain in the fake rustup home.
-#[cfg(target_os = "linux")]
 const TOOLCHAIN: &str = "1.0.0-x86_64-unknown-linux-gnu";
 
 // Goal: both wrappers copy every declared file, dereferenced and with its mode and time, and run
 // the fake test in the copy below the scratch parent, with no program on `PATH` but links to the
 // base programs.
 #[test]
-#[cfg(target_os = "linux")]
 fn the_wrappers_copy_with_only_the_base_programs() {
     let fake = Fake::new("copy");
     let parent = fake.scratch_parent("parent");
@@ -208,7 +188,6 @@ fn the_wrappers_copy_with_only_the_base_programs() {
 // variables reach the test; `HOME` is empty, below `$TEST_TMPDIR`; `TMPDIR` is a symbolic
 // link to a directory.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_test_sees_only_the_pinned_tools_and_the_base() {
     let fake = Fake::new("pinned");
     let decoys = fake.scratch.join("decoys");
@@ -248,7 +227,6 @@ fn a_test_sees_only_the_pinned_tools_and_the_base() {
 // scratch directory, the rustup home holds the pinned toolchain, and the caller's RUSTC_WRAPPER
 // and homes do not reach the test.
 #[test]
-#[cfg(target_os = "linux")]
 fn rust_tools_come_from_the_pinned_toolchains() {
     let fake = Fake::new("rust");
     let parent = fake.scratch_parent("parent");
@@ -286,7 +264,6 @@ fn rust_tools_come_from_the_pinned_toolchains() {
 // below its own scratch parent; and a scratch parent below such a configuration fails, naming it.
 // Nothing is written outside this test's own scratch directory.
 #[test]
-#[cfg(target_os = "linux")]
 fn no_cargo_configuration_from_the_host_reaches_a_test() {
     let fake = Fake::new("configuration");
     let host = fake.scratch.join("host");
@@ -318,7 +295,6 @@ fn no_cargo_configuration_from_the_host_reaches_a_test() {
 // Goal: a declared file whose link points nowhere fails both wrappers, naming it, instead of
 // being left out of the copy.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_declared_link_that_points_nowhere_fails() {
     let fake = Fake::new("dangling");
     let gone = fake.runfiles.join("docs/gone.md");
@@ -422,7 +398,6 @@ fn registered_toolchains(module: &str) -> Vec<String> {
 
 // Goal: a crate's test runs with the empty `PATH`, a doc test with the base's.
 #[test]
-#[cfg(target_os = "linux")]
 fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
     let fake = Fake::new("crate");
     for (mode, sed) in [("empty", false), ("base", true)] {
@@ -445,7 +420,6 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
 
 /// The `TEST_TMPDIR` that `crate_test.sh` gives the test of `call` in `mode`: Bazel's for a
 /// crate's test, and for a doc test the link that is its `TMPDIR`.
-#[cfg(target_os = "linux")]
 fn crate_test_tmpdir(call: &Call, mode: &str) -> PathBuf {
     assert!(matches!(mode, "empty" | "base"), "a mode of crate_test.sh: {mode}");
     assert!(call.test_tmpdir.is_dir(), "the wrapper ran: {}", call.test_tmpdir.display());
@@ -458,7 +432,6 @@ fn crate_test_tmpdir(call: &Call, mode: &str) -> PathBuf {
 // that compares a path below it with the same path resolved fails before the merge. A doc
 // test's runner gives its examples `TEST_TMPDIR` as their `TMPDIR`, so that is the link too.
 #[test]
-#[cfg(target_os = "linux")]
 fn crate_tests_get_a_fresh_tmpdir_below_test_tmpdir() {
     let fake = Fake::new("crate-tmpdir");
     let host_tmpdir = fake.scratch.join("host-tmp");
@@ -494,7 +467,6 @@ fn crate_tests_get_a_fresh_tmpdir_below_test_tmpdir() {
 // the variable, also when it is the second of two, so that a taskui test fails early instead of
 // reading the host's fonts or driver, or finding no driver.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_needed_file_that_is_missing_fails_the_test() {
     let fake = Fake::new("needs");
     let fonts = fake.scratch.join("fonts.conf");
@@ -542,7 +514,7 @@ fn a_needed_file_that_is_missing_fails_the_test() {
 // viewer, and no other package's, get exactly the environment that loads the pinned lavapipe
 // driver and fonts (their doc tests cannot: rules_rust's runner clears the environment), every
 // path in it in the pinned tree or one that does not exist. taskui's, and not viewer's, also
-// get the pinned git, on Linux and macOS: its tree, and one variable that names it. It reads
+// get the pinned git: its tree, and one variable that names it. It reads
 // `bazel/cargo_package.bzl` as text, so that it needs none of the trees.
 #[test]
 fn the_gui_apps_tests_get_only_the_pinned_driver_and_fonts() {
@@ -570,9 +542,9 @@ fn the_gui_apps_tests_get_only_the_pinned_driver_and_fonts() {
             "    if name not in [\"taskui\", \"viewer\"]:\n",
             "        return struct(env = None, needs = [], data = [], toolchains = [])",
         ),
-        "        file = by_host(TASKUI_LIBRARY, None),\n        variable = \"TASKUI_LIBRARY_DIR\",",
-        "        env = by_host(TASKUI_TEST_ENV, {}),",
-        "        needs = by_host(TASKUI_NEEDS, []),",
+        "        file = on_linux(TASKUI_LIBRARY),\n        variable = \"TASKUI_LIBRARY_DIR\",",
+        "        env = on_linux(TASKUI_TEST_ENV),",
+        "        needs = TASKUI_NEEDS,",
         "TASKUI_NEEDS = [\"--needs\", \"FONTCONFIG_FILE\", \"--needs\", \"VK_DRIVER_FILES\"]",
     ];
     for line in gated {
@@ -731,7 +703,6 @@ fn no_test_reads_the_host_environment() {
         "xtask/BUILD.bazel",
         ".github/workflows/ci.yml",
         ".github/actions/setup/action.yml",
-        ".github/actions/bazel-macos/action.yml",
     ];
     for path in required {
         assert!(files.iter().any(|(file, _)| file == path), "the guard reads {path}");
@@ -1000,8 +971,7 @@ cc_test = _cc_test
 // and mutants' outputs.
 #[test]
 fn the_guard_walks_docs_and_claude_but_not_worktrees() {
-    let walked =
-        ["docs", "docs/design", ".claude", ".claude/skills", ".github/actions/bazel-macos"];
+    let walked = ["docs", "docs/design", ".claude", ".claude/skills", ".github/actions/bazel-a"];
     let skipped = [
         ".claude/worktrees",
         ".git",
@@ -1121,7 +1091,7 @@ fn is_walked(relative: &str) -> bool {
 /// `//:checkout`, which leaves out the other names at the root only (and `target` also in
 /// `lints/` and `apps/taskui/`, through `.bazelignore` and `all_files`), so a checked-in one
 /// below the root may be read, and the guard reads more there than under cargo, never fewer.
-/// Below the root, a directory named `bazel-*`, such as `.github/actions/bazel-macos`, is read.
+/// Below the root, a directory named `bazel-*` is read.
 /// It follows no link to a directory, so that it stays in the checkout.
 fn guarded_files(root: &Path) -> Vec<(String, String)> {
     let mut files = Vec::new();
@@ -1512,13 +1482,12 @@ fn calls(code: &str) -> Vec<(&str, &str, bool)> {
 }
 
 /// Asserts that `_with_git` adds the variable `NAMI_TEST_GIT`, which names the MARKER file of the
-/// host's pinned git, to the tests' environment, that MARKER and its tree to their data, and
+/// pinned git, to the tests' environment, that MARKER and its tree to their data, and
 /// nothing else, and that taskui's tests alone go through it.
 fn assert_only_taskui_gets_the_pinned_git(source: &str) {
     let once = [
         "\nTEST_GIT = \"NAMI_TEST_GIT\"\n",
-        "\nTEST_GIT_LINUX = \"@test_tools\"\n",
-        "\nTEST_GIT_MACOS = \"@test_tools_macos\"\n",
+        "\nTEST_GIT_TREE = \"@test_tools\"\n",
         "\n    return _with_git(tools) if name == \"taskui\" else tools\n\n",
     ];
     for line in once {
@@ -1528,17 +1497,10 @@ fn assert_only_taskui_gets_the_pinned_git(source: &str) {
     let (_, after) = source.split_once("\ndef _with_git(tools):\n").expect("its definition");
     let (function, _) = after.split_once("\ndef ").expect("a function follows it");
     let (_, code) = function.rsplit_once("    \"\"\"\n").expect("it has a docstring");
-    let expected = r#"    marker = "$(rootpath {}//:MARKER)"
-    return struct(
-        env = tools.env | by_host(
-            {TEST_GIT: marker.format(TEST_GIT_LINUX)},
-            {TEST_GIT: marker.format(TEST_GIT_MACOS)},
-        ),
+    let expected = r#"    return struct(
+        env = tools.env | {TEST_GIT: "$(rootpath {}//:MARKER)".format(TEST_GIT_TREE)},
         needs = tools.needs,
-        data = tools.data + by_host(
-            [TEST_GIT_LINUX + "//:MARKER", TEST_GIT_LINUX + "//:tree"],
-            [TEST_GIT_MACOS + "//:MARKER", TEST_GIT_MACOS + "//:tree"],
-        ),
+        data = tools.data + [TEST_GIT_TREE + "//:MARKER", TEST_GIT_TREE + "//:tree"],
         toolchains = tools.toolchains,
     )
 "#;
@@ -1566,7 +1528,6 @@ fn assert_tests_get_the_pinned_tools(source: &str) {
 }
 
 /// The fake runfiles tree, base programs and pinned trees, below a scratch directory.
-#[cfg(target_os = "linux")]
 struct Fake {
     /// The scratch directory that holds everything.
     scratch: PathBuf,
@@ -1581,7 +1542,6 @@ struct Fake {
 }
 
 /// One run of a wrapper.
-#[cfg(target_os = "linux")]
 struct Call {
     /// The wrapper's file name in `bazel/`.
     wrapper: &'static str,
@@ -1594,7 +1554,6 @@ struct Call {
 }
 
 /// The fake pinned trees that a wrapper's options name.
-#[cfg(target_os = "linux")]
 struct Trees {
     /// The MARKER file of the fake `@test_tools`.
     tools: PathBuf,
@@ -1608,7 +1567,6 @@ struct Trees {
     rustup: PathBuf,
 }
 
-#[cfg(target_os = "linux")]
 impl Fake {
     /// A fresh fake below a scratch directory named for `name` and this process. Its path is
     /// resolved, as the fake test records `$PWD`, so that a link in `TMPDIR` does not differ.
@@ -1743,7 +1701,6 @@ impl Fake {
 
 /// Fake pinned trees below `directory`: a `@test_tools` with git, a `@rustup_toolchains` with one
 /// toolchain, and rustup-init, each a script that names `bash`.
-#[cfg(target_os = "linux")]
 fn fake_trees(directory: &Path, bash: &Path) -> Trees {
     let script = |path: &Path| {
         write(path, &format!("#!{}\necho fake\n", bash.display()), 0o755);
@@ -1770,13 +1727,11 @@ fn fake_trees(directory: &Path, bash: &Path) -> Trees {
 }
 
 /// What the fake test recorded: `key=value` lines.
-#[cfg(target_os = "linux")]
 struct Record {
     /// The lines, split at their first `=`.
     entries: Vec<(String, String)>,
 }
 
-#[cfg(target_os = "linux")]
 impl Record {
     /// Reads `$TEST_TMPDIR/record`.
     fn read(test_tmpdir: &Path) -> Self {
@@ -1824,7 +1779,6 @@ impl Record {
 
 /// Asserts that the fake test ran in a copy below a scratch directory of `parent`, which the
 /// wrapper removed at the end.
-#[cfg(target_os = "linux")]
 fn assert_ran_below(test_tmpdir: &Path, parent: &Path) {
     let ran_in = PathBuf::from(read(&test_tmpdir.join("ran-in")).trim_end());
     assert!(ran_in.ends_with("checkout"), "the test runs in the copy: {}", ran_in.display());
@@ -1833,23 +1787,16 @@ fn assert_ran_below(test_tmpdir: &Path, parent: &Path) {
     assert!(!scratch.exists(), "the wrapper removes its scratch directory");
 }
 
-/// The programs that `HERMETIC_BASE` in `bazel/hermetic.sh` lists on Linux: the common list, and
-/// the line that adds Linux's own.
-#[cfg(target_os = "linux")]
+/// The programs that `HERMETIC_BASE` in `bazel/hermetic.sh` lists.
 fn base_list() -> Vec<String> {
-    let mut programs = Vec::new();
-    for opening in ["HERMETIC_BASE=(", "Linux) HERMETIC_BASE+=("] {
-        programs.extend(hermetic_list(opening));
-    }
+    let programs = hermetic_list("HERMETIC_BASE=(");
     assert!(programs.iter().any(|program| program == "bash"), "bash is in the base");
     assert!(!programs.iter().any(|program| program == "cpio"), "cpio is not in the base");
     programs
 }
 
 /// The words of the shell array in `bazel/hermetic.sh` that starts at the first `opening`, up to
-/// its `)`, over as many lines as it spans: one of `HERMETIC_BASE`'s lists of programs, such as
-/// the common list `HERMETIC_BASE=(`.
-#[cfg(target_os = "linux")]
+/// its `)`, over as many lines as it spans, such as `HERMETIC_BASE=(`.
 fn hermetic_list(opening: &str) -> Vec<String> {
     let script = read(&xtask::workspace_root().join("bazel/hermetic.sh"));
     let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));
@@ -1882,7 +1829,6 @@ fn string_dict(source: &str, opening: &str) -> Vec<(String, String)> {
 
 /// A directory of links to the base programs, each found on this test's own `PATH`, for the
 /// wrapper's `PATH`.
-#[cfg(target_os = "linux")]
 fn base_programs(directory: &Path) -> PathBuf {
     fs::create_dir_all(directory).expect("the scratch directory is writable");
     let path = env::var_os("PATH").expect("the test has a PATH");
@@ -1903,7 +1849,6 @@ fn base_programs(directory: &Path) -> PathBuf {
 /// child until that child's `exec`, and running a program written so then fails with "Text file
 /// busy".
 /// `contents` goes to `sh` as one argument, which Linux caps at 128 KiB.
-#[cfg(target_os = "linux")]
 fn write(path: &Path, contents: &str, mode: u32) {
     let parent = path.parent().expect("a file below the scratch directory");
     fs::create_dir_all(parent).expect("the scratch directory is writable");
@@ -1928,7 +1873,6 @@ fn read(path: &Path) -> String {
 }
 
 /// The canonical path of `path`, every link resolved.
-#[cfg(target_os = "linux")]
 fn canonical(given: impl AsRef<Path>) -> PathBuf {
     let path = given.as_ref();
     assert!(path.is_absolute(), "{} is absolute", path.display());
@@ -1936,7 +1880,6 @@ fn canonical(given: impl AsRef<Path>) -> PathBuf {
 }
 
 /// A wrapper's standard output and error.
-#[cfg(target_os = "linux")]
 fn text(output: &Output) -> String {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1944,7 +1887,6 @@ fn text(output: &Output) -> String {
 }
 
 /// The fixed modification time of every file of the fake tree.
-#[cfg(target_os = "linux")]
 fn modified() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(MODIFIED_SECONDS)
 }
@@ -1952,7 +1894,6 @@ fn modified() -> SystemTime {
 /// Asserts that `checkout` holds exactly the files `expected` and `bazel/hermetic.sh`, each a
 /// regular file with the contents and mode of its runfile, and, but for hermetic.sh, the fixed
 /// modification time.
-#[cfg(target_os = "linux")]
 fn assert_copied(runfiles: &Path, checkout: &Path, expected: &[&str]) {
     let mut wanted: Vec<String> = expected.iter().map(|relative| (*relative).to_owned()).collect();
     wanted.push(HERMETIC.to_owned());
@@ -2005,7 +1946,6 @@ fn files_below(root: &Path) -> Vec<String> {
 }
 
 /// Removes `directory` and everything below it, read-only directories included.
-#[cfg(target_os = "linux")]
 fn remove(directory: &Path) {
     if !directory.exists() {
         return;

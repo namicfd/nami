@@ -322,7 +322,7 @@ pub(crate) mod testing {
     use viewer_core::scene::{Font, MeasureText};
 
     /// A measurer that gives every character the same advance, 0.6 of the font's size, so that
-    /// a test that draws nothing needs no text system and runs on macOS too.
+    /// a test that draws nothing needs no text system.
     #[derive(Debug)]
     pub(crate) struct Monospace;
 

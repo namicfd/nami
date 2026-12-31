@@ -139,10 +139,9 @@ the code owner. **No task is `changes-results`:** none changes the solver, and
   snapshots of scenes, SVG text and images are few, compare bit for bit, and live in
   `apps/viewer-core/tests/golden/`; golden PNGs are few, per platform, with a tolerance, in
   `apps/viewer/tests/golden/`. Both are code-owned, so a task that needs one says so. The
-  render tests run on Linux in `gate (tests)` with Mesa's lavapipe. On macOS they are compiled
-  out, as taskui's are: gpui's Metal renderer works only on the main thread. There the
-  workflow that is not a required check runs the other tests and a render through the app's
-  binary (ADR-20261217-0004, Enforcement, point 7).
+  render tests run on Linux in `gate (tests)` with Mesa's lavapipe. They run on Linux
+  only: on macOS, gpui's Metal renderer works only on the main thread. No
+  job runs on macOS (ADR-20261231-1643).
 - **Every new view and request names its test** in its task section (Enforcement).
 - TigerStyle applies in full: assertions, functions of at most 60 lines of code, `u32` newtypes
   from `base` where the core indexes cells. Floats are `f64` in the core; a value read as `f32` is
@@ -218,7 +217,7 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   so `viewer-core` would go unlinted there: both scripts narrow it to `-//apps/taskui/...
   -//apps/viewer/...`, and their comments say so. Then dylint covers `viewer-core` on both
   paths, as ADR-20261217-0002, point 1, relies on.
-- **macOS** (ADR-20261217-0004, Enforcement, point 7): `.github/workflows/gpui-apps.yml` gains a
+- **macOS** (removed since, ADR-20261231-1643): `.github/workflows/gpui-apps.yml` gains a
   `viewer (macos)` job beside `taskui (macos)`, and its `paths` widen to the crates the viewer
   builds from: `crates/ndf/**`, `crates/kernels/**`, `crates/reference/**` and
   `crates/base/**`. A workflow of the viewer's own would do as well; extending the existing
@@ -390,7 +389,7 @@ only, `x11` when somebody needs it, and this task right after `viewer-shell`.
   `apps/deny.toml` and says so.
 
 **What the tests prove, and what they do not.** CI has no display, so no test there opens a window
-on a screen, and none may claim it. These run headlessly, and are compiled on Linux only: macOS
+on a screen, and none may claim it. These run headlessly, and on Linux only: macOS
 has no Wayland display to refuse, and the last one would open a real window there:
 
 - `a_missing_wayland_display_is_refused_by_name` and
@@ -461,13 +460,12 @@ solver.
 
 ### profile-view
 
-The profile view: a time slider over the output times, several runs overlaid, each drawn as
-steps, one legend entry per run. It adds the first golden PNG, on Linux with lavapipe only, with a
-tolerance: the render tests are compiled out on macOS, as taskui's are, so macOS keeps no
-golden images. The comparison and its tolerance are the integration test
-`apps/viewer/tests/golden.rs`, the image is in `apps/viewer/tests/golden/`, and
-`apps/viewer/BUILD.bazel`'s `data` gains the image. All but the BUILD line is code-owned, so
-the task waits for the code owner.
+The profile view: a time slider over the output times, several runs overlaid, each drawn as steps,
+one legend entry per run. It adds the first golden PNG, on Linux with lavapipe only, with a
+tolerance: the tests run on Linux only, so macOS keeps no golden images. The comparison and its
+tolerance are the integration test `apps/viewer/tests/golden.rs`, the image is in
+`apps/viewer/tests/golden/`, and `apps/viewer/BUILD.bazel`'s `data` gains the image. All but the
+BUILD line is code-owned, so the task waits for the code owner.
 
 ### reference-exact-public
 

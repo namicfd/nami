@@ -434,6 +434,11 @@ const ABSENT_PATHS: &[AbsentPath] = &[
         reason: "Claude Code's worktrees, which git ignores",
     },
     AbsentPath {
+        path: ".github/workflows/gpui-apps.yml",
+        cited_in: CitedIn::Records,
+        reason: "removed with the macOS jobs (ADR-20261231-1643)",
+    },
+    AbsentPath {
         path: ".github/workflows/mutants.yml",
         cited_in: CitedIn::Records,
         reason: "folded into the nightly (ADR-20261204-2002)",

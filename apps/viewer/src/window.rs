@@ -305,10 +305,8 @@ impl Render for AppView {
     }
 }
 
-/// Tests of the view and its window. Some render, which macOS does only on the main thread, so the
-/// module is not compiled there. The others need no renderer, but macOS does not run them either;
-/// those in `platform_tests` it does.
-#[cfg(all(test, not(target_os = "macos")))]
+/// Tests of the view and its window, of which some render.
+#[cfg(test)]
 mod tests {
     use anyhow::Result;
     use gpui::{App, TestAppContext, WindowHandle, px, size};
@@ -493,8 +491,7 @@ mod tests {
     }
 }
 
-/// Tests of the window that need only gpui's test platform and no renderer, and run on macOS too.
-/// Some others that need no renderer are in `tests`, which macOS does not compile.
+/// Tests of the window that need only gpui's test platform and no renderer.
 #[cfg(test)]
 mod platform_tests {
     use std::cell::Cell;

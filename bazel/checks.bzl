@@ -2,7 +2,7 @@
 
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load(":cargo_package.bzl", "HERMETIC", "by_host")
+load(":cargo_package.bzl", "HERMETIC", "on_linux")
 load(":xtask.bzl", "PINNED_TOOLS", "ROOT_MARKERS", "hermetic_options")
 
 def checkout_test(name, data, args, size = "medium"):
@@ -92,16 +92,15 @@ def deny_test(name, metadata, manifest, config):
         srcs = ["//bazel/deny:deny_test.sh"],
         # The scratch directory's parent, which deny_test.sh copies the workspace below so that
         # no cargo configuration lies above it (as hermetic_options's --scratch-parent); then the
-        # release binary for the platform: Linux's, or macOS's, which only a run by hand uses.
-        args = ["/tmp"] + by_host(
-            ["$(rootpath @cargo_deny//:cargo-deny)"],
-            ["$(rootpath @cargo_deny_macos//:cargo-deny)"],
-        ) + [
+        # release binary.
+        args = [
+            "/tmp",
+            "$(rootpath @cargo_deny//:cargo-deny)",
             "$(rootpath {})".format(metadata),
             "$(rootpath {})".format(config),
             manifest,
         ],
-        data = by_host(["@cargo_deny//:cargo-deny"], ["@cargo_deny_macos//:cargo-deny"]) + [
+        data = on_linux(["@cargo_deny//:cargo-deny"]) + [
             HERMETIC,
             config,
             metadata,

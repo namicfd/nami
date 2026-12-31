@@ -98,18 +98,13 @@ export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 export GIT_COMMITTER_DATE='1798016400 +0000' GIT_TEST_DATE_NOW=1798016520
 ";
 
-    /// The script's end where `$tree` holds the pinned git: Ubuntu's packages, or conda-forge's on
-    /// macOS, each with its own paths, as `bazel/hermetic.sh` names them.
+    /// The script's end where `$tree` holds the pinned git, Ubuntu's packages, with the paths that
+    /// `bazel/hermetic.sh` names.
     const PINNED: &str = r#"
-if [ -d "$tree/usr" ]; then
-    export LD_LIBRARY_PATH="$tree/usr/lib/x86_64-linux-gnu"
-    export GIT_EXEC_PATH="$tree/usr/lib/git-core"
-    export GIT_TEMPLATE_DIR="$tree/usr/share/git-core/templates"
-    exec "$tree/usr/bin/git" "$@"
-fi
-export GIT_EXEC_PATH="$tree/libexec/git-core"
-export GIT_TEMPLATE_DIR="$tree/share/git-core/templates"
-exec "$tree/bin/git" "$@"
+export LD_LIBRARY_PATH="$tree/usr/lib/x86_64-linux-gnu"
+export GIT_EXEC_PATH="$tree/usr/lib/git-core"
+export GIT_TEMPLATE_DIR="$tree/usr/share/git-core/templates"
+exec "$tree/usr/bin/git" "$@"
 "#;
 
     /// The script that these tests run as git. Under Bazel, `NAMI_TEST_GIT` names the file beside

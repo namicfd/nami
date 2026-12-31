@@ -98,11 +98,6 @@ fn job_named(workflow: &str, name: &str) -> Job {
     job
 }
 
-/// The condition under which the macOS gate saves the macOS Bazel cache, and checks its budget
-/// first (ADR-20261205-1214, points 5 and 6; ADR-20261205-1817).
-const SAVE_CONDITION: &str = "github.event_name == 'push' && github.ref == 'refs/heads/main' && \
-                              env.NAMI_BAZEL_CACHE_HIT != 'true'";
-
 /// The column of the key `name` in `line`, as `Job` keeps it, and its value, when the line is
 /// that key after an optional `-` and any spaces: bare or quoted, with any spaces before its
 /// colon.
@@ -207,276 +202,6 @@ fn condition_at(job: &Job, index: usize) -> Option<String> {
     found
 }
 
-/// The workflow that holds the macOS job of every gpui app.
-const GPUI_APPS: &str = ".github/workflows/gpui-apps.yml";
-
-/// What the macOS job of one gpui app runs, where the apps differ.
-struct MacosJob {
-    /// The app: its package, its directory under `apps/` and its binary. The job is
-    /// `<app> (macos)`.
-    app: &'static str,
-    /// The packages whose tests it runs, as Bazel patterns.
-    tested: &'static str,
-    /// The binary's arguments that render a state to `$png`.
-    render: &'static str,
-    /// The PNG's name in the runner's temporary directory.
-    png: &'static str,
-}
-
-/// The macOS job of each gpui app, sorted by app.
-const MACOS_JOBS: [MacosJob; 2] = [
-    MacosJob {
-        app: "taskui",
-        tested: "//apps/taskui/...",
-        render: r#""$png""#,
-        png: "taskui-board.png",
-    },
-    MacosJob {
-        app: "viewer",
-        tested: "//apps/viewer/... //apps/viewer-core/...",
-        render: r#"render "$png""#,
-        png: "viewer-state.png",
-    },
-];
-
-/// The path dependencies of the package in `directory`, relative to the repository root, read
-/// from the lines of its manifest that hold `path = "<path>"`, in either quotes, spaced or not,
-/// in any dependency table.
-///
-/// A dependency inherited with `workspace = true` is not followed: [`assert_no_inherited_path`]
-/// checks that none has a path.
-fn path_dependencies(directory: &str) -> Vec<String> {
-    let manifest = read(&format!("{directory}/Cargo.toml"));
-    let lines = manifest.lines().filter(|line| !line.trim_start().starts_with('#'));
-    let unspaced: Vec<String> =
-        lines.map(|line| line.replace(' ', "").replace('\'', "\"")).collect();
-    let values = unspaced.iter().filter_map(|line| line.split_once("path=\"")?.1.split_once('"'));
-    let resolved = values.map(|(value, _)| {
-        let mut parts: Vec<&str> = directory.split('/').collect();
-        for part in value.split('/') {
-            if part == ".." {
-                assert!(parts.pop().is_some(), "{directory}: `{value}` stays in the repository");
-            } else {
-                parts.push(part);
-            }
-        }
-        parts.join("/")
-    });
-    resolved.collect()
-}
-
-/// Fails if the root manifest's `[workspace.dependencies]` holds a path, which a package could
-/// inherit unseen by [`path_dependencies`].
-fn assert_no_inherited_path() {
-    let root = read("Cargo.toml");
-    let table = "\n[workspace.dependencies";
-    let (_, after) = root.split_once(table).expect("the root has `[workspace.dependencies]`");
-    let (entries, rest) = after.split_once("\n[").expect("a table follows it");
-    assert!(entries.starts_with("]\n"), "its entries are inline: [workspace.dependencies{entries}");
-    assert!(!rest.contains("workspace.dependencies"), "its entries are in one table");
-    let path = entries.lines().find(|line| !line.starts_with('#') && line.contains("path"));
-    assert_eq!(path, None, "write a path dependency in each package's own manifest");
-}
-
-/// The directories of the packages that `app` builds from, its own first: its path
-/// dependencies, and theirs.
-fn built_from(app: &str) -> Vec<String> {
-    let mut found = vec![format!("apps/{app}")];
-    for next in 0..100 {
-        let Some(directory) = found.get(next).cloned() else { return found };
-        for dependency in path_dependencies(&directory) {
-            if !found.contains(&dependency) {
-                found.push(dependency);
-            }
-        }
-    }
-    panic!("`{app}` builds from fewer than 100 packages: {found:?}");
-}
-
-/// The patterns of the `paths:` list of `event` in `workflow`, one quoted pattern a line. Blank
-/// lines and comments are skipped, and any other line in the list fails.
-fn paths_of<'text>(workflow: &'text str, event: &str) -> Vec<&'text str> {
-    let opener = format!("  {event}:");
-    let text = workflow.lines().filter(|line| {
-        let trimmed = line.trim_start();
-        !trimmed.is_empty() && !trimmed.starts_with('#')
-    });
-    let after = text.skip_while(|line| *line != opener).skip(1);
-    let block = after.take_while(|line| line.starts_with("    "));
-    let list = block.skip_while(|line| *line != "    paths:").skip(1);
-    let items = list.take_while(|line| line.starts_with("     "));
-    let unquoted = items.map(|line| {
-        let inner = line.strip_prefix("      - '").and_then(|rest| rest.strip_suffix('\''));
-        inner.unwrap_or_else(|| panic!("a pattern in single quotes: {line}"))
-    });
-    let patterns: Vec<&str> = unquoted.collect();
-    assert!(!patterns.is_empty(), "`{event}` has `paths:`");
-    patterns
-}
-
-/// Whether one of `patterns` is `<directory>/**`, for `directory` or a directory above it.
-fn covers(patterns: &[&str], directory: &str) -> bool {
-    assert!(!directory.is_empty(), "a package has a directory");
-    let mut roots = patterns.iter().filter_map(|pattern| pattern.strip_suffix("/**"));
-    roots.any(|root| Path::new(directory).starts_with(root))
-}
-
-// Goal: the macOS job of each gpui app builds and tests it as ADR-20261201-2115, point 5, says: on
-// `macos-latest`, the tests that do not render, then the binary, which renders on the main
-// thread, and a check that its PNG was written. The binary exits non-zero when the render is one
-// colour. Bazel tests the app's targets and builds the binary. Each step comes after the one it
-// needs, and no step may fail or be skipped while the job passes: neither the job nor a step has
-// a condition. The job saves no Bazel cache, and on a fork's pull request restores no Bazel
-// cache (ADR-20261205-1214, point 3).
-#[test]
-fn the_macos_job_runs_the_tests_and_the_binary() {
-    let workflow = read(GPUI_APPS);
-    for expected in &MACOS_JOBS {
-        assert_tests_and_renders(&workflow, expected);
-    }
-}
-
-/// Fails unless `workflow` holds the job that `expected` describes.
-fn assert_tests_and_renders(workflow: &str, expected: &MacosJob) {
-    let MacosJob { app, tested, render: arguments, png } = expected;
-    let job = job_named(workflow, &format!("{app} (macos)"));
-    assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
-    assert_unconditional(&job, &["continue-on-error"]);
-    assert_eq!(check_conditions(&job, &[]), Ok(()), "nothing is skipped");
-    let prepare = job.position("- uses: ./.github/actions/bazel-macos");
-    let tests = job.position(&format!("bazel/bazel.sh test --config=ci {tested}"));
-    let build = job.position(&format!("bazel/bazel.sh build --config=ci //apps/{app}:{app}"));
-    let render = job.position(&format!(".bazel/bin/apps/{app}/{app} {arguments}"));
-    let written = job.position(r#"test -s "$png""#);
-    let ordered = [prepare, tests, build, render, written];
-    assert!(ordered.is_sorted(), "in order: {:?}", job.lines);
-    let saves = job.lines.iter().find(|line| line.contains("actions/cache"));
-    assert_eq!(saves, None, "only the macOS gate saves the macOS Bazel cache");
-    let restore = job.lines.get(prepare + 1..prepare + 3).expect("the action's input");
-    assert_eq!(
-        restore,
-        ["with:", "restore: ${{ github.event.pull_request.head.repo.fork != true }}"],
-        "a fork's pull request restores no cache (ADR-20261205-1214, point 3)"
-    );
-    let output = job.lines.get(render - 2..render).expect("the render's block has a start");
-    assert_eq!(
-        output,
-        ["run: |".to_owned(), format!(r#"png="${{RUNNER_TEMP}}/{png}""#)],
-        "the binary writes into the runner's temporary directory, in a step of its own"
-    );
-}
-
-// Goal: every app that depends on gpui has a macOS job that the test above checks, and a change
-// to any package it builds from starts the workflow, on a pull request and on a push to `main`
-// (ADR-20261217-0004, Enforcement, point 7). Method: the apps and the packages they build from are
-// read from the manifests, so a new gpui app, or a new path dependency of one, fails this test
-// until the workflow has it. A gpui app is one whose manifest names gpui outside a comment, in
-// whatever form the dependency has. A `!` pattern could take a covered path out again, so none
-// is allowed.
-#[test]
-fn the_macos_jobs_cover_every_gpui_app_and_what_it_builds_from() {
-    let on_gpui = |app: &String| {
-        let manifest = read(&format!("apps/{app}/Cargo.toml"));
-        manifest.lines().any(|line| !line.trim_start().starts_with('#') && line.contains("gpui"))
-    };
-    let apps: Vec<String> = app_names().into_iter().filter(on_gpui).collect();
-    assert_eq!(apps, MACOS_JOBS.map(|job| job.app), "each gpui app has its row in `MACOS_JOBS`");
-    let workflow = read(GPUI_APPS);
-    let paths = paths_of(&workflow, "pull_request");
-    assert_eq!(paths, paths_of(&workflow, "push"), "both events have the same `paths`");
-    let push = "\n  push:\n    branches: [main]\n    paths:\n";
-    assert!(workflow.contains(push), "a push to `main` runs it, filtered by `paths` alone");
-    let pull_request = "\n  pull_request:\n    types: [opened, synchronize, reopened, \
-                        ready_for_review]\n    paths:\n";
-    assert!(workflow.contains(pull_request), "every push to a pull request runs it");
-    assert_no_inherited_path();
-    assert!(!paths.iter().any(|path| path.starts_with('!')), "no path is left out: {paths:?}");
-    assert!(paths.contains(&GPUI_APPS), "a change to the workflow runs it: {paths:?}");
-    for app in &apps {
-        let packages = built_from(app);
-        assert!(packages.len() > 1, "`{app}` builds from other packages too: {packages:?}");
-        for package in &packages {
-            assert!(covers(&paths, package), "`{app}` builds from {package}, not in {paths:?}");
-        }
-    }
-}
-
-/// The macOS gate's steps that check, in order and to the letter: the product's tests and the
-/// determinism hash in the `dev` profile, then in the `release` profile, and last clippy on the
-/// apps with items that the Linux gate never compiles (ADR-20261222-1807).
-const MACOS_CHECKS: [[&str; 2]; 3] = [
-    [
-        "- name: The product's tests and the determinism hash, dev profile",
-        "run: bazel/bazel.sh test --config=ci //crates/... //apps/... //:determinism",
-    ],
-    [
-        "- name: The product's tests and the determinism hash, release profile",
-        "run: bazel/bazel.sh test --config=ci --config=release //crates/... //apps/... \
-         //:determinism",
-    ],
-    [
-        "- name: Clippy on the apps with code that only macOS compiles",
-        "run: bazel/bazel.sh build --config=ci --config=clippy //apps/taskui/... //apps/viewer/...",
-    ],
-];
-
-/// The indices of the lines in `job`, the macOS gate, that run [`MACOS_CHECKS`]. Fails unless
-/// each is a step whose only keys are its `name:` and its `run:`, in that order.
-fn macos_checks(job: &Job) -> [usize; 3] {
-    let lines = MACOS_CHECKS.map(|[name, run]| {
-        let line = job.position(run);
-        assert_eq!(step_at(job, line), [name, run], "only a name and the command");
-        line
-    });
-    assert!(lines.is_sorted(), "`dev`, `release`, then clippy: {:?}", job.lines);
-    lines
-}
-
-// Goal: the macOS gate runs the product's tests and the determinism hash on `macos-latest`, in the
-// `dev` and the `release` profile, and clippy on the two apps with code that only macOS compiles,
-// and nothing else of the gate ([`MACOS_CHECKS`]), after its setup. It is the one writer of the
-// macOS Bazel cache: one save step, after the gate, only on a push to `main` and only when the
-// image's cache was not restored (ADR-20261205-1214, points 5 and 6). Every run whose gate passes
-// writes the cache's size after the gate (point 10); only a run that saves checks it against the
-// budget of 5 GiB, under the save step's condition, and fails above it (ADR-20261205-1817). No step
-// may fail, or be skipped on another condition, while the job passes: the job has no condition of
-// its own, and its steps none but the save's, on the budget and save steps alone.
-#[test]
-fn the_macos_gate_runs_the_product_s_tests_and_only_main_pushes_save_its_cache() {
-    let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
-    assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
-    assert_unconditional(&job, &["continue-on-error"]);
-    assert_eq!(check_conditions(&job, &[SAVE_CONDITION]), Ok(()), "only a save is conditional");
-    let prepare = job.position("- uses: ./.github/actions/bazel-macos");
-    let [dev, _, clippy] = macos_checks(&job);
-    assert!(prepare < dev, "the setup before the gate: {:?}", job.lines);
-    let runs = job.lines.iter().filter(|line| line.contains("bazel/")).count();
-    assert_eq!(runs, MACOS_CHECKS.len(), "no other command of Bazel's: {:?}", job.lines);
-    let size = job.position("- name: The Bazel disk cache's size");
-    assert!(clippy < size, "the size after the gate: {:?}", job.lines);
-    let budget = job.position("- name: The Bazel disk cache to save is within its budget of 5 GiB");
-    assert!(size < budget, "the budget after the size: {:?}", job.lines);
-    let limit = job.position("budget=$((5 * 1024 * 1024))");
-    let step = step_at(&job, budget);
-    assert!(step.iter().any(|line| line == "budget=$((5 * 1024 * 1024))"), "its limit: {step:?}");
-    let over = step.iter().position(|line| line == "if (( size > budget )); then");
-    let fails = step.iter().position(|line| line == "exit 1");
-    assert!(over.is_some(), "the step compares the size with the budget: {step:?}");
-    assert!(over < fails, "and fails above it: {step:?}");
-    assert!(budget < limit, "the budget's step holds its limit: {:?}", job.lines);
-    let saves: Vec<usize> = (0..job.lines.len())
-        .filter(|&index| job.lines.get(index).is_some_and(|line| line.contains("actions/cache")))
-        .collect();
-    let save = job.position("uses: actions/cache/save@v6");
-    assert_eq!(saves, [save], "one cache step, the save: {:?}", job.lines);
-    assert!(budget < save, "the save after the budget: {:?}", job.lines);
-    let start = job.position("- name: Save the Bazel disk cache");
-    let all = conditions(&job).unwrap_or_else(|error| panic!("{error}"));
-    let saving: Vec<usize> = all.iter().map(|(index, _)| *index).collect();
-    let only = [budget + 1, start + 1];
-    assert_eq!(saving, only, "the budget and the save, and no other step: {:?}", job.lines);
-}
-
 // Goal: the check of a job's conditions accepts steps that hold an allowed condition, on the
 // key's line, on the lines below it or as a block, and rejects a step's other condition in any of
 // those forms, an allowed condition that deeper lines continue, after a `-` with more spaces,
@@ -490,7 +215,7 @@ fn a_condition_that_is_not_allowed_is_rejected() {
     const ALLOWED: &str = "github.event_name == 'push'";
     let shape = |head: &str, step: &str| {
         let workflow = format!(
-            "on: push\njobs:\n  shape:\n    name: shape\n    runs-on: macos-latest\n{head}    \
+            "on: push\njobs:\n  shape:\n    name: shape\n    runs-on: ubuntu-latest\n{head}    \
              steps:\n{step}"
         );
         let mut all = jobs(&workflow);
@@ -548,35 +273,36 @@ fn a_condition_that_is_not_allowed_is_rejected() {
     }
 }
 
-// Goal: a dispatch of `post-merge` with `only: macos-gate` runs no nightly job, to test a
-// branch's macOS gate, while the nightly's jobs, the canonical diffs and the mutants' shards (and
-// the shards' matrix, which needs them), run only on the schedule or a dispatch of `all`, never
-// on a push; Miri runs on every event (`post_merge_runs_miri_with_several_seeds`), and so does
-// the determinism matrix on x86_64 (`determinism_job`). The input is a choice of those two,
-// `all` by default (ADR-20261205-1920). The job list is pinned, so that a new job decides
-// whether a dispatch of the macOS gate runs it.
+// Goal: a dispatch of `post-merge` with `only: determinism` runs the determinism matrix, to test a
+// branch on aarch64, without the nightly's canonical diffs and mutants' shards (and the shards'
+// matrix, which needs them): those run only on the schedule or a dispatch of `all`, never on a
+// push. Miri runs on every event (`post_merge_runs_miri_with_several_seeds`), and so does the
+// determinism matrix on x86_64 (`determinism_job`); its aarch64 part runs on the schedule and
+// every dispatch (`aarch64_job`). The input is a choice of those two, `all` by default
+// (ADR-20261205-1920). The job list is pinned, so that a new job decides whether a dispatch of
+// the determinism matrix runs it.
 #[test]
-fn a_macos_gate_dispatch_runs_no_nightly_job() {
+fn a_determinism_dispatch_runs_no_mutants_or_canonical_diffs() {
     let workflow = read(".github/workflows/post-merge.yml");
     let choice = "only:\n        description: >-";
     assert!(workflow.contains(choice), "the dispatch has the input `only`");
-    let options = "type: choice\n        options: [all, macos-gate]\n        default: all\n";
-    assert!(workflow.contains(options), "`only` chooses `all` or `macos-gate`, `all` by default");
+    let options = "type: choice\n        options: [all, determinism]\n        default: all\n";
+    assert!(workflow.contains(options), "`only` chooses `all` or `determinism`, `all` by default");
     let all = jobs(&workflow);
     let keys: Vec<&str> = all.iter().map(|job| job.key.as_str()).collect();
     let pinned = [
-        "macos",
         "miri",
         "determinism-x86-64",
+        "determinism-aarch64",
         "ratchet-canonical",
         "mutants-full-shards",
         "mutants-full",
     ];
-    assert_eq!(keys, pinned, "each job decides whether a dispatch of the macOS gate runs it");
+    assert_eq!(keys, pinned, "each job decides whether a dispatch of the matrix runs it");
     let wanted = [
         "if: >-",
         "github.event_name == 'schedule' ||",
-        "(github.event_name == 'workflow_dispatch' && inputs.only != 'macos-gate')",
+        "(github.event_name == 'workflow_dispatch' && inputs.only != 'determinism')",
     ];
     for key in ["ratchet-canonical", "mutants-full-shards"] {
         let job = all.iter().find(|job| job.key == key).expect("the nightly job");
@@ -1107,39 +833,36 @@ fn the_results_label_follows_the_existing_hash_lines_and_results_version() {
     }
 }
 
-// Goal: the macOS gate runs the determinism hash on `aarch64` with the product's tests, and
-// compares the output bits with the hashes that the gate on Linux (`x86_64`) checked, so a
-// difference between the platforms fails the job (ADR-0005).
-#[test]
-fn post_merge_compares_the_macos_hash() {
-    let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
-    assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
-    let [dev, _, _] = macos_checks(&job);
-    assert_eq!(condition_at(&job, dev), None, "the step has no condition");
-    assert_bazel_runs_the_determinism_hash();
-}
-
-/// Fails unless the macOS gate runs the determinism hash with the `release` profile through
-/// Bazel, in a step that nothing can skip.
-fn assert_macos_runs_the_release_hash() {
-    let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
-    let [_, release, _] = macos_checks(&job);
-    assert_eq!(condition_at(&job, release), None, "the step has no condition");
-}
-
 /// The post-merge job `determinism (x86-64)`, the determinism matrix on `x86_64` (ADR-0005),
-/// which has no condition of its own or on a step and no step that may fail while it passes,
-/// and checks the commit out and installs the toolchain of rust-toolchain.toml before its
-/// first hash.
+/// which has no condition of its own or on a step, and is what [`assert_hash_job`] checks.
 fn determinism_job() -> Job {
     let job = job_named(&read(".github/workflows/post-merge.yml"), "determinism (x86-64)");
-    assert_unconditional(&job, &["continue-on-error", "if", "shell"]);
+    assert_eq!(check_conditions(&job, &[]), Ok(()), "nothing is skipped");
+    assert_hash_job(&job);
+    job
+}
+
+/// The post-merge job `determinism (aarch64)`, the determinism matrix on `aarch64` (ADR-0005),
+/// which runs on every event but a push, nightly and on a dispatch, has no condition on a step,
+/// and is what [`assert_hash_job`] checks.
+fn aarch64_job() -> Job {
+    let job = job_named(&read(".github/workflows/post-merge.yml"), "determinism (aarch64)");
+    assert_eq!(job.value("if"), Some("github.event_name != 'push'"), "nightly, or by hand");
+    let conditions = job.lines.iter().filter(|line| if_key(line).is_some()).count();
+    assert_eq!(conditions, 1, "only the job's own `if:`: {:?}", job.lines);
+    assert_hash_job(&job);
+    job
+}
+
+/// Fails unless `job` has no step that may fail while it passes, and checks the commit out and
+/// installs the toolchain of rust-toolchain.toml before its first hash.
+fn assert_hash_job(job: &Job) {
+    assert_unconditional(job, &["continue-on-error", "shell"]);
     let checkout = job.position("- uses: actions/checkout@v7");
     let install = job.position("run: rustup toolchain install");
     let hashes = job.lines.iter().position(|line| line.starts_with("run: cargo xtask determinism"));
     assert!(checkout < install, "the job checks out first: {:?}", job.lines);
     assert!(hashes.is_some_and(|first| install < first), "then the toolchain: {:?}", job.lines);
-    job
 }
 
 /// Fails unless `job` runs `cargo xtask determinism` with `options` once, in a step of its own
@@ -1173,29 +896,27 @@ fn post_merge_compares_target_cpus() {
 
 // Goal: the matrix compares the `release` profile with the gate's `dev` profile on both
 // architectures (ADR-0005): `determinism (x86-64)` runs the hash with `--profile release`, and
-// the macOS gate, on `aarch64`, Bazel's test of the hash with the same profile, each in a step
-// that nothing can skip.
+// `determinism (aarch64)` with the same option, each in a step that nothing can skip.
 #[test]
 fn post_merge_compares_profiles() {
     let job = determinism_job();
     let x86_64 = assert_runs_the_hash_with(&job, "--profile release");
     assert_eq!(condition_at(&job, x86_64), None, "the x86_64 step has no condition");
-    assert_macos_runs_the_release_hash();
+    let aarch64 = aarch64_job();
+    assert_runs_the_hash_with(&aarch64, "--profile release");
 }
 
-// Goal: the matrix compares aarch64 with the gate's x86_64, in both profiles (ADR-0005): the
-// macOS gate runs on GitHub's arm64 runner, `macos-latest`, the hash with the `dev` profile, as
-// the gate on Linux, and then with the `release` profile, in steps that nothing can skip, so that a
-// difference between the two architectures fails the job. A Linux arm64 runner is not among the
-// runners that `workflow_runners.rs` allows.
+// Goal: the matrix compares aarch64 with the gate's x86_64, in both profiles (ADR-0005):
+// `determinism (aarch64)` runs on GitHub's Linux arm64 runner the hash with the `dev` profile, the
+// gate's, and then with the `release` profile, in steps that nothing can skip, so that a
+// difference between the two architectures fails the job.
 #[test]
 fn post_merge_compares_aarch64() {
-    let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
-    assert_eq!(job.value("runs-on"), Some("macos-latest"), "GitHub's arm64 macOS runner");
-    let [dev, _, _] = macos_checks(&job);
-    assert_eq!(condition_at(&job, dev), None, "the step with `dev` has no condition");
-    assert_bazel_runs_the_determinism_hash();
-    assert_macos_runs_the_release_hash();
+    let job = aarch64_job();
+    assert_eq!(job.value("runs-on"), Some("ubuntu-24.04-arm"), "GitHub's Linux arm64 runner");
+    let dev = assert_runs_the_hash_with(&job, "--profile dev");
+    let release = assert_runs_the_hash_with(&job, "--profile release");
+    assert!(dev < release, "the gate's profile first: {:?}", job.lines);
 }
 
 // Goal: the matrix runs the smallest canonical problem under Miri, whose seed randomises the
@@ -2222,7 +1943,7 @@ fn a_cache_saved_off_main_is_rejected() {
 // Goal: the setup action restores the tool binaries with `actions/cache/restore`, which saves
 // nothing at the job's end, and saves them in the step straight after their install, under the
 // key it restored and with the same paths. So a job that fails or runs out of time after the
-// install still keeps the tools, which take 6 to 18 minutes to build on macOS.
+// install still keeps the tools, which take minutes to build.
 #[test]
 fn the_tools_are_saved_straight_after_their_install() {
     let action = steps(&read(".github/actions/setup/action.yml"));
