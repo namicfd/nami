@@ -6,7 +6,7 @@ LL | fn deeper<T: Marked + Copy>(value: T, depth: u32) -> u32 {
    |
    = note: `#[deny(nami_recursion)]` on by default
 
-error: `calls_deeper` cannot be shown to be free of recursion: its calls nest more than 500 deep. The search stopped in `<T as Probe>::value`, which probably calls itself with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
+error: `calls_deeper` cannot be shown to be free of recursion: its calls nest 500 deep or more. The search stopped in `<T as Probe>::value`, which probably calls itself with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
   --> $DIR/recursion_too_deep.rs:38:1
    |
 LL | fn calls_deeper() -> u32 {

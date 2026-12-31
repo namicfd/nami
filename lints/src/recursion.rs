@@ -487,9 +487,9 @@ fn too_many_instances_message(name: &str, stopped_in: &str) -> String {
 /// The message for `name`, whose search hit `CALL_DEPTH_MAX` in `stopped_in`.
 fn too_deep_calls_message(name: &str, stopped_in: &str) -> String {
     format!(
-        "`{name}` cannot be shown to be free of recursion: its calls nest more than \
-         {CALL_DEPTH_MAX} deep. The search stopped in `{stopped_in}`, which probably calls itself \
-         with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)"
+        "`{name}` cannot be shown to be free of recursion: its calls nest {CALL_DEPTH_MAX} deep \
+         or more. The search stopped in `{stopped_in}`, which probably calls itself with generic \
+         arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)"
     )
 }
 
