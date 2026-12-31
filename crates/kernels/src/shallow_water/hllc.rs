@@ -44,7 +44,9 @@
 //!
 //! **The flag** is HLLE's, and that the flux of the transverse momentum is finite. HLLE's holds its
 //! checks on the fan and that its own flux is finite, its transverse part included. That part can
-//! be too large for an `f64` where this one is not, and then the flag is false too.
+//! be too large for an `f64` where this one is not, and then the flag is false too. A checked build
+//! stops before that where the physical flux of a side is too large, at the assertion of
+//! [`ShallowWater`]'s `flux_physical`.
 
 use crate::riemann::{CheckedFlux, Hlle, RiemannSolver};
 use crate::shallow_water::{
@@ -94,9 +96,8 @@ mod tests {
     type Face = [ShallowWaterPrimitive; 2];
 
     /// Faces as (h, u, v) on the left and on the right, whose fans hold the face and move water:
-    /// two dam breaks, one of them into shallow water, a stream into
-    /// still water, two streams that meet and two that part.
-    /// The data round, and v differs.
+    /// two dam breaks, one of them into shallow water, a stream into still water, two streams that
+    /// meet and two that part. The data round, and v differs.
     const SUBSONIC: [[[f64; 3]; 2]; 5] = [
         [[1.0, 0.0, 0.3], [0.7, 0.0, -1.1]],
         [[0.001, 0.0, -0.7], [1.0, 0.0, 0.2]],
