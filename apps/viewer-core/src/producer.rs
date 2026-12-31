@@ -152,7 +152,8 @@ const AXES: [Axis; 3] = [Axis::AlongX, Axis::AlongY, Axis::AlongZ];
 /// The times at which a producer has its solution.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Times {
-    /// Any time.
+    /// No list: any time may be asked for. [`Producer::averages`] still refuses one at which its
+    /// solution does not hold, such as one after a wave of [`ShockTube`] has reached a boundary.
     Any,
     /// These times only.
     Listed(Box<[f64]>),
@@ -1083,6 +1084,36 @@ mod tests {
         }
     }
 
+    // Goal: the jump lies where `euler.jump` puts it, in the solution and in the time of the first
+    // arrival, and a wave that moves away from a boundary never reaches it. Method: Sod's problem,
+    // whose shock moves at 1.7522 and the head of whose rarefaction at -1.1832 (-√1.4), with the
+    // jump at 3/4, where the shock arrives first, at 0.25 / 1.7522, and at 1/4, where the head
+    // does, at 0.25 / 1.1832; at t = 0 the cells next to the jump hold the two states. Then a
+    // uniform flow of ρ = 1.4, p = 1 and u = ±2, whose sound speed is 1 and whose outer waves
+    // move at 1 and 3: from a jump 0.2 inside the boundary that the flow comes from, only the
+    // faster one arrives, at 0.8 / 3.
+    #[test]
+    fn a_jump_off_the_middle_moves_the_solution_and_the_arrival() {
+        for (jump, first_right, expected) in [(0.75, 24, "0.1427"), (0.25, 8, "0.2113")] {
+            let defined = with_floats(sod_run(), &[(KEY_JUMP, jump)]);
+            let producer = ShockTube::accepts(&defined).expect("it is covered");
+            assert_eq!(format!("{:.4}", producer.arrival), expected, "from {jump}");
+            let density = euler_averages(&producer, "density", 0.0);
+            let left = density.iter().take_while(|&&average| average > 0.5).count();
+            assert_eq!(left, first_right, "the cells left of {jump} hold the left state");
+        }
+        for (speed, jump) in [(2.0, 0.2), (-2.0, 0.8)] {
+            let states = [LEFT, RIGHT]
+                .map(|keys| [(keys.density, 1.4), (keys.pressure, 1.0), (keys.velocity[0], speed)]);
+            let mut defined = with_floats(sod_run(), &[(KEY_JUMP, jump)]);
+            for state in &states {
+                defined = with_floats(defined, state);
+            }
+            let producer = ShockTube::accepts(&defined).expect("it is covered");
+            assert_eq!(format!("{:.4}", producer.arrival), "0.2667", "u = {speed}");
+        }
+    }
+
     // Goal: `averages` refuses a variable that the producer lacks, a cell count that is not the
     // run's, and a time so short that the places of the waves are lost to rounding, at its limit:
     // in Sod's problem the smaller sound speed is √(1.4 · 0.1 / 0.125) = 1.0583.
@@ -1173,20 +1204,28 @@ mod tests {
     }
 
     // Goal: no states, jump and time that the producer accepts reach an assertion in `reference`.
-    // Method: every corner of the limits, and points between them: the ratios of the densities and
-    // of the pressures, their scale, the velocities up to the fastest parting and collision, the
-    // jump next to either end, and the times 0, the shortest, the middle and the last.
+    // Method: the corners of the limits, and points between them: the ratios of the densities and
+    // of the pressures; the scale of each, whose opposite ends give the fastest and the slowest
+    // sound; the velocities, the transverse ones at their limit and the normal ones up to the
+    // fastest parting and collision; the jump next to either end; and the times 0, the shortest,
+    // the middle and the last.
     #[test]
     fn no_accepted_shock_tube_reaches_an_assertion() {
         let ratios = [1.0 / RATIO_LARGEST, 1.0, RATIO_LARGEST];
-        // Neither value is above the scale, so that the largest scale holds both.
-        let pair = |scale: f64, ratio: f64| {
-            (scale * math::min(1.0, ratio), scale * math::min(1.0, 1.0 / ratio))
-        };
+        // The larger value is the scale, and the smaller one is not below the least at any scale.
+        let scales = [STATE_LARGEST, 1.0, RATIO_LARGEST / STATE_LARGEST];
+        let pairs: Vec<(f64, f64)> = ratios
+            .into_iter()
+            .flat_map(|ratio| {
+                scales.map(|scale| {
+                    (scale * math::min(1.0, ratio), scale * math::min(1.0, 1.0 / ratio))
+                })
+            })
+            .chain([(1.0 / STATE_LARGEST, 1.0 / STATE_LARGEST)])
+            .collect();
         let mut answered = 0_u32;
-        for (density, pressure) in ratios.into_iter().flat_map(|one| ratios.map(|two| (one, two))) {
-            for scale in [STATE_LARGEST, 1.0, RATIO_LARGEST / STATE_LARGEST] {
-                let (densities, pressures) = (pair(scale, density), pair(scale, pressure));
+        for densities in &pairs {
+            for pressures in &pairs {
                 let values = [
                     (LEFT.density, densities.0),
                     (RIGHT.density, densities.1),
@@ -1196,12 +1235,13 @@ mod tests {
                 answered += answers_at_the_speeds_limits(&with_floats(sod_run(), &values));
             }
         }
-        // 27 pairs of gases, 9 pairs of velocities and 3 jumps, each at t = 0 at least.
-        assert!(answered >= 27 * 9 * 3, "only {answered} requests were answered");
+        // 100 pairs of gases, 9 pairs of velocities and 3 jumps, each at t = 0 at least.
+        assert!(answered >= 100 * 9 * 3, "only {answered} requests were answered");
     }
 
-    /// Asks for the averages of `states` with velocities at their limits, for a jump in the middle
-    /// and next to either end, at each time of the test above. Returns how many were answered.
+    /// Asks for the averages of `states` with velocities up to their limits, for a jump in the
+    /// middle and next to either end, at each time of the test above. Returns how many were
+    /// answered.
     fn answers_at_the_speeds_limits(states: &Description) -> u32 {
         let still = ShockTube::accepts(states).expect("the states are within the limits");
         let sounds = [still.problem.left, still.problem.right]
@@ -1224,8 +1264,15 @@ mod tests {
             (0.0, -fastest),
         ] {
             for jump in [f64::MIN_POSITIVE, 0.3, 1.0_f64.next_down()] {
-                let values =
-                    [(LEFT.velocity[0], left), (RIGHT.velocity[0], right), (KEY_JUMP, jump)];
+                let values = [
+                    (LEFT.velocity[0], left),
+                    (LEFT.velocity[1], fastest),
+                    (LEFT.velocity[2], -fastest),
+                    (RIGHT.velocity[0], right),
+                    (RIGHT.velocity[1], -fastest),
+                    (RIGHT.velocity[2], fastest),
+                    (KEY_JUMP, jump),
+                ];
                 let mut defined = with_floats(states.clone(), &values);
                 defined.mesh.cells = [8, 1, 1];
                 let producer = ShockTube::accepts(&defined).expect("the speeds are within limits");
