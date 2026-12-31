@@ -65,7 +65,7 @@
         "kernels::exact_sum::tests::any_order_and_any_split_give_the_same_bits",
         "kernels::exact_sum::tests::a_value_that_is_not_finite_is_refused"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m4-block-tree",
