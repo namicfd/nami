@@ -11,6 +11,8 @@
   ADR-20261222-1352 has since allowed
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, `bazel/cargo_package.bzl` has
   no code owner (ADR-20261222-1353)
+- Changed: 2026-12-31, #1338, ruled by the maintainer: Consequences, a test reads the solver's
+  configurations under `examples/`
 
 ## Context
 
@@ -57,7 +59,9 @@ and `examples/<name>.rs` (ADR-20261206-1902)".
 - The guard is no narrower in what it protects: every example cargo builds is either built by
   Bazel or fails the build.
 - Known gap: a file under `examples/` that is neither `<name>.rs` nor `<dir>/main.rs`, such as
-  a configuration, is not a target under either build, and no check reads it.
+  a configuration, is not a target under either build, and is checked only if a test reads it.
+  `crates/solver/tests/example_configurations.rs` runs the solver's configurations, each by its
+  name, so a new one is unchecked until a test names it.
 
 ## Alternatives considered
 

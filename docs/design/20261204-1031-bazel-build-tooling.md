@@ -22,8 +22,8 @@
 - Changed: 2026-12-23, #1178, ruled by the maintainer: the Summary, points 3 and 4 and their
   Enforcement, of the shared Bazel files only `MODULE.bazel` and its lock are protected
   (ADR-20261222-1353)
-- Changed: 2026-12-31, #1338, ruled by the maintainer: Amends and Consequences, tidy skips the
-  root's `runs/` too
+- Changed: 2026-12-31, #1338, ruled by the maintainer: Amends and Consequences, tidy and
+  Bazel's packages leave out the root's `runs/`
 
 ## Context
 
@@ -183,7 +183,9 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   source rules read no file there, not even one that `git add -f` commits. The file-tree rules
   judge a committed one only in a plain `cargo xtask tidy` in a git checkout. The gate, whose
   copy of the checkout leaves `runs/` out, judges none there, as with `target/`. The ratchet and
-  test integrity still read the directory.
+  test integrity still read the directory. Bazel leaves it out too: `.bazelignore` hides a
+  package below it from `//...`, so none is built, linted or tested, and `NOT_CHECKED_IN` keeps a
+  `Cargo.toml` there from `check_workspace_members`, which would else report it.
 - **The judge does not run from where the head's build writes.** `bazel run //:ratchet` copies
   the base's xtask out of the output base before it builds the head's, and builds the head with
   no disk cache: Bazel's sandbox on the agents' machine does not isolate a PR's build scripts.
