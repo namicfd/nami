@@ -96,8 +96,8 @@ pub fn vortex_checks(properties: &Properties) -> Box<[BoxCheck]> {
 /// Runs every check of [`vortex_checks`] that the Euler row `row`, with the Riemann solver
 /// `solver`, selects on the scheme `S`, and returns the failures, at most one per check.
 ///
-/// A run that leaves a value that is not finite or a state that is not admissible is the one
-/// failure.
+/// A run in the plane (x, y) that leaves a value that is not finite or a state that is not
+/// admissible is the one failure. In the plane (z, x) that is the order's failure.
 #[must_use]
 pub fn check_euler_vortex<S: BoxScheme<System = Euler>>(
     row: &Row,

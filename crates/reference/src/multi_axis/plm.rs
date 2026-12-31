@@ -6,11 +6,11 @@
 //! of every cell, once in the face frame of each active axis. It reconstructs each of them at the
 //! cell's two faces along that axis as q ± σ/2, with the slope σ of `crate::checks::plm`, or 0 for
 //! donor cell. The flux of a face is one of those of 1D's controls (`crate::euler::controls`,
-//! `crate::shallow_water::controls`). A stage subtracts the flux differences along the axes x, y
-//! and z, in this order, all from the state that the stage starts from, and then adds the bed's
-//! forces in the same order. PLM advances by SSP-RK2 or SSP-RK3 and donor cell by forward Euler.
-//! Each step is the least over the active axes of ν Δx / max(|ū| + c), the last shortened to end
-//! exactly at the time asked for.
+//! `crate::shallow_water::controls`), or for the wrong γ that of `crate::euler::plm`. A stage
+//! subtracts the flux differences along the axes x, y and z, in this order, all from the state that
+//! the stage starts from, and then adds the bed's forces in the same order. PLM advances by SSP-RK2
+//! or SSP-RK3 and donor cell by forward Euler. Each step is the least over the active axes of ν Δx
+//! / max(|ū| + c), the last shortened to end exactly at the time asked for.
 //!
 //! The scheme reads its recipe at run time, so that one copy of the code serves every row. A
 //! [`Choice`] names the recipe of a [`Control`], the scheme that the contract makes from a problem
