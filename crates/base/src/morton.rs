@@ -91,8 +91,8 @@ mod tests {
     use super::*;
 
     // Goal: a key gives back the level and the corner it was made from, whichever single bit of
-    // a coordinate is set, and that bit lies where ADR-0038 puts it: above the five bits of the
-    // level, x lowest in each triple.
+    // a coordinate is set, and that bit lies above the five bits of the level (ADR-0038), x
+    // lowest in each triple.
     #[test]
     fn a_key_gives_back_its_level_and_corner() {
         for (axis, place) in [(0, 5), (1, 6), (2, 7)] {
