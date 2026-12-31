@@ -6,7 +6,9 @@
 //! part of the run. The counts are per thread, and the test harness runs each test on a thread of
 //! its own, so tests in parallel do not disturb each other.
 //!
-//! It misses: more than one block, or a block of more than one active axis; `Solver::restore`,
+//! [`steps_on_several_axes_do_not_allocate`] steps blocks of two and three active axes.
+//!
+//! It misses: more than one block; `Solver::restore`,
 //! output and diagnostics; the error paths of a step, which format their message and so allocate;
 //! frees, which the guard does not check; and allocations on any thread but the caller's.
 
@@ -753,4 +755,120 @@ fn every_shallow_water_combination_steps_without_allocating() {
     }
     let listed = COMBINATIONS.iter().filter(|entry| entry.starts_with("ShallowWater")).count();
     assert_eq!(listed, names.len(), "COMBINATIONS lists M3's combinations and no other");
+}
+
+/// The states of [`StepProfile`]'s two halves in a box of several active axes: the lower half's in
+/// the cells that lie in the lower half of every active axis, and the upper's in the others, so
+/// that the state varies along each.
+#[derive(Debug)]
+struct Corner<C> {
+    /// The combination it runs with.
+    combination: PhantomData<C>,
+}
+
+/// A system whose constant a run in a box sets itself, without a key.
+trait Constant: GuardedSystem {
+    /// The system's parameters.
+    fn parameters() -> Self::Parameters;
+}
+
+impl Constant for Euler {
+    fn parameters() -> EulerParameters {
+        assert!(EulerParameters::accepts(GAMMA), "the system takes γ = {GAMMA}");
+        EulerParameters::new(GAMMA)
+    }
+}
+
+impl Constant for ShallowWater {
+    fn parameters() -> ShallowWaterParameters {
+        assert!(ShallowWaterParameters::accepts(GRAVITY), "the system takes g = {GRAVITY}");
+        ShallowWaterParameters::new(GRAVITY)
+    }
+}
+
+impl<C: Combination<System: Constant>> Problem for Corner<C> {
+    type Combination = C;
+    type Settings = ();
+
+    const NAME: &'static str = "corner";
+    const SCHEMA: &'static [Key] = &SOLVER_KEYS;
+
+    fn parameters(&self, _config: &Config) -> Result<(ParametersOf<C>, ()), InitError> {
+        Ok((<C::System as Constant>::parameters(), ()))
+    }
+
+    fn initial_conditions(
+        &self,
+        parameters: &ParametersOf<C>,
+        _settings: &(),
+        block: &mut BlockMut<'_>,
+    ) {
+        let layout = block.layout();
+        assert_eq!(layout.variables(), C::System::COUNT, "the block holds the variables");
+        let extents = layout.shape().extents();
+        let is_lower = |extent: AxisExtent, cell: CellIndex| {
+            extent.interior.value() == 1 || 2 * offset_of(extent, cell) < extent.interior.value()
+        };
+        let columns = interior(extents.along_z).flat_map(|along_z| {
+            interior(extents.along_y).map(move |along_y| RowPosition { along_y, along_z })
+        });
+        let cells = columns
+            .flat_map(|position| interior(extents.row).map(move |along_x| (position, along_x)));
+        let rows = block.state_mut();
+        let mut lower = 0_u32;
+        for (position, cell) in cells {
+            let is_corner = is_lower(extents.row, cell)
+                && is_lower(extents.along_y, position.along_y)
+                && is_lower(extents.along_z, position.along_z);
+            let half = if is_corner { Half::Lower } else { Half::Upper };
+            let average = <C::System as GuardedSystem>::initial(half, parameters);
+            C::System::conserved_store(average, |variable, value| {
+                let mut row = CellSliceMut::new(rows.row_mut(variable, position));
+                row[cell] = value;
+            });
+            lower += u32::from(is_corner);
+        }
+        assert!(lower > 0, "the corner has cells");
+    }
+}
+
+/// Advances a solver of the combination `C` on a block of `cells` along x, y and z, with each
+/// boundary that `C` allows, through at least [`STEPS_MIN`] steps inside `assert_no_allocations`.
+fn box_steps_without_allocating<C: Combination<System: Constant>>(cells: [u32; 3]) {
+    let [cells_x, cells_y, cells_z] = cells;
+    let active = cells.iter().filter(|along| **along > 1).count();
+    assert!(active > 1, "the block has several active axes: {cells:?}");
+    for boundary in C::BOUNDARIES {
+        // ν = 0.15 is below ½ / 3, PLM's limit on three axes.
+        let text = format!(
+            "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\
+             boundary = {:?}\n\n[time]\ncourant = 0.15\nend = 1.0\n\n\
+             [memory]\nbudget_bytes = 4194304\n\n[run]\ndirectory = \".\"\n",
+            boundary.name(),
+        );
+        let input = Input { file: "no_alloc_after_init.toml", text: &text, overrides: &[] };
+        let config = Config::parse(input, &SOLVER_KEYS).expect("the test configuration parses");
+        let problem = Corner::<C> { combination: PhantomData };
+        let mut solver = Solver::init(&config, problem).expect("the test run initialises");
+        assert_no_allocations(|| solver.advance_to(ADVANCE_TO)).expect("the run advances");
+        let steps = solver.steps().value();
+        assert!(steps >= STEPS_MIN, "{cells:?}: the run takes {steps} < {STEPS_MIN} steps");
+        assert_eq!(solver.time().to_bits(), ADVANCE_TO.to_bits(), "the run reaches its time");
+    }
+}
+
+// Goal: the time loop allocates nothing on a block of two or three active axes either, where it
+// walks a pool of fluxes for each axis, and for the shallow water equations one of sources
+// (ADR-0003). Method: donor cell and the PLM combination of the most stages of each system, on
+// every pair of its axes, and Euler on all three, with periodic and with outflow boundaries. The
+// tests above step every other combination along one axis; the phases take the axes the same way
+// for each.
+#[test]
+fn steps_on_several_axes_do_not_allocate() {
+    for cells in [[16, 12, 1], [16, 1, 12], [1, 16, 12], [16, 12, 8]] {
+        box_steps_without_allocating::<EulerDonorCellHllc>(cells);
+        box_steps_without_allocating::<EulerPlmMcHllcSspRk3>(cells);
+    }
+    box_steps_without_allocating::<ShallowWaterDonorCellHlle>([16, 12, 1]);
+    box_steps_without_allocating::<ShallowWaterPlmMcHlleSspRk3>([16, 12, 1]);
 }

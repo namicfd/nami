@@ -32,8 +32,8 @@
 //! M3 adds fourteen for the shallow water equations over a bed, one per shallow water row of
 //! that table (`docs/exec-plans/active/m3-shallow-water/plan.md`, `m3-reference-rows`): donor
 //! cell and PLM as before, with hydrostatic reconstruction over LLF or HLLE and the source of
-//! the bed, such as [`ShallowWaterDonorCellLlf`] and [`ShallowWaterPlmMcHlleSspRk3`], along x
-//! or y, each with periodic or outflow boundaries.
+//! the bed, such as [`ShallowWaterDonorCellLlf`] and [`ShallowWaterPlmMcHlleSspRk3`], along x,
+//! y or both, each with periodic or outflow boundaries.
 //! [`COMBINATIONS`] lists them all, as it lists every combination declared here.
 //!
 //! A problem binary may compile several combinations and run the one that its configuration
@@ -81,7 +81,7 @@ pub trait Combination {
     /// solver then allocates nothing for it and skips it. It has no default, so that each
     /// combination states its own.
     type Source: SourceTerm<Self::System>;
-    /// The face areas, cell volumes and geometric source terms.
+    /// The face areas and cell volumes.
     type Coordinates: BlockCoordinates;
     /// The boundary conditions that a run may choose, at least one: those of the combination's row
     /// in `reference::combinations::TABLE`, whose checks run it with each. `Solver::init` refuses
@@ -90,13 +90,14 @@ pub trait Combination {
     /// The time integrator: a table of stages in the 3S* form.
     const INTEGRATOR: Table;
     /// The largest Courant number ν at which the scheme keeps the claims of its row in
-    /// `reference::combinations::TABLE`, in (0, 1]: the row's `courant_limit`, which the row's
-    /// doc comment derives. For linear advection it is 1 for donor cell under forward Euler,
-    /// which is monotone for ν ≤ 1, and ½ for PLM under SSP-RK2 or SSP-RK3, which is TVD for
-    /// ν ≤ ½ (the M0b plan, Numerics); Burgers' rows derive theirs per Riemann solver (the M1
-    /// plan, Courant limits), and Euler's and shallow water's on the linearised system.
-    /// `Solver::init` refuses a larger `time.courant`. It has no default, so that each
-    /// combination states its own.
+    /// `reference::combinations::TABLE` along one axis, in (0, 1]: the row's `courant_limit`,
+    /// which the row's doc comment derives. For linear advection it is 1 for donor cell under
+    /// forward Euler, which is monotone for ν ≤ 1, and ½ for PLM under SSP-RK2 or SSP-RK3,
+    /// which is TVD for ν ≤ ½ (the M0b plan, Numerics); Burgers' rows derive theirs per Riemann
+    /// solver (the M1 plan, Courant limits), and Euler's and shallow water's on the linearised
+    /// system. A run with d active axes may use at most this divided by d, the row's
+    /// `courant_limit_for` (the M4 plan, Several axes): `Solver::init` refuses a larger
+    /// `time.courant`. It has no default, so that each combination states its own.
     const COURANT_MAX: f64;
 }
 
@@ -308,7 +309,8 @@ pub trait OwnOutputs {
 }
 
 /// How an equation system's named state structs map onto the variables of a block's rows, one
-/// accessor per system (ADR-0043), and the directions that it can run along.
+/// accessor per system (ADR-0043), the directions that it can run along, and along how many of
+/// them at once.
 ///
 /// Conserved and primitive states have the same variables, in the same order: variable `v` of a
 /// block holds the `v`-th field of the conserved state, and the reconstruction's rows hold the
@@ -317,10 +319,16 @@ pub trait Variables: EquationSystem {
     /// The variables of a state: the rows that a block holds per cell.
     const COUNT: VariableCount;
 
-    /// The directions that a run of the system may have as its active axis, at least one:
+    /// The directions that a run of the system may have as its active axes, at least one:
     /// those whose face frame the system has. `Solver::init` refuses another. It has no
     /// default, so that each system states its own.
     const DIRECTIONS: &'static [Direction];
+
+    /// The most axes that a run of the system may have active at once, from 1 to the number of
+    /// [`Variables::DIRECTIONS`]. `Solver::init` refuses more. It is 1 unless a system states
+    /// more, which it may once `reference::multi_axis` has a contract for it that its combinations
+    /// pass: a system that says nothing is refused several axes, never run along them unchecked.
+    const ACTIVE_AXES_MAX: u32 = 1;
 
     /// The conserved state whose variable `v` has the value `value(v)`.
     fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Self::Conserved;
@@ -409,6 +417,7 @@ fn euler_store<Write: FnMut(VariableIndex, f64)>(state: (f64, [f64; 3], f64), mu
 }
 
 impl Variables for Euler {
+    const ACTIVE_AXES_MAX: u32 = 3;
     const COUNT: VariableCount = VariableCount::new(5);
     const DIRECTIONS: &'static [Direction] = &Direction::ALL;
 
@@ -458,6 +467,7 @@ fn shallow_water_store<Write: FnMut(VariableIndex, f64)>(
 }
 
 impl Variables for ShallowWater {
+    const ACTIVE_AXES_MAX: u32 = 2;
     const COUNT: VariableCount = VariableCount::new(4);
     /// x and y: z is the vertical, along which the equations are integrated over the depth.
     const DIRECTIONS: &'static [Direction] = &[Direction::AlongX, Direction::AlongY];

@@ -10,17 +10,25 @@
 //! below), then takes the CFL time step from it, and runs the integrator's table: per stage, over
 //! every block, in the phases of ADR-0038, which numbers them:
 //!
-//! - phase 1, the ghost fill: face by face, each by its boundary condition. In builds with debug
+//! - phase 1, the ghost fill: face by face, each by its boundary condition, along x, then y, then
+//!   z, so that the ghost cells at the edges and corners are filled too. In builds with debug
 //!   assertions every ghost cell is first set to NaN, so that one which the fills leave out stops
 //!   the run at an assertion on the state;
-//! - phase 2, the fluxes along each active direction: primitive variables, reconstruction, and the
-//!   Riemann solver in the face frame at every face of the interior; and, for a combination with a
-//!   source term, the source of each interior cell from the same face states;
+//! - phase 2, the primitive variables of every cell, once, and from them the fluxes along each
+//!   active axis in turn: reconstruction, and the Riemann solver in the face frame at every face of
+//!   the interior; and, for a combination with a source term, the source of each interior cell from
+//!   the same face states;
 //! - phase 4, the update: the combination of the 3S* registers (`kernels::integrator`), then the
-//!   conservative update with the stage's β Δt;
+//!   conservative update with the stage's β Δt, one active axis after another, x first;
 //! - phase 5, the source term, if the combination has one: phase 2's source, times the factor by
-//!   which phase 4 multiplied the flux differences. Each stage has its own source, from the state
-//!   that its fluxes read.
+//!   which phase 4 multiplied the flux differences, one active axis after another, after all of the
+//!   flux differences. Each stage has its own source, from the state that its fluxes read.
+//!
+//! **The step is unsplit** (ADR-0036, point 1; the M4 plan, Several axes): the fluxes and the
+//! sources along every active axis come from one state, that of the stage, and none from a state
+//! that another axis has changed. So the solver holds a pool of fluxes, and one of sources, for
+//! each active axis (`AxisPools`). A run along one axis holds one of each, and its operations are
+//! those of a 1D scheme.
 //!
 //! nami has no edge fields, positivity correction or refinement levels yet, so phases 3, 6 and 7
 //! of ADR-0038 are empty. A combination without a source term
@@ -62,24 +70,30 @@
 //! stops the run in the next stage, and one that the last stage makes is refused by the next step.
 //! No check sees the state that a run ends with: it may be inadmissible, though it is finite.
 //!
-//! **The time step** is Δt = ν Δx / s, where s is the largest signal speed of any interior cell
-//! along the active axis (`EquationSystem::signal_speed_max`), a maximum over blocks that does
-//! not depend on their order. A step toward an end time is shortened so that it ends there
-//! exactly, and no step is longer than ν Δx / s (the M0 plan, Discretisation).
+//! **The time step** is the least over the active axes of ν Δx / s, where Δx is the cell length
+//! along the axis and s the largest signal speed of any interior cell along it
+//! (`EquationSystem::signal_speed_max`), a maximum over blocks that does not depend on their
+//! order. A step toward an end time is shortened so that it ends there exactly, and no step is
+//! longer than ν Δx / s along any active axis (the M0 plan, Discretisation; ADR-0036).
+//!
+//! **The Courant number** ν of a run with d active axes is at most the combination's
+//! [`Combination::COURANT_MAX`] divided by d: init refuses more. The M4 plan, Several axes, says
+//! what that limit proves and what it does not.
 //!
 //! **Steps are counted in `u32`** ([`StepCount`], ADR-0002). Init refuses a run whose end time
 //! needs more than [`STEPS_MAX`] steps of the initial time step, and a step past the limit is a
 //! [`StepError`]: the counter never wraps.
 //!
-//! M0 runs 1D problems (the M0 plan, Problem): init refuses a mesh with more than one active
-//! axis, and one whose active axis is none of the system's (`Variables::DIRECTIONS`), such as z
-//! for shallow water. The domain is the unit cube, in one block, whose faces all have the boundary
-//! condition of [`KEY_BOUNDARY`].
+//! **The axes** that a run may have active are the system's. Init refuses one along which it does
+//! not run (`Variables::DIRECTIONS`), such as z for shallow water, and more at once than
+//! [`Variables::ACTIVE_AXES_MAX`]: three for Euler, two for shallow water, and one for linear
+//! advection and Burgers' equation. The domain is the unit cube, in one block, whose faces all
+//! have the boundary condition of [`KEY_BOUNDARY`].
 
 use core::any::type_name;
 use core::error::Error;
-use core::fmt;
 use core::ops::Range;
+use core::{fmt, iter};
 
 use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, Rows, RowsMut, VariableIndex};
@@ -94,9 +108,9 @@ use kernels::system::{
     InadmissibleVariable, WaveSpeedBounds as _,
 };
 use kernels::update::{FaceFluxes, SourceRow, Sweep, add_source_row, update_row};
-use mesh::block::{AxisGeometry, Block, BlockLayout, Geometry, InteriorCells};
+use mesh::block::{AxisGeometry, Block, BlockLayout, BlockMut, Geometry, InteriorCells};
 use mesh::ghost::{Face, OutflowFill, PeriodicFill};
-use mesh::pool::{BlockIndex, MemoryBudget, Pool};
+use mesh::pool::{BlockCount, BlockIndex, MemoryBudget, Pool};
 use ndf::write::PATH_BYTES_LIMIT;
 
 use crate::config::{Config, Key, Kind};
@@ -204,13 +218,6 @@ const VALUE_BYTES: u64 = 8;
 /// The registers of the 3S* form, each a pool of blocks: S1, S2 and S3 (`kernels::integrator`).
 const REGISTERS: u64 = 3;
 
-/// The pools of face fluxes: one per active direction, and M0 has one.
-const FLUX_POOLS: u64 = 1;
-
-/// The pools of sources, for a combination that has a source term: one, since M0 has one active
-/// direction.
-const SOURCE_POOLS: u64 = 1;
-
 /// The block-sized scratch arrays, shared by every block: the primitive variables and the left
 /// and right face states.
 const SCRATCH_ARRAYS: u64 = 3;
@@ -315,14 +322,12 @@ fn configuration_error(message: String) -> InitError {
 struct Settings {
     /// The interior cells along each axis.
     interior: InteriorCells,
-    /// The one active axis.
-    direction: Direction,
+    /// The active axes, at least one, in the order x, y, z.
+    axes: Box<[ActiveAxis]>,
     /// The boundary condition of each face of the block, in the order in which they are filled.
     boundaries: [(Face, Boundary); 6],
-    /// The cell length along the active axis.
-    spacing: f64,
     /// The Courant number ν, in (0, 1] and at most the combination's
-    /// [`Combination::COURANT_MAX`].
+    /// [`Combination::COURANT_MAX`] divided by the number of active axes.
     courant: f64,
     /// The end time, positive and finite.
     end: f64,
@@ -330,6 +335,92 @@ struct Settings {
     budget: u64,
     /// The run's directory, not empty and shorter than [`RUN_DIRECTORY_BYTES_LIMIT`].
     run_directory: Box<str>,
+}
+
+/// An axis along which the run has more than one cell.
+#[derive(Clone, Copy, Debug)]
+struct ActiveAxis {
+    /// The direction of the axis.
+    direction: Direction,
+    /// The cell length along it.
+    spacing: f64,
+}
+
+/// The pools of one quantity that a stage computes along each active axis, its face fluxes or its
+/// sources: one pool for each active axis, in the order of [`Settings::axes`]. All have the same
+/// layout, slots and taken blocks.
+#[derive(Debug)]
+struct AxisPools(Box<[Pool]>);
+
+impl AxisPools {
+    /// The pools `pools`, one for each active axis.
+    fn new(pools: Box<[Pool]>) -> Self {
+        assert!(!pools.is_empty(), "a run has an active axis");
+        assert!(pools.len() <= 3, "a mesh has at most three active axes");
+        let like = |pool: &Pool| (pool.layout(), pool.capacity(), pool.taken());
+        let alike = pools.array_windows().all(|[one, next]| like(one) == like(next));
+        assert!(alike, "the pools of every axis are alike");
+        Self(pools)
+    }
+
+    /// The first axis's pool, which every other is like.
+    fn first(&self) -> &Pool {
+        assert!(self.0.len() <= 3, "a mesh has at most three active axes");
+        self.0.first().expect("a run has an active axis")
+    }
+
+    /// The layout of every pool.
+    fn layout(&self) -> BlockLayout {
+        self.first().layout()
+    }
+
+    /// The slots of every pool, taken or free.
+    fn capacity(&self) -> BlockCount {
+        self.first().capacity()
+    }
+
+    /// The blocks taken in every pool.
+    fn taken(&self) -> BlockCount {
+        self.first().taken()
+    }
+
+    /// Takes the first free slot of every pool for a block at `geometry`, and returns its index,
+    /// which is the same in each.
+    fn take(&mut self, geometry: Geometry) -> BlockIndex {
+        let index = BlockIndex::new(self.taken().value());
+        for pool in &mut self.0 {
+            let taken = pool.take(geometry).expect("a pool from `pools_allocate` holds a block");
+            assert_eq!(taken, index, "every pool takes the same slot");
+        }
+        index
+    }
+
+    /// Each pool with the direction of its axis, one of `axes`, for which the pools were allocated.
+    fn along<'pools>(
+        &'pools self,
+        axes: &'pools [ActiveAxis],
+    ) -> impl Iterator<Item = (Direction, &'pools Pool)> {
+        assert!(!axes.is_empty(), "a run has an active axis");
+        assert_eq!(axes.len(), self.0.len(), "a pool for each active axis");
+        axes.iter().map(|axis| axis.direction).zip(&self.0)
+    }
+
+    /// Iterates over the blocks in their slots' order: for each, its block of every pool, one for
+    /// each active axis and then `None`. It allocates nothing.
+    fn blocks_mut(&mut self) -> impl Iterator<Item = [Option<BlockMut<'_>>; 3]> {
+        let count = self.0.len();
+        let mut pools = self.0.iter_mut().map(Pool::blocks_mut);
+        let mut walks = [pools.next(), pools.next(), pools.next()];
+        assert!(pools.next().is_none(), "a mesh has at most three active axes");
+        iter::from_fn(move || {
+            let blocks = walks
+                .each_mut()
+                .map(|walk| walk.as_mut().and_then(Iterator::next).map(|(_, block)| block));
+            let found = blocks.iter().flatten().count();
+            assert!(found == 0 || found == count, "every pool has as many blocks");
+            (found > 0).then_some(blocks)
+        })
+    }
 }
 
 /// The block-sized scratch arrays that every block's flux phase reuses.
@@ -356,10 +447,21 @@ struct FaceStates<'scratch> {
 /// The pools that phase 2 of a stage writes, for phases 4 and 5 to apply.
 #[derive(Debug)]
 struct RatePools<'pools> {
-    /// The face fluxes.
-    fluxes: &'pools mut Pool,
-    /// The source of each cell, for a combination that has a source term.
-    sources: Option<&'pools mut Pool>,
+    /// The face fluxes along each active axis.
+    fluxes: &'pools mut AxisPools,
+    /// The source of each cell from its faces along each active axis, for a combination that has a
+    /// source term.
+    sources: Option<&'pools mut AxisPools>,
+}
+
+/// One block's part of [`RatePools`]: for each active axis, in the order x, y, z, a block of face
+/// fluxes and, for a combination that has a source term, one of sources. The rest are `None`.
+#[derive(Debug)]
+struct BlockRates<'pools> {
+    /// The face fluxes along each active axis.
+    fluxes: [Option<BlockMut<'pools>>; 3],
+    /// The source of each cell from its faces along each active axis.
+    sources: [Option<BlockMut<'pools>>; 3],
 }
 
 /// The first cell of a block's interior that the backstop refuses, and why.
@@ -439,12 +541,12 @@ pub struct Solver<P: Problem> {
     accumulated: Pool,
     /// S3: the state at the start of the step.
     initial: Pool,
-    /// The face fluxes along the active direction, of every block, at the position of the cell
-    /// above each face.
-    fluxes: Pool,
-    /// The source of every interior cell of every block, in units of a flux difference. `None` for
-    /// a combination without a source term.
-    sources: Option<Pool>,
+    /// The face fluxes along each active axis, of every block, at the position of the cell above
+    /// each face.
+    fluxes: AxisPools,
+    /// The source of every interior cell of every block from its faces along each active axis, in
+    /// units of a flux difference. `None` for a combination without a source term.
+    sources: Option<AxisPools>,
     /// The scratch arrays of the flux phase.
     scratch: Scratch,
     /// The ghost fill of a periodic face.
@@ -455,8 +557,18 @@ pub struct Solver<P: Problem> {
     time: f64,
     /// The steps taken.
     steps: StepCount,
-    /// The largest signal speed that the last step's time step came from.
-    signal_speed: f64,
+    /// The largest signal speeds along x, y and z that the last step's time step came from: zero
+    /// along an inactive axis.
+    signal_speeds: [f64; 3],
+}
+
+/// The CFL time step of a state.
+#[derive(Clone, Copy, Debug)]
+struct CflStep {
+    /// The time step, positive and finite.
+    time_step: f64,
+    /// The largest signal speeds of the state along x, y and z: zero along an inactive axis.
+    speeds: [f64; 3],
 }
 
 impl<P: Problem> fmt::Debug for Solver<P> {
@@ -466,7 +578,7 @@ impl<P: Problem> fmt::Debug for Solver<P> {
             .field("settings", &self.settings)
             .field("time", &self.time)
             .field("steps", &self.steps)
-            .field("signal_speed", &self.signal_speed)
+            .field("signal_speed", &self.signal_speed_max())
             .finish_non_exhaustive()
     }
 }
@@ -480,15 +592,16 @@ impl<P: Problem> Solver<P> {
     /// # Errors
     ///
     /// An [`InitError`] that names the key, for a value that the run cannot use: a mesh with no
-    /// active axis or more than one, an active axis that the system does not run along or that
-    /// has fewer cells than the ghost width, a block too large to count in `u32`, a Courant number
-    /// above the combination's [`Combination::COURANT_MAX`], an end time that is not positive
-    /// or that needs more than [`STEPS_MAX`] steps, a budget below one block, a boundary that
-    /// [`Combination::BOUNDARIES`] does not list, a run's directory that is empty or too long, or a
-    /// time step that is not a positive finite number. The problem's own refusal of a parameter
-    /// or setting, from [`Problem::parameters`], as it returned it. And one that names the
-    /// block, the cell and the variable, for initial conditions that are not finite or not
-    /// admissible.
+    /// active axis or more than the system's [`Variables::ACTIVE_AXES_MAX`], an active axis that
+    /// the system does not run along or that has fewer cells than the ghost width, a block too
+    /// large to count in `u32`, a Courant number above the combination's
+    /// [`Combination::COURANT_MAX`] divided by the number of active axes, an end time that is not
+    /// positive or that needs more than [`STEPS_MAX`] steps, a budget below one block, a boundary
+    /// that [`Combination::BOUNDARIES`] does not list, a run's directory that is empty or too
+    /// long, or a time step that is not a positive finite number. The problem's own refusal of
+    /// a parameter or setting, from [`Problem::parameters`], as it returned it. And one that
+    /// names the block, the cell and the variable, for initial conditions that are not finite
+    /// or not admissible.
     pub fn init(config: &Config, problem: P) -> Result<Self, InitError> {
         assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
         let settings = settings_read::<P::Combination>(config)?;
@@ -499,16 +612,17 @@ impl<P: Problem> Solver<P> {
         );
         let variables = SystemOf::<P::Combination>::COUNT;
         let layout = BlockLayout::new(settings.interior, ghosts, variables);
-        let ([mut state, mut accumulated, mut initial, mut fluxes], mut sources) =
-            pools_allocate::<P::Combination>(layout, settings.budget)?;
+        let axes = CellCount::from_usize(settings.axes.len()).value();
+        let Pools { registers, mut fluxes, mut sources } =
+            pools_allocate::<P::Combination>(layout, settings.budget, axes)?;
+        let [mut state, mut accumulated, mut initial] = registers;
         let geometry = unit_cube(settings.interior);
         // #[gamma::skip(collection.reverse_array, reason = "each pool takes its own block")]
-        let taken = [&mut state, &mut accumulated, &mut initial, &mut fluxes]
+        let taken = [&mut state, &mut accumulated, &mut initial]
             .map(|pool| pool.take(geometry).expect("a pool from `pools_allocate` holds a block"));
-        assert!(taken.iter().all(|index| index.value() == 0), "every pool takes slot 0");
-        if let Some(pool) = &mut sources {
-            let index = pool.take(geometry).expect("a pool from `pools_allocate` holds a block");
-            assert_eq!(index.value(), 0, "the pool of sources takes slot 0 too");
+        assert!(taken.iter().all(|index| index.value() == 0), "every register takes slot 0");
+        for pools in iter::once(&mut fluxes).chain(&mut sources) {
+            assert_eq!(pools.take(geometry).value(), 0, "every pool of rates takes slot 0 too");
         }
 
         let (parameters, problem_settings) = problem.parameters(config)?;
@@ -538,7 +652,7 @@ impl<P: Problem> Solver<P> {
             outflow: OutflowFill::new(layout),
             time: 0.0,
             steps: StepCount::new(0),
-            signal_speed: 0.0,
+            signal_speeds: [0.0; 3],
         };
         solver.steps_check()?;
         assert_eq!(solver.steps, StepCount::new(0), "a new solver has taken no step");
@@ -549,10 +663,10 @@ impl<P: Problem> Solver<P> {
     /// needs more than [`STEPS_MAX`] steps of it, so that the step counter cannot overflow.
     fn steps_check(&self) -> Result<(), InitError> {
         let Settings { courant, end, .. } = self.settings;
-        let Some((speed, time_step)) = self.time_step_cfl() else {
-            return Err(configuration_error(self.time_step_refusal()));
-        };
-        assert!(speed > 0.0, "a positive time step comes from a positive signal speed");
+        let CflStep { time_step, .. } = self
+            .time_step_cfl()
+            .map_err(|refused| configuration_error(time_step_refusal_of(refused)))?;
+        assert!(time_step > 0.0, "a CFL time step that is not refused is positive");
         let steps_needed = end / time_step;
         if steps_needed > f64::from(STEPS_MAX) {
             return Err(configuration_error(format!(
@@ -669,10 +783,12 @@ impl<P: Problem> Solver<P> {
             return Err(self.step_limit_error());
         }
         self.backstop_step()?;
-        let Some((speed, time_step_cfl)) = self.time_step_cfl() else {
-            let message = format!("step {}: {}", self.steps.value(), self.time_step_refusal());
-            return Err(StepError { reason: StepReason::TimeStep, message: message.into() });
-        };
+        let CflStep { time_step: time_step_cfl, speeds } =
+            self.time_step_cfl().map_err(|refused| {
+                let refusal = time_step_refusal_of(refused);
+                let message = format!("step {}: {refusal}", self.steps.value());
+                StepError { reason: StepReason::TimeStep, message: message.into() }
+            })?;
         let remaining = end - self.time;
         let reaches_end = remaining <= time_step_cfl;
         let (time_step, time_next) =
@@ -695,7 +811,7 @@ impl<P: Problem> Solver<P> {
         }
         self.time = time_next;
         self.steps = StepCount::new(self.steps.value() + 1);
-        self.signal_speed = speed;
+        self.signal_speeds = speeds;
         Ok(time_step)
     }
 
@@ -733,29 +849,40 @@ impl<P: Problem> Solver<P> {
         })
     }
 
-    /// Why the CFL time step ν Δx / s is not a positive finite number, naming what to change.
-    fn time_step_refusal(&self) -> String {
-        assert!(self.time_step_cfl().is_none(), "the CFL time step is not positive and finite");
-        let Settings { courant, spacing, .. } = self.settings;
-        time_step_refusal_of(CflFactors { speed: self.signal_speed_max_now(), courant, spacing })
-    }
-
-    /// The largest signal speed of the state along the active axis and the CFL time step
-    /// ν Δx / s, or `None` if that is not a positive finite number.
-    fn time_step_cfl(&self) -> Option<(f64, f64)> {
-        let speed = self.signal_speed_max_now();
-        let Settings { courant, spacing, .. } = self.settings;
-        let time_step = courant * spacing / speed;
-        assert!(courant > 0.0, "the Courant number is positive");
-        assert!(spacing > 0.0, "the cell length is positive");
+    /// The CFL time step of the state now: the least over the active axes of ν Δx / s.
+    ///
+    /// # Errors
+    ///
+    /// If that is not a positive finite number, the factors of the axis that it came from, which
+    /// [`time_step_refusal_of`] explains.
+    fn time_step_cfl(&self) -> Result<CflStep, CflFactors> {
+        let Settings { axes, courant, .. } = &self.settings;
+        assert!(!axes.is_empty(), "a run has an active axis");
+        let speeds = Direction::ALL.map(|direction| {
+            let active = axes.iter().any(|axis| axis.direction == direction);
+            if active { self.signal_speed_max_now(direction) } else { 0.0 }
+        });
+        let factors = axes.iter().map(|&ActiveAxis { direction, spacing }| {
+            let [speed, _, _] = direction.to_face_frame(speeds);
+            CflFactors { speed, courant: *courant, spacing }
+        });
+        let least = factors
+            .min_by(|one, other| one.time_step().total_cmp(&other.time_step()))
+            .expect("a run has an active axis");
+        let time_step = least.time_step();
         // A positive finite step comes only from a positive speed: a zero speed gives an infinite
         // step, and `signal_speed_max_now` asserts that the speed is neither negative nor NaN.
-        (time_step > 0.0 && time_step.is_finite()).then_some((speed, time_step))
+        if time_step > 0.0 && time_step.is_finite() {
+            assert!(least.speed > 0.0, "a finite time step comes from a positive signal speed");
+            Ok(CflStep { time_step, speeds })
+        } else {
+            Err(least)
+        }
     }
 
-    /// The largest signal speed of any interior cell along the active axis, in the state now.
-    fn signal_speed_max_now(&self) -> f64 {
-        let frame = Frame::<P::Combination>::new(&self.parameters, self.settings.direction);
+    /// The largest signal speed of any interior cell along `direction`, in the state now.
+    fn signal_speed_max_now(&self, direction: Direction) -> f64 {
+        let frame = Frame::<P::Combination>::new(&self.parameters, direction);
         let speed = signal_speed_max(&self.state, &frame);
         assert!(speed >= 0.0, "a signal speed is not negative: {speed}");
         speed
@@ -798,19 +925,21 @@ impl<P: Problem> Solver<P> {
                 }
             }
         }
-        let frame = Frame::<P::Combination>::new(&self.parameters, self.settings.direction);
+        let axes = &self.settings.axes;
         // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
-        rates_compute(
+        rates_compute::<P::Combination>(
             &self.state,
             RatePools { fluxes: &mut self.fluxes, sources: self.sources.as_mut() },
             &mut self.scratch,
-            &frame,
+            &Sweeps { axes, parameters: &self.parameters },
         );
         // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         registers_combine(stage, &mut self.state, &mut self.accumulated, &self.initial);
-        let (direction, stage_step) = (self.settings.direction, stage.beta * time_step);
-        fluxes_apply::<P::Combination>(&mut self.state, &self.fluxes, direction, stage_step);
-        if let Some(sources) = &self.sources {
+        let stage_step = stage.beta * time_step;
+        for (direction, fluxes) in self.fluxes.along(axes) {
+            fluxes_apply::<P::Combination>(&mut self.state, fluxes, direction, stage_step);
+        }
+        for (direction, sources) in self.sources.iter().flat_map(|pools| pools.along(axes)) {
             sources_apply::<P::Combination>(&mut self.state, sources, direction, stage_step);
         }
     }
@@ -839,11 +968,24 @@ impl<P: Problem> Solver<P> {
         self.steps
     }
 
-    /// Returns the largest signal speed that the last step's time step came from: zero before
-    /// the first step.
+    /// Returns the largest signal speed along any axis of the state that the last step started
+    /// from: zero before the first step.
     #[must_use]
-    pub const fn signal_speed_max(&self) -> f64 {
-        self.signal_speed
+    pub fn signal_speed_max(&self) -> f64 {
+        let along = Direction::ALL.map(|direction| self.signal_speed_max_along(direction));
+        let largest = along.into_iter().max_by(f64::total_cmp).expect("a mesh has three axes");
+        assert!(largest >= 0.0, "a signal speed is not negative: {largest}");
+        largest
+    }
+
+    /// Returns the largest signal speed along `direction` of the state that the last step started
+    /// from, which its time step came from: zero before the first step, and along an inactive axis.
+    #[must_use]
+    pub fn signal_speed_max_along(&self, direction: Direction) -> f64 {
+        let [speed, _, _] = direction.to_face_frame(self.signal_speeds);
+        assert!(speed >= 0.0, "a signal speed is not negative: {speed}");
+        assert!(speed.is_finite(), "a step comes from finite signal speeds: {speed}");
+        speed
     }
 
     /// Returns the run's directory of the configuration, which its outputs are written to.
@@ -867,24 +1009,9 @@ pub fn schema_holds_solver_keys(schema: &[Key]) -> bool {
 
 /// Reads and checks the solver's keys.
 fn settings_read<C: Combination>(config: &Config) -> Result<Settings, InitError> {
-    let (interior, direction, cells) = mesh_read::<C>(config)?;
+    let (interior, active) = mesh_read::<C>(config)?;
     let boundaries = boundaries_read::<C>(config)?;
-    let courant = config.float(KEY_COURANT.name);
-    let limit = const {
-        assert!(
-            C::COURANT_MAX > 0.0 && C::COURANT_MAX <= 1.0,
-            "a combination's Courant limit lies in (0, 1], the values time.courant may take",
-        );
-        C::COURANT_MAX
-    };
-    if courant > limit {
-        return Err(configuration_error(format!(
-            "{key} = {courant} is above {limit}, the largest Courant number of the run's \
-             combination of reconstruction, Riemann solver and integrator; set {key} to at most \
-             {limit}",
-            key = KEY_COURANT.name,
-        )));
-    }
+    let courant = courant_read::<C>(config, &active)?;
     let end = config.float(KEY_END.name);
     if end <= 0.0 {
         return Err(configuration_error(format!(
@@ -899,68 +1026,182 @@ fn settings_read<C: Combination>(config: &Config) -> Result<Settings, InitError>
         )));
     };
     let run_directory = run_directory_read(config)?;
-    let spacing = 1.0 / f64::from(cells.value());
-    assert!(courant > 0.0, "Config::parse checks that the Courant number is positive");
-    assert!(courant <= 1.0, "Config::parse checks that the Courant number is at most 1");
-    assert!(spacing > 0.0, "a cell of the unit cube has a positive length");
-    Ok(Settings { interior, direction, boundaries, spacing, courant, end, budget, run_directory })
+    let axes: Box<[ActiveAxis]> = active
+        .iter()
+        .map(|&AxisCells { direction, cells, .. }| ActiveAxis {
+            direction,
+            spacing: 1.0 / f64::from(cells.value()),
+        })
+        .collect();
+    assert!(!axes.is_empty(), "a run has an active axis");
+    let is_long = axes.iter().all(|axis| axis.spacing > 0.0);
+    assert!(is_long, "a cell of the unit cube has a positive length");
+    Ok(Settings { interior, axes, boundaries, courant, end, budget, run_directory })
 }
 
-/// Reads the cells along each axis, and checks that exactly one axis is active, that the system
-/// runs along it, that it holds at least the ghost width and that the block's values fit in
-/// `u32`, so that a size the configuration's kind allows is refused here, not by an assertion in
-/// `mesh` or in the system's face frame.
+/// Reads the Courant number and checks that it is at most the combination's limit for the active
+/// axes `axes`: [`Combination::COURANT_MAX`] divided by their number. A refusal names the key, the
+/// limit and, where there are several, the axes.
+fn courant_read<C: Combination>(config: &Config, axes: &[AxisCells]) -> Result<f64, InitError> {
+    let along_one = const {
+        assert!(
+            C::COURANT_MAX > 0.0 && C::COURANT_MAX <= 1.0,
+            "a combination's Courant limit lies in (0, 1], the values time.courant may take",
+        );
+        C::COURANT_MAX
+    };
+    let (key, active) = (KEY_COURANT.name, CellCount::from_usize(axes.len()).value());
+    let courant = config.float(key);
+    let limit = along_one / f64::from(active);
+    assert!(limit > 0.0, "a run steps forward along every active axis");
+    if courant > limit {
+        let share = if active == 1 {
+            String::new()
+        } else {
+            let names: Vec<&str> = axes.iter().map(|axis| axis.key).collect();
+            let keys = listed(&names);
+            format!(", {along_one}, divided by the {active} axes that {keys} make active")
+        };
+        return Err(configuration_error(format!(
+            "{key} = {courant} is above {limit}, the largest Courant number of the run's \
+             combination of reconstruction, Riemann solver and integrator{share}; set {key} to at \
+             most {limit}",
+        )));
+    }
+    assert!(courant > 0.0, "Config::parse checks that the Courant number is positive");
+    assert!(courant <= 1.0, "Config::parse checks that the Courant number is at most 1");
+    Ok(courant)
+}
+
+/// An axis with more than one cell, as the configuration gives it.
+#[derive(Clone, Copy, Debug)]
+struct AxisCells {
+    /// The direction of the axis.
+    direction: Direction,
+    /// The name of the key of its cells.
+    key: &'static str,
+    /// The cells along it, more than one.
+    cells: CellCount,
+}
+
+/// The axes that `config` makes active, those with more than one cell, in the order x, y, z.
+fn axes_active(config: &Config) -> Box<[AxisCells]> {
+    let axes: Box<[AxisCells]> = Direction::ALL
+        .into_iter()
+        .map(|direction| {
+            let key = key_of_cells(direction).name;
+            AxisCells { direction, key, cells: config.cells(key) }
+        })
+        .filter(|axis| axis.cells.value() > 1)
+        .collect();
+    assert!(axes.len() <= 3, "a mesh has three axes");
+    assert!(axes.is_sorted_by_key(|axis| axis.key), "x comes first, then y, then z");
+    axes
+}
+
+/// `items` as a list in a sentence: `a`, `a and b` or `a, b and c`.
+fn listed(items: &[&str]) -> String {
+    let (last, before) = items.split_last().expect("a list names something");
+    assert!(items.iter().all(|item| !item.is_empty()), "every item says something: {items:?}");
+    if before.is_empty() { (*last).to_owned() } else { format!("{} and {last}", before.join(", ")) }
+}
+
+/// The keys of `axes` with their cells, as a list in a sentence, such as
+/// `mesh.cells_x = 4 and mesh.cells_y = 8`.
+fn cells_listed(axes: &[AxisCells]) -> String {
+    assert!(axes.iter().all(|axis| axis.cells.value() > 1), "an active axis has cells");
+    let cells: Vec<String> =
+        axes.iter().map(|axis| format!("{} = {}", axis.key, axis.cells.value())).collect();
+    let items: Vec<&str> = cells.iter().map(String::as_str).collect();
+    assert_eq!(items.len(), axes.len(), "every axis is named");
+    listed(&items)
+}
+
+/// Checks that `axes` are at most `most`. A refusal names the keys, and `subject` starts its clause
+/// on why, such as `Advection runs along`.
+fn axes_check(axes: &[AxisCells], most: u32, subject: &str) -> Result<(), InitError> {
+    assert!(most >= 1, "a run has an active axis");
+    assert!(!subject.is_empty(), "the refusal says why");
+    let active = CellCount::from_usize(axes.len()).value();
+    if active <= most {
+        return Ok(());
+    }
+    let count = if active == 2 { "two" } else { "three" };
+    Err(configuration_error(format!(
+        "{} make {count} axes active, but {subject} at most {most} at once; set the cells along \
+         the others to 1",
+        cells_listed(axes),
+    )))
+}
+
+/// Refuses several active axes for the example named `example`, whose profiles each vary along one
+/// axis, whatever its system can run along.
+///
+/// # Errors
+///
+/// [`InitReason::Configuration`], naming the keys of the active axes, if there are several.
+pub(crate) fn one_axis_check(config: &Config, example: &str) -> Result<(), InitError> {
+    assert!(!example.is_empty(), "the example has a name");
+    assert!(!example.contains('\n'), "a configuration error is one line");
+    let subject = format!("a profile of the example `{example}` varies along");
+    axes_check(&axes_active(config), 1, &subject)
+}
+
+/// The most axes that a run of the system `S` may have active at once.
+const fn axes_max<S: Variables>() -> u32 {
+    const {
+        assert!(S::ACTIVE_AXES_MAX >= 1, "a system runs along an axis");
+        assert!(S::ACTIVE_AXES_MAX <= 3, "a mesh has three axes");
+        S::ACTIVE_AXES_MAX
+    }
+}
+
+/// Reads the cells along each axis, and checks that an axis is active, that the system runs along
+/// each active one and along so many at once, that each holds at least the ghost width and that the
+/// block's values fit in `u32`, so that a size the configuration's kind allows is refused here, not
+/// by an assertion in `mesh` or in the system's face frame. Returns the active axes with it.
 fn mesh_read<C: Combination>(
     config: &Config,
-) -> Result<(InteriorCells, Direction, CellCount), InitError> {
-    let keys = [KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z];
-    let cells = keys.map(|key| config.cells(key.name));
-    let [row, along_y, along_z] = cells;
+) -> Result<(InteriorCells, Box<[AxisCells]>), InitError> {
+    let [row, along_y, along_z] =
+        [KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z].map(|key| config.cells(key.name));
     let interior = InteriorCells { row, along_y, along_z };
-    let mut active =
-        Direction::ALL.into_iter().zip(keys).zip(cells).filter(|(_, count)| count.value() > 1);
-    let Some(((direction, key), count)) = active.next() else {
+    let axes = axes_active(config);
+    if axes.is_empty() {
         return Err(configuration_error(
             "mesh.cells_x, mesh.cells_y and mesh.cells_z are all 1: a run needs one axis with \
              more than one cell"
                 .to_owned(),
         ));
-    };
-    if let Some(((_, other), other_count)) = active.next() {
-        return Err(configuration_error(format!(
-            "{} = {} and {} = {} make two axes active, and M0 runs 1D problems; set every axis \
-             but one to 1 cell",
-            key.name,
-            count.value(),
-            other.name,
-            other_count.value(),
-        )));
     }
-    direction_check::<SystemOf<C>>(direction, count)?;
+    for axis in &axes {
+        direction_check::<SystemOf<C>>(axis.direction, axis.cells)?;
+    }
+    let subject = format!("{} runs along", type_name_last::<SystemOf<C>>());
+    axes_check(&axes, axes_max::<SystemOf<C>>(), &subject)?;
     let ghosts = C::Reconstruction::GHOST_WIDTH;
-    if count < ghosts {
+    if let Some(short) = axes.iter().find(|axis| axis.cells < ghosts) {
         return Err(configuration_error(format!(
             "{} = {} is below the ghost width {} of the reconstruction; use at least {} cells",
-            key.name,
-            count.value(),
+            short.key,
+            short.cells.value(),
             ghosts.value(),
             ghosts.value(),
         )));
     }
     if !BlockLayout::fits(interior, ghosts, SystemOf::<C>::COUNT) {
         return Err(configuration_error(format!(
-            "{} = {} is too large: a block's values, ghost cells included, must be at most \
+            "{} {} too large: a block's values, ghost cells included, must be at most \
              u32::MAX ({}); use fewer cells",
-            key.name,
-            count.value(),
+            cells_listed(&axes),
+            if axes.len() == 1 { "is" } else { "are" },
             u32::MAX,
         )));
     }
-    assert!(count.value() > 1, "the active axis has more than one cell");
-    assert!(count >= ghosts, "the active axis holds the ghost width");
-    let has_axis = SystemOf::<C>::DIRECTIONS.contains(&direction);
-    assert!(has_axis, "the system has a face frame along the active axis");
-    Ok((interior, direction, count))
+    assert!(axes.iter().all(|axis| axis.cells >= ghosts), "an active axis holds the ghost width");
+    let has_axis = |axis: &AxisCells| SystemOf::<C>::DIRECTIONS.contains(&axis.direction);
+    assert!(axes.iter().all(has_axis), "the system has a face frame along each active axis");
+    Ok((interior, axes))
 }
 
 /// The key of the cells along `direction`.
@@ -1057,19 +1298,33 @@ const fn has_source<C: Combination>() -> bool {
     <C::Source as SourceTerm<SystemOf<C>>>::PRESENT
 }
 
-/// Allocates the pools of the 3S* registers and the face fluxes, and that of the sources if the
-/// combination has a source term, each with an equal share of what the budget leaves after the
-/// scratch arrays.
+/// The pools of a run.
+struct Pools {
+    /// The registers of the 3S* form: S1, S2 and S3.
+    registers: [Pool; 3],
+    /// The face fluxes along each active axis.
+    fluxes: AxisPools,
+    /// The sources along each active axis, for a combination that has a source term.
+    sources: Option<AxisPools>,
+}
+
+/// Allocates the pools of the 3S* registers, and for each of `axes` active axes one of face fluxes
+/// and, if the combination has a source term, one of sources, each with an equal share of what the
+/// budget leaves after the scratch arrays.
 fn pools_allocate<C: Combination>(
     layout: BlockLayout,
     budget: u64,
-) -> Result<([Pool; 4], Option<Pool>), InitError> {
+    axes: u32,
+) -> Result<Pools, InitError> {
+    assert!(axes >= 1, "a run has an active axis");
+    assert!(axes <= 3, "a mesh has at most three active axes");
     let block_bytes = u64::from(layout.values().value()) * VALUE_BYTES;
-    let (pools, held) = if has_source::<C>() {
-        (REGISTERS + FLUX_POOLS + SOURCE_POOLS, "registers, flux and source arrays")
+    let (per_axis, held) = if has_source::<C>() {
+        (2, "registers, flux and source arrays")
     } else {
-        (REGISTERS + FLUX_POOLS, "registers and flux arrays")
+        (1, "registers and flux arrays")
     };
+    let pools = REGISTERS + per_axis * u64::from(axes);
     let needed = (pools + SCRATCH_ARRAYS) * block_bytes;
     if budget < needed {
         return Err(configuration_error(format!(
@@ -1086,12 +1341,16 @@ fn pools_allocate<C: Combination>(
             configuration_error(format!("memory.budget_bytes = {budget}: {error}; lower it"))
         })
     };
-    let mut allocated = [None, None, None, None];
-    for slot in &mut allocated {
-        *slot = Some(allocate()?);
-    }
-    let sources = has_source::<C>().then(allocate).transpose()?;
-    Ok((allocated.map(|pool| pool.expect("the loop allocates every pool")), sources))
+    let for_each_axis = || {
+        let allocated: Result<Box<[Pool]>, InitError> = (0..axes).map(|_| allocate()).collect();
+        allocated.map(AxisPools::new)
+    };
+    let registers = [allocate()?, allocate()?, allocate()?];
+    let fluxes = for_each_axis()?;
+    let sources = has_source::<C>().then(for_each_axis).transpose()?;
+    let [state, ..] = &registers;
+    assert_eq!(fluxes.capacity(), state.capacity(), "every pool has an equal share");
+    Ok(Pools { registers, fluxes, sources })
 }
 
 /// The geometry of one block that covers the unit cube with `interior` cells.
@@ -1386,6 +1645,14 @@ impl<C: Combination> Frame<C> {
     }
 }
 
+/// The sweeps of a stage: one along each active axis, all from the stage's one state.
+struct Sweeps<'run, C: Combination> {
+    /// The active axes, in the order x, y, z.
+    axes: &'run [ActiveAxis],
+    /// The system's parameters, in the global frame.
+    parameters: &'run ParametersOf<C>,
+}
+
 /// The largest signal speed of any interior cell of `state` along the direction of `frame`.
 fn signal_speed_max<C: Combination>(state: &Pool, frame: &Frame<C>) -> f64 {
     let mut speed_max = 0.0_f64;
@@ -1411,43 +1678,65 @@ fn signal_speed_max<C: Combination>(state: &Pool, frame: &Frame<C>) -> f64 {
     speed_max
 }
 
-/// Computes the face fluxes of every block along the direction of `frame` from the state, and the
+/// Computes the face fluxes of every block along each axis of `sweeps` from the state, and the
 /// source of every interior cell if the combination has one, into the pools of `rates`.
 fn rates_compute<C: Combination>(
     state: &Pool,
     rates: RatePools<'_>,
     scratch: &mut Scratch,
-    frame: &Frame<C>,
+    sweeps: &Sweeps<'_, C>,
 ) {
     let layout = state.layout();
     let RatePools { fluxes, sources } = rates;
     assert_eq!(fluxes.layout(), layout, "the fluxes have the state's layout");
+    assert_eq!(fluxes.taken(), state.taken(), "a block of fluxes per block of the state");
     assert_eq!(sources.is_some(), has_source::<C>(), "a pool for the source, if there is one");
-    let mut source_blocks = sources.map(Pool::blocks_mut);
-    let (shape, count) = (layout.shape(), layout.variables());
+    let mut source_walk = sources.map(AxisPools::blocks_mut);
+    for ((_, block), flux_blocks) in state.blocks().zip(fluxes.blocks_mut()) {
+        let source_blocks = source_walk
+            .as_mut()
+            .map_or([None, None, None], |walk| walk.next().expect("a block of sources per block"));
+        let block_rates = BlockRates { fluxes: flux_blocks, sources: source_blocks };
+        block_rates_compute(block.state(), block_rates, scratch, sweeps);
+    }
+    let is_done = source_walk.is_none_or(|mut walk| walk.next().is_none());
+    assert!(is_done, "no more blocks of sources than of the state");
+}
+
+/// Computes the face fluxes of one block along each axis of `sweeps`, and the source of every
+/// interior cell if the combination has one, into `rates`. The cells of `state` are converted to
+/// primitive variables once, and every sweep reads those.
+fn block_rates_compute<C: Combination>(
+    state: Rows<'_, f64>,
+    rates: BlockRates<'_>,
+    scratch: &mut Scratch,
+    sweeps: &Sweeps<'_, C>,
+) {
+    let (shape, count) = (state.shape(), SystemOf::<C>::COUNT);
+    let BlockRates { fluxes, sources } = rates;
     let Scratch { primitive, left, right } = scratch;
-    assert_eq!(
-        CellCount::from_usize(primitive.len()),
-        layout.values(),
-        "the scratch holds a block"
-    );
-    for ((_, block), (_, mut flux_block)) in state.blocks().zip(fluxes.blocks_mut()) {
-        let mut primitive_rows = RowsMut::new(shape, count, primitive);
-        primitives_compute::<C>(block.state(), &mut primitive_rows, frame);
+    let blocks = fluxes.iter().flatten().count();
+    assert_eq!(blocks, sweeps.axes.len(), "a block of fluxes for each active axis");
+    let first = sweeps.axes.first().expect("a run has an active axis");
+    let mut primitive_rows = RowsMut::new(shape, count, primitive);
+    let frame_first = Frame::<C>::new(sweeps.parameters, first.direction);
+    primitives_compute::<C>(state, &mut primitive_rows, &frame_first);
+    let cells = primitive_rows.as_rows();
+    for ((axis, flux), source) in sweeps.axes.iter().zip(fluxes).zip(sources) {
+        let frame = Frame::<C>::new(sweeps.parameters, axis.direction);
         let mut faces = FaceStates {
             left: RowsMut::new(shape, count, left),
             right: RowsMut::new(shape, count, right),
         };
-        let cells = primitive_rows.as_rows();
-        let flux_rows = flux_block.state_mut();
-        if frame.direction == Direction::AlongX {
-            fluxes_along_row::<C>(cells, &mut faces, flux_rows, frame);
+        let mut flux_block = flux.expect("a block of fluxes for each active axis");
+        if axis.direction == Direction::AlongX {
+            fluxes_along_row::<C>(cells, &mut faces, flux_block.state_mut(), &frame);
         } else {
-            fluxes_across_rows::<C>(cells, &mut faces, flux_rows, frame);
+            fluxes_across_rows::<C>(cells, &mut faces, flux_block.state_mut(), &frame);
         }
-        if let Some(blocks) = &mut source_blocks {
-            let (_, mut source_block) = blocks.next().expect("a block of sources per block");
-            sources_compute::<C>(&faces, source_block.state_mut(), frame);
+        assert_eq!(source.is_some(), has_source::<C>(), "a block of sources, if there is one");
+        if let Some(mut source_block) = source {
+            sources_compute::<C>(&faces, source_block.state_mut(), &frame);
         }
     }
 }
@@ -1457,7 +1746,8 @@ fn rates_compute<C: Combination>(
 /// release run too (ADR-20261215-1518).
 #[derive(Clone, Copy, Debug)]
 struct RowInadmissible {
-    /// The direction of the sweep that the row was converted for.
+    /// The direction of the stage's first sweep, which the row was converted before. The later
+    /// sweeps read the same rows.
     direction: Direction,
     /// The row whose cells were converted, a ghost row included.
     row: RowPosition,
@@ -1475,8 +1765,9 @@ impl fmt::Display for RowInadmissible {
     }
 }
 
-/// Writes the primitive variables of every cell of `state`, ghost cells included, for the sweep of
-/// `frame`, and asserts once per row, in every build, that each cell's state is admissible.
+/// Writes the primitive variables of every cell of `state`, ghost cells included, before the
+/// stage's first sweep, that of `frame`, and asserts once per row, in every build, that each cell's
+/// state is admissible.
 fn primitives_compute<C: Combination>(
     state: Rows<'_, f64>,
     primitive: &mut RowsMut<'_, f64>,
@@ -1838,15 +2129,25 @@ fn sources_apply<C: Combination>(
     }
 }
 
-/// The factors of the CFL time step ν Δx / s.
+/// The factors of the CFL time step ν Δx / s along one active axis.
 #[derive(Clone, Copy, Debug)]
 struct CflFactors {
-    /// The largest signal speed s.
+    /// The largest signal speed s along the axis.
     speed: f64,
     /// The Courant number ν, positive.
     courant: f64,
-    /// The cell length Δx along the active axis, positive.
+    /// The cell length Δx along the axis, positive.
     spacing: f64,
+}
+
+impl CflFactors {
+    /// The time step ν Δx / s.
+    fn time_step(self) -> f64 {
+        let Self { speed, courant, spacing } = self;
+        assert!(courant > 0.0, "the Courant number is positive");
+        assert!(spacing > 0.0, "the cell length is positive");
+        courant * spacing / speed
+    }
 }
 
 /// Why the CFL time step of `factors` is not a positive finite number, naming what to change.
@@ -1868,7 +2169,7 @@ fn time_step_refusal_of(factors: CflFactors) -> String {
              parameters makes the signal speed overflow"
         );
     }
-    let time_step = courant * spacing / speed;
+    let time_step = factors.time_step();
     if time_step.is_infinite() {
         assert!(time_step > 0.0, "a time step of positive factors overflows upwards");
         format!(
@@ -1890,12 +2191,12 @@ mod tests {
     use core::marker::PhantomData;
 
     use base::index::{CellCount, CellIndex};
-    use base::rows::{RowPosition, VariableCount, VariableIndex};
+    use base::rows::{Extents, RowPosition, VariableCount, VariableIndex};
     use kernels::advection::{Advection, AdvectionParameters, Scalar};
     use kernels::coordinates::{Cartesian, CellPosition};
     use kernels::euler::{Euler, EulerConserved};
     use kernels::integrator::{FORWARD_EULER, SSP_RK2, Stage, Table};
-    use kernels::limiter::{Differences, Limiter};
+    use kernels::limiter::{Differences, Limiter, Minmod};
     use kernels::reconstruct::{DonorCell, FaceRow, Plm, Reconstruction};
     use kernels::riemann::{CheckedFlux, LocalLaxFriedrichs, RiemannSolver};
     use kernels::source::{CellFaces, CheckedSource, NoSource, SourceTerm};
@@ -1903,13 +2204,14 @@ mod tests {
         AdmissibleStates, Direction, EquationSystem, InadmissibleVariable, SignalSpeeds,
         WaveSpeedBounds,
     };
-    use mesh::block::BlockMut;
+    use mesh::block::{BlockLayout, BlockMut, InteriorCells};
+    use mesh::pool::{MemoryBudget, Pool};
 
     use super::{
         InitError, InitReason, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z,
         KEY_COURANT, KEY_END, KEY_RUN_DIRECTORY, RUN_DIRECTORY_BYTES_LIMIT, STEPS_MAX, Solver,
         StepCount, StepReason, all_rows, ghosts_invalidate, interior_of, interior_of_mut,
-        interior_rows, scatter, schema_holds_solver_keys,
+        interior_rows, scatter, schema_holds_solver_keys, unit_cube,
     };
     use crate::config::{Config, Input, Key, Kind};
     use crate::problem::{
@@ -3867,5 +4169,532 @@ mod tests {
         assert_eq!(error.reason, InitReason::NonFinite, "{}", error.message);
         let named = "block 0: variable 0 of interior cell (0, 2, 0) is NaN";
         assert!(error.message.contains(named), "{}", error.message);
+    }
+
+    /// Linear advection that may run along all three axes at once, which [`Advection`] is refused,
+    /// so that a step along several axes can be worked by hand in exact arithmetic.
+    #[derive(Debug)]
+    struct Spread;
+
+    impl EquationSystem for Spread {
+        type Conserved = Scalar;
+        type Parameters = AdvectionParameters;
+        type Primitive = Scalar;
+
+        fn primitive_from_conserved(conserved: Scalar, parameters: &AdvectionParameters) -> Scalar {
+            Advection::primitive_from_conserved(conserved, parameters)
+        }
+
+        fn conserved_from_primitive(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+            Advection::conserved_from_primitive(primitive, parameters)
+        }
+
+        fn flux_physical(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+            Advection::flux_physical(primitive, parameters)
+        }
+
+        fn signal_speed_max(primitive: Scalar, parameters: &AdvectionParameters) -> f64 {
+            Advection::signal_speed_max(primitive, parameters)
+        }
+    }
+
+    impl WaveSpeedBounds for Spread {
+        fn signal_speeds(
+            left: Scalar,
+            right: Scalar,
+            parameters: &AdvectionParameters,
+        ) -> SignalSpeeds {
+            Advection::signal_speeds(left, right, parameters)
+        }
+
+        fn signal_range(primitive: Scalar, parameters: &AdvectionParameters) -> SignalSpeeds {
+            Advection::signal_range(primitive, parameters)
+        }
+    }
+
+    impl AdmissibleStates for Spread {
+        fn is_admissible(primitive: Scalar, parameters: &AdvectionParameters) -> bool {
+            Advection::is_admissible(primitive, parameters)
+        }
+
+        fn inadmissible_variable(
+            conserved: Scalar,
+            parameters: &AdvectionParameters,
+        ) -> Option<InadmissibleVariable> {
+            Advection::inadmissible_variable(conserved, parameters)
+        }
+    }
+
+    impl Variables for Spread {
+        const ACTIVE_AXES_MAX: u32 = 3;
+        const COUNT: VariableCount = <Advection as Variables>::COUNT;
+        const DIRECTIONS: &'static [Direction] = <Advection as Variables>::DIRECTIONS;
+
+        fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
+            Advection::conserved_load(value)
+        }
+
+        fn primitive_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
+            Advection::primitive_load(value)
+        }
+
+        fn conserved_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, store: Write) {
+            Advection::conserved_store(state, store);
+        }
+
+        fn primitive_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, store: Write) {
+            Advection::primitive_store(state, store);
+        }
+    }
+
+    /// The source of [`Spread`] from a cell's faces along one axis: the velocity along it times the
+    /// square of the cell's own state, so that each axis has a source of its own, and one from
+    /// another state than the stage's differs.
+    #[derive(Debug)]
+    struct Squared;
+
+    impl SourceTerm<Spread> for Squared {
+        const PRESENT: bool = true;
+
+        fn source(
+            faces: CellFaces<Scalar>,
+            parameters: &AdvectionParameters,
+        ) -> CheckedSource<Scalar> {
+            let own = faces.low.right.value;
+            assert_eq!(own.to_bits(), faces.high.left.value.to_bits(), "donor cell is flat");
+            let value = parameters.velocity_normal() * own * own;
+            CheckedSource { source: Scalar { value }, checks_pass: value.is_finite() }
+        }
+    }
+
+    /// Donor cell, LLF and forward Euler over [`Spread`].
+    #[derive(Debug)]
+    struct SpreadDonorCell;
+
+    impl Combination for SpreadDonorCell {
+        type Coordinates = Cartesian;
+        type Reconstruction = DonorCell;
+        type Riemann = LocalLaxFriedrichs;
+        type Source = NoSource;
+        type System = Spread;
+
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
+        /// M0's.
+        const COURANT_MAX: f64 = 1.0;
+        const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    /// [`SpreadDonorCell`] with [`Squared`] as its source.
+    #[derive(Debug)]
+    struct SpreadSquared;
+
+    impl Combination for SpreadSquared {
+        type Coordinates = Cartesian;
+        type Reconstruction = DonorCell;
+        type Riemann = LocalLaxFriedrichs;
+        type Source = Squared;
+        type System = Spread;
+
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
+        /// M0's.
+        const COURANT_MAX: f64 = 1.0;
+        const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    /// The cells of a box along x, y and z, and the velocity along each axis of a run in it.
+    #[derive(Clone, Copy, Debug)]
+    struct Box3 {
+        cells: [u32; 3],
+        velocity: [f64; 3],
+    }
+
+    impl Box3 {
+        /// The positions (i, j, k) of its cells, x fastest, as a block's averages lie in memory.
+        fn positions(self) -> Vec<[u32; 3]> {
+            let [cells_x, cells_y, cells_z] = self.cells;
+            let rows =
+                (0..cells_z).flat_map(|upper| (0..cells_y).map(move |middle| (middle, upper)));
+            let positions: Vec<[u32; 3]> = rows
+                .flat_map(|(middle, upper)| (0..cells_x).map(move |low| [low, middle, upper]))
+                .collect();
+            assert!(positions.len() > 1, "a box has an active axis");
+            assert_eq!(positions.first(), Some(&[0; 3]), "the first cell comes first");
+            positions
+        }
+
+        /// Initialises the combination `C` in the box with the average `value(i, j, k)` in each
+        /// cell, at the Courant number `courant`, with `overrides` beside the box's own.
+        fn init<C>(
+            self,
+            courant: f64,
+            value: fn([u32; 3]) -> f64,
+            overrides: &[&str],
+        ) -> Result<Solver<Profile<C>>, InitError>
+        where
+            C: Combination<System: EquationSystem<Parameters = AdvectionParameters>>,
+        {
+            let run = Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant, end: 8.0 };
+            let axes = ["x", "y", "z"].into_iter().zip(self.cells).zip(self.velocity);
+            let own: Vec<String> = axes
+                .flat_map(|((axis, cells), speed)| {
+                    [
+                        format!("mesh.cells_{axis}={cells}"),
+                        format!("advection.velocity_{axis}={speed:?}"),
+                    ]
+                })
+                .collect();
+            let all: Vec<&str> =
+                own.iter().map(String::as_str).chain(overrides.iter().copied()).collect();
+            let averages: Vec<f64> = self.positions().into_iter().map(value).collect();
+            assert_eq!(own.len(), 6, "the cells and the velocity along each axis");
+            assert!(averages.iter().all(|average| average.is_finite()), "finite averages");
+            init_with::<C>(run, &averages, &all)
+        }
+    }
+
+    /// An average that is a small integer and varies along every axis, not as a sum or a product of
+    /// functions of one position each.
+    fn uneven([low, middle, upper]: [u32; 3]) -> f64 {
+        let mixed = 3 * low + 5 * middle + 7 * upper + low * middle + middle * upper;
+        let value = 1 + mixed.rem_euclid(8);
+        assert!(value <= 8, "a small integer: {value}");
+        f64::from(value)
+    }
+
+    /// The averages after one unsplit step of upwind in `shape` from [`uneven`], worked cell by
+    /// cell. Each axis takes away its `share`, Δt/Δx, times the velocity along it, of the
+    /// difference to the cell below, which wraps around, and adds as much of `strength` times
+    /// [`Squared`]. All is from the averages that the step starts from.
+    fn unsplit_step(shape: Box3, share: [f64; 3], strength: f64) -> Vec<f64> {
+        let Box3 { cells, velocity } = shape;
+        assert!(velocity.iter().all(|speed| *speed >= 0.0), "the cell below is upwind");
+        let stepped = shape.positions().into_iter().map(|position| {
+            let own = uneven(position);
+            let changes = Direction::ALL.map(|direction| {
+                let [along, second, third] = direction.to_face_frame(position);
+                let [count, _, _] = direction.to_face_frame(cells);
+                let [speed, _, _] = direction.to_face_frame(velocity);
+                let [ratio, _, _] = direction.to_face_frame(share);
+                let below = (along + count - 1).rem_euclid(count);
+                let upwind = uneven(direction.to_global_frame([below, second, third]));
+                ratio * speed * (strength * own * own - (own - upwind))
+            });
+            own + changes.iter().sum::<f64>()
+        });
+        let averages: Vec<f64> = stepped.collect();
+        assert!(averages.iter().all(|average| average.is_finite()), "each average is finite");
+        averages
+    }
+
+    // Goal: a stage takes its flux differences along every active axis, and its sources, from one
+    // state, that of the stage: the step is unsplit. Method: one step of donor cell in 2D along
+    // each pair of axes and in 3D, against upwind worked cell by cell from the averages at the
+    // start. The velocities and the spacings differ from axis to axis, so an axis with another's
+    // flux or factor fails. The averages are small integers and every factor is a power of two, so
+    // each operation is exact and the order of the axes changes nothing. A step that takes the axes
+    // in turn, each from what the one before left, adds products of their factors: the last
+    // assertion shows that these are not zero here.
+    #[test]
+    fn a_step_adds_the_flux_differences_of_every_axis_from_one_state() {
+        // Δt is 1/32, the least of ν Δx / |a| with ν = 1/8: along the axis of 8 cells or of 4.
+        let boxes = [
+            Box3 { cells: [4, 8, 1], velocity: [1.0, 0.5, 0.0] },
+            Box3 { cells: [1, 4, 8], velocity: [0.0, 1.0, 0.5] },
+            Box3 { cells: [8, 1, 4], velocity: [0.5, 0.0, 1.0] },
+            Box3 { cells: [4, 8, 2], velocity: [1.0, 0.5, 2.0] },
+        ];
+        for shape in boxes {
+            let share = shape.cells.map(|cells| f64::from(cells) / 32.0);
+            let plain = shape.init::<SpreadDonorCell>(0.125, uneven, &[]);
+            let mut without = plain.expect("the run initialises");
+            let step = without.step(8.0).expect("the step is taken");
+            assert_eq!(step.to_bits(), 0.031_25_f64.to_bits(), "{shape:?}: Δt = 1/32");
+            let expected = unsplit_step(shape, share, 0.0);
+            assert_eq!(bits(&averages(&without)), bits(&expected), "{shape:?}");
+            let forced = shape.init::<SpreadSquared>(0.125, uneven, &[]);
+            let mut with = forced.expect("the run with a source initialises");
+            let step_with = with.step(8.0).expect("the step with a source is taken");
+            assert_eq!(step_with.to_bits(), step.to_bits(), "{shape:?}: the same step");
+            let expected_with = unsplit_step(shape, share, 1.0);
+            assert_eq!(bits(&averages(&with)), bits(&expected_with), "{shape:?}, with a source");
+        }
+        // One cell of the first box, (1, 1, 0), by hand: Δt a/Δx is ⅛ along both axes. Its average
+        // is 2, that of the cell below along x 6, along y 4, and along both 1.
+        let around = [[1, 1, 0], [0, 1, 0], [1, 0, 0], [0, 0, 0]].map(uneven);
+        assert_eq!(bits(&around), bits(&[2.0, 6.0, 4.0, 1.0]), "the averages around the cell");
+        let along_x_first = |own: f64, below: f64| own - 0.125 * (own - below);
+        let in_turn = along_x_first(along_x_first(2.0, 6.0), along_x_first(4.0, 1.0));
+        let at_once = 2.0 - 0.125 * (2.0 - 6.0) - 0.125 * (2.0 - 4.0);
+        assert!((in_turn - at_once).abs() > 0.01, "the test tells {in_turn} from {at_once}");
+    }
+
+    // Goal: the time step is the least over the active axes of ν Δx / s, whichever axis has it, and
+    // the solver reports the signal speed along each. An inactive axis takes no part, however fast
+    // signals move along it. Method: a box in which each axis in turn has the least step.
+    #[test]
+    fn the_time_step_is_the_least_over_the_active_axes() {
+        let cases = [
+            ([8, 4, 2], [1.0, 1.0, 1.0], 8.0),
+            ([2, 8, 4], [1.0, 1.0, 1.0], 8.0),
+            ([4, 2, 8], [1.0, 1.0, 1.0], 8.0),
+            ([8, 4, 2], [1.0, 1.0, 16.0], 32.0),
+            ([8, 4, 1], [1.0, 4.0, 64.0], 16.0),
+            ([8, 4, 2], [1.0, 0.0, 0.0], 8.0),
+        ];
+        for (cells, velocity, fastest) in cases {
+            let shape = Box3 { cells, velocity };
+            let initialised = shape.init::<SpreadDonorCell>(0.25, uneven, &[]);
+            let mut solver = initialised.expect("the run initialises");
+            for direction in Direction::ALL {
+                let before = solver.signal_speed_max_along(direction);
+                assert_eq!(before.to_bits(), 0.0_f64.to_bits(), "{shape:?}: no step yet");
+            }
+            let step = solver.step(8.0).expect("the step is taken");
+            assert_eq!(step.to_bits(), (0.25_f64 / fastest).to_bits(), "{shape:?}: ν / (N |a|)");
+            for (direction, (count, speed)) in
+                Direction::ALL.into_iter().zip(cells.into_iter().zip(velocity))
+            {
+                let along = f64::from(u32::from(count > 1)) * speed;
+                let found = solver.signal_speed_max_along(direction);
+                assert_eq!(found.to_bits(), along.to_bits(), "{shape:?}, {direction:?}");
+            }
+        }
+    }
+
+    // Goal: a run holds one pool of fluxes, and with a source term one of sources, for each active
+    // axis, so a run along one axis allocates what it did when the solver had no other kind, and
+    // its memory budget is that of one pool. Method: the pools held, and the least budget that init
+    // accepts, for one, two and three axes. A block of 2 × 2 × 2 cells holds 4 values of 8 bytes
+    // along each active axis, one ghost cell on each side included, and a run needs 3 registers, 3
+    // scratch arrays, and one or two pools for each axis.
+    #[test]
+    fn a_run_on_one_axis_allocates_one_pool_of_fluxes() {
+        let boxes =
+            [([2, 1, 1], 1_u32), ([1, 2, 1], 1), ([2, 2, 1], 2), ([1, 2, 2], 2), ([2; 3], 3)];
+        for (cells, axes) in boxes {
+            let shape = Box3 { cells, velocity: [1.0; 3] };
+            let block_bytes = 8 * 4_u32.pow(axes);
+            let least = [6 + axes, 6 + 2 * axes].map(|arrays| arrays * block_bytes);
+            let [exact, exact_with] = least.map(|bytes| format!("memory.budget_bytes={bytes}"));
+            let plain = shape.init::<SpreadDonorCell>(0.25, uneven, &[&exact]);
+            let without = plain.expect("the bytes of a pool for each axis are enough");
+            assert_eq!(without.fluxes.0.len(), CellCount::new(axes).to_usize(), "{shape:?}");
+            assert_eq!(without.fluxes.capacity().value(), 1, "{shape:?}: one block in each");
+            assert!(without.sources.is_none(), "{shape:?}: no pool of sources");
+            let forced = shape.init::<SpreadSquared>(0.25, uneven, &[&exact_with]);
+            let with = forced.expect("and so are those of the sources");
+            let sources = with.sources.as_ref().expect("pools of sources");
+            assert_eq!(sources.0.len(), with.fluxes.0.len(), "{shape:?}: as many as of fluxes");
+            let [short, short_with] =
+                least.map(|bytes| format!("memory.budget_bytes={}", bytes - 1));
+            let refused = shape.init::<SpreadDonorCell>(0.25, uneven, &[&short]);
+            let error = refused.expect_err("one byte fewer is refused");
+            let named = format!("its {} registers and flux arrays and the 3 scratch", 3 + axes);
+            assert!(error.message.contains(&named), "{}", error.message);
+            let refused_with = shape.init::<SpreadSquared>(0.25, uneven, &[&short_with]);
+            let error_with = refused_with.expect_err("with a source too");
+            let named_with = format!("its {} registers, flux and source arrays", 3 + 2 * axes);
+            assert!(error_with.message.contains(&named_with), "{}", error_with.message);
+        }
+    }
+
+    // Goal: the steps after init allocate nothing along three axes, with a source term (ADR-0003).
+    #[test]
+    fn steps_on_three_axes_with_a_source_do_not_allocate() {
+        let shape = Box3 { cells: [4, 8, 2], velocity: [1.0, 0.5, 2.0] };
+        let initialised = shape.init::<SpreadSquared>(0.125, |_| 0.125, &[]);
+        let mut solver = initialised.expect("the run initialises");
+        let steps = alloc_guard::assert_no_allocations(|| solver.advance_to(0.25));
+        steps.expect("the run advances");
+        assert_eq!(solver.steps(), StepCount::new(8), "eight steps of 1/32");
+        assert_eq!(solver.time().to_bits(), 0.25_f64.to_bits(), "the run reaches its time");
+    }
+
+    /// The number of axes along which the position `along_x` of the row at `position` lies outside
+    /// the interior of a block with `extents`: 0 for an interior cell, and more than 1 for a ghost
+    /// cell at an edge or a corner.
+    fn axes_outside(extents: Extents, position: RowPosition, along_x: u32) -> u32 {
+        let places = [
+            (extents.row, along_x),
+            (extents.along_y, position.along_y.value()),
+            (extents.along_z, position.along_z.value()),
+        ];
+        let outside = places.iter().map(|(extent, place)| {
+            let start = extent.ghosts.value();
+            u32::from(!(start..start + extent.interior.value()).contains(place))
+        });
+        let count: u32 = outside.sum();
+        assert!(count <= 3, "a block has three axes");
+        count
+    }
+
+    /// Fails unless, once every value is 1 and [`ghosts_invalidate`] has run, the block of five
+    /// variables with `cells` interior cells along x, y and z and two ghost cells on each side of
+    /// an active axis holds 1 in its interior and no finite value anywhere else.
+    fn assert_only_ghosts_invalidated(cells: [u32; 3]) {
+        let [row, along_y, along_z] = cells.map(CellCount::new);
+        let interior = InteriorCells { row, along_y, along_z };
+        let layout = BlockLayout::new(interior, CellCount::new(2), VariableCount::new(5));
+        let budget = MemoryBudget { bytes: 8 * u64::from(layout.values().value()) };
+        let mut pool = Pool::new(layout, budget).expect("the budget holds one block");
+        let taken = pool.take(unit_cube(interior)).expect("the pool has a free slot");
+        assert_eq!(taken.value(), 0, "the first slot");
+        let (_, mut block) = pool.blocks_mut().next().expect("the block taken");
+        for (variable, position) in all_rows(layout) {
+            block.state_mut().row_mut(variable, position).fill(1.0);
+        }
+        ghosts_invalidate(&mut pool);
+        let (_, invalidated) = pool.blocks().next().expect("the block taken");
+        let mut corners = 0_u32;
+        for (variable, position) in all_rows(layout) {
+            let values = invalidated.state().row(variable, position);
+            for (along_x, value) in (0_u32..).zip(values) {
+                let outside = axes_outside(layout.shape().extents(), position, along_x);
+                let place = format!("{cells:?}: {variable:?}, {position:?}, {along_x} along x");
+                assert_eq!(value.is_finite(), outside == 0, "{place}: {value}");
+                assert!(outside > 0 || value.to_bits() == 1.0_f64.to_bits(), "{place}: kept");
+                corners += u32::from(outside > 1);
+            }
+        }
+        assert!(corners > 0, "{cells:?}: the block has cells that are ghosts along two axes");
+    }
+
+    // Goal: what a stage runs before its fills sets to NaN every ghost cell of a block with several
+    // variables and several active axes, those at its edges and corners included, and no interior
+    // cell. Method: `assert_only_ghosts_invalidated` on each pair of active axes and on all three.
+    #[test]
+    fn the_ghost_cells_at_the_corners_are_set_to_nan() {
+        for cells in [[3, 4, 1], [3, 1, 4], [1, 4, 3], [3, 4, 5]] {
+            assert_only_ghosts_invalidated(cells);
+        }
+    }
+
+    // Goal: the fills of a stage write every ghost cell of a block with several active axes, those
+    // at its edges and corners included. Method: a step of PLM, with two ghost cells on each side.
+    // In a build with debug assertions each stage first sets them all to NaN, which the update does
+    // not touch, so after the step none is left.
+    #[test]
+    fn a_step_along_several_axes_fills_the_corners() {
+        for cells in [[3, 4, 1], [3, 1, 4], [1, 4, 3], [3, 4, 5]] {
+            let shape = Box3 { cells, velocity: [1.0, 0.5, 0.25] };
+            let initialised = shape.init::<SpreadPlm>(0.125, uneven, &[]);
+            let mut solver = initialised.expect("the run initialises");
+            let step = solver.step(8.0).expect("the step is taken");
+            assert!(step > 0.0, "{shape:?}: the step fills every ghost cell");
+            assert_eq!(non_finite_count(&solver), CellCount::new(0), "{shape:?}: no NaN is left");
+            ghosts_invalidate(&mut solver.state);
+            assert!(non_finite_count(&solver).value() > 0, "{shape:?}: the count sees a NaN");
+        }
+    }
+
+    // Goal: a system runs along at most as many axes at once as it states, and init names every
+    // active axis that makes too many, and the system. Method: linear advection, which states one,
+    // on two axes and on three; `Spread`, which states three, is accepted on them.
+    #[test]
+    fn more_active_axes_than_the_system_has_are_refused() {
+        let cases = [
+            ([4, 8, 1], "mesh.cells_x = 4 and mesh.cells_y = 8 make two axes active"),
+            (
+                [4, 8, 2],
+                "mesh.cells_x = 4, mesh.cells_y = 8 and mesh.cells_z = 2 make three axes active",
+            ),
+        ];
+        for (cells, start) in cases {
+            let shape = Box3 { cells, velocity: [1.0; 3] };
+            let refused = shape.init::<AdvectionDonorCellLlf>(0.25, uneven, &[]);
+            let error = refused.expect_err("linear advection runs along one axis");
+            assert_eq!(error.reason, InitReason::Configuration, "{}", error.message);
+            let expected = format!(
+                "{start}, but Advection runs along at most 1 at once; set the cells along the \
+                 others to 1"
+            );
+            assert_eq!(&*error.message, expected, "{shape:?}");
+            assert!(shape.init::<SpreadDonorCell>(0.25, uneven, &[]).is_ok(), "{shape:?}");
+        }
+    }
+
+    // Goal: with several active axes, the refusals of a mesh name the axis that is too short, or
+    // every axis of a block that is too large. Method: a second axis below the ghost width 3 of
+    // `SpreadWide`, and a block of 2¹⁶ × 2¹⁶ cells, whose values do not fit in `u32`.
+    #[test]
+    fn a_mesh_of_several_axes_is_refused_by_the_keys_at_fault() {
+        let shape = |cells| Box3 { cells, velocity: [1.0; 3] };
+        let short = shape([4, 2, 1]).init::<SpreadWide>(0.25, uneven, &[]);
+        let error = short.expect_err("two cells do not hold three ghost cells");
+        assert_eq!(error.reason, InitReason::Configuration, "{}", error.message);
+        let message = "mesh.cells_y = 2 is below the ghost width 3 of the reconstruction; use at \
+                       least 3 cells";
+        assert_eq!(&*error.message, message, "it names the short axis");
+        let direction = Direction::AlongX;
+        let large = Run { direction, cells: 65_536, speed: 1.0, courant: 0.25, end: 1.0 };
+        let refused = init_with::<SpreadDonorCell>(large, &[], &["mesh.cells_y=65536"]);
+        let error_large = refused.expect_err("the block does not fit in `u32`");
+        assert_eq!(error_large.reason, InitReason::Configuration, "{}", error_large.message);
+        let start = "mesh.cells_x = 65536 and mesh.cells_y = 65536 are too large: a block's values";
+        assert!(error_large.message.starts_with(start), "{}", error_large.message);
+    }
+
+    // Goal: along d axes the largest Courant number is the combination's limit over d, taken
+    // itself, and the next double above it is refused with a message that names the key, both
+    // limits and the axes. Along one axis `assert_courant_limit` holds the message.
+    #[test]
+    fn the_courant_limit_is_shared_by_the_active_axes() {
+        let cases = [
+            ([4, 4, 1], 2.0_f64, "mesh.cells_x and mesh.cells_y"),
+            ([4, 1, 4], 2.0, "mesh.cells_x and mesh.cells_z"),
+            ([4, 4, 4], 3.0, "mesh.cells_x, mesh.cells_y and mesh.cells_z"),
+        ];
+        for (cells, axes, keys) in cases {
+            let shape = Box3 { cells, velocity: [1.0; 3] };
+            let limit = 1.0 / axes;
+            assert!(
+                shape.init::<SpreadDonorCell>(limit, uneven, &[]).is_ok(),
+                "{shape:?}: ν = 1/d"
+            );
+            let above = limit.next_up();
+            let refused = shape.init::<SpreadDonorCell>(above, uneven, &[]);
+            let error = refused.expect_err("a Courant number above the limit is refused");
+            assert_eq!(error.reason, InitReason::Configuration, "{}", error.message);
+            let expected = format!(
+                "time.courant = {above} is above {limit}, the largest Courant number of the run's \
+                 combination of reconstruction, Riemann solver and integrator, 1, divided by the \
+                 {axes} axes that {keys} make active; set time.courant to at most {limit}"
+            );
+            assert_eq!(&*error.message, expected, "{shape:?}");
+        }
+    }
+
+    /// [`SpreadDonorCell`] with [`WideStencil`] as its reconstruction, which is never run.
+    #[derive(Debug)]
+    struct SpreadWide;
+
+    impl Combination for SpreadWide {
+        type Coordinates = Cartesian;
+        type Reconstruction = WideStencil;
+        type Riemann = LocalLaxFriedrichs;
+        type Source = NoSource;
+        type System = Spread;
+
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
+        /// M0's: the stencil is never run.
+        const COURANT_MAX: f64 = 1.0;
+        const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    /// PLM with the minmod limiter, LLF and SSP-RK2 over [`Spread`].
+    #[derive(Debug)]
+    struct SpreadPlm;
+
+    impl Combination for SpreadPlm {
+        type Coordinates = Cartesian;
+        type Reconstruction = Plm<Minmod>;
+        type Riemann = LocalLaxFriedrichs;
+        type Source = NoSource;
+        type System = Spread;
+
+        const BOUNDARIES: &'static [Boundary] = &[Boundary::Periodic];
+        /// That of PLM.
+        const COURANT_MAX: f64 = 0.5;
+        const INTEGRATOR: Table = SSP_RK2;
     }
 }

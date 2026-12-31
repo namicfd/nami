@@ -34,6 +34,9 @@
 //!
 //! # What is refused
 //!
+//! Several active axes are a configuration error that names the keys of their cells: the solver
+//! runs the Euler equations along up to three, but every profile here varies along one.
+//!
 //! A value that the problem cannot use is a configuration error that names its key: a γ outside its
 //! range, a jump outside the domain, a density or a pressure below [`STATE_MIN`], a magnitude above
 //! [`STATE_MAX`], and an amplitude `euler.wave_density` that leaves no positive density. Values
@@ -70,7 +73,7 @@ use crate::problem::{
 };
 use crate::time_loop::{
     InitError, InitReason, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z,
-    KEY_COURANT, KEY_END, KEY_RUN_DIRECTORY,
+    KEY_COURANT, KEY_END, KEY_RUN_DIRECTORY, one_axis_check,
 };
 
 /// A key of the problem that holds a number.
@@ -586,6 +589,7 @@ impl<C: Combination<System = Euler>> Problem for Chosen<C> {
     const SCHEMA: &'static [Key] = &SCHEMA;
 
     fn parameters(&self, config: &Config) -> Result<(EulerParameters, Profile), InitError> {
+        one_axis_check(config, Self::NAME)?;
         Ok((parameters_read(config)?, Profile::read(config)?))
     }
 
@@ -605,7 +609,7 @@ impl<C: Combination<System = Euler>> Problem for Chosen<C> {
         ];
         let mut active = axes.into_iter().filter(|(_, extent, _)| extent.interior.value() > 1);
         let (direction, extent, axis) = active.next().expect("an axis is active");
-        assert!(active.next().is_none(), "the solver checked that one axis is active");
+        assert!(active.next().is_none(), "`parameters` refuses several active axes");
         let state = block.state_mut();
         for cell in 0..extent.interior.value() {
             let average = settings.average(edges(axis, cell), *parameters);
@@ -736,6 +740,36 @@ mod tests {
         {
             let expected = 0.25 * below + 0.75 * above;
             assert_eq!(found.to_bits(), expected.to_bits(), "{found}, not {expected}");
+        }
+    }
+
+    // Goal: several active axes, which the solver takes for the Euler equations, are refused by
+    // the example as a configuration error that names the keys, for every profile, before
+    // `initial_conditions` asserts that one axis is active. Method: a second axis along y and along
+    // z, all three, and one axis alone, which is taken.
+    #[test]
+    fn a_second_active_axis_is_refused_by_name() {
+        let cases: [(&[&str], &str); 3] = [
+            (&["mesh.cells_y=8"], "mesh.cells_x = 4 and mesh.cells_y = 8 make two axes active"),
+            (&["mesh.cells_z=2"], "mesh.cells_x = 4 and mesh.cells_z = 2 make two axes active"),
+            (
+                &["mesh.cells_y=8", "mesh.cells_z=2"],
+                "mesh.cells_x = 4, mesh.cells_y = 8 and mesh.cells_z = 2 make three axes active",
+            ),
+        ];
+        for profile in ["shock tube", "wave", "shu-osher"] {
+            let set = format!("{}={profile:?}", KEY_PROFILE.name);
+            for (cells, start) in cases {
+                let overrides = [cells, &[set.as_str()]].concat();
+                let error = read(&overrides).expect_err("several axes are refused");
+                assert_eq!(error.reason, InitReason::Configuration, "{}", error.message);
+                let expected = format!(
+                    "{start}, but a profile of the example `euler` varies along at most 1 at once; \
+                     set the cells along the others to 1"
+                );
+                assert_eq!(&*error.message, expected, "{profile}");
+            }
+            assert!(read(&[&set]).is_ok(), "{profile}: one axis is taken");
         }
     }
 

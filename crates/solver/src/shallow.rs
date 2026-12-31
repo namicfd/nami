@@ -28,6 +28,9 @@
 //!
 //! # What is refused
 //!
+//! Two active axes are a configuration error that names the keys of their cells: the solver runs
+//! the shallow water equations along both x and y, but every profile here varies along one.
+//!
 //! A value that the problem cannot use is a configuration error that names its key: a gravity or a
 //! depth that is not positive or lies outside [[`STATE_MIN`], [`STATE_MAX`]], a velocity whose
 //! magnitude is above [`STATE_MAX`], and a jump outside the domain. Nothing raises a depth: a run
@@ -65,7 +68,7 @@ use crate::problem::{
 };
 use crate::time_loop::{
     InitError, InitReason, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z,
-    KEY_COURANT, KEY_END, KEY_RUN_DIRECTORY,
+    KEY_COURANT, KEY_END, KEY_RUN_DIRECTORY, one_axis_check,
 };
 
 /// A key of the problem that holds a number.
@@ -497,6 +500,7 @@ impl<C: Combination<System = ShallowWater>> Problem for Chosen<C> {
     const SCHEMA: &'static [Key] = &SCHEMA;
 
     fn parameters(&self, config: &Config) -> Result<(ShallowWaterParameters, Profile), InitError> {
+        one_axis_check(config, Self::NAME)?;
         Ok((parameters_read(config)?, Profile::read(config)?))
     }
 
@@ -516,7 +520,7 @@ impl<C: Combination<System = ShallowWater>> Problem for Chosen<C> {
         ];
         let mut active = axes.into_iter().filter(|(_, extent, _)| extent.interior.value() > 1);
         let (direction, extent, axis) = active.next().expect("an axis is active");
-        assert!(active.next().is_none(), "the solver checked that one axis is active");
+        assert!(active.next().is_none(), "`parameters` refuses several active axes");
         assert_ne!(direction, Direction::AlongZ, "the solver refuses an active z axis");
         let state = block.state_mut();
         for cell in 0..extent.interior.value() {
@@ -646,6 +650,28 @@ mod tests {
         {
             let found = values_of(profile.average(Edges { low, high }, parameters));
             assert_eq!(found.map(f64::to_bits), expected.map(f64::to_bits), "[{low}, {high})");
+        }
+    }
+
+    // Goal: two active axes, which the solver takes for the shallow water equations, are refused by
+    // the example as a configuration error that names the keys, for every profile, before
+    // `initial_conditions` asserts that one axis is active. One axis alone is taken.
+    #[test]
+    fn a_second_active_axis_is_refused_by_name() {
+        let profiles =
+            ["dam break", "lake over a bump", "lake over a step", "shear wave", "steady flow"];
+        for profile in profiles {
+            let set = format!("{}={profile:?}", KEY_PROFILE.name);
+            let error = read(&["mesh.cells_y=8", &set]).expect_err("two axes are refused");
+            assert_eq!(error.reason, InitReason::Configuration, "{}", error.message);
+            assert_eq!(
+                &*error.message,
+                "mesh.cells_x = 4 and mesh.cells_y = 8 make two axes active, but a profile of the \
+                 example `shallow` varies along at most 1 at once; set the cells along the others \
+                 to 1",
+                "{profile}",
+            );
+            assert!(read(&[&set]).is_ok(), "{profile}: one axis is taken");
         }
     }
 
