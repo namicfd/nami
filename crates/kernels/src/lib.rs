@@ -17,6 +17,7 @@ pub mod advection;
 pub mod burgers;
 pub mod coordinates;
 pub mod euler;
+pub mod exact_sum;
 pub mod integrator;
 pub mod limiter;
 pub mod math;
