@@ -10,7 +10,8 @@
   `apps/deny.toml`, and Enforcement, points 2 and 3): `just deny` runs only bans, licenses and
   sources on the apps; ADR-20261202-1021 (point 6, the walk's excluded
   directories): the root's `.bazel/`, Bazel's convenience links, is excluded too, and the
-  ratchet also excludes the root's `.claude/worktrees/`, where the worktrees' Bazel cache lives
+  ratchet also excludes the root's `.claude/worktrees/`, where the worktrees' Bazel cache lives;
+  tidy, and only tidy, excludes the root's `runs/`, where the examples' configurations write
 - Summary: Bazel builds and tests the workspace from `Cargo.toml` and `Cargo.lock`, with every
   download pinned by sha256 (a git dependency by its locked commit); `MODULE.bazel` and its lock
   are protected, a package's `BUILD.bazel` is one `cargo_package` call, cargo deny checks only bans,
@@ -21,6 +22,8 @@
 - Changed: 2026-12-23, #1178, ruled by the maintainer: the Summary, points 3 and 4 and their
   Enforcement, of the shared Bazel files only `MODULE.bazel` and its lock are protected
   (ADR-20261222-1353)
+- Changed: 2026-12-31, #1338, ruled by the maintainer: Amends and Consequences, tidy skips the
+  root's `runs/` too
 
 ## Context
 
@@ -175,6 +178,10 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   in the walked tree does not reach them. The ratchet also skips the root's `.claude/worktrees/`,
   which tidy skips with `.claude/`: the worktrees there are other checkouts, and `bazel/bazel.sh`
   puts their shared cache beside them. The ratchet still refuses anything git tracks in either.
+- **Tidy skips the root's `runs/`,** which git ignores: the configurations beside the solver's
+  examples write there, a directory for each output time, and nothing in it is source. So the
+  source rules read no file there, not even one that `git add -f` commits. The file-tree rules
+  still judge a committed one, and the ratchet and test integrity still read the directory.
 - **The judge does not run from where the head's build writes.** `bazel run //:ratchet` copies
   the base's xtask out of the output base before it builds the head's, and builds the head with
   no disk cache: Bazel's sandbox on the agents' machine does not isolate a PR's build scripts.
