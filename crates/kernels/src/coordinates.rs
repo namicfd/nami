@@ -1,8 +1,8 @@
-//! Coordinates: face areas, cell volumes and geometric source terms (ADR-0035, ADR-0037).
+//! Coordinates: face areas and cell volumes (ADR-0035, ADR-0037).
 //!
-//! The update in area/volume form is `ū_i ← ū_i − (Δt/V_i) Δ(A F)_i + Δt S_geom`, where
-//! `Δ(A F)_i = A_{i+½} F_{i+½} − A_{i−½} F_{i−½}`, with one sweep per direction for the flux
-//! terms (`crate::update`). That form is the default of [`Coordinates::flux_change`]. It uses
+//! The update in area/volume form is `ū_i ← ū_i − (Δt/V_i) Δ(A F)_i`, where
+//! `Δ(A F)_i = A_{i+½} F_{i+½} − A_{i−½} F_{i−½}`, with one sweep per direction
+//! (`crate::update`). That form is the default of [`Coordinates::flux_change`]. It uses
 //! only the ratios of a cell's face areas to its volume, so a coordinate system gives areas and
 //! volumes per unit of a cross-section across the sweep that is the same for every cell along
 //! it: for a sweep along x, divided by `Δy Δz`. Neighbours along the sweep then see the same
@@ -15,17 +15,15 @@
 //! `Δx`, the default form gives the same bits, since `1 × F` is exact. Only the physical
 //! `A = Δy Δz` and `V = Δx Δy Δz` would round differently.
 //!
-//! The geometric source term `S_geom` is the coordinates' part of the source phase
-//! (`docs/ARCHITECTURE.md`, § 4(c)): it acts on the conserved variables of an equation system,
-//! so it is generic over the system. Cartesian coordinates have none.
+//! Nothing here gives a geometric source term, which curvilinear coordinates need and Cartesian
+//! ones do not: M6 designs its interface (ADR-20261225-0807, point 8).
 
 use base::index::CellIndex;
 use base::rows::RowPosition;
 
-use crate::system::{Direction, EquationSystem};
+use crate::system::Direction;
 
-/// The geometry of a block that the update reads: face areas, cell volumes and the geometric
-/// source term.
+/// The geometry of a block that the update reads: face areas and cell volumes.
 ///
 /// Areas and volumes are given per unit of a cross-section across `direction` that does not
 /// change along it (see the module doc), so only their ratios have a meaning. Both are positive
@@ -93,20 +91,6 @@ pub trait Coordinates {
         debug_assert!(time_step_over_volume.is_finite(), "Δt/V must be finite: {cell:?}");
         change_by_volume(time_step_over_volume, source)
     }
-
-    /// The geometric source term `S_geom` of the system `E` in `cell`, for the state `primitive`
-    /// there in the global frame: the rate that the update adds as `Δt S_geom`. `None` where the
-    /// coordinates have no such term.
-    ///
-    /// The signature is provisional: only Cartesian coordinates implement it so far, and the
-    /// cylindrical and spherical sources (M6, ADR-0035) will likely need the momentum components
-    /// and the face fluxes as well.
-    fn geometric_source<E: EquationSystem>(
-        &self,
-        cell: CellPosition,
-        primitive: E::Primitive,
-        parameters: &E::Parameters,
-    ) -> Option<E::Conserved>;
 }
 
 /// The change that the fluxes or a source make to one cell's average, and whether the coordinates'
@@ -237,8 +221,8 @@ impl CellPosition {
     }
 }
 
-/// Cartesian coordinates on a uniform block: areas of exactly 1, volumes of exactly the spacing,
-/// and no geometric source term.
+/// Cartesian coordinates on a uniform block: areas of exactly 1 and volumes of exactly the
+/// spacing.
 ///
 /// Its flux change is written per direction as `(Δt/Δxₐ) (F_{i+½} − F_{i−½})`, the 1D form, as
 /// ADR-0042 (point 4) and `docs/ARCHITECTURE.md` (§ 4(b), § 7.4) ask, not as areas over a
@@ -288,16 +272,6 @@ impl Coordinates for Cartesian {
         debug_assert!(time_step_over_length.is_finite(), "Δt/Δx must be finite: {direction:?}");
         change_by_length(time_step_over_length, fluxes)
     }
-
-    /// None: Cartesian coordinates add no geometric source term.
-    fn geometric_source<E: EquationSystem>(
-        &self,
-        _cell: CellPosition,
-        _primitive: E::Primitive,
-        _parameters: &E::Parameters,
-    ) -> Option<E::Conserved> {
-        None
-    }
 }
 
 #[cfg(test)]
@@ -309,8 +283,7 @@ mod tests {
         Cartesian, CellFluxes, CellPosition, CellSource, Coordinates, all_positive_and_finite,
         change_by_areas, change_by_length, change_by_volume,
     };
-    use crate::advection::{Advection, AdvectionParameters, Scalar};
-    use crate::system::{Direction, EquationSystem};
+    use crate::system::Direction;
 
     fn position([along_x, along_y, along_z]: [u32; 3]) -> CellPosition {
         let row =
@@ -354,15 +327,6 @@ mod tests {
 
         fn cell_volume(&self, direction: Direction, cell: CellPosition) -> f64 {
             self.0.cell_volume(direction, cell)
-        }
-
-        fn geometric_source<E: EquationSystem>(
-            &self,
-            cell: CellPosition,
-            primitive: E::Primitive,
-            parameters: &E::Parameters,
-        ) -> Option<E::Conserved> {
-            self.0.geometric_source::<E>(cell, primitive, parameters)
         }
     }
 
@@ -480,17 +444,45 @@ mod tests {
         assert_eq!(length.change.to_bits(), expected_length.to_bits(), "Cartesian's change");
     }
 
-    // Goal: Cartesian coordinates add no geometric source term.
+    /// Coordinates that implement only what the trait asks for: the face on the low side of a cell
+    /// at position p along the sweep has area p + 1, and a cell has volume 2, 4 or 8 for a sweep
+    /// along x, y or z.
+    struct AreasAndVolumes;
+
+    impl Coordinates for AreasAndVolumes {
+        fn face_area(&self, direction: Direction, cell: CellPosition) -> f64 {
+            let positions = [cell.along_x, cell.row.along_y, cell.row.along_z];
+            let [along_normal, _, _] = direction.to_face_frame(positions);
+            f64::from(along_normal.value()) + 1.0
+        }
+
+        fn cell_volume(&self, direction: Direction, _cell: CellPosition) -> f64 {
+            let [volume, _, _] = direction.to_face_frame([2.0, 4.0, 8.0]);
+            volume
+        }
+    }
+
+    // Goal: face areas and cell volumes are all that coordinates have to give: the default
+    // `flux_change` and `source_change` follow from them. Method: the cell at (1, 2, 3), whose
+    // areas differ from face to face and from axis to axis, with fluxes 1 and 5, a source of 3 and
+    // Δt = ½, by hand. All values are small integers over powers of two, so they are exact:
+    // - x: areas 2 and 3, Δt/V = ¼: ¼ (3 · 5 − 2 · 1) = 3.25, and ¼ · 3 = 0.75;
+    // - y: areas 3 and 4, Δt/V = ⅛: ⅛ (4 · 5 − 3 · 1) = 2.125, and ⅛ · 3 = 0.375;
+    // - z: areas 4 and 5, Δt/V = 1/16: (5 · 5 − 4 · 1)/16 = 1.3125, and 3/16 = 0.1875.
     #[test]
-    fn cartesian_has_no_geometric_source() {
-        let coordinates = Cartesian::new([0.1, 0.3, 0.7]);
-        let parameters = AdvectionParameters { velocity: [1.0, 0.0, 0.0] };
-        let source = coordinates.geometric_source::<Advection>(
-            position([1, 2, 3]),
-            Scalar { value: 2.5 },
-            &parameters,
-        );
-        assert!(source.is_none(), "Cartesian has no geometric source: {source:?}");
+    fn coordinates_need_only_areas_and_volumes() {
+        let cell = position([1, 2, 3]);
+        let fluxes = CellFluxes { flux_low: 1.0, flux_high: 5.0, time_step: 0.5 };
+        let source = CellSource { source: 3.0, time_step: 0.5 };
+        let expected = [(3.25_f64, 0.75_f64), (2.125, 0.375), (1.3125, 0.1875)];
+        for (direction, (by_fluxes, by_source)) in Direction::ALL.into_iter().zip(expected) {
+            let from_fluxes = AreasAndVolumes.flux_change(direction, cell, fluxes);
+            assert_eq!(from_fluxes.change.to_bits(), by_fluxes.to_bits(), "fluxes, {direction:?}");
+            assert!(from_fluxes.checks_pass, "the areas and Δt/V are good, {direction:?}");
+            let from_source = AreasAndVolumes.source_change(direction, cell, source);
+            assert_eq!(from_source.change.to_bits(), by_source.to_bits(), "source, {direction:?}");
+            assert!(from_source.checks_pass, "Δt/V is good, {direction:?}");
+        }
     }
 
     // Goal: `next` steps one cell along the asked direction and leaves the other positions.

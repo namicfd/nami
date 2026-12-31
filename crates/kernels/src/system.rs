@@ -8,11 +8,16 @@
 //!
 //! The flux, the signal-speed bound and the wave-speed bounds take states and parameters in the
 //! **face frame**: the vector components are permuted so that the normal component comes
-//! first, followed by the two transverse components in cyclic order (for an x face y, z; for a
-//! y face z, x; for a z face x, y). `Direction` maps a vector from the global frame into a face
-//! frame and back. On a structured grid this is an exact permutation, so a problem rotated by a
+//! first. A vector of three components has its two transverse ones after it in cyclic order (for
+//! an x face y, z; for a y face z, x; for a z face x, y): `Direction` maps such a vector from the
+//! global frame into a face frame and back. Shallow water's vectors have two components, which a y
+//! face swaps. On a structured grid this is an exact permutation, so a problem rotated by a
 //! cyclic permutation of the axes gives the same bits (ADR-0037, point 3;
 //! `docs/ARCHITECTURE.md`, § 4(b) and § 7.4).
+//!
+//! The traits say what every system must do beyond their signatures (ADR-20261225-0807, point 3).
+//! `crates/kernels/tests/equation_systems.rs` checks it for each system, but for what its module
+//! doc lists.
 //!
 //! The functions of a system are called once per face or per cell in loops over a row, so their
 //! checks are `debug_assert!` (ADR-0004, ADR-0043). In every build they are backed by
@@ -69,9 +74,11 @@ impl Direction {
 /// A state or parameter set as seen in a face frame: every state and parameter type of a system
 /// implements it, and only its vector components change.
 ///
-/// An implementation permutes each of its vectors with [`Direction::to_face_frame`] and
-/// [`Direction::to_global_frame`], and leaves its scalars as they are, so both directions are
-/// exact and one undoes the other bitwise.
+/// An implementation puts the normal component of each of its vectors first and leaves its scalars
+/// as they are. It only moves values, so both ways are exact, and each undoes the other bit for
+/// bit. The number of components is the system's own (ADR-20261225-0807, point 4): vectors of three
+/// are permuted with [`Direction::to_face_frame`] and [`Direction::to_global_frame`], while shallow
+/// water's two are swapped for a y face, and a z face is refused.
 pub trait FaceFrame: Copy {
     /// The same quantity in the frame of a face normal to `direction`.
     #[must_use]
@@ -110,6 +117,11 @@ pub trait Zero {
 /// `Conserved` is also the type of a flux, so it has the component-wise arithmetic that a
 /// generic Riemann solver needs: sums and differences of states and fluxes, and scaling by a
 /// speed or a time step.
+///
+/// The two conversions undo each other up to rounding, and they give the same bits in every frame:
+/// a state converted in the global frame and then moved to a face frame has the bits of the state
+/// moved first. Without that a rotated problem would not keep its bits (ADR-20261225-0807,
+/// point 3).
 pub trait EquationSystem {
     /// The conserved variables U, whose cell averages the update advances.
     type Conserved: FaceFrame
@@ -192,6 +204,9 @@ impl SignalSpeeds {
 /// Bounds on the Riemann fan of a system, for generic solvers such as LLF and HLLE (ADR-0037,
 /// point 2), and the signed range of one state's signal speeds, which a solver checks them
 /// against.
+///
+/// Between equal states the generic solvers must give the system's
+/// [`EquationSystem::flux_physical`], up to rounding (ADR-20261225-0807, point 3).
 pub trait WaveSpeedBounds: EquationSystem {
     /// Speeds that bound every wave of the Riemann problem between `left` and `right` along the
     /// face normal: `lower` is at most, and `upper` at least, every signed signal speed of the
@@ -199,6 +214,10 @@ pub trait WaveSpeedBounds: EquationSystem {
     /// most each one's `lower`, and `upper` at least each one's `upper`. They are finite, or
     /// [`SignalSpeeds::UNBOUNDED`] where the system knows no finite bounds.
     /// The states and parameters are in the face frame.
+    ///
+    /// That the bounds hold every wave is a proof that each system owes (ADR-0036, point 2). No
+    /// check of a solver shows it: LLF and HLLE compare the bounds with the two states alone
+    /// (`crate::riemann`, The checks on the fan).
     fn signal_speeds(
         left: Self::Primitive,
         right: Self::Primitive,
@@ -207,7 +226,8 @@ pub trait WaveSpeedBounds: EquationSystem {
 
     /// The signed range of the signal speeds of one state along the face normal: its slowest
     /// signal speed, such as u − c for gas dynamics, and its fastest, such as u + c. The state
-    /// and parameters are in the face frame, and `lower` is at most `upper`.
+    /// and parameters are in the face frame. `lower` is at most `upper`, and both lie within
+    /// [`EquationSystem::signal_speed_max`] of 0.
     ///
     /// A Riemann solver checks that its fan holds both sides' ranges, which catches a fan that
     /// is too narrow on one side only, as a check against [`EquationSystem::signal_speed_max`],
@@ -240,7 +260,8 @@ pub trait AdmissibleStates: EquationSystem {
     fn is_admissible(primitive: Self::Primitive, parameters: &Self::Parameters) -> bool;
 
     /// The first variable that makes the conserved state inadmissible, or `None` if the state is
-    /// admissible.
+    /// admissible: [`EquationSystem::primitive_from_conserved`] then gives an admissible primitive
+    /// state.
     ///
     /// It is for a check that reports a wrong state as an error instead of stopping at it, as
     /// [`EquationSystem::primitive_from_conserved`] does in a checked build.

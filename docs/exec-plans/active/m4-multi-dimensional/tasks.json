@@ -28,7 +28,7 @@
       "acceptance": [
         "kernels::coordinates::tests::coordinates_need_only_areas_and_volumes"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m4-morton-keys",

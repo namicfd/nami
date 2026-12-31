@@ -6,8 +6,10 @@
   equation of state has no trait, a `SourceTerm` belongs to a sweep, and `Coordinates` has no
   geometric source before M6; point 3: shallow water has two vector components)
 - Summary: The review of the equation-system traits across advection, Burgers, Euler and shallow
-  water. The traits stay as they are, but for `Coordinates::geometric_source`, which goes until M6
-  designs it. Frozen means that a pull request which changes a listed trait edits this ADR.
+  water. The traits stay as they are, but for `Coordinates::geometric_source`, which is gone until
+  M6 designs it. Frozen means that a pull request which changes a listed trait edits this ADR.
+- Changed: 2026-12-31, #1336, ruled by the maintainer: the Summary, the Context, points 2, 8 and 11
+  and Alternatives, `Coordinates::geometric_source` is gone and leaves the list
 
 ## Context
 
@@ -22,7 +24,7 @@ No system needed a special case in the solver beyond its names and its `Variable
 states onto a block's rows and list the directions it runs along.
 
 What did not fit at once is small: shallow water's vectors have two components, its bed is a
-constant that travels as a variable, and only tests call `Coordinates::geometric_source`.
+constant that travels as a variable, and only tests called `Coordinates::geometric_source`.
 
 **Facts and judgements.** What is said below about today's code was read in it. What is said about
 MHD, gravity and curvilinear coordinates is a judgement: no code for them exists.
@@ -56,10 +58,9 @@ freeze covers (point 1), where the bed lives (point 5), what `SourceTerm` is for
    | `system::AdmissibleStates` | which states are physical, and the variable at fault | stays, apart |
    | `riemann::RiemannSolver<E>` | one flux per face, with the flag of its checks | stays |
    | `source::SourceTerm<E>` | the source of a cell in one sweep, with its flag | stays, narrow |
-   | `coordinates::Coordinates::geometric_source` | only tests call it, a provisional signature | goes |
 
-   `Reconstruction`, the integrators and the rest of `Coordinates` know no equation system, so
-   they are not in this review.
+   `Reconstruction`, the integrators and `Coordinates` know no equation system, so they are not on
+   the list.
 
 3. **What every system must do,** beyond the signatures:
    - the conversions undo each other up to rounding, and a conserved state that
@@ -102,8 +103,8 @@ freeze covers (point 1), where the bed lives (point 5), what `SourceTerm` is for
    - A system in curvilinear coordinates whose source balances a pressure needs the face areas too.
      No plan has one.
 
-8. **`Coordinates::geometric_source` goes.** Only tests call it, its one implementation outside
-   them returns `None`, and its own documentation expects another signature. Curvilinear
+8. **`Coordinates::geometric_source` is gone.** Only tests called it, its one implementation
+   outside them returned `None`, and its own documentation expected another signature. Curvilinear
    coordinates keep their geometric source (ADR-0035, point 1): M6's plan designs the interface and
    adds it here.
 
@@ -123,10 +124,10 @@ freeze covers (point 1), where the bed lives (point 5), what `SourceTerm` is for
       review looked for none for MHD. M5's plan has to name one, or put the obligation of point 3 to
       the maintainer.
 
-11. **One small task follows,** `geometric-source-removal` in M4's plan, and no other waits for it:
-    `geometric_source` goes, with its test and the implementations in tests; `FaceFrame`'s
-    documentation stops saying that every implementation uses `Direction`'s permutation of three
-    components; and the traits' documentation states what point 3 adds to it.
+11. **One small task followed,** `geometric-source-removal` in M4's plan. It removed
+    `geometric_source`, with its test and the implementations in tests. `FaceFrame`'s documentation
+    no longer says that every implementation uses `Direction`'s permutation of three components, and
+    the traits' documentation states what point 3 adds to it.
 
 ## Enforcement
 
@@ -165,7 +166,8 @@ freeze covers (point 1), where the bed lives (point 5), what `SourceTerm` is for
   tables have no stage times, and the sum over sweeps stays wrong for a density.
 - **For point 8, keep `geometric_source` as a placeholder outside the freeze.** Not chosen. It costs
   nothing today, and removing it deletes a test, which needs the `changes-tests` label. But every
-  implementation of `Coordinates` has to write a method that nobody calls, and M6 would replace it.
+  implementation of `Coordinates` would have to write a method that nobody calls, and M6 would
+  replace it.
 - **Merge `AdmissibleStates` into `EquationSystem`,** since all four systems implement both.
   Rejected. It saves a trait bound. But a generic solver would ask for more than it uses.
 - **Derive `signal_speed_max` from `signal_range`,** whose larger magnitude it is in all four
