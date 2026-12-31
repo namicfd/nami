@@ -14,4 +14,5 @@ cargo_package(
         "tests/fixtures/000000.ndf/data-002",
         "tests/fixtures/000000.ndf/index.toml",
     ],
+    workspace_deps = ["//crates/base"],
 )
