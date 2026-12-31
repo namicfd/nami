@@ -181,7 +181,9 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 - **Tidy skips the root's `runs/`,** which git ignores: the configurations beside the solver's
   examples write there, a directory for each output time, and nothing in it is source. So the
   source rules read no file there, not even one that `git add -f` commits. The file-tree rules
-  still judge a committed one, and the ratchet and test integrity still read the directory.
+  judge a committed one only in a plain `cargo xtask tidy` in a git checkout. The gate, whose
+  copy of the checkout leaves `runs/` out, judges none there, as with `target/`. The ratchet and
+  test integrity still read the directory.
 - **The judge does not run from where the head's build writes.** `bazel run //:ratchet` copies
   the base's xtask out of the output base before it builds the head's, and builds the head with
   no disk cache: Bazel's sandbox on the agents' machine does not isolate a PR's build scripts.
