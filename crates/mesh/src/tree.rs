@@ -568,7 +568,8 @@ mod tests {
     // Goal: the neighbour across a face is the block whose cells touch the face, through the
     // domain's opposite face when it is periodic, and there is none across the face of a bounded
     // one. Method: for each block and face, a search over the first cells of all blocks, which
-    // uses no key; in 1D, 2D and 3D, with numbers of blocks that are not powers of two.
+    // `the_blocks_cover_the_domain_once_in_morton_order` checks, without a step of a key or a
+    // search by key; in 1D, 2D and 3D, with numbers of blocks that are not powers of two.
     #[test]
     fn neighbours_match_a_search_over_every_block() {
         let shapes = [
