@@ -63,7 +63,8 @@ nami is built, tested and linted on Linux x86_64. It also builds and runs on App
 which `bazel/bazel.sh` and `MODULE.bazel` keep the pins that a build needs. **Nothing is tested
 there** (ADR-20261231-1643): no job builds on a Mac, so nobody notices when a change or an update
 breaks the build, an app or a test there, until someone runs it. The tests, the lints and cargo deny
-run on Linux only; on a Mac their wrappers refuse to start. A Mac runs programs with
+run on Linux only: on a Mac the tests and cargo deny refuse to build or to start, and the lints are
+unsupported, with nothing that refuses them. A Mac runs programs with
 `bazel/bazel.sh run --config=release <target>`, as the root `README.md` shows. No other platform is
 supported. That output bits are the same on ARM is checked nightly on Linux aarch64, through cargo
 (The determinism hash, below).
