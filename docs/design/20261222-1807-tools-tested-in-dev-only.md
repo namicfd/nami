@@ -8,6 +8,8 @@
 - Changed: 2026-12-25, #1283, ruled by the maintainer: the Summary, points 1 and 3 and new point
   4, Enforcement and Consequences: the part `test-checked` is gone, and the macOS job runs the
   product's tests only, by the ruling of 2026-12-24
+- Changed: 2026-12-25, #1306, ruled by the maintainer: Consequences, the dylint lints now run on
+  `taskui` and `viewer`, so the items of theirs that only macOS compiles go unlinted
 - Changed: 2026-12-31, #1344, ruled by the maintainer: title, Summary, Context,
   point 4, Enforcement and Consequences: no job runs on macOS (ADR-20261231-1643)
 

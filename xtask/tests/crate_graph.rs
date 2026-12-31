@@ -19,7 +19,7 @@
 //! crate at all, so that an xtask edit does not rebuild the GUI app (ADR-20261207-0532). Each
 //! package's `BUILD.bazel` lists exactly its path dependencies, so that Bazel does not keep a
 //! dependency that Cargo.toml dropped. And `cargo xtask dylint` selects the packages of `crates/`
-//! and `apps/` that its nightly can build, and no tool (ADR-20261223-0701).
+//! and `apps/`, and no tool (ADR-20261223-0701).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -267,8 +267,8 @@ fn names_under(text: &str, directory: &str) -> Vec<String> {
         .collect()
 }
 
-// Goal: `cargo xtask dylint` lints every package of the product, `crates/` and `apps/`, but
-// `taskui` and `viewer`, and no other package (ADR-20261223-0701). Method: of the workspace's
+// Goal: `cargo xtask dylint` lints every package of the product, `crates/` and `apps/`, and no
+// other package (ADR-20261223-0701). Method: of the workspace's
 // packages, those that its arguments do not exclude are the ones that cargo selects, and with
 // `--no-deps` only a selected package is linted, whatever depends on it. They are compared with
 // the packages whose manifest lies in the two directories.
@@ -283,7 +283,7 @@ fn dylint_lints_the_product_and_nothing_else() {
     let mut product: BTreeSet<String> = names_under(&text, "crates").into_iter().collect();
     product.extend(names_under(&text, "apps"));
     for gui in ["taskui", "viewer"] {
-        assert!(product.remove(gui), "`{gui}` is an app, which the lints' nightly cannot build");
+        assert!(product.contains(gui), "`{gui}` is an app that is linted: {product:?}");
     }
     assert!(product.contains("kernels"), "a crate of the product: {product:?}");
     assert!(product.contains("viewer-core"), "an app that is linted: {product:?}");

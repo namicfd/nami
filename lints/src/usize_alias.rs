@@ -61,6 +61,8 @@ use rustc_lint::{LateContext, Lint};
 use rustc_middle::ty::{self, Ty};
 use rustc_span::Span;
 
+use crate::solver;
+
 /// Reports `usize` in the signature of a free function that is visible outside its module.
 pub fn check_item(context: &LateContext<'_>, lint: &'static Lint, item: &Item<'_>) {
     if let ItemKind::Fn { sig, .. } = item.kind {
@@ -190,10 +192,9 @@ fn is_index_path(module: &[&str]) -> bool {
 /// resolved. A constant in the type, such as an array's length, is skipped with its own type.
 fn holds_usize<'tcx>(context: &LateContext<'tcx>, candidate: Ty<'tcx>) -> bool {
     // A type that does not normalize is read as written: the compiler reports its error.
-    let resolved = context
-        .tcx
-        .try_normalize_erasing_regions(context.typing_env(), ty::Unnormalized::new_wip(candidate))
-        .unwrap_or(candidate);
+    let written = ty::Unnormalized::new_wip(candidate);
+    let resolved =
+        solver::normalize(context.tcx, context.typing_env(), written).unwrap_or(candidate);
     let mut walker = resolved.walk();
     while let Some(argument) = walker.next() {
         if argument.as_const().is_some() {

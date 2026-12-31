@@ -216,9 +216,15 @@ impl BoardView {
             return;
         }
         self.reading = true;
-        let mut read =
-            context.background_spawn(future::poll_fn(move |_| Poll::Ready(source.read())));
-        let receiving = context.spawn(|view: WeakEntity<Self>, app: &mut AsyncApp| {
+        let read = context.background_spawn(future::poll_fn(move |_| Poll::Ready(source.read())));
+        context.spawn(Self::receiving(read)).detach();
+    }
+
+    /// What waits for `read` and then has the view draw what it found.
+    fn receiving(
+        mut read: Task<Result<model::Board>>,
+    ) -> impl AsyncFnOnce(WeakEntity<Self>, &mut AsyncApp) + 'static {
+        |view: WeakEntity<Self>, app: &mut AsyncApp| {
             let mut updates = app.clone();
             future::poll_fn(move |waiting| {
                 let found = ready!(Pin::new(&mut read).poll(waiting));
@@ -227,8 +233,7 @@ impl BoardView {
                 shown.unwrap_or(());
                 Poll::Ready(())
             })
-        });
-        receiving.detach();
+        }
     }
 
     /// Draws the board that a refresh `found`, or why it found none.
@@ -400,6 +405,15 @@ struct Pen {
     zoom: f32,
 }
 
+/// A level or upright part of an edge, between two of its corners.
+#[derive(Debug, Clone, Copy)]
+struct Stretch {
+    /// The corner whose turn is drawn.
+    corner: Spot,
+    /// The other end.
+    other: Spot,
+}
+
 impl Pen {
     /// `element` with its text; `None` for an edge, which [`Pen::lines`] draws.
     fn drawn(self, element: &Element) -> Option<Div> {
@@ -512,16 +526,17 @@ impl Pen {
         let mut path = PathBuilder::stroke(px(width));
         path.move_to(end(*first));
         for [before, corner, after] in route.array_windows() {
-            path.line_to(self.towards(*corner, *before));
-            path.curve_to(self.towards(*corner, *after), end(*corner));
+            path.line_to(self.towards(Stretch { corner: *corner, other: *before }));
+            path.curve_to(self.towards(Stretch { corner: *corner, other: *after }), end(*corner));
         }
         path.line_to(end(*last));
         path
     }
 
-    /// The point where the turn at `corner` meets its stretch to `other`: a turn takes at most
+    /// The point where the turn at the stretch's `corner` meets the stretch: a turn takes at most
     /// half of a stretch, so that two never overlap.
-    fn towards(self, corner: Spot, other: Spot) -> gpui::Point<Pixels> {
+    fn towards(self, stretch: Stretch) -> gpui::Point<Pixels> {
+        let Stretch { corner, other } = stretch;
         let reach = TURN * self.zoom;
         assert!(reach > 0.0, "a turn is round");
         let part = |from: i16, into: i16| {
@@ -605,14 +620,24 @@ mod tests {
 
     use super::{BoardView, CARD, STILL_READING};
     use crate::app::{self, Scope, testing};
-    use crate::board::{self, Board, Rect};
+    use crate::board::{self, Board, CardPlace, Rect};
     use crate::headless::{SceneWindow, Shot, WINDOW, headless_app, render};
     use crate::live::{PERIOD, Source};
     use crate::model;
     use crate::scene::Area;
 
-    /// The colour, as `0x00RRGGBB`, of the device pixel at the logical point `(left, top)`.
-    fn colour_at(shot: &Shot, left: u16, top: u16) -> u32 {
+    /// A point of the window, in whole logical pixels from its top left corner.
+    #[derive(Debug, Clone, Copy)]
+    struct Pixel {
+        /// The distance from the window's left edge.
+        left: u16,
+        /// The distance from the window's top edge.
+        top: u16,
+    }
+
+    /// The colour, as `0x00RRGGBB`, of the device pixel at the logical point `pixel`.
+    fn colour_at(shot: &Shot, pixel: Pixel) -> u32 {
+        let Pixel { left, top } = pixel;
         let origin = point(px(f32::from(left)), px(f32::from(top)));
         let device = Bounds::new(origin, size(px(1.0), px(1.0))).to_device_pixels(shot.scale);
         let column = u32::try_from(device.origin.x.0).expect("a point right of the window's edge");
@@ -632,7 +657,11 @@ mod tests {
     fn cards_are_drawn_in_their_colours() {
         let fixed = board::fixed();
         let shot = render(&fixed, WINDOW).expect("the board renders (see headless.rs's tests)");
-        assert_eq!(colour_at(&shot, 2, 2), 0x000D_1017, "the window's background");
+        assert_eq!(
+            colour_at(&shot, Pixel { left: 2, top: 2 }),
+            0x000D_1017,
+            "the window's background"
+        );
         let mut edges = Vec::new();
         for (lane, index) in fixed.lanes.iter().zip(0_u16..) {
             for (card, row) in lane.cards.iter().zip(0_u16..) {
@@ -644,11 +673,16 @@ mod tests {
                     "blocked" => 0x004A_5568,
                     other => unreachable!("a card's state is one of four, not {other}"),
                 };
-                let rect = Board::card(index, row);
+                let rect = Board::card(CardPlace { lane: index, row });
                 assert_eq!(rect.height, 48, "a card is 48 pixels high");
                 let middle = rect.top + 24;
-                assert_eq!(colour_at(&shot, rect.left + 1, middle), edge, "a {state} card's edge");
-                let inside = colour_at(&shot, rect.left + rect.width - 16, middle);
+                assert_eq!(
+                    colour_at(&shot, Pixel { left: rect.left + 1, top: middle }),
+                    edge,
+                    "a {state} card's edge"
+                );
+                let inside =
+                    colour_at(&shot, Pixel { left: rect.left + rect.width - 16, top: middle });
                 assert_eq!(inside, 0x001F_2430, "a {state} card's background");
                 edges.push(edge);
             }
@@ -669,17 +703,49 @@ mod tests {
         let (card, background) = (0x001F_2430, 0x000D_1017);
         for (lane, index) in fixed.lanes.iter().zip(0_u16..) {
             for (_, row) in lane.cards.iter().zip(0_u16..) {
-                let rect = Board::card(index, row);
+                let rect = Board::card(CardPlace { lane: index, row });
                 let (right, bottom) = (rect.left + rect.width, rect.top + rect.height);
                 let (column, middle) = (right - 16, rect.top + 24);
-                assert_ne!(colour_at(&shot, rect.left, middle), background, "{rect:?}: left");
-                assert_eq!(colour_at(&shot, rect.left - 1, middle), background, "{rect:?}");
-                assert_eq!(colour_at(&shot, right - 1, middle), card, "{rect:?}: right");
-                assert_eq!(colour_at(&shot, right, middle), background, "{rect:?}: right");
-                assert_eq!(colour_at(&shot, column, rect.top), card, "{rect:?}: top");
-                assert_eq!(colour_at(&shot, column, rect.top - 1), background, "{rect:?}: top");
-                assert_eq!(colour_at(&shot, column, bottom - 1), card, "{rect:?}: bottom");
-                assert_eq!(colour_at(&shot, column, bottom), background, "{rect:?}: bottom");
+                assert_ne!(
+                    colour_at(&shot, Pixel { left: rect.left, top: middle }),
+                    background,
+                    "{rect:?}: left"
+                );
+                assert_eq!(
+                    colour_at(&shot, Pixel { left: rect.left - 1, top: middle }),
+                    background,
+                    "{rect:?}"
+                );
+                assert_eq!(
+                    colour_at(&shot, Pixel { left: right - 1, top: middle }),
+                    card,
+                    "{rect:?}: right"
+                );
+                assert_eq!(
+                    colour_at(&shot, Pixel { left: right, top: middle }),
+                    background,
+                    "{rect:?}: right"
+                );
+                assert_eq!(
+                    colour_at(&shot, Pixel { left: column, top: rect.top }),
+                    card,
+                    "{rect:?}: top"
+                );
+                assert_eq!(
+                    colour_at(&shot, Pixel { left: column, top: rect.top - 1 }),
+                    background,
+                    "{rect:?}: top"
+                );
+                assert_eq!(
+                    colour_at(&shot, Pixel { left: column, top: bottom - 1 }),
+                    card,
+                    "{rect:?}: bottom"
+                );
+                assert_eq!(
+                    colour_at(&shot, Pixel { left: column, top: bottom }),
+                    background,
+                    "{rect:?}: bottom"
+                );
             }
         }
     }
@@ -690,7 +756,7 @@ mod tests {
         assert!(rect.height > 0, "an area is not empty: {rect:?}");
         let rows = rect.top..rect.top + rect.height;
         rows.flat_map(|top| (rect.left..rect.left + rect.width).map(move |left| (left, top)))
-            .filter(|&(left, top)| colour_at(shot, left, top) == colour)
+            .filter(|&(left, top)| colour_at(shot, Pixel { left, top }) == colour)
             .count()
     }
 
@@ -708,7 +774,7 @@ mod tests {
             let heading = Board::heading(index);
             assert!(pixels_of(&shot, heading, label) > 0, "{}'s heading", lane.plan);
             for (card, row) in lane.cards.iter().zip(0_u16..) {
-                let area = Board::card(index, row);
+                let area = Board::card(CardPlace { lane: index, row });
                 assert_eq!(area.height, 48, "a card is 48 pixels high");
                 let top = Rect { height: 24, ..area };
                 let bottom = Rect { top: area.top + 24, height: 24, ..area };
@@ -722,7 +788,7 @@ mod tests {
     /// the last one. Text is what has more blue than halfway: the dark theme's text has, and its
     /// backgrounds and a done card's edge have not.
     fn text_columns(shot: &Shot, rect: Rect) -> (u16, u16) {
-        let blue = |left: u16, top: u16| colour_at(shot, left, top).to_be_bytes()[3];
+        let blue = |left: u16, top: u16| colour_at(shot, Pixel { left, top }).to_be_bytes()[3];
         let inked = |column: &u16| {
             (rect.top..rect.top + rect.height).any(|top| blue(rect.left + column, top) >= 0x80)
         };
@@ -753,10 +819,12 @@ mod tests {
         let label = columns(Rect { height: half, ..card });
         let note = columns(Rect { top: card.top + half, height: half, ..card });
         let right = card.left + card.width - 1;
-        let edge = (0..card.width)
-            .find(|column| colour_at(&shot, card.left + column, card.top + half) != 0x002F_7D4F);
-        let corner =
-            (0..card.width).find(|column| colour_at(&shot, right - column, card.top) == CARD);
+        let edge = (0..card.width).find(|column| {
+            colour_at(&shot, Pixel { left: card.left + column, top: card.top + half })
+                != 0x002F_7D4F
+        });
+        let corner = (0..card.width)
+            .find(|column| colour_at(&shot, Pixel { left: right - column, top: card.top }) == CARD);
         [
             ("the heading's width", width(columns(heading))),
             ("the task ID's width", width(label)),

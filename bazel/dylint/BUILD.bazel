@@ -4,7 +4,7 @@ load("//bazel:cargo_package.bzl", "all_files")
 
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 
-# What dylint_driver's build script writes for nightly-2026-08-20 (MODULE.bazel).
+# What dylint_driver's build script writes for nightly-2026-10-15 (MODULE.bazel).
 exports_files(["out_dir/extra_symbols.rs"], visibility = ["//visibility:public"])
 
 rust_binary(

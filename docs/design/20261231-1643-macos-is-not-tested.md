@@ -54,7 +54,8 @@ on a GitHub Linux ARM runner".
 
 - **A loosening: nobody notices when a change or an update breaks the build, an app or a test on a
   Mac.** Whoever builds there finds it. That includes a warning in the code that only macOS
-  compiles, which clippy no longer sees, and the headless render through Metal.
+  compiles, which clippy no longer sees, and the headless render through Metal. The dylint lints,
+  which run on `taskui` and `viewer` since #1306, never saw that code either: they run on Linux.
 - **A loosening: the product's tests run on no ARM machine.** The determinism hash does, on the
   canonical problem set. Code that the set does not run is compared on x86_64 only.
 - **A difference between the platforms shows a night after its merge,** where the macOS job could
