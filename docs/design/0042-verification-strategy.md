@@ -16,6 +16,9 @@
   water's source term ([question 2 of the M3 plan](https://github.com/namicfd/nami/pull/1235#issuecomment-8025869016));
   point 4, shallow water is rotated between x and y only
   ([question 8](https://github.com/namicfd/nami/pull/1235#issuecomment-8034522267))
+- Changed: 2026-12-31, #1327, ruled by the maintainer: point 4, which rotations are bitwise, and the
+  embedding compares the steps of both runs, where the test fixed Δt
+  ([question 3 of the M4 plan](https://github.com/namicfd/nami/pull/1296#issuecomment-8061523605))
 
 ## Context
 
@@ -53,12 +56,15 @@ ADR-0001 rules out a crate. The closed PR #4 proposed Rust constants instead (it
    PR regenerates it.
 4. **The architecture's bitwise tests:**
    - 1D embedded in 3D, on a Cartesian grid uniform in y and z. It holds only if both runs use
-     the same Δt (the 3D CFL condition also sees the transverse directions, so the test fixes
-     Δt) and the Cartesian update is written per direction as (Δt/Δxₐ) times the flux
-     difference, so that it reduces exactly to the 1D form. This covers cell-centred schemes.
+     the same Δt (the 3D CFL condition also sees the transverse directions, so the test compares
+     the steps of both runs) and the Cartesian update is written per direction as (Δt/Δxₐ) times
+     the flux difference, so that it reduces exactly to the 1D form. This covers cell-centred
+     schemes.
      With constrained transport (M5), By and Bz come from corner electric fields that average
      face fields, and that average does not round to the 1D field;
-   - rotation along x, y and z, by a cyclic permutation of the axes. It holds for cell-centred
+   - rotation by a cyclic permutation of the axes, for exactly these: every 1D problem along each
+     axis, and a 2D problem from (x, y) to (y, z). In (z, x) a 2D problem differs by round-off,
+     since the update adds the axes' differences in the order x, y, z. It holds for cell-centred
      schemes only if the face frame orders the transverse components cyclically (for a y face:
      z, then x) and cell-level norms such as |v|² and |B|² add their squared components in an
      order that no permutation changes, such as smallest first. Shallow water is rotated between

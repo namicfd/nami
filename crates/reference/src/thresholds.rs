@@ -33,7 +33,12 @@
 //! `SHALLOW_WATER_SIMPLE_WAVE_*` and `SHALLOW_WATER_SHEAR_*` those on the smooth waves over a flat
 //! bed (`crate::shallow_water::smooth`). `SHALLOW_WATER_STEADY_*`, `SHALLOW_WATER_SLOPE_*` and
 //! `SHALLOW_WATER_WINDOW_SHARE` serve the self-tests of the two solutions over a bed that is not
-//! flat.
+//! flat. The `MULTI_AXIS_*` constants serve M4's runs of the Euler and the shallow water equations
+//! with several active axes (`crate::multi_axis`; the M4 plan, Checks). Such a run is held to 1D's
+//! constants too. Those of the signal speeds bound the speed along one axis, whichever it is; that
+//! of the step rule holds for the least step over the axes, since a minimum does not round; and
+//! that of the bed counts the combinations of registers, which are the same. Of PLM's conservation
+//! and of the lake at rest the docs of the `MULTI_AXIS_*` constants and of the lake's say it.
 //!
 //! Notation: ε is `f64::EPSILON` (2⁻⁵²) and u = ε/2 is the unit round-off, the largest relative
 //! error of one rounding. ν is the Courant number, t the end time. FVM is R. J. `LeVeque`'s
@@ -872,9 +877,79 @@ pub const SHALLOW_WATER_BED_ROUNDING: f64 = 2.0 * f64::EPSILON;
 /// assumption. With it SSP-RK2 stays below 21.3 n + 2.4 ≤ 24 n and SSP-RK3 below 26.4 n + 2.4 ≤ 36
 /// n. A run that breaks it may fail a correct scheme; no flaw passes by it.
 ///
+/// **Several active axes.** The lake over a hill (`crate::multi_axis`) is held to d times this for
+/// d active axes, on the check's grids of 32 × 16 and 32 × 64 cells and at the Courant number
+/// [`MULTI_AXIS_COURANT_SHARE`] of the limit: 9/20 for donor cell and 9/40 for PLM with d = 2. At
+/// rest the difference and the source along an axis change h and the momentum along that axis
+/// alone. So one step adds the above to e once per axis, 2 (1 + ν) for donor cell and 2 (1 + 3.6ν)
+/// and the registers' for PLM, and to each momentum what it adds in 1D, 10ν or 17.2ν. Built up by
+/// donor cell's step linearised about the lake, as above, these are at most 17.7 per step for donor
+/// cell, 18.5 for SSP-RK2 and 24.4 for SSP-RK3, largest on 32 × 64 over the bump under its lower
+/// level, for as many steps as the runs take. The rounding of the initial depth grows to at most
+/// 2.8, and the check's own sum adds 1. So donor cell stays below 21.5 n ≤ 24 n, and PLM, with the
+/// 3/2 assumed above, below 31.6 n ≤ 48 n and 40.4 n ≤ 72 n. Those figures were computed once:
+/// `m4_margins_match_their_derivations` recomputes them on 16 × 16 cells, where they are 12.6, 12.9
+/// and 16.8. **It is derived for these grids only.** In 1D the build-up levels off as the cells
+/// grow in number, and on these grids it does not: computed once on 64 × 64, donor cell's is 21.3,
+/// and with the rest, which is no smaller there than 3.8, that is above 24 n at n = 1.
+///
 /// A centred source without the hydrostatic step gives |hu|/√g = 0.016 at N = 64 (the M3 plan,
 /// Checks), more than 10¹⁰ times this bound after 200 stages.
 pub const SHALLOW_WATER_LAKE_ROUNDING: f64 = 6.0 * f64::EPSILON;
+
+/// The share of a row's Courant limit at which its runs with several active axes step.
+///
+/// The limit for d active axes is the row's own over d
+/// ([`Row::courant_limit_for`](crate::combinations::Row::courant_limit_for)). 9/10 of it is ν =
+/// 9/20 for donor cell and 9/40 for PLM with two active axes, and 3/10 and 3/20 with three, so dν
+/// is 9/10 or 9/20. It lies below the limit, so that no round-off in the step passes it, and as
+/// near to it as 1D's [`COURANT_NUMBER`] lies to PLM's ½. The conservation constants of several
+/// axes count on it: at the whole limit PLM's roundings for Euler would pass
+/// [`CONSERVATION_CONSTANT_EULER_PLM_STAGE`].
+pub const MULTI_AXIS_COURANT_SHARE: f64 = 0.9;
+
+/// The conservation constant of one donor-cell step for the Euler equations with several active
+/// axes, up to three, on a periodic box.
+///
+/// `|M_end − M_0| ≤ this · ε · N M_k ΔV · steps` for a box of N cells of volume ΔV. The scales are
+/// those of [`CONSERVATION_CONSTANT_EULER`], with `S_b` the largest |`u_b`| + c along the axis b in
+/// place of S, V₁ and V₂: R for ρ, R `S_b` for the momentum along b, and P/(γ − 1) + R times the
+/// sum of the three `S_b`² for E. Each is at least the 1D scale of the flux along any one axis, so
+/// the bound φ = 8 holds for each.
+///
+/// Derived like it, at dν = 9/10 ([`MULTI_AXIS_COURANT_SHARE`]). The update subtracts d increments
+/// δ, each at most 2φν `M_k`. In units of u `M_k` per cell:
+///
+/// - the roundings of the d sums. The last is the new average, 1. The ones before it are no
+///   averages of the run, but the old average less j < d increments, at most 1 + 2φνj: 5.8 and 10.6
+///   with d = 3 and ν = 3/10. In all 17.4;
+/// - the two compensated sums of the check, 4;
+/// - the k = 4 roundings of each increment, 2kφ dν = 57.6.
+///
+/// Half of the sum, 39.5 with d = 3, rounded up; with d = 2 it is 35.4. 40 allows no rounding more
+/// in δ (k = 5 gives 46.7). A PLM stage, by the count of [`CONSERVATION_CONSTANT_EULER_PLM_STAGE`]
+/// at dν = 9/20 and without what an outflow run adds, comes to 48.6 with d = 3, which that constant
+/// covers, so it has none of its own.
+///
+/// The assumptions are those of the constants for 1D. A run that breaks one may fail a correct
+/// scheme; no flaw passes by it.
+pub const MULTI_AXIS_CONSERVATION_CONSTANT_EULER: f64 = 40.0;
+
+/// The conservation constant of one donor-cell step for the shallow water equations with two active
+/// axes, on a periodic box.
+///
+/// Used as [`MULTI_AXIS_CONSERVATION_CONSTANT_EULER`] is, with the scales of
+/// [`CONSERVATION_CONSTANT_SHALLOW_WATER`]: H for h and `S_b` (H + B) for the momentum along b,
+/// with `S_b` the largest |`u_b`| + c along that axis. The momenta are held over a flat bed only,
+/// where donor cell's source is 0.
+///
+/// Derived like it, with φ = 3 and ν = 9/20. In units of u `M_k` per cell: the sum after the first
+/// increment, 1 + 2φν = 3.7, and the new average, 1; the check's sums, 4; and the k = 4 roundings
+/// of each increment, 2kφ dν = 21.6. Half of the sum is 15.2, rounded up. 16 allows no rounding
+/// more in δ (k = 5 gives 17.9). A PLM stage, by the count of
+/// [`CONSERVATION_CONSTANT_SHALLOW_WATER_PLM_STAGE`] at dν = 9/20, comes to 22.2, as each momentum
+/// has the source of one axis, and that constant covers it.
+pub const MULTI_AXIS_CONSERVATION_CONSTANT_SHALLOW_WATER: f64 = 16.0;
 
 /// One unit in the last digit of the star states and wave speeds that anchor the exact Riemann
 /// solver of the shallow water equations (`crate::shallow_water`), printed to four decimals.
@@ -2044,7 +2119,7 @@ mod tests {
     use core::cmp::Ordering;
     use core::f64::consts::LN_2;
 
-    use base::index::CellCount;
+    use base::index::{CellCount, CellIndex};
 
     use super::{
         BURGERS_COURANT_NUMBER, BURGERS_EXACT_AVERAGE_ROUNDING,
@@ -2083,10 +2158,11 @@ mod tests {
         EULER_SIMPLE_WAVE_FOOT_ROUNDING, EULER_SIMPLE_WAVE_QUADRATURE_COEFFICIENT,
         EULER_SMOOTH_AVERAGE_ROUNDING, EULER_SPEED_ROUNDING, EXACT_AVERAGE_ROUNDING, EulerCeilings,
         FROMM_ERROR_COEFFICIENT_SSP_RK2, FROMM_ERROR_COEFFICIENT_SSP_RK3,
-        MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO, ORDER_SHORTFALL,
-        ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_BURGERS,
-        OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE, OVERSHOOT_CONSTANT_PLM_STAGE,
-        SHALLOW_WATER_ANCHOR_UNIT, SHALLOW_WATER_BED_ROUNDING,
+        MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO,
+        MULTI_AXIS_CONSERVATION_CONSTANT_EULER, MULTI_AXIS_CONSERVATION_CONSTANT_SHALLOW_WATER,
+        MULTI_AXIS_COURANT_SHARE, ORDER_SHORTFALL, ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT,
+        OVERSHOOT_CONSTANT_BURGERS, OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE,
+        OVERSHOOT_CONSTANT_PLM_STAGE, SHALLOW_WATER_ANCHOR_UNIT, SHALLOW_WATER_BED_ROUNDING,
         SHALLOW_WATER_EXACT_AVERAGE_ROUNDING, SHALLOW_WATER_LAKE_ROUNDING,
         SHALLOW_WATER_MOVED_CORRECTLY_RATIO, SHALLOW_WATER_OUTFLOW_RATIO,
         SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE, SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF,
@@ -2150,7 +2226,7 @@ mod tests {
     /// `the_euler_measured_ceilings_match_their_controls`,
     /// `the_shallow_water_measured_ceilings_match_their_controls` and
     /// `the_measured_ceilings_over_a_bed_match_their_controls` check.
-    const THRESHOLDS: [(&str, f64); 96] = [
+    const THRESHOLDS: [(&str, f64); 99] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("BURGERS_COURANT_NUMBER", BURGERS_COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
@@ -2279,6 +2355,12 @@ mod tests {
         ("SHALLOW_WATER_SPEED_ROUNDING", SHALLOW_WATER_SPEED_ROUNDING),
         ("SHALLOW_WATER_BED_ROUNDING", SHALLOW_WATER_BED_ROUNDING),
         ("SHALLOW_WATER_LAKE_ROUNDING", SHALLOW_WATER_LAKE_ROUNDING),
+        ("MULTI_AXIS_COURANT_SHARE", MULTI_AXIS_COURANT_SHARE),
+        ("MULTI_AXIS_CONSERVATION_CONSTANT_EULER", MULTI_AXIS_CONSERVATION_CONSTANT_EULER),
+        (
+            "MULTI_AXIS_CONSERVATION_CONSTANT_SHALLOW_WATER",
+            MULTI_AXIS_CONSERVATION_CONSTANT_SHALLOW_WATER,
+        ),
         ("SHALLOW_WATER_ANCHOR_UNIT", SHALLOW_WATER_ANCHOR_UNIT),
         ("SHALLOW_WATER_EXACT_AVERAGE_ROUNDING", SHALLOW_WATER_EXACT_AVERAGE_ROUNDING),
         ("SHALLOW_WATER_MOVED_CORRECTLY_RATIO", SHALLOW_WATER_MOVED_CORRECTLY_RATIO),
@@ -2940,6 +3022,239 @@ mod tests {
         };
         let step: Vec<LinearCell> = (0..cells).map(linear).collect();
         assert_eq!(step.len(), cells, "each cell has its two equations");
+        step
+    }
+
+    // Goal: each margin that M4 adds for several active axes has the value its doc comment derives,
+    // and the margins of 1D that such runs use cover them, so an edited value or count fails.
+    // Method: recount the roundings of a donor-cell step and of a PLM stage with two and three axes
+    // and compare with the constants and with one rounding more; for the lake over a hill, build up
+    // the introduced errors through the linearised donor-cell step on 16 × 16 cells over both beds.
+    #[test]
+    fn m4_margins_match_their_derivations() {
+        assert_eq!(MULTI_AXIS_COURANT_SHARE.to_bits(), 0.9_f64.to_bits(), "it is 9/10");
+        m4_constants_conservation();
+        m4_constants_lake();
+    }
+
+    /// One count of the roundings of a step or a stage with several active axes.
+    struct Count {
+        /// The active axes d.
+        axes: u32,
+        /// The Courant number ν.
+        courant: f64,
+        /// The bound φ of a flux.
+        flux: f64,
+        /// The assumed growth of the averages inside a step, and of their fluxes.
+        growth: [f64; 2],
+        /// What else rounds: the registers, and the sources.
+        beside: f64,
+    }
+
+    impl Count {
+        /// The roundings with `roundings` in each increment, in units of ε `M_k` per cell.
+        fn total(&self, roundings: f64) -> f64 {
+            let Self { axes, courant, flux, growth: [growth, growth_flux], beside } = *self;
+            let increment = 2.0 * flux * courant * growth_flux;
+            let partial = (1..axes).map(|applied| growth + f64::from(applied) * increment);
+            let sums = sum_compensated(partial) + growth;
+            let increments = roundings * f64::from(axes) * increment;
+            assert!(sums >= growth, "the new average rounds");
+            0.5 * (sums + 4.0 * growth + increments + beside)
+        }
+    }
+
+    /// The conservation constants of several axes bound the roundings they count, and no more, and
+    /// those of a PLM stage in 1D bound a stage's.
+    fn m4_constants_conservation() {
+        let euler = MULTI_AXIS_CONSERVATION_CONSTANT_EULER;
+        let water = MULTI_AXIS_CONSERVATION_CONSTANT_SHALLOW_WATER;
+        assert_eq!(euler.to_bits(), 40.0_f64.to_bits(), "Euler's C_mass must be 40");
+        assert_eq!(water.to_bits(), 16.0_f64.to_bits(), "shallow water's C_mass must be 16");
+        let share = MULTI_AXIS_COURANT_SHARE;
+        let step = |axes: u32, flux: f64| {
+            let courant = share / f64::from(axes);
+            Count { axes, courant, flux, growth: [1.0, 1.0], beside: 0.0 }
+        };
+        for (axes, flux, constant, figure) in
+            [(3, m2_flux_bound(2.0), euler, 39.5), (2, 1.0 + 2.0, water, 15.15)]
+        {
+            let count = step(axes, flux);
+            assert!((count.total(4.0) - figure).abs() < 0.01, "{}", count.total(4.0));
+            assert!(count.total(4.0) <= constant, "it must allow the k = 4 counted");
+            assert!(constant < count.total(5.0), "not one more");
+        }
+        assert!(step(2, m2_flux_bound(2.0)).total(4.0) <= euler, "two axes round less than three");
+        // A PLM stage, whose registers round by 4. Each momentum of shallow water has the source of
+        // one axis, whose own roundings are 7.5 and which is added once.
+        let stage = |axes: u32, flux: f64, limit: f64| {
+            let courant = limit / f64::from(axes);
+            Count { axes, courant, flux, growth: [1.25, 1.5], beside: 4.0 }
+        };
+        let gas = stage(3, m2_flux_bound(3.0), 0.5 * share).total(4.0);
+        assert!((gas - 48.6).abs() < 0.05, "{gas}");
+        assert!(gas <= CONSERVATION_CONSTANT_EULER_PLM_STAGE, "1D's constant covers a stage");
+        let whole = stage(3, m2_flux_bound(3.0), 0.5).total(4.0);
+        assert!(whole > CONSERVATION_CONSTANT_EULER_PLM_STAGE, "but not at the whole limit");
+        let mut waves = stage(2, 1.5 + 3.0, 0.5 * share);
+        waves.beside += (7.5 + 2.0 * waves.flux) * waves.courant * 1.5;
+        let water_stage = waves.total(4.0);
+        assert!((water_stage - 22.2).abs() < 0.05, "{water_stage}");
+        assert!(
+            water_stage <= CONSERVATION_CONSTANT_SHALLOW_WATER_PLM_STAGE,
+            "nor does water need one"
+        );
+    }
+
+    /// Two times the lake's constant covers the errors that a step with two active axes introduces,
+    /// built up over the steps.
+    fn m4_constants_lake() {
+        let limits = [(1.0, 1.0, 1.0), (0.5, 3.6, 1.72)];
+        let [donor, plm] = limits.map(|(limit, gap, momentum)| {
+            let courant = 0.5 * MULTI_AXIS_COURANT_SHARE * limit;
+            (courant, [2.0 * (1.0 + gap * courant), 10.0 * momentum * courant])
+        });
+        let with = |registers: f64| [plm.1[0] + registers, plm.1[1]];
+        // (ν, errors, stages, the assumed excess of PLM's build-up, the doc comment's figures:
+        // computed here on 16 × 16 cells, and recorded for the check's grids).
+        let methods = [
+            (donor.0, donor.1, 1.0, 1.0, [12.6, 17.7]),
+            (plm.0, with(1.0), 2.0, 1.5, [12.9, 18.5]),
+            (plm.0, with(3.0 + 1.75 * 2.0 / 3.0), 3.0, 1.5, [16.8, 24.4]),
+        ];
+        let reaches = [donor.0, plm.0].map(|courant| {
+            (courant, [LakeBed::Bump, LakeBed::Step].map(|bed| m4_reaches(bed, courant)))
+        });
+        for (courant, errors, stages, excess, [figure, finest]) in methods {
+            let (_, runs) = reaches
+                .iter()
+                .find(|(own, _)| own.to_bits() == courant.to_bits())
+                .expect("each ν has its runs");
+            let most = m3_build_up(runs, errors);
+            assert!(most <= figure, "{errors:?} build up by {most} per step, above {figure}");
+            assert!(most > figure - 0.1, "{errors:?} build up by {most} per step, not {figure}");
+            // With the initial depth's rounding, which grows to 2.8, and the check's sum, at n = 1.
+            let units = SHALLOW_WATER_LAKE_ROUNDING / (0.5 * f64::EPSILON);
+            let bound = 2.0 * units * stages;
+            assert!(excess * finest + 3.8 <= bound, "{stages} stages of {units} units hold it");
+        }
+        let after = reaches.iter().flat_map(|(_, runs)| runs.iter().flatten().flatten());
+        let initial = after.map(|[from_e, _]| *from_e).fold(0.0, larger);
+        assert!(initial <= 2.8, "an error of h + b stays below 2.8 times itself: {initial}");
+    }
+
+    /// The cells along each axis of the hills of `m4_reaches`.
+    const HILL_CELLS: u32 = 16;
+
+    /// The entries of one equation of a linear step, each with the place of its unknown: 3 × the
+    /// cell for e, then the momenta along x and y.
+    type Equation = Vec<(CellIndex, f64)>;
+
+    /// How far errors reach over the hill of `bed`, as [`m3_reaches`] says, on 16 × 16 cells and
+    /// for 32 steps at the Courant number 9/20 or 64 at 9/40, `courant`, about 1.3 times what a run
+    /// to the check's end time takes: the sums of the magnitudes in the columns of e and in those
+    /// of both momenta. A hill is its own mirror image about its top along each axis, so the rows
+    /// of a quarter of the cells are enough.
+    fn m4_reaches(bed: LakeBed, courant: f64) -> Vec<Vec<[f64; 2]>> {
+        let levels = LAKES.iter().filter(|lake| lake.bed == bed).map(|lake| lake.level);
+        let level = levels.fold(1.0, smaller);
+        let (along, across) = (bed.averages(HILL_CELLS), bed.shares(HILL_CELLS));
+        let hill: Vec<f64> = across
+            .iter()
+            .flat_map(|share| along.iter().map(move |height| share * height / level))
+            .collect();
+        let step = m4_linear_step(&hill, courant);
+        let first = if bed == LakeBed::Bump { 0 } else { 6 };
+        let quarter =
+            (first..first + 8).flat_map(|upper| (first..first + 8).map(move |low| (low, upper)));
+        let mut rows: Vec<Vec<f64>> = quarter
+            .flat_map(|(low, upper)| (0..3).map(move |part| 3 * (HILL_CELLS * upper + low) + part))
+            .map(|own| {
+                (0..3 * HILL_CELLS * HILL_CELLS)
+                    .map(|column| if column == own { 1.0 } else { 0.0 })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(rows.len(), 192, "three rows for each of 64 cells");
+        let steps = if courant < 0.3 { 64 } else { 32 };
+        let mut reaches = Vec::new();
+        for _ in 0..steps {
+            reaches.push(rows.iter().map(|row| m4_row_sums(row)).collect());
+            rows = rows.iter().map(|row| m4_applied(row, &step)).collect();
+        }
+        assert_eq!(reaches.len(), steps, "a run takes its steps");
+        reaches
+    }
+
+    /// The sums of the magnitudes in `row` of e, and of both momenta.
+    fn m4_row_sums(row: &[f64]) -> [f64; 2] {
+        assert!(row.len().is_multiple_of(3), "each cell has e and two momenta");
+        let mut sums = [0.0; 2];
+        for [height, along_x, along_y] in row.as_chunks().0 {
+            sums[0] += height.abs();
+            sums[1] += along_x.abs() + along_y.abs();
+        }
+        assert!(sums.iter().all(|sum| *sum >= 0.0), "magnitudes are not negative");
+        sums
+    }
+
+    /// The row vector `row` times the matrix `step`, whose rows list their columns with the
+    /// entries.
+    fn m4_applied(row: &[f64], step: &[Equation]) -> Vec<f64> {
+        assert_eq!(row.len(), step.len(), "the step is square");
+        let mut applied = vec![0.0; row.len()];
+        for (value, entries) in row.iter().zip(step) {
+            for (column, entry) in entries {
+                applied[column.to_usize()] += value * entry;
+            }
+        }
+        assert!(applied.iter().all(|value| value.is_finite()), "the build-up is finite");
+        applied
+    }
+
+    /// The donor-cell step with Rusanov's flux and two active axes, linearised about the lake at
+    /// rest over `hill`, in the units of [`m3_linear_step`]: per equation, e and the momenta
+    /// along x and y of each cell in turn, its columns with their entries.
+    fn m4_linear_step(hill: &[f64], courant: f64) -> Vec<Equation> {
+        let cells = HILL_CELLS * HILL_CELLS;
+        assert_eq!(hill.len(), CellCount::new(cells).to_usize(), "a hill has 16 × 16 cells");
+        let deepest = hill.iter().map(|height| 1.0 - height).fold(0.0, larger);
+        let half = 0.5 * courant / square_root(deepest);
+        let mut step: Vec<Equation> =
+            (0..3 * cells).map(|equation| vec![(CellIndex::new(equation), 1.0)]).collect();
+        let height = |cell: u32| hill[CellIndex::new(cell).to_usize()];
+        let next = |cell: u32| (cell + 1).rem_euclid(HILL_CELLS);
+        // Each face, as its low and its high cell and the place of the momentum normal to it.
+        let faces = (0..HILL_CELLS).flat_map(|upper| {
+            (0..HILL_CELLS).flat_map(move |low| {
+                let own = HILL_CELLS * upper + low;
+                let along_x = HILL_CELLS * upper + next(low);
+                [(own, along_x, 1), (own, HILL_CELLS * next(upper) + low, 2)]
+            })
+        });
+        for (low, high, normal) in faces {
+            // The depth h* of the face, one for both its sides at rest, and √h*.
+            let face = 1.0 - larger(height(low), height(high));
+            let celerity = square_root(face);
+            // The flux leaves the low cell and enters the high one.
+            for (own, near, out) in [(low, high, 1.0), (high, low, -1.0)] {
+                let [here, there] =
+                    [own, near].map(|cell| [0, 1, 2].map(|part| CellIndex::new(3 * cell + part)));
+                let [gone, come] = [own, near].map(|cell| half * face / (1.0 - height(cell)));
+                let equations = here.map(CellIndex::to_usize);
+                step[equations[0]].extend([
+                    (here[0], -half * celerity),
+                    (there[0], half * celerity),
+                    (here[normal], -out * gone),
+                    (there[normal], -out * come),
+                ]);
+                step[equations[normal]]
+                    .extend([(here[0], out * half * face), (there[0], -out * half * face)]);
+                let (kept, brought) = (-celerity * gone, celerity * come);
+                step[equations[1]].extend([(here[1], kept), (there[1], brought)]);
+                step[equations[2]].extend([(here[2], kept), (there[2], brought)]);
+            }
+        }
         step
     }
 

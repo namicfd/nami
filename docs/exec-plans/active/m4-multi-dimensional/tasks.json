@@ -172,7 +172,7 @@
         "reference::combinations::tests::the_courant_limit_falls_with_the_active_axes",
         "reference::thresholds::tests::m4_margins_match_their_derivations"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m4-reference-vortex",

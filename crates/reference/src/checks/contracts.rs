@@ -4,7 +4,8 @@
 //! Every generic check that several systems select is written once. Finite first, conservation,
 //! determinism, mirror symmetry, rotation, the maximum principle and the total variation are
 //! written over [`Contract`], and so is translation invariance, the periodic boundary's check that
-//! every system selects (`super::boundary_checks`). The step rule and the wave-speed bound of the
+//! every system selects (`super::boundary_checks`). Rotation and translation invariance also need
+//! [`OneAxis`], a problem that varies along one axis. The step rule and the wave-speed bound of the
 //! systems whose speed is their state's are written over [`Stepwise`] (`super::steps`), and
 //! advection has its own (`super::invariants`). A contract says what the conserved variables are,
 //! how a check sets up the runs of an initial resolution, what the mirror image, a turn to
@@ -18,13 +19,15 @@
 //!   steps it drove, which the step rule holds the scheme's to, so the margins that grow with the
 //!   steps do not trust the scheme's count;
 //! - `super::euler::SteppedEuler` wraps an `EulerScheme`, and
-//!   `super::shallow_water::SteppedShallowWater` a `ShallowWaterScheme`, stepped the same way.
+//!   `super::shallow_water::SteppedShallowWater` a `ShallowWaterScheme`, stepped the same way;
+//! - `crate::multi_axis` wraps a scheme for either system with several active axes, stepped the
+//!   same way too.
 
 use base::index::CellCount;
 
-use super::invariants::sum_compensated;
+use super::invariants::{conservation_per_step, sum_compensated};
 use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive_through};
-use super::symmetry::Comparison;
+use super::symmetry::Mirror;
 use super::{Check, Failure, SPEEDS, describe};
 use crate::contract::{
     Axis, Boundary, BurgersProblem, BurgersScheme, Courant, Initial, InitialAverages, Method,
@@ -37,8 +40,8 @@ use crate::thresholds::{BURGERS_COURANT_NUMBER, COURANT_NUMBER};
 pub(crate) struct Variable {
     /// Its name in an `ERROR` line of a system of several variables.
     pub(crate) name: &'static str,
-    /// How a mirrored run's averages of it map onto the forward run's.
-    pub(crate) mirror: Comparison,
+    /// What becomes of it in the mirror image of a run.
+    pub(crate) mirror: Mirror,
 }
 
 /// What the conservation check holds the total Σ Ū of one variable to, with the factor Δx dropped.
@@ -77,23 +80,36 @@ pub(crate) trait Contract: Sized {
     /// The conserved variables, in the order in which the averages list them.
     const VARIABLES: &'static [Variable];
 
-    /// The axes that the rotation check turns a problem along x to: every other axis that the
-    /// system can run along.
-    const TURNS: &'static [Axis] = &[Axis::AlongY, Axis::AlongZ];
-
     /// The start of a run.
     type Initial: InitialAverages + 'static;
 
     /// A run that a check sets up, borrowing its initial averages.
     type Problem<'initial>: Copy;
 
-    /// The runs along x from `initial`, at the Courant number of the system's reference runs:
+    /// The own runs of a case from `initial`.
+    ///
+    /// In 1D they lie along x, at the Courant number of the system's reference runs:
     /// [`COURANT_NUMBER`] for advection, Euler and shallow water and [`BURGERS_COURANT_NUMBER`] for
-    /// Burgers.
+    /// Burgers. In a box (`crate::multi_axis`) there is one, along the axes that its cells give and
+    /// at the Courant number that it brings.
     fn problems(initial: &Self::Initial) -> Box<[Self::Problem<'_>]>;
 
-    /// The initial averages of the mirror image of `initial`, data along x, about x = ½.
-    fn mirror_initial(initial: &Self::Initial) -> Self::Initial;
+    /// The axes that `problem` has a mirror image along: the one that it varies along, which is
+    /// x for the runs of a problem that varies along one ([`Contract::problems`]).
+    fn active_axes(_problem: &Self::Problem<'_>) -> Box<[Axis]> {
+        Box::new([Axis::AlongX])
+    }
+
+    /// The initial averages of the mirror image of `initial` along `axis`, one of
+    /// [`Contract::active_axes`], about the middle of the domain.
+    fn mirror_initial(initial: &Self::Initial, axis: Axis) -> Self::Initial;
+
+    /// The `averages` of the run of the mirror image of `problem` along `axis`, with their cells
+    /// put back in the order of its own, and no sign changed ([`Variable::mirror`]): each
+    /// variable's cells reversed, for a problem that varies along one axis.
+    fn reflected(_problem: &Self::Problem<'_>, averages: &[f64], axis: Axis) -> Box<[f64]> {
+        reversed_rows(averages, Self::SYSTEM, axis)
+    }
 
     /// The mirror image of `problem`, whose initial averages `mirrored` are the mirror image of
     /// its own ([`Contract::mirror_initial`]).
@@ -102,38 +118,11 @@ pub(crate) trait Contract: Sized {
         mirrored: &'mirrored Self::Initial,
     ) -> Self::Problem<'mirrored>;
 
-    /// `initial`, data along x, turned to lie along `axis`.
-    fn turn_initial(initial: &Self::Initial, axis: Axis) -> Self::Initial;
-
-    /// `problem` along `axis`, whose initial averages `turned` are its own turned to that axis
-    /// ([`Contract::turn_initial`]), the rest kept.
-    fn along<'turned>(
-        problem: &Self::Problem<'_>,
-        turned: &'turned Self::Initial,
-        axis: Axis,
-    ) -> Self::Problem<'turned>;
-
-    /// The averages of a run along `axis`, turned back to lie along x.
-    fn turned_back(averages: &[f64], axis: Axis) -> Box<[f64]>;
-
-    /// `problem` from the initial averages `moved`, its own moved by whole cells
-    /// ([`Contract::rotated`]), the rest kept.
-    fn translated<'moved>(
-        problem: &Self::Problem<'_>,
-        moved: &'moved Self::Initial,
-    ) -> Self::Problem<'moved>;
-
-    /// `initial` moved along the axis by `rotation` whole cells of the periodic grid.
-    fn rotated(initial: &Self::Initial, rotation: u32) -> Self::Initial;
-
     /// The boundary at both ends of the axis of `problem`.
     fn boundary(problem: &Self::Problem<'_>) -> Boundary;
 
     /// The initial averages of `problem`.
     fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial Self::Initial;
-
-    /// The axis `problem` varies along.
-    fn axis(problem: &Self::Problem<'_>) -> Axis;
 
     /// The run in an `ERROR` line.
     fn describe(problem: &Self::Problem<'_>, label: &str) -> String;
@@ -191,6 +180,11 @@ pub(crate) trait Contract: Sized {
     /// The wave-speed bound of the last step.
     fn wave_speed(&self) -> f64;
 
+    /// The conservation constant of one step of `method`, in the units of [`Total::scale`].
+    fn conservation_per_step(method: Method) -> f64 {
+        conservation_per_step(Self::SYSTEM, method)
+    }
+
     /// What the conservation check holds the total of each of [`Contract::VARIABLES`] to.
     fn totals(&self) -> Box<[Total]>;
 
@@ -208,6 +202,41 @@ pub(crate) trait Contract: Sized {
     }
 }
 
+/// The contract of a problem that varies along one axis, with one cell along each other: what
+/// rotation and translation invariance need of it beside [`Contract`].
+pub(crate) trait OneAxis: Contract {
+    /// The axes that the rotation check turns a problem along x to: every other axis that the
+    /// system can run along.
+    const TURNS: &'static [Axis] = &[Axis::AlongY, Axis::AlongZ];
+
+    /// `initial`, data along x, turned to lie along `axis`.
+    fn turn_initial(initial: &Self::Initial, axis: Axis) -> Self::Initial;
+
+    /// `problem` along `axis`, whose initial averages `turned` are its own turned to that axis
+    /// ([`OneAxis::turn_initial`]), the rest kept.
+    fn along<'turned>(
+        problem: &Self::Problem<'_>,
+        turned: &'turned Self::Initial,
+        axis: Axis,
+    ) -> Self::Problem<'turned>;
+
+    /// The averages of a run along `axis`, turned back to lie along x.
+    fn turned_back(averages: &[f64], axis: Axis) -> Box<[f64]>;
+
+    /// `problem` from the initial averages `moved`, its own moved by whole cells
+    /// ([`OneAxis::rotated`]), the rest kept.
+    fn translated<'moved>(
+        problem: &Self::Problem<'_>,
+        moved: &'moved Self::Initial,
+    ) -> Self::Problem<'moved>;
+
+    /// `initial` moved along the axis by `rotation` whole cells of the periodic grid.
+    fn rotated(initial: &Self::Initial, rotation: u32) -> Self::Initial;
+
+    /// The axis `problem` varies along.
+    fn axis(problem: &Self::Problem<'_>) -> Axis;
+}
+
 /// The cells of each variable of the contract `C` in `averages`, which lists them one variable
 /// after another.
 pub(crate) fn rows<C: Contract>(
@@ -217,6 +246,18 @@ pub(crate) fn rows<C: Contract>(
     assert!(averages.len() >= variables, "every variable has at least one cell");
     assert!(averages.len().is_multiple_of(variables), "every variable has the same cells");
     C::VARIABLES.iter().zip(averages.chunks_exact(averages.len().div_euclid(variables)))
+}
+
+/// `averages`, the variables of `system` one after another, with the cells of each reversed: the
+/// mirror image along `axis` of data that varies along x.
+fn reversed_rows(averages: &[f64], system: System, axis: Axis) -> Box<[f64]> {
+    assert_eq!(axis, Axis::AlongX, "data along x is mirrored along it");
+    let variables = CellCount::new(system.variables()).to_usize();
+    assert!(averages.len().is_multiple_of(variables), "every variable has the same cells");
+    let rows = averages.chunks_exact(averages.len().div_euclid(variables));
+    let back: Box<[f64]> = rows.flat_map(|row| row.iter().rev()).copied().collect();
+    assert_eq!(back.len(), averages.len(), "the reflection keeps the cells");
+    back
 }
 
 /// `phrase` of an `ERROR` line, after the name of `variable` if the contract `C` has several.
@@ -291,8 +332,7 @@ impl<S: Scheme> Contract for Advected<S> {
     type Problem<'initial> = Problem<'initial>;
 
     const SYSTEM: System = System::Advection;
-    const VARIABLES: &'static [Variable] =
-        &[Variable { name: "ū", mirror: Comparison::Reflected }];
+    const VARIABLES: &'static [Variable] = &[Variable { name: "ū", mirror: Mirror::Kept }];
 
     fn problems(initial: &Initial) -> Box<[Problem<'_>]> {
         assert_eq!(SPEEDS[0].to_bits(), (-SPEEDS[1]).to_bits(), "the speeds are ±|a|");
@@ -304,7 +344,8 @@ impl<S: Scheme> Contract for Advected<S> {
         problems
     }
 
-    fn mirror_initial(initial: &Initial) -> Initial {
+    fn mirror_initial(initial: &Initial, axis: Axis) -> Initial {
+        assert_eq!(axis, Axis::AlongX, "data along x is mirrored along it");
         initial.mirrored()
     }
 
@@ -319,46 +360,12 @@ impl<S: Scheme> Contract for Advected<S> {
         mirror
     }
 
-    fn turn_initial(initial: &Initial, _axis: Axis) -> Initial {
-        initial.clone()
-    }
-
-    fn along<'turned>(
-        problem: &Problem<'_>,
-        turned: &'turned Initial,
-        axis: Axis,
-    ) -> Problem<'turned> {
-        assert_eq!(turned.cells(), problem.cells(), "the turn keeps the cells");
-        let along = Problem::new(axis, problem.speed(), Courant(problem.courant()), turned);
-        assert_eq!(along.axis(), axis, "the run lies along the axis asked for");
-        along
-    }
-
-    fn turned_back(averages: &[f64], _axis: Axis) -> Box<[f64]> {
-        averages.into()
-    }
-
-    fn translated<'moved>(problem: &Problem<'_>, moved: &'moved Initial) -> Problem<'moved> {
-        assert_eq!(moved.cells(), problem.cells(), "the translation keeps the cells");
-        let largest = (moved.largest(), problem.initial().largest());
-        assert_eq!(largest.0.to_bits(), largest.1.to_bits(), "the translation keeps max |ū|");
-        Problem::new(problem.axis(), problem.speed(), Courant(problem.courant()), moved)
-    }
-
-    fn rotated(initial: &Initial, rotation: u32) -> Initial {
-        initial.rotated(rotation)
-    }
-
     fn boundary(_problem: &Problem<'_>) -> Boundary {
         Boundary::Periodic
     }
 
     fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial Initial {
         problem.initial()
-    }
-
-    fn axis(problem: &Problem<'_>) -> Axis {
-        problem.axis()
     }
 
     fn describe(problem: &Problem<'_>, label: &str) -> String {
@@ -411,6 +418,42 @@ impl<S: Scheme> Contract for Advected<S> {
     fn totals(&self) -> Box<[Total]> {
         assert!(self.scale >= 0.0, "a sum of magnitudes is not negative");
         Box::new([Total { scale: self.scale, inflow: Some(0.0) }])
+    }
+}
+
+impl<S: Scheme> OneAxis for Advected<S> {
+    fn turn_initial(initial: &Initial, _axis: Axis) -> Initial {
+        initial.clone()
+    }
+
+    fn along<'turned>(
+        problem: &Problem<'_>,
+        turned: &'turned Initial,
+        axis: Axis,
+    ) -> Problem<'turned> {
+        assert_eq!(turned.cells(), problem.cells(), "the turn keeps the cells");
+        let along = Problem::new(axis, problem.speed(), Courant(problem.courant()), turned);
+        assert_eq!(along.axis(), axis, "the run lies along the axis asked for");
+        along
+    }
+
+    fn turned_back(averages: &[f64], _axis: Axis) -> Box<[f64]> {
+        averages.into()
+    }
+
+    fn translated<'moved>(problem: &Problem<'_>, moved: &'moved Initial) -> Problem<'moved> {
+        assert_eq!(moved.cells(), problem.cells(), "the translation keeps the cells");
+        let largest = (moved.largest(), problem.initial().largest());
+        assert_eq!(largest.0.to_bits(), largest.1.to_bits(), "the translation keeps max |ū|");
+        Problem::new(problem.axis(), problem.speed(), Courant(problem.courant()), moved)
+    }
+
+    fn rotated(initial: &Initial, rotation: u32) -> Initial {
+        initial.rotated(rotation)
+    }
+
+    fn axis(problem: &Problem<'_>) -> Axis {
+        problem.axis()
     }
 }
 
@@ -473,7 +516,7 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
 
     const SYSTEM: System = System::Burgers;
     const VARIABLES: &'static [Variable] =
-        &[Variable { name: "ū", mirror: Comparison::ReflectedNegated }];
+        &[Variable { name: "ū", mirror: Mirror::NegatedAlong(Axis::AlongX) }];
 
     fn problems(initial: &Initial) -> Box<[BurgersProblem<'_>]> {
         let problem = BurgersProblem::new(Axis::AlongX, Courant(BURGERS_COURANT_NUMBER), initial);
@@ -481,7 +524,8 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
         Box::new([problem])
     }
 
-    fn mirror_initial(initial: &Initial) -> Initial {
+    fn mirror_initial(initial: &Initial, axis: Axis) -> Initial {
+        assert_eq!(axis, Axis::AlongX, "data along x is mirrored along it");
         initial.mirrored_negated()
     }
 
@@ -495,49 +539,12 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
         BurgersProblem::new(problem.axis(), Courant(problem.courant()), mirrored)
     }
 
-    fn turn_initial(initial: &Initial, _axis: Axis) -> Initial {
-        initial.clone()
-    }
-
-    fn along<'turned>(
-        problem: &BurgersProblem<'_>,
-        turned: &'turned Initial,
-        axis: Axis,
-    ) -> BurgersProblem<'turned> {
-        assert_eq!(turned.cells(), problem.cells(), "the turn keeps the cells");
-        let along = BurgersProblem::new(axis, Courant(problem.courant()), turned);
-        assert_eq!(along.axis(), axis, "the run lies along the axis asked for");
-        along
-    }
-
-    fn turned_back(averages: &[f64], _axis: Axis) -> Box<[f64]> {
-        averages.into()
-    }
-
-    fn translated<'moved>(
-        problem: &BurgersProblem<'_>,
-        moved: &'moved Initial,
-    ) -> BurgersProblem<'moved> {
-        assert_eq!(moved.cells(), problem.cells(), "the translation keeps the cells");
-        let largest = (moved.largest(), problem.initial().largest());
-        assert_eq!(largest.0.to_bits(), largest.1.to_bits(), "the translation keeps max |ū|");
-        BurgersProblem::new(problem.axis(), Courant(problem.courant()), moved)
-    }
-
-    fn rotated(initial: &Initial, rotation: u32) -> Initial {
-        initial.rotated(rotation)
-    }
-
     fn boundary(_problem: &BurgersProblem<'_>) -> Boundary {
         Boundary::Periodic
     }
 
     fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial Initial {
         problem.initial()
-    }
-
-    fn axis(problem: &BurgersProblem<'_>) -> Axis {
-        problem.axis()
     }
 
     fn describe(problem: &BurgersProblem<'_>, label: &str) -> String {
@@ -584,5 +591,44 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
         assert!(self.largest > 0.0, "a Burgers run starts from a state not at rest");
         let scale = f64::from(self.cells.value()) * self.largest;
         Box::new([Total { scale, inflow: Some(0.0) }])
+    }
+}
+
+impl<S: BurgersScheme> OneAxis for Stepped<S> {
+    fn turn_initial(initial: &Initial, _axis: Axis) -> Initial {
+        initial.clone()
+    }
+
+    fn along<'turned>(
+        problem: &BurgersProblem<'_>,
+        turned: &'turned Initial,
+        axis: Axis,
+    ) -> BurgersProblem<'turned> {
+        assert_eq!(turned.cells(), problem.cells(), "the turn keeps the cells");
+        let along = BurgersProblem::new(axis, Courant(problem.courant()), turned);
+        assert_eq!(along.axis(), axis, "the run lies along the axis asked for");
+        along
+    }
+
+    fn turned_back(averages: &[f64], _axis: Axis) -> Box<[f64]> {
+        averages.into()
+    }
+
+    fn translated<'moved>(
+        problem: &BurgersProblem<'_>,
+        moved: &'moved Initial,
+    ) -> BurgersProblem<'moved> {
+        assert_eq!(moved.cells(), problem.cells(), "the translation keeps the cells");
+        let largest = (moved.largest(), problem.initial().largest());
+        assert_eq!(largest.0.to_bits(), largest.1.to_bits(), "the translation keeps max |ū|");
+        BurgersProblem::new(problem.axis(), Courant(problem.courant()), moved)
+    }
+
+    fn rotated(initial: &Initial, rotation: u32) -> Initial {
+        initial.rotated(rotation)
+    }
+
+    fn axis(problem: &BurgersProblem<'_>) -> Axis {
+        problem.axis()
     }
 }

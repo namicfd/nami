@@ -736,7 +736,7 @@ pub(crate) fn euler_row(averages: &[f64], variable: EulerVariable) -> &[f64] {
 }
 
 /// The cells of `variable` in `averages`, the averages of `variables` one after another.
-fn row_among<'run, V: Copy + PartialEq>(
+pub(crate) fn row_among<'run, V: Copy + PartialEq>(
     averages: &'run [f64],
     variables: &[V],
     variable: V,

@@ -27,7 +27,7 @@ const VARIATION_STOPS: u32 = 4;
 
 /// The conservation constant of one step of `method` for `system`: `C_mass` for donor cell
 /// with forward Euler, and the PLM constant per stage times the stages per step.
-fn conservation_per_step(system: System, method: Method) -> f64 {
+pub(crate) fn conservation_per_step(system: System, method: Method) -> f64 {
     let (single, stage) = match system {
         System::Advection => (CONSERVATION_CONSTANT, CONSERVATION_CONSTANT_PLM_STAGE),
         System::Burgers => (CONSERVATION_CONSTANT_BURGERS, CONSERVATION_CONSTANT_BURGERS_PLM_STAGE),
@@ -64,14 +64,21 @@ pub(super) fn overshoot_per_step(system: System, method: Method) -> f64 {
     constant
 }
 
-/// Every run's averages and wave-speed bound are finite, before any other comparison.
-pub(super) fn finite<C: Contract>(
+/// Every run reaches its end with nothing that the contract fails on the way, a value that is not
+/// finite or, for a system that has them, a state that is not admissible
+/// ([`Contract::advance_to`]).
+///
+/// `check` is the one that asks: finite first, before any other comparison, or admissible states.
+pub(crate) fn reaches_the_end<C: Contract>(
     cases: &[Case<C::Initial>],
+    check: Check,
     shared: &mut Shared,
 ) -> Result<(), Failure> {
-    assert!(!cases.is_empty(), "the finite check runs at least one case");
+    assert!(!cases.is_empty(), "{check} runs at least one case");
+    let asks = matches!(check, Check::Finite | Check::Admissible);
+    assert!(asks, "{check} compares more than whether a run ends");
     each_run::<C, _>(cases, shared, |case, problem, place| {
-        let ended = finished::<C>(place, &problem, case, Check::Finite)?;
+        let ended = finished::<C>(place, &problem, case, check)?;
         assert_eq!(ended.averages.len(), C::initial(&problem).values().len(), "cells kept");
         Ok(())
     })
@@ -103,14 +110,14 @@ pub(super) fn finite<C: Contract>(
 ///
 /// Every term carries the same factor Δx = 1/N, so the check compares the sums of the
 /// averages, Σ Ū, with N times the bound, which is the same inequality with fewer roundings.
-pub(super) fn conservation<C: Contract>(
+pub(crate) fn conservation<C: Contract>(
     cases: &[Case<C::Initial>],
     method: Method,
     shared: &mut Shared,
 ) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the conservation check runs at least one case");
     let check = Check::Conservation { method };
-    let constant = conservation_per_step(C::SYSTEM, method);
+    let constant = C::conservation_per_step(method);
     let mut totals_held = 0_u32;
     each_run::<C, _>(cases, shared, |case, problem, place| {
         let context = C::describe(&problem, case.label());
