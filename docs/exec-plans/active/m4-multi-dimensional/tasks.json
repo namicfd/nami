@@ -12,7 +12,7 @@
       "acceptance": [
         "solver::time_loop::tests::a_ghost_fill_left_out_stops_the_stage"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "geometric-source-removal",

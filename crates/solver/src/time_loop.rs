@@ -10,7 +10,9 @@
 //! below), then takes the CFL time step from it, and runs the integrator's table: per stage, over
 //! every block, in the phases of ADR-0038, which numbers them:
 //!
-//! - phase 1, the ghost fill: face by face, each by its boundary condition;
+//! - phase 1, the ghost fill: face by face, each by its boundary condition. In builds with debug
+//!   assertions every ghost cell is first set to NaN, so that one which the fills leave out stops
+//!   the run at an assertion on the state;
 //! - phase 2, the fluxes along each active direction: primitive variables, reconstruction, and the
 //!   Riemann solver in the face frame at every face of the interior; and, for a combination with a
 //!   source term, the source of each interior cell from the same face states;
@@ -785,6 +787,9 @@ impl<P: Problem> Solver<P> {
     fn stage(&mut self, stage: &Stage, time_step: f64) {
         assert!(stage.is_finite(), "a stage's coefficients are finite: {stage:?}");
         assert!(stage.beta > 0.0, "a stage adds a positive fraction of the step: {stage:?}");
+        if cfg!(debug_assertions) {
+            ghosts_invalidate(&mut self.state);
+        }
         for (_, mut block) in self.state.blocks_mut() {
             for (face, boundary) in self.settings.boundaries {
                 match boundary {
@@ -1114,6 +1119,13 @@ fn interior_span(extent: AxisExtent) -> Range<u32> {
     start..start + extent.interior.value()
 }
 
+/// The positions of an axis's cells, ghost cells included.
+fn cells_span(extent: AxisExtent) -> Range<u32> {
+    let end = extent.interior.value() + 2 * extent.ghosts.value();
+    assert!(end > 0, "an axis has a cell");
+    0..end
+}
+
 /// The positions of an axis's faces, from the face below its first interior cell to the face
 /// above its last, each at the position of the cell above it.
 fn faces_span(extent: AxisExtent) -> Range<u32> {
@@ -1173,6 +1185,15 @@ fn interior_rows(layout: BlockLayout) -> impl Iterator<Item = (VariableIndex, Ro
     assert!(layout.values().value() > 0, "a block holds values");
     variables(layout)
         .flat_map(move |variable| interior_positions(extents).map(move |row| (variable, row)))
+}
+
+/// Every variable and every row of a block of `layout`, ghost rows included.
+fn all_rows(layout: BlockLayout) -> impl Iterator<Item = (VariableIndex, RowPosition)> {
+    let Extents { along_y, along_z, .. } = layout.shape().extents();
+    assert!(layout.values().value() > 0, "a block holds values");
+    let spans = RowSpans { along_y: cells_span(along_y), along_z: cells_span(along_z) };
+    variables(layout)
+        .flat_map(move |variable| rows_of(spans.clone()).map(move |row| (variable, row)))
 }
 
 /// The rows that hold the faces normal to `direction`, y or z, of the interior: the faces at
@@ -1254,6 +1275,31 @@ fn gather(rows: Rows<'_, f64>, variable: VariableIndex, cell: CellPosition) -> f
 fn scatter(rows: &mut RowsMut<'_, f64>, variable: VariableIndex, cell: CellPosition, value: f64) {
     let mut row = CellSliceMut::new(rows.row_mut(variable, cell.row));
     row[cell.along_x] = value;
+}
+
+/// Sets every ghost cell of every block of `state` to NaN, in every variable, and no interior cell,
+/// so that a ghost cell which the fills of a stage leave out does not keep the finite value of an
+/// earlier stage (`TIGER_STYLE.md`, Ghost cells and buffer bleeds).
+fn ghosts_invalidate(state: &mut Pool) {
+    let layout = state.layout();
+    let Extents { row: extent, along_y, along_z } = layout.shape().extents();
+    assert!(state.taken().value() > 0, "a run has a block");
+    let (interior_y, interior_z) = (interior_span(along_y), interior_span(along_z));
+    for (_, mut block) in state.blocks_mut() {
+        for (variable, position) in all_rows(layout) {
+            let row = block.state_mut().row_mut(variable, position);
+            let (low, rest) = row.split_at_mut(extent.ghosts.to_usize());
+            let (cells, high) = rest.split_at_mut(extent.interior.to_usize());
+            assert_eq!(low.len(), high.len(), "a row has as many ghost cells on each side");
+            low.fill(f64::NAN);
+            high.fill(f64::NAN);
+            let is_interior = interior_y.contains(&position.along_y.value())
+                && interior_z.contains(&position.along_z.value());
+            if !is_interior {
+                cells.fill(f64::NAN);
+            }
+        }
+    }
 }
 
 /// The per-block backstop: the first cell of a block's interior that holds a value that is not
@@ -1438,10 +1484,11 @@ fn primitives_compute<C: Combination>(
 ) {
     let extents = state.shape().extents();
     assert_eq!(primitive.shape(), state.shape(), "the primitive variables have the state's shape");
-    let all = |extent: AxisExtent| 0..extent.interior.value() + 2 * extent.ghosts.value();
-    for row in rows_of(RowSpans { along_y: all(extents.along_y), along_z: all(extents.along_z) }) {
+    let spans =
+        RowSpans { along_y: cells_span(extents.along_y), along_z: cells_span(extents.along_z) };
+    for row in rows_of(spans) {
         let mut admissible = true;
-        for along_x in all(extents.row).map(CellIndex::new) {
+        for along_x in cells_span(extents.row).map(CellIndex::new) {
             let cell = CellPosition { row, along_x };
             let conserved = SystemOf::<C>::conserved_load(|index| gather(state, index, cell));
             let converted = SystemOf::<C>::primitive_from_conserved(conserved, &frame.global);
@@ -1861,8 +1908,8 @@ mod tests {
     use super::{
         InitError, InitReason, KEY_BOUNDARY, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z,
         KEY_COURANT, KEY_END, KEY_RUN_DIRECTORY, RUN_DIRECTORY_BYTES_LIMIT, STEPS_MAX, Solver,
-        StepCount, StepReason, interior_of, interior_of_mut, interior_rows, scatter,
-        schema_holds_solver_keys,
+        StepCount, StepReason, all_rows, ghosts_invalidate, interior_of, interior_of_mut,
+        interior_rows, scatter, schema_holds_solver_keys,
     };
     use crate::config::{Config, Input, Key, Kind};
     use crate::problem::{
@@ -2826,6 +2873,66 @@ mod tests {
     fn a_plm_slope_outside_the_tvd_region_names_the_row_across_rows() {
         let averages = steep_step(Direction::AlongZ);
         unreachable!("the step must panic, not give {averages:?}");
+    }
+
+    // Goal: a stage that leaves out the fill of one face stops at the assertion on the state. The
+    // step before filled that face, so without the NaN its ghost cells hold finite values of an
+    // earlier stage, and the run goes on. Method: the first step fills every face. In the second,
+    // the entry of the low face across x is a copy of the high face's, which is filled twice.
+    // Debug assertions only: only those builds set the ghost cells to NaN.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "the advected scalar must be finite")]
+    fn a_ghost_fill_left_out_stops_the_stage() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let mut solver = init(run, &[1.0, 2.0, 4.0, 8.0]);
+        let first = solver.step(1.0).expect("the step that fills every face is taken");
+        assert_eq!(first.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / |a| = 1/8");
+        let [low, high, ..] = &mut solver.settings.boundaries;
+        *low = *high;
+        let result = solver.step(1.0);
+        unreachable!("the step must panic, not return {result:?}");
+    }
+
+    // Goal: what a stage runs before its fills sets every ghost cell to NaN and leaves the interior
+    // as it was, bit for bit, along each axis. Method: a step of PLM, with two ghosts on each side,
+    // leaves every value of the block finite; after the call, the values not finite are as many
+    // as the ghost cells, and the averages have the same bits.
+    #[test]
+    fn the_ghost_cells_alone_are_set_to_nan() {
+        for direction in Direction::ALL {
+            let run = Run { direction, cells: 5, speed: 1.0, courant: 0.5, end: 1.0 };
+            let initialised = init_with::<AdvectionPlmMcLlfSspRk2>(run, &varied(5), &[]);
+            let mut solver = initialised.expect("the run initialises");
+            let step = solver.step(1.0).expect("the step is taken");
+            assert!(step > 0.0, "the step fills every ghost cell");
+            assert_eq!(
+                non_finite_count(&solver),
+                CellCount::new(0),
+                "{direction:?}: a stage leaves no NaN"
+            );
+            let before = bits(&averages(&solver));
+            ghosts_invalidate(&mut solver.state);
+            assert_eq!(
+                non_finite_count(&solver),
+                CellCount::new(4),
+                "{direction:?}: two ghosts a side"
+            );
+            assert_eq!(bits(&averages(&solver)), before, "{direction:?}: the interior is kept");
+        }
+    }
+
+    /// How many values of every block are not finite, ghost cells included.
+    fn non_finite_count<P: Problem>(solver: &Solver<P>) -> CellCount {
+        let mut count = 0_usize;
+        for (_, block) in solver.blocks() {
+            for (variable, position) in all_rows(block.layout()) {
+                let row = block.state().row(variable, position);
+                count += row.iter().filter(|value| !value.is_finite()).count();
+            }
+        }
+        CellCount::from_usize(count)
     }
 
     // Goal: the steps after init allocate nothing (ADR-0003).
