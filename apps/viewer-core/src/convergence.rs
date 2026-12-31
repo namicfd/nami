@@ -4,7 +4,9 @@
 //! [`convergence`] takes runs of one problem at several resolutions, and the error of each against
 //! its producer ([`crate::compare`]) at one time that all of them have, bit for bit. The order is
 //! the p of the power law C · N⁻ᵖ that fits the errors best: minus the slope of the least-squares
-//! line through log error against log N.
+//! line through log error against log N. So the runs are of a problem that has a producer: of
+//! advection, or an Euler shock tube until its first wave reaches a boundary
+//! ([`crate::producer`]).
 //!
 //! An order is that of one scheme. The runs' schemes are not compared, so runs of one problem with
 //! different schemes are not refused, and the order fitted to them is that of neither: name runs of
@@ -359,7 +361,7 @@ mod tests {
     use ndf::write::Values;
 
     use super::*;
-    use crate::run::support::{Scratch, Written, scratch, write};
+    use crate::run::support::{Scratch, SodRun, Written, scratch, write, write_sod};
 
     /// The pulse [0.25, 0.5) of speed 1, as the solver's advection example defines a problem.
     const PARAMETERS: &str = "\n[problem.parameters]\nmesh.boundary = \"periodic\"\n\
@@ -549,5 +551,30 @@ mod tests {
         assert_eq!(runs[1].get("cells"), Some(&json::Value::Number("16".to_owned())), "its cells");
         let error = runs[1].get("norms").and_then(|norms| norms.get("linf"));
         assert_eq!(error.cloned(), number(0.25), "its error");
+    }
+
+    // Goal: runs of an Euler shock tube have an order, each error against the exact solution at the
+    // runs' time; and once a wave has reached a boundary they have none, with the reason. Method:
+    // Sod's density at t = 1/4, exact but in cell 0, where the left state's 1 is too high by 1/N,
+    // so that the norms are N⁻², N^-1.5 and N⁻¹; then the same runs at t = 1/2.
+    #[test]
+    fn runs_of_a_shock_tube_have_an_order_until_a_wave_arrives() {
+        let scratch = scratch("runs_of_a_shock_tube");
+        let write_all = |time: f64| {
+            for cells in [16, 32, 64] {
+                let error = 1.0 / f64::from(cells);
+                write_sod(&scratch, &cells.to_string(), SodRun { cells, time, error });
+            }
+        };
+        write_all(0.25);
+        let request =
+            ConvergenceRequest { variable: "density".into(), ..asked(&scratch, &[64, 16, 32]) };
+        let answer = convergence(&request).expect("three resolutions");
+        for (order, expected) in answer.orders.into_iter().zip([2.0, 1.5, 1.0]) {
+            assert!(is_near(order, expected), "the runs have the order {expected}, got {order}");
+        }
+        write_all(0.5);
+        let message = refusal(&request);
+        assert!(message.contains("a wave reaches a boundary at t = 0.285"), "{message}");
     }
 }

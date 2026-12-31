@@ -1,7 +1,7 @@
 //! The exact solution of the Riemann problem of the Euler equations, and its cell averages
 //! (the M2 plan, "The exact Riemann solver").
 //!
-//! The gas has γ = 7/5 ([`GAMMA`]) and no other: then (γ − 1)/(2γ) = 1/7, 2/(γ − 1) = 5 and
+//! The gas has γ = 7/5 (`GAMMA`) and no other: then (γ − 1)/(2γ) = 1/7, 2/(γ − 1) = 5 and
 //! 2γ/(γ − 1) = 7, so every power in the solution is a seventh root or a product, and everything
 //! here is arithmetic, with neither `libm` nor `kernels::math`, as `crate::thresholds` requires.
 //!
@@ -11,16 +11,16 @@
 //!   concave, so Newton's iterates from a guess at or below p* rise to it, and the iteration has
 //!   converged when one no longer rises. The guess is min(`p_L`, `p_R`) where f is not positive
 //!   there. Elsewhere both waves are rarefactions and the guess is their closed form
-//!   ([`rarefaction_pressure`]), the root itself but for rounding. Then u* = ½ (`u_L` + `u_R`) + ½
+//!   (`rarefaction_pressure`), the root itself but for rounding. Then u* = ½ (`u_L` + `u_R`) + ½
 //!   (`f_R`(p*) − `f_L`(p*)).
 //! - **The solution** at the speed ξ = (x − x₀)/t is a function of ξ alone: the left state, the
 //!   left wave, the left star state, the contact at u*, and their mirror images on the right. Each
-//!   side is solved in its own frame ([`Side`]), the right one reflected, so that one set of
+//!   side is solved in its own frame (`Side`), the right one reflected, so that one set of
 //!   formulas, that of a wave moving left, serves both and the mirrored problem has the mirrored
 //!   solution, bit for bit.
 //! - **Inside a rarefaction** c falls linearly in ξ. With s = c/`c_K`, ρ = `ρ_K` s⁵, p = `p_K` s⁷
 //!   and u = `u_K` + 5 `c_K` (1 − s), so each conserved variable is a sum of products of linear
-//!   functions of x, whose mean over a piece of a cell has a closed form ([`mean_of_product`]).
+//!   functions of x, whose mean over a piece of a cell has a closed form (`mean_of_product`).
 //!
 //! Each cell's average is the sum over the parts of the solution that meet it of the share of the
 //! cell times the part's mean, within `crate::thresholds::EULER_EXACT_AVERAGE_ROUNDING` of the
@@ -119,13 +119,13 @@ pub(crate) fn seventh_root_within(value: f64, iterations_max: u32) -> f64 {
 
 /// A state of the gas in the frame of a face: the primitive variables.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct State {
-    /// The density ρ.
-    pub(crate) density: f64,
+pub struct State {
+    /// The density ρ, positive.
+    pub density: f64,
     /// The velocity: the normal component u, then the transverse v and w.
-    pub(crate) velocity: [f64; 3],
-    /// The pressure p.
-    pub(crate) pressure: f64,
+    pub velocity: [f64; 3],
+    /// The pressure p, positive.
+    pub pressure: f64,
 }
 
 impl State {
@@ -194,13 +194,13 @@ impl State {
 
 /// The two states of a Riemann problem and where they meet at t = 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Riemann {
+pub struct Riemann {
     /// The state left of x₀.
-    pub(crate) left: State,
+    pub left: State,
     /// The state right of x₀.
-    pub(crate) right: State,
+    pub right: State,
     /// The place x₀ of the jump.
-    pub(crate) origin: f64,
+    pub origin: f64,
 }
 
 /// The pressure between two rarefactions that part the states, p̂ = ((`c_L` + `c_R` − (`u_R` −
@@ -426,8 +426,11 @@ pub(crate) fn star_pressure(left: State, right: State, iterations_max: u32) -> S
 }
 
 /// The exact solution of a Riemann problem.
+///
+/// It is public for its [`Solution::speeds`], which say until when the averages of
+/// [`exact_cell_averages`] are those of a run on [0, 1): until its first wave reaches an end.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Solution {
+pub struct Solution {
     /// The two sides in their own frames, the right one reflected.
     sides: [Side; 2],
     /// Their waves, in the same frames.
@@ -474,7 +477,12 @@ pub(crate) struct Piece {
 
 impl Solution {
     /// Solves `problem`.
-    pub(crate) fn new(problem: Riemann) -> Self {
+    ///
+    /// # Panics
+    ///
+    /// The solver asserts what [`exact_cell_averages`] lists of the states and the jump.
+    #[must_use]
+    pub fn new(problem: Riemann) -> Self {
         let Riemann { left, right, origin } = problem;
         assert!(origin.is_finite(), "the jump lies at a finite place");
         let star = star_pressure(left, right, NEWTON_ITERATIONS_MAX);
@@ -501,7 +509,8 @@ impl Solution {
 
     /// The speeds of the parts' edges, from left to right: the left wave's head and tail, the
     /// contact, and the right wave's tail and head. A shock's head and tail are equal.
-    pub(crate) fn speeds(&self) -> [f64; 5] {
+    #[must_use]
+    pub fn speeds(&self) -> [f64; 5] {
         let [left, right] = self.waves;
         let speeds = [left.head, left.tail, self.contact, -right.tail, -right.head];
         assert!(speeds.is_sorted(), "the waves do not cross: {speeds:?}");
@@ -622,16 +631,35 @@ impl Solution {
     }
 }
 
-/// The exact cell averages of `problem` at `time` on `cells` cells of [0, 1), cell i over [i/N,
-/// (i + 1)/N): the five conserved variables in the order of [`EulerVariable::ALL`], for a problem
-/// along x. The solution is that on the whole line, whatever has left [0, 1).
+/// The exact cell averages of `problem` at `time` on `cells` cells of [0, 1).
 ///
-/// N is a power of two.
-pub(crate) fn exact_cell_averages(
-    problem: Riemann,
-    cells: CellCount,
-    time: f64,
-) -> [Box<[f64]>; 5] {
+/// Cell i is [i/N, (i + 1)/N), with N the value of `cells`. The rows are the five conserved
+/// variables in the order of [`EulerVariable::ALL`], for a problem along x. The solution is that on
+/// the whole line, whatever has left [0, 1).
+///
+/// It is public so that the viewer can evaluate it next to a run (ADR-20261217-0004, point 3).
+///
+/// # Panics
+///
+/// The function asserts each of these limits, so a caller whose input comes from outside the
+/// program checks them first:
+///
+/// - `cells` is a power of two, at most 2²⁰;
+/// - `time` is not negative, and every wave is at a finite place then;
+/// - the jump's place is finite, and so are the averages;
+/// - each density and pressure is positive, and the states open no vacuum;
+/// - every root that the solution takes is of a value in its range, 2⁻⁴⁰ to 2⁴⁰ for a seventh root,
+///   of a pressure or of the ratio of two, and 10⁻³⁰ to 10³⁰ for a square root, such as that of
+///   γp/ρ; and Newton's method finds the star pressure within 32 iterations;
+/// - the waves part from each other in `f64`, and after t = 0 the places in a fan tell its speeds
+///   apart: velocities far above the sound speed, or a time so short that the waves have moved by
+///   no more than the rounding of their places, can break this;
+/// - no cell holds a piece of the right rarefaction so narrow that its two ends round to one place
+///   when they are mirrored about the jump. A piece can be that narrow up to a few times the
+///   spacing of `f64` at the jump and at the mirrored places, so the width grows with the jump's
+///   distance from 0 and from the cell.
+#[must_use]
+pub fn exact_cell_averages(problem: Riemann, cells: CellCount, time: f64) -> [Box<[f64]>; 5] {
     let count = cells.value();
     assert!(time >= 0.0, "the time {time} is not negative");
     assert!(count.is_power_of_two(), "the cell edges must be exact: N = {count}");

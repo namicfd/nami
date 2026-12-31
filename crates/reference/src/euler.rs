@@ -7,8 +7,9 @@
 //! tests, the Sod problem with a sonic point, and Sod's with transverse velocities. Each [`Run`]
 //! steps at the Courant number `crate::thresholds::COURANT_NUMBER`.
 //!
-//! The exact averages are computed with arithmetic only (`exact`). Their anchor is Toro's Table
-//! 4.3, the star pressure and velocity of tests 1 to 5. The checks against them, each an
+//! The exact averages are computed with arithmetic only ([`exact`], which is public so that the
+//! viewer can evaluate them next to a run). Their anchor is Toro's Table 4.3, the star pressure and
+//! velocity of tests 1 to 5. The checks against them, each an
 //! [`EulerCheck`] that fails with one `ERROR` line:
 //!
 //! - **moved correctly:** on every problem at N = 32, 64 and 128, the L1 distance to the exact
@@ -37,7 +38,7 @@
 //! step at a time as the generic checks do (`crate::checks`). The generic checks and the boundary
 //! checks, which [`checks`] lists, run on [`cases`].
 
-pub(crate) mod exact;
+pub mod exact;
 pub mod smooth;
 pub(crate) mod waves;
 

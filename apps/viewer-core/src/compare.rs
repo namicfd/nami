@@ -3,8 +3,9 @@
 //!
 //! [`difference`] subtracts cell averages from cell averages on the run's own cells, at one output
 //! time of the run: the run's minus those of the other side, which is the run's producer or an
-//! output of another run on the same cells. Nothing is interpolated in time, so a time that the
-//! other side does not have, bit for bit, is refused.
+//! output of another run on the same cells. The run's equation system chooses the producer:
+//! advection and the Euler equations have one ([`crate::producer`]). Nothing is interpolated in
+//! time, so a time that the other side does not have, bit for bit, is refused.
 //!
 //! The norms are over every cell, however few samples the view asks for. Each sum in them and in
 //! a sample is taken block by block, and then over the blocks' partials in the tree's order, so
@@ -18,12 +19,13 @@ use anyhow::{Context as _, bail, ensure};
 use base::index::{CellCount, CellIndex};
 use kernels::math;
 use kernels::reduce::sum_compensated;
-use ndf::index::{Axis, Mesh, ValueType};
+use ndf::index::{Axis, Description, Mesh, ValueType};
 use ndf::names::DirectoryName;
 use ndf::read::Output;
+use ndf::toml::echo;
 use task_model::json;
 
-use crate::producer::{Accuracy, Advection, Producer, Times};
+use crate::producer::{ADVECTION, Accuracy, Advection, EULER, Producer, ShockTube, Times};
 use crate::request::{self, Profile, ProfileRequest};
 use crate::run::Run;
 
@@ -115,8 +117,7 @@ pub fn difference(request: &DifferenceRequest) -> anyhow::Result<Difference> {
     let description = Output::open(&directory)?.index.description;
     let run = asked.run.display();
     let subtrahend = match against {
-        Against::Producer => Advection::accepts(&description)
-            .and_then(|producer| produced(&producer, &cells))
+        Against::Producer => exact(&description, &cells)
             .with_context(|| format!("no exact solution to compare {run} with"))?,
         Against::Run(other) => stored(other, &cells)
             .with_context(|| format!("cannot compare {run} with {}", other.display()))?,
@@ -139,6 +140,25 @@ fn cells_along(mesh: &Mesh, axis: Axis) -> CellCount {
     };
     assert!(along > 0, "a block has cells along {}", axis.name());
     CellCount::new(along)
+}
+
+/// The averages of the exact solution of the run that `description` describes, on the cells and at
+/// the time of `cells`, its profile of every cell. The run's equation system chooses the producer,
+/// which then checks the whole definition.
+///
+/// # Errors
+///
+/// No producer is of the system, the one that is refuses the definition, or [`produced`] fails.
+fn exact(description: &Description, cells: &Profile) -> anyhow::Result<Subtrahend> {
+    match &*description.problem.system {
+        ADVECTION => produced(&Advection::accepts(description)?, cells),
+        EULER => produced(&ShockTube::accepts(description)?, cells),
+        other => bail!(
+            "`problem.system` is \"{}\", and only \"{ADVECTION}\" and \"{EULER}\" have a \
+             producer of exact solutions",
+            echo(other)
+        ),
+    }
 }
 
 /// The averages of `producer` on the cells and at the time of `cells`, a run's profile of every
@@ -337,13 +357,12 @@ impl Difference {
 mod tests {
     use std::fs;
 
-    use ndf::index::Description;
     use ndf::names::INDEX_FILE;
     use ndf::write::Values;
 
     use super::*;
     use crate::producer::Averages;
-    use crate::run::support::{Scratch, Written, scratch, write};
+    use crate::run::support::{Scratch, SodRun, Written, scratch, write, write_sod};
 
     /// A producer that has the average 1 in every cell, at the time 0.5 only.
     #[derive(Debug)]
@@ -646,5 +665,47 @@ mod tests {
         assert_eq!(text("run"), scratch.0.join("two").to_str(), "its directory");
         assert_eq!(text("precision"), Some("f64"), "its precision");
         assert_eq!(against.get("number"), Some(&json::Value::Number("0".to_owned())), "its output");
+    }
+
+    // Goal: a run of an Euler shock tube is compared with its exact averages at the run's own time,
+    // in the variable asked for. Method: Sod's problem at t = 1/4 on 16 cells, whose stored density
+    // is `reference`'s but in cell 0, where the left state's 1 is too high by 1/2: the norms by
+    // hand are 1/32, 1/8 and 1/2. The same run at t = 1/2, after its shock has left, is
+    // refused.
+    #[test]
+    fn a_shock_tube_is_compared_with_its_exact_solution() {
+        let scratch = scratch("a_shock_tube_is_compared");
+        let error = 0.5;
+        write_sod(&scratch, "one", SodRun { cells: 16, time: 0.25, error });
+        let request = DifferenceRequest { against: Against::Producer, ..asked(&scratch) };
+        let answer = difference(&request).expect("the Euler producer covers the run");
+        assert_eq!(answer.origin, Origin::Producer(Accuracy::Exact), "a closed formula");
+        let mut expected = [0.0; 16];
+        expected[0] = error;
+        assert_eq!(bits(&answer.profile.values), bits(&expected), "run minus exact");
+        let Norms { mean, root_mean_square, largest } = answer.norms;
+        assert_eq!(bits(&[mean, root_mean_square, largest]), bits(&[0.031_25, 0.125, 0.5]));
+
+        write_sod(&scratch, "one", SodRun { cells: 16, time: 0.5, error });
+        let message = refusal(&request);
+        assert!(message.contains("no exact solution to compare"), "{message}");
+        assert!(message.contains("a wave reaches a boundary at t = 0.285"), "{message}");
+    }
+
+    // Goal: the run's equation system chooses the producer, and a system without one is refused by
+    // its name, with those that have one.
+    #[test]
+    fn a_system_without_a_producer_is_refused_by_name() {
+        let scratch = scratch("a_system_without");
+        write_run(&scratch, "one", &Written::new(Values::F64(&[1.0, 2.0])));
+        let index = scratch.0.join("one").join("field").join("000000.ndf").join(INDEX_FILE);
+        let text = fs::read_to_string(&index).expect("the index can be read");
+        let other = text.replace("\nsystem = \"advection\"\n", "\nsystem = \"burgers\"\n");
+        assert_ne!(other, text, "the system is another");
+        fs::write(&index, other).expect("the index can be written");
+        let request = DifferenceRequest { against: Against::Producer, ..asked(&scratch) };
+        let message = refusal(&request);
+        assert!(message.contains("`problem.system` is \"burgers\""), "{message}");
+        assert!(message.contains("only \"advection\" and \"euler\""), "{message}");
     }
 }

@@ -5,19 +5,27 @@
 //! every definition that it does not cover and names the key or the limit. It then gives cell
 //! averages on the run's own cells, at the times that it says it has.
 //!
-//! [`Advection`] is the only one so far. An index comes from outside the program, so `accepts`
-//! and `averages` check each limit that `reference::advection::exact_cell_averages` asserts, and
-//! refuse as an error what would reach an assertion there.
+//! There are two so far: [`Advection`], and [`ShockTube`] for the Euler equations. An index comes
+//! from outside the program, so `accepts` and `averages` check each limit that the function of
+//! `reference` that they call asserts, `reference::advection::exact_cell_averages` or
+//! `reference::euler::exact::exact_cell_averages`, and refuse as an error what would reach an
+//! assertion there.
 
 use anyhow::{Context as _, bail};
 use base::index::CellCount;
+use kernels::math;
 use ndf::index::{Axis, Coordinates, Description, Mesh, ProblemSection};
 use ndf::toml::{Value, echo};
 use reference::advection::{Profile, Shape, exact_cell_averages};
+use reference::euler::exact::{self, Riemann, Solution, State};
 
 /// The problem that [`Advection`] covers, and its equation system: the solver's advection
 /// example gives both this name.
-const ADVECTION: &str = "advection";
+pub const ADVECTION: &str = "advection";
+
+/// The problem that [`ShockTube`] covers, and its equation system: the solver's Euler example
+/// gives both this name.
+pub const EULER: &str = "euler";
 
 /// The one variable of the advection system.
 const VARIABLE: &str = "u";
@@ -40,14 +48,104 @@ const KEY_BOUNDARY: &str = "mesh.boundary";
 /// The parameters that [`Advection`] covers. It needs each of them.
 const KEYS: [&str; 5] = [KEY_SPEED, KEY_PROFILE, KEY_PULSE_START, KEY_PULSE_END, KEY_BOUNDARY];
 
-/// The fewest cells that `exact_cell_averages` takes.
+/// The fewest cells that advection's `exact_cell_averages` takes.
 const CELLS_FEWEST: u32 = 4;
 
-/// The most cells that `exact_cell_averages` takes, 2²⁰.
+/// The fewest cells of a shock tube, whose active axis has more than one.
+const SHOCK_TUBE_CELLS_FEWEST: u32 = 2;
+
+/// The most cells that either `exact_cell_averages` takes, 2²⁰.
 const CELLS_MOST: u32 = 1 << 20;
 
 /// The narrowest pulse that `exact_cell_averages` takes, 8ε.
 const PULSE_NARROWEST: f64 = 8.0 * f64::EPSILON;
+
+/// The key of the ratio of specific heats γ.
+const KEY_GAMMA: &str = "euler.gamma";
+
+/// The key of the initial state, of which [`ShockTube`] covers `shock tube`.
+const KEY_EULER_PROFILE: &str = "euler.profile";
+
+/// The key of the place x₀ of the shock tube's jump.
+const KEY_JUMP: &str = "euler.jump";
+
+/// The keys of a state of the shock tube.
+#[derive(Clone, Copy, Debug)]
+struct StateKeys {
+    /// That of the density ρ.
+    density: &'static str,
+    /// Those of the velocity: u along the active axis, then v and w along the next two in cyclic
+    /// order.
+    velocity: [&'static str; 3],
+    /// That of the pressure p.
+    pressure: &'static str,
+}
+
+/// The keys of the state left of the jump.
+const LEFT: StateKeys = StateKeys {
+    density: "euler.left_density",
+    velocity: ["euler.left_u", "euler.left_v", "euler.left_w"],
+    pressure: "euler.left_pressure",
+};
+
+/// The keys of the state right of the jump.
+const RIGHT: StateKeys = StateKeys {
+    density: "euler.right_density",
+    velocity: ["euler.right_u", "euler.right_v", "euler.right_w"],
+    pressure: "euler.right_pressure",
+};
+
+/// The parameters that [`ShockTube`] covers. It needs each of them but the last three, the
+/// amplitudes of the example's profile `wave`, which play no part in a shock tube.
+const SHOCK_TUBE_KEYS: [&str; 17] = [
+    KEY_BOUNDARY,
+    KEY_GAMMA,
+    KEY_EULER_PROFILE,
+    KEY_JUMP,
+    LEFT.density,
+    LEFT.velocity[0],
+    LEFT.velocity[1],
+    LEFT.velocity[2],
+    LEFT.pressure,
+    RIGHT.density,
+    RIGHT.velocity[0],
+    RIGHT.velocity[1],
+    RIGHT.velocity[2],
+    RIGHT.pressure,
+    "euler.wave_density",
+    "euler.wave_v",
+    "euler.wave_w",
+];
+
+/// The ratio of specific heats of the gas that `reference::euler::exact` solves for.
+const GAMMA: f64 = 1.4;
+
+/// The largest density and pressure that [`ShockTube`] covers, 2³⁰; the least is its reciprocal.
+///
+/// This and the four limits below keep the solution inside what `reference::euler::exact` asserts,
+/// with room to spare: Toro's five tests lie inside them. A seventh root there takes 2⁻⁴⁰ to 2⁴⁰,
+/// and a square root 10⁻³⁰ to 10³⁰.
+const STATE_LARGEST: f64 = 1_073_741_824.0;
+
+/// The largest ratio of the two densities, and of the two pressures, that [`ShockTube`] covers,
+/// 2¹⁷. That of the pressures in Toro's test 3 is 10⁵.
+const RATIO_LARGEST: f64 = 131_072.0;
+
+/// The largest velocity that [`ShockTube`] covers, in either direction, over the smaller of the two
+/// sound speeds, 2¹⁰: far above it, `f64` cannot tell the speeds of the waves apart.
+const SPEED_LARGEST: f64 = 1024.0;
+
+/// The fastest that the two states may part, `u_R` − `u_L`, over the sum of their sound speeds.
+/// From 5 on they leave a vacuum. Up to 35/8 the sound speeds next to the contact add up to an
+/// eighth of theirs or more, so the pressure there is at least 2⁻²¹ of the lower of the two, and
+/// 2⁻³⁸ of the higher: the seventh root of either ratio can be taken.
+const PARTING_FASTEST: f64 = 4.375;
+
+/// The shortest way that sound goes in either state until a time after t = 0 that [`ShockTube`]
+/// answers at, in widths of the domain, 2⁻⁴⁰. The places of the waves are rounded to about 2⁻⁵³, so
+/// near a way of that length they no longer tell the speeds inside a rarefaction. The limit keeps a
+/// factor of about 2¹³ from there.
+const SOUND_SHORTEST: f64 = 1.0 / 1_099_511_627_776.0;
 
 /// The axes, in the order of the mesh's arrays.
 const AXES: [Axis; 3] = [Axis::AlongX, Axis::AlongY, Axis::AlongZ];
@@ -55,7 +153,8 @@ const AXES: [Axis; 3] = [Axis::AlongX, Axis::AlongY, Axis::AlongZ];
 /// The times at which a producer has its solution.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Times {
-    /// Any time.
+    /// No list: any time may be asked for. [`Producer::averages`] still refuses one at which its
+    /// solution does not hold, such as one after a wave of [`ShockTube`] has reached a boundary.
     Any,
     /// These times only.
     Listed(Box<[f64]>),
@@ -64,8 +163,9 @@ pub enum Times {
 /// How near a producer's averages are to the solution's own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Accuracy {
-    /// They come from a closed formula for the averages: only rounding separates them. It may grow
-    /// with the time, as that of the shift of [`Advection`] does.
+    /// They come from a closed formula for the averages, in which a root may be solved for until it
+    /// no longer changes, as the star pressure of [`ShockTube`] is: only rounding separates them.
+    /// It may grow with the time, as that of the shift of [`Advection`] does.
     Exact,
     /// They come from quadrature.
     Quadrature {
@@ -124,36 +224,14 @@ pub struct Advection {
 
 impl Producer for Advection {
     fn accepts(definition: &Description) -> anyhow::Result<Self> {
-        let problem = &definition.problem;
-        for (key, held) in [("problem.name", &problem.name), ("problem.system", &problem.system)] {
-            if **held != *ADVECTION {
-                bail!(
-                    "`{key}` is \"{}\", and the advection producer covers \"{ADVECTION}\" only",
-                    echo(held)
-                );
-            }
-        }
-        let unknown = problem.parameters.iter().find(|held| !KEYS.contains(&&*held.name));
-        if let Some(parameter) = unknown {
-            bail!(
-                "the advection producer does not cover the parameter `{}`: it covers `{}`",
-                echo(&parameter.name),
-                KEYS.join("`, `")
-            );
-        }
-        let boundary = text(problem, KEY_BOUNDARY)?;
-        if boundary != "periodic" {
-            bail!(
-                "`{KEY_BOUNDARY}` is \"{}\", and the advection producer covers \"periodic\" only",
-                echo(boundary)
-            );
-        }
-        let speed = float(problem, KEY_SPEED)?;
+        let problem = Problem::new(&definition.problem, ADVECTION, &KEYS)?;
+        problem.refuse_other_text(KEY_BOUNDARY, "periodic")?;
+        let speed = problem.float(KEY_SPEED)?;
         if !speed.is_finite() {
             bail!("`{KEY_SPEED}` is {speed:e}, and the advection producer needs a finite speed");
         }
         let shape = shape(problem)?;
-        let cells = active_cells(&definition.mesh)?;
+        let (_, cells) = active_cells(&definition.mesh, ADVECTION, CELLS_FEWEST)?;
         assert!(cells.value().is_power_of_two(), "the mesh was checked");
         Ok(Self { speed, shape, cells })
     }
@@ -194,48 +272,305 @@ impl Producer for Advection {
     }
 }
 
-/// The value of the parameter `key` of `problem`.
-fn parameter<'problem>(
-    problem: &'problem ProblemSection,
-    key: &'static str,
-) -> anyhow::Result<&'problem Value> {
-    assert!(KEYS.contains(&key), "`{key}` is a parameter that the producer covers");
-    let found = problem.parameters.iter().find(|held| &*held.name == key);
-    let held = found.with_context(|| {
-        format!("the advection producer needs the parameter `{key}`, and the index has none")
-    })?;
-    Ok(&held.value)
+/// The exact solution of a shock tube along one axis of [0, 1) with outflow boundaries, from
+/// `reference::euler::exact`: a Riemann problem of the Euler equations of a gas with γ = 1.4.
+///
+/// The solution is that on the whole line, so it is the run's only until its first wave reaches a
+/// boundary, and [`Producer::averages`] refuses a later time.
+///
+/// It is also not quite the run's where the jump lies inside the first or the last cell and the gas
+/// flows in there faster than sound: the outflow boundary copies that cell's average of both
+/// states, and not the state beyond the jump.
+#[derive(Clone, Copy, Debug)]
+pub struct ShockTube {
+    /// The two states, in the frame of the active axis, and the place of the jump, within the
+    /// limits that [`refuse_extremes`] checks.
+    problem: Riemann,
+    /// The active axis.
+    axis: Axis,
+    /// The run's cells along it, within the limits of `exact_cell_averages`.
+    cells: CellCount,
+    /// The smaller of the two states' sound speeds.
+    sound: f64,
+    /// The time at which the first wave reaches a boundary.
+    arrival: f64,
+    /// The speeds of the tail and the head of the wave on the right, equal for a shock.
+    right_wave: [f64; 2],
 }
 
-/// The float that the parameter `key` of `problem` holds.
-fn float(problem: &ProblemSection, key: &'static str) -> anyhow::Result<f64> {
-    match parameter(problem, key)? {
-        Value::Float(value) => Ok(*value),
-        Value::Text(_) | Value::Integer(_) | Value::Boolean(_) => {
-            bail!("`{key}` is not a float, and the advection producer needs one")
+impl Producer for ShockTube {
+    fn accepts(definition: &Description) -> anyhow::Result<Self> {
+        let problem = Problem::new(&definition.problem, EULER, &SHOCK_TUBE_KEYS)?;
+        problem.refuse_other_text(KEY_EULER_PROFILE, "shock tube")?;
+        problem.refuse_other_text(KEY_BOUNDARY, "outflow")?;
+        let gamma = problem.float(KEY_GAMMA)?;
+        if gamma.to_bits() != GAMMA.to_bits() {
+            bail!("`{KEY_GAMMA}` is {gamma:?}, and the exact solution is of a gas with {GAMMA:?}");
         }
+        let origin = problem.float(KEY_JUMP)?;
+        if !origin.is_finite() || origin <= 0.0 || origin >= 1.0 {
+            bail!("`{KEY_JUMP}` is {origin:?}, and the jump has to lie inside the domain [0, 1)");
+        }
+        let (left, right) = (problem.state(LEFT)?, problem.state(RIGHT)?);
+        let sound = refuse_extremes(left, right)?;
+        let (axis, cells) = active_cells(&definition.mesh, EULER, SHOCK_TUBE_CELLS_FEWEST)?;
+        assert!(cells.value().is_power_of_two(), "the mesh was checked");
+        let riemann = Riemann { left, right, origin };
+        let [first, _, _, right_tail, last] = Solution::new(riemann).speeds();
+        // A wave that moves away from a boundary never reaches it, as the first one does not in a
+        // supersonic flow to the right.
+        let to_lower = if first < 0.0 { origin / -first } else { f64::INFINITY };
+        let to_upper = if last > 0.0 { (1.0 - origin) / last } else { f64::INFINITY };
+        let arrival = if to_lower < to_upper { to_lower } else { to_upper };
+        assert!(arrival.is_finite(), "the first wave moves left or the last one right");
+        let right_wave = [right_tail, last];
+        Ok(Self { problem: riemann, axis, cells, sound, arrival, right_wave })
+    }
+
+    fn times(&self) -> Times {
+        Times::Any
+    }
+
+    fn averages(&self, variable: &str, cells: CellCount, time: f64) -> anyhow::Result<Averages> {
+        // In the order of the function's rows, which are in the frame of the active axis: the
+        // momentum along it, then those along the next two in cyclic order.
+        let [normal, second, third] = match self.axis {
+            Axis::AlongX => ["momentum_x", "momentum_y", "momentum_z"],
+            Axis::AlongY => ["momentum_y", "momentum_z", "momentum_x"],
+            Axis::AlongZ => ["momentum_z", "momentum_x", "momentum_y"],
+        };
+        let names = ["density", normal, second, third, "energy"];
+        let Some(row) = names.iter().position(|name| *name == variable) else {
+            bail!(
+                "the {EULER} producer has no variable `{}`: it has the conserved ones, `density`, \
+                 `momentum_x`, `momentum_y`, `momentum_z` and `energy`",
+                echo(variable)
+            );
+        };
+        if cells != self.cells {
+            bail!(
+                "the {EULER} producer answers on the run's own {} cells, not on {}",
+                self.cells.value(),
+                cells.value()
+            );
+        }
+        if !(0.0..=self.arrival).contains(&time) {
+            bail!(
+                "a wave reaches a boundary at t = {:?}, and the exact solution, which is of the \
+                 whole line, is the run's from 0 until then: ask for a time in that range, not \
+                 {time:?}",
+                self.arrival
+            );
+        }
+        if time > 0.0 && time * self.sound < SOUND_SHORTEST {
+            let shortest = SOUND_SHORTEST / self.sound;
+            let other = if shortest < self.arrival {
+                format!(", or for {shortest:e} on")
+            } else {
+                String::new()
+            };
+            bail!(
+                "t = {time:e} is too short: the waves have to move well beyond the rounding of \
+                 their places, so ask for t = 0{other}"
+            );
+        }
+        self.refuse_sliver(time)?;
+        let rows = exact::exact_cell_averages(self.problem, cells, time);
+        let values = rows.into_iter().nth(row).expect("the function gives a row a variable");
+        assert_eq!(values.len(), cells.to_usize(), "one average per cell");
+        Ok(Averages { values, accuracy: Accuracy::Exact })
     }
 }
 
-/// The string that the parameter `key` of `problem` holds.
-fn text<'problem>(
-    problem: &'problem ProblemSection,
-    key: &'static str,
-) -> anyhow::Result<&'problem str> {
-    match parameter(problem, key)? {
-        Value::Text(value) => Ok(value),
-        Value::Float(_) | Value::Integer(_) | Value::Boolean(_) => {
-            bail!("`{key}` is not a string, and the advection producer needs one")
+impl ShockTube {
+    /// Checks that at `time` the right rarefaction fills no piece of a cell whose two ends round to
+    /// one place when they are mirrored about the jump. `reference::euler::exact` mirrors them so,
+    /// by the same operations, and asserts that the mirrored piece is not empty.
+    fn refuse_sliver(&self, time: f64) -> anyhow::Result<()> {
+        assert!(time >= 0.0, "the time was checked, got {time}");
+        let origin = self.problem.origin;
+        let [tail, head] = self.right_wave.map(|speed| origin + time * speed);
+        assert!(tail <= head, "the head of a wave runs ahead of its tail: {tail}, {head}");
+        let mirrored = |place: f64| origin - (place - origin);
+        let count = f64::from(self.cells.value());
+        for cell in self.cells.indices() {
+            let start = math::max(f64::from(cell.value()) / count, tail);
+            let end = math::min(f64::from(cell.value() + 1) / count, head);
+            if start < end && mirrored(end) >= mirrored(start) {
+                bail!(
+                    "at t = {time:?} the part of cell {} that a rarefaction fills, {:e} wide, is \
+                     lost to rounding in the exact solution: another time may do",
+                    cell.value(),
+                    end - start
+                );
+            }
         }
+        Ok(())
+    }
+}
+
+/// Checks that the two states of a shock tube, whose densities and pressures are within
+/// [`STATE_LARGEST`], are ones that `reference::euler::exact` solves for, and gives the smaller of
+/// their sound speeds.
+fn refuse_extremes(left: State, right: State) -> anyhow::Result<f64> {
+    for (key, other_key, one, other) in [
+        (LEFT.density, RIGHT.density, left.density, right.density),
+        (LEFT.pressure, RIGHT.pressure, left.pressure, right.pressure),
+    ] {
+        let ratio = math::max(one / other, other / one);
+        if ratio > RATIO_LARGEST {
+            bail!(
+                "`{key}`, {one:e}, and `{other_key}`, {other:e}, differ by the factor {ratio:e}, \
+                 and the exact solution needs one of at most {RATIO_LARGEST}"
+            );
+        }
+    }
+    let [sound_left, sound_right] =
+        [left, right].map(|state| math::sqrt(GAMMA * state.pressure / state.density));
+    let sound = math::min(sound_left, sound_right);
+    assert!(sound > 0.0, "a gas with a pressure has a sound speed, got {sound}");
+    let fastest = SPEED_LARGEST * sound;
+    for (keys, state) in [(LEFT, left), (RIGHT, right)] {
+        for (key, speed) in keys.velocity.into_iter().zip(state.velocity) {
+            if !(-fastest..=fastest).contains(&speed) {
+                bail!(
+                    "`{key}` is {speed:e}, and the exact solution needs a velocity of at most \
+                     {SPEED_LARGEST} times the smaller sound speed, {fastest:e}, in either \
+                     direction"
+                );
+            }
+        }
+    }
+    let ([normal_left, ..], [normal_right, ..]) = (left.velocity, right.velocity);
+    let parting = normal_right - normal_left;
+    let parting_fastest = PARTING_FASTEST * (sound_left + sound_right);
+    if parting > parting_fastest {
+        bail!(
+            "`{}` is above `{}` by {parting:e}, which leaves a vacuum between the states, or \
+             nearly one: the exact solution needs a difference of at most {parting_fastest:e}",
+            RIGHT.velocity[0],
+            LEFT.velocity[0]
+        );
+    }
+    Ok(sound)
+}
+
+/// The `[problem]` of an index, as the producer of one problem reads it.
+#[derive(Clone, Copy, Debug)]
+struct Problem<'index> {
+    /// The section.
+    section: &'index ProblemSection,
+    /// The problem that the producer covers, which names it in a message.
+    producer: &'static str,
+    /// The parameters that the producer covers.
+    keys: &'static [&'static str],
+}
+
+impl<'index> Problem<'index> {
+    /// The problem in `section`, after checking that its name and its equation system are
+    /// `producer`, and that `keys` hold each of its parameters.
+    fn new(
+        section: &'index ProblemSection,
+        producer: &'static str,
+        keys: &'static [&'static str],
+    ) -> anyhow::Result<Self> {
+        for (key, held) in [("problem.name", &section.name), ("problem.system", &section.system)] {
+            if **held != *producer {
+                bail!(
+                    "`{key}` is \"{}\", and the {producer} producer covers \"{producer}\" only",
+                    echo(held)
+                );
+            }
+        }
+        let unknown = section.parameters.iter().find(|held| !keys.contains(&&*held.name));
+        if let Some(parameter) = unknown {
+            bail!(
+                "the {producer} producer does not cover the parameter `{}`: it covers `{}`",
+                echo(&parameter.name),
+                keys.join("`, `")
+            );
+        }
+        Ok(Self { section, producer, keys })
+    }
+
+    /// The value of the parameter `key`.
+    fn parameter(self, key: &'static str) -> anyhow::Result<&'index Value> {
+        assert!(self.keys.contains(&key), "`{key}` is a parameter that the producer covers");
+        let found = self.section.parameters.iter().find(|held| &*held.name == key);
+        let held = found.with_context(|| {
+            format!(
+                "the {} producer needs the parameter `{key}`, and the index has none",
+                self.producer
+            )
+        })?;
+        Ok(&held.value)
+    }
+
+    /// The float that the parameter `key` holds.
+    fn float(self, key: &'static str) -> anyhow::Result<f64> {
+        match self.parameter(key)? {
+            Value::Float(value) => Ok(*value),
+            Value::Text(_) | Value::Integer(_) | Value::Boolean(_) => {
+                bail!("`{key}` is not a float, and the {} producer needs one", self.producer)
+            }
+        }
+    }
+
+    /// The string that the parameter `key` holds.
+    fn text(self, key: &'static str) -> anyhow::Result<&'index str> {
+        match self.parameter(key)? {
+            Value::Text(value) => Ok(value),
+            Value::Float(_) | Value::Integer(_) | Value::Boolean(_) => {
+                bail!("`{key}` is not a string, and the {} producer needs one", self.producer)
+            }
+        }
+    }
+
+    /// Checks that the parameter `key` holds the string `covered`.
+    fn refuse_other_text(self, key: &'static str, covered: &str) -> anyhow::Result<()> {
+        let held = self.text(key)?;
+        if held != covered {
+            bail!(
+                "`{key}` is \"{}\", and the {} producer covers \"{covered}\" only",
+                echo(held),
+                self.producer
+            );
+        }
+        Ok(())
+    }
+
+    /// The state of a shock tube that the parameters `keys` hold, whose density and pressure lie
+    /// within [`STATE_LARGEST`]. Its velocity is not checked.
+    fn state(self, keys: StateKeys) -> anyhow::Result<State> {
+        let within = |key: &'static str| {
+            let value = self.float(key)?;
+            let least = 1.0 / STATE_LARGEST;
+            if !(least..=STATE_LARGEST).contains(&value) {
+                bail!(
+                    "`{key}` is {value:e}, and the exact solution needs it from {least:e} to \
+                     {STATE_LARGEST:e}"
+                );
+            }
+            Ok(value)
+        };
+        let [normal, second, third] = keys.velocity;
+        let state = State {
+            density: within(keys.density)?,
+            velocity: [self.float(normal)?, self.float(second)?, self.float(third)?],
+            pressure: within(keys.pressure)?,
+        };
+        assert!(state.density > 0.0, "the density was checked");
+        assert!(state.pressure > 0.0, "the pressure was checked");
+        Ok(state)
     }
 }
 
 /// The initial profile that `problem` defines. The smooth profile needs the pulse's keys too, as in
 /// the solver's example. Unlike the example, this then leaves their values unchecked.
-fn shape(problem: &ProblemSection) -> anyhow::Result<Shape> {
-    let start = float(problem, KEY_PULSE_START)?;
-    let end = float(problem, KEY_PULSE_END)?;
-    match text(problem, KEY_PROFILE)? {
+fn shape(problem: Problem<'_>) -> anyhow::Result<Shape> {
+    let start = problem.float(KEY_PULSE_START)?;
+    let end = problem.float(KEY_PULSE_END)?;
+    match problem.text(KEY_PROFILE)? {
         "smooth" => return Ok(Shape::Smooth),
         "pulse" => {}
         other => bail!(
@@ -264,22 +599,23 @@ fn shape(problem: &ProblemSection) -> anyhow::Result<Shape> {
     Ok(Shape::Pulse { start, end })
 }
 
-/// The cells along the one active axis of `mesh`, the one with more than one cell, after checking
-/// that the domain along it is [0, 1). The solution is constant along the other axes, so their
-/// bounds do not matter.
-fn active_cells(mesh: &Mesh) -> anyhow::Result<CellCount> {
+/// The one active axis of `mesh`, the one with more than one cell, and its cells, after checking
+/// for `producer` that they are a power of two from `fewest` to [`CELLS_MOST`], and that the domain
+/// along the axis is [0, 1). The solution is constant along the other axes, so their bounds do not
+/// matter.
+fn active_cells(mesh: &Mesh, producer: &str, fewest: u32) -> anyhow::Result<(Axis, CellCount)> {
     // The exact averages are on a Cartesian mesh: another system would not compile here.
     let Coordinates::Cartesian = mesh.coordinates;
     if mesh.levels != 1 {
-        bail!("`mesh.levels` is {}, and the advection producer covers 1 only", mesh.levels);
+        bail!("`mesh.levels` is {}, and the {producer} producer covers 1 only", mesh.levels);
     }
     let bounds = mesh.lower.into_iter().zip(mesh.upper);
     let mut active =
         AXES.into_iter().zip(mesh.cells).zip(bounds).filter(|((_, cells), _)| *cells != 1);
     let (Some(((axis, cells), (lower, upper))), None) = (active.next(), active.next()) else {
         bail!(
-            "`mesh.cells` is {:?} along x, y and z, and the advection producer needs more than \
-             one cell along exactly one axis: a power of two from {CELLS_FEWEST} to {CELLS_MOST}",
+            "`mesh.cells` is {:?} along x, y and z, and the {producer} producer needs more than \
+             one cell along exactly one axis: a power of two from {fewest} to {CELLS_MOST}",
             mesh.cells
         );
     };
@@ -290,14 +626,14 @@ fn active_cells(mesh: &Mesh) -> anyhow::Result<CellCount> {
     if upper.to_bits() != 1.0_f64.to_bits() {
         bail!("`mesh.upper.{name}` is {upper:e}, and the exact averages need the domain [0, 1)");
     }
-    if !(CELLS_FEWEST..=CELLS_MOST).contains(&cells) || !cells.is_power_of_two() {
+    if !(fewest..=CELLS_MOST).contains(&cells) || !cells.is_power_of_two() {
         bail!(
             "`mesh.cells.{name}` is {cells}, and the exact averages need a power of two from \
-             {CELLS_FEWEST} to {CELLS_MOST}"
+             {fewest} to {CELLS_MOST}"
         );
     }
     assert!(cells > 1, "an active axis has more than one cell");
-    Ok(CellCount::new(cells))
+    Ok((axis, CellCount::new(cells)))
 }
 
 #[cfg(test)]
@@ -575,5 +911,474 @@ mod tests {
         assert_ne!(expected, reference_bits(PULSE, distance), "the sign matters");
         assert_eq!(averages_bits(&run, distance), expected);
         assert_eq!(averages_bits(&run, 2.0 + distance), expected, "two periods later");
+    }
+
+    /// The definition of a run of Sod's shock tube on 32 cells along x: its problem, parameters
+    /// and mesh are as the solver's Euler example records them.
+    fn sod_run() -> Description {
+        let mut defined = description(&Written::new(Values::F64(&[0.0; 32])));
+        defined.problem.name = EULER.into();
+        defined.problem.system = EULER.into();
+        let texts = [(KEY_BOUNDARY, "outflow"), (KEY_EULER_PROFILE, "shock tube")]
+            .map(|(name, value)| (name, Value::Text(value.into())));
+        let states = [(LEFT, 1.0, 1.0), (RIGHT, 0.125, 0.1)].into_iter().flat_map(
+            |(keys, density, pressure)| {
+                let velocity = keys.velocity.map(|key| (key, 0.0));
+                velocity.into_iter().chain([(keys.density, density), (keys.pressure, pressure)])
+            },
+        );
+        let wave = [("euler.wave_density", 0.5), ("euler.wave_v", 0.0), ("euler.wave_w", 0.0)];
+        let floats = states
+            .chain([(KEY_GAMMA, 1.4), (KEY_JUMP, 0.5)])
+            .chain(wave)
+            .map(|(name, value)| (name, Value::Float(value)));
+        defined.problem.parameters = texts
+            .into_iter()
+            .chain(floats)
+            .map(|(name, value)| Parameter { name: name.into(), value })
+            .collect();
+        assert_eq!(defined.problem.parameters.len(), SHOCK_TUBE_KEYS.len(), "each key once");
+        defined
+    }
+
+    /// Float parameters by their keys.
+    type Changes<'test> = &'test [(&'test str, f64)];
+
+    /// `defined` with the float parameters `values`.
+    fn with_floats(defined: Description, values: Changes<'_>) -> Description {
+        values
+            .iter()
+            .fold(defined, |changed, &(name, value)| with(changed, name, Value::Float(value)))
+    }
+
+    /// The message with which the shock tube's producer refuses `defined`.
+    fn euler_refusal(defined: &Description) -> String {
+        let error = ShockTube::accepts(defined).expect_err("the definition is refused");
+        let message = error.to_string();
+        assert!(!message.contains('\n'), "a refusal is one line: {message}");
+        message
+    }
+
+    /// The averages of `variable` on the 32 cells of `producer`'s run at `time`.
+    fn euler_averages(producer: &ShockTube, variable: &str, time: f64) -> Box<[f64]> {
+        let answer = producer.averages(variable, CellCount::new(32), time);
+        let averages = answer.expect("the producer has the variable at the time");
+        assert_eq!(averages.accuracy, Accuracy::Exact);
+        averages.values
+    }
+
+    // Goal: the definition that the solver's example records is accepted, and its averages are the
+    // solution's (exact-solution tier). Method: Sod's problem at t = 1/4, whose left state fills
+    // cell 0 and right state cell 31; behind the shock, cell 26 has the density, the velocity and
+    // the pressure of Toro's Table 4.3, to its digits: 0.26557, 0.92745 and 0.30313.
+    #[test]
+    fn sods_shock_tube_has_toros_star_state() {
+        let producer = ShockTube::accepts(&sod_run()).expect("Sod's problem is covered");
+        assert_eq!(producer.times(), Times::Any);
+        let averages = |variable: &str| euler_averages(&producer, variable, 0.25);
+        let density = averages("density");
+        assert_eq!(density.len(), 32, "one average per cell");
+        let [mass, momentum, energy] =
+            ["density", "momentum_x", "energy"].map(|variable| averages(variable)[26]);
+        assert_eq!([density[0], density[31]].map(f64::to_bits), [1.0, 0.125].map(f64::to_bits));
+        let speed = momentum / mass;
+        let pressure = 0.4 * (energy - 0.5 * momentum * speed);
+        assert_eq!(format!("{mass:.5}"), "0.26557", "ρ behind the shock");
+        assert_eq!(format!("{speed:.5}"), "0.92745", "u*");
+        assert_eq!(format!("{pressure:.5}"), "0.30313", "p*");
+    }
+
+    // Goal: along each axis, the variables are those of the grid: u is the velocity along the
+    // active axis, and v and w along the next two in cyclic order, as the solver's example has it.
+    // Method: at t = 0, by hand, the momenta of the left state with ρ = 1 and u, v, w = 1/4, 2, 3
+    // along x, y and z; and at a later time each variable's averages equal `reference`'s row bit
+    // for bit.
+    #[test]
+    fn a_shock_tube_along_each_axis_has_the_grids_momenta() {
+        let left = [("euler.left_u", 0.25), ("euler.left_v", 2.0), ("euler.left_w", 3.0)];
+        let along_x = with_floats(sod_run(), &left);
+        let riemann = ShockTube::accepts(&along_x).expect("it is covered").problem;
+        assert_eq!(riemann.left.velocity.map(f64::to_bits), [0.25, 2.0, 3.0].map(f64::to_bits));
+        let rows = exact::exact_cell_averages(riemann, CellCount::new(32), 0.125);
+        let bits =
+            |values: &[f64]| -> Vec<u64> { values.iter().map(|one| one.to_bits()).collect() };
+        let momenta = ["momentum_x", "momentum_y", "momentum_z"];
+        for (cells, by_hand, order) in [
+            ([32, 1, 1], [0.25_f64, 2.0, 3.0], [1, 2, 3]),
+            ([1, 32, 1], [3.0, 0.25, 2.0], [3, 1, 2]),
+            ([1, 1, 32], [2.0, 3.0, 0.25], [2, 3, 1]),
+        ] {
+            let mut turned = along_x.clone();
+            turned.mesh.cells = cells;
+            let producer = ShockTube::accepts(&turned).expect("each axis is covered");
+            let start = momenta.map(|name| euler_averages(&producer, name, 0.0)[0]);
+            assert_eq!(
+                start.map(f64::to_bits),
+                by_hand.map(f64::to_bits),
+                "the momenta on {cells:?}"
+            );
+            let named = momenta.into_iter().zip(order).chain([("density", 0), ("energy", 4)]);
+            for (name, row) in named {
+                let found = euler_averages(&producer, name, 0.125);
+                assert_eq!(bits(&found), bits(&rows[row]), "{name} on {cells:?}");
+            }
+        }
+    }
+
+    // Goal: what the exact solution is not of is refused by its key: another gas, however near,
+    // another profile, periodic boundaries, a jump on the domain's ends, and a value of the wrong
+    // type or not a number. The jump next to each end is accepted.
+    #[test]
+    fn a_shock_tube_that_the_solution_is_not_of_is_refused() {
+        for (key, value, part) in [
+            (KEY_GAMMA, Value::Float(1.4_f64.next_up()), "of a gas with 1.4"),
+            (KEY_GAMMA, Value::Float(1.4_f64.next_down()), "of a gas with 1.4"),
+            (KEY_GAMMA, Value::Float(5.0 / 3.0), "of a gas with 1.4"),
+            (KEY_GAMMA, Value::Integer(1), "not a float"),
+            (KEY_EULER_PROFILE, Value::Text("wave".into()), "\"shock tube\" only"),
+            (KEY_EULER_PROFILE, Value::Text("shu-osher".into()), "\"shock tube\" only"),
+            (KEY_BOUNDARY, Value::Text("periodic".into()), "\"outflow\" only"),
+            (KEY_JUMP, Value::Float(0.0), "inside the domain"),
+            (KEY_JUMP, Value::Float(1.0), "inside the domain"),
+            (KEY_JUMP, Value::Float(f64::NAN), "inside the domain"),
+        ] {
+            let message = euler_refusal(&with(sod_run(), key, value));
+            assert!(message.starts_with(&format!("`{key}` is ")), "it names {key}: {message}");
+            assert!(message.contains(part), "the message says {part}: {message}");
+        }
+        for jump in [f64::MIN_POSITIVE, 1.0_f64.next_down()] {
+            let inside = ShockTube::accepts(&with_floats(sod_run(), &[(KEY_JUMP, jump)]));
+            assert!(inside.is_ok(), "a jump at {jump:e} is inside: {inside:?}");
+        }
+    }
+
+    // Goal: the problem's name and system select the producer only with every parameter that it
+    // needs, and it covers no other.
+    #[test]
+    fn a_shock_tube_needs_its_parameters_and_takes_no_other() {
+        let needed = SHOCK_TUBE_KEYS.iter().filter(|key| !key.starts_with("euler.wave_"));
+        for key in needed {
+            let mut defined = sod_run();
+            let kept = defined.problem.parameters.into_iter().filter(|held| &*held.name != *key);
+            defined.problem.parameters = kept.collect();
+            let message = euler_refusal(&defined);
+            assert!(message.contains(&format!("needs the parameter `{key}`")), "{message}");
+        }
+        let mut more = sod_run();
+        more.problem.parameters[0].name = "euler.source".into();
+        assert!(euler_refusal(&more).contains("the parameter `euler.source`"), "another key");
+        let mut other_name = sod_run();
+        other_name.problem.name = "blast".into();
+        assert!(euler_refusal(&other_name).contains("`problem.name` is \"blast\""), "the name");
+    }
+
+    // Goal: a cell count that is not a power of two from 2 to 2²⁰ is refused, naming the limits,
+    // and both limits are accepted; so is a domain other than [0, 1) refused.
+    #[test]
+    fn a_shock_tube_on_a_mesh_outside_the_limits_is_refused() {
+        let on_cells = |count: u32| {
+            let mut defined = sod_run();
+            defined.mesh.cells = [count, 1, 1];
+            defined
+        };
+        for count in [1, 3, 48, 100, (1 << 20) + 1, 1 << 21] {
+            let message = euler_refusal(&on_cells(count));
+            assert!(message.contains("a power of two from 2 to 1048576"), "{count}: {message}");
+        }
+        for count in [2, 1 << 20] {
+            let producer = ShockTube::accepts(&on_cells(count)).expect("a limit is accepted");
+            assert_eq!(producer.cells.value(), count);
+        }
+        let mut wide = sod_run();
+        wide.mesh.upper[0] = 2.0;
+        assert!(euler_refusal(&wide).starts_with("`mesh.upper.x` is 2e0"), "the domain");
+    }
+
+    // Goal: the averages are refused from the time on at which a wave has passed a boundary, on
+    // either side, and before t = 0; the message gives the last time. Method: Sod's shock, whose
+    // published speed is 1.7522, reaches x = 1 at t = 0.28536; in the mirrored problem it reaches
+    // x = 0 then. A request at that time is answered, and one step of `f64` later it is refused.
+    #[test]
+    fn a_time_after_a_wave_has_reached_a_boundary_is_refused() {
+        let mirrored = with_floats(
+            sod_run(),
+            &[
+                (LEFT.density, 0.125),
+                (LEFT.pressure, 0.1),
+                (RIGHT.density, 1.0),
+                (RIGHT.pressure, 1.0),
+            ],
+        );
+        let cells = CellCount::new(32);
+        for defined in [sod_run(), mirrored] {
+            let producer = ShockTube::accepts(&defined).expect("it is covered");
+            let arrival = producer.arrival;
+            assert_eq!(format!("{arrival:.4}"), "0.2854", "0.5 / 1.7522");
+            assert!(producer.averages("density", cells, arrival).is_ok(), "the last time");
+            for time in [arrival.next_up(), 0.5, f64::INFINITY, f64::NAN, -1.0e-300] {
+                let refused = producer.averages("density", cells, time);
+                let message = refused.expect_err("the time is refused").to_string();
+                let part = format!("a wave reaches a boundary at t = {arrival:?}");
+                assert!(message.contains(&part), "{time}: {message}");
+            }
+        }
+    }
+
+    // Goal: the jump lies where `euler.jump` puts it, in the solution and in the time of the first
+    // arrival, and a wave that moves away from a boundary never reaches it. Method: Sod's problem,
+    // whose shock moves at 1.7522 and the head of whose rarefaction at -1.1832 (-√1.4), with the
+    // jump at 3/4, where the shock arrives first, at 0.25 / 1.7522, and at 1/4, where the head
+    // does, at 0.25 / 1.1832; at t = 0 the cells next to the jump hold the two states. Then a
+    // uniform flow of ρ = 1.4, p = 1 and u = ±2, whose sound speed is 1 and whose outer waves
+    // move at 1 and 3, both the way of the flow: none reaches the boundary that the flow comes
+    // from, 0.2 from the jump, and the faster one is the first at the other, at 0.8 / 3.
+    #[test]
+    fn a_jump_off_the_middle_moves_the_solution_and_the_arrival() {
+        for (jump, first_right, expected) in [(0.75, 24, "0.1427"), (0.25, 8, "0.2113")] {
+            let defined = with_floats(sod_run(), &[(KEY_JUMP, jump)]);
+            let producer = ShockTube::accepts(&defined).expect("it is covered");
+            assert_eq!(format!("{:.4}", producer.arrival), expected, "from {jump}");
+            let density = euler_averages(&producer, "density", 0.0);
+            let left = density.iter().take_while(|&&average| average > 0.5).count();
+            assert_eq!(left, first_right, "the cells left of {jump} hold the left state");
+        }
+        for (speed, jump) in [(2.0, 0.2), (-2.0, 0.8)] {
+            let states = [LEFT, RIGHT]
+                .map(|keys| [(keys.density, 1.4), (keys.pressure, 1.0), (keys.velocity[0], speed)]);
+            let mut defined = with_floats(sod_run(), &[(KEY_JUMP, jump)]);
+            for state in &states {
+                defined = with_floats(defined, state);
+            }
+            let producer = ShockTube::accepts(&defined).expect("it is covered");
+            assert_eq!(format!("{:.4}", producer.arrival), "0.2667", "u = {speed}");
+        }
+    }
+
+    // Goal: `averages` refuses a variable that the producer lacks, a cell count that is not the
+    // run's, and a time above 0 that is below the shortest one, at that limit:
+    // in Sod's problem the smaller sound speed is √(1.4 · 0.1 / 0.125) = 1.0583.
+    #[test]
+    fn a_shock_tubes_averages_refuse_what_they_lack() {
+        let producer = ShockTube::accepts(&sod_run()).expect("Sod's problem is covered");
+        assert_eq!(format!("{:.4}", producer.sound), "1.0583", "the smaller sound speed");
+        let cells = CellCount::new(32);
+        // The first time whose way at that speed is 2⁻⁴⁰ or more, near the quotient's rounding.
+        let mut shortest = (SOUND_SHORTEST / producer.sound).next_down().next_down();
+        for _ in 0..4 {
+            if shortest * producer.sound < SOUND_SHORTEST {
+                shortest = shortest.next_up();
+            }
+        }
+        for time in [0.0, shortest] {
+            assert!(producer.averages("density", cells, time).is_ok(), "{time:e} is answered");
+        }
+        for (answer, part) in [
+            (producer.averages("pressure", cells, 0.0), "no variable `pressure`"),
+            (producer.averages("density", CellCount::new(64), 0.0), "own 32 cells, not on 64"),
+            (producer.averages("density", cells, shortest.next_down()), "too short"),
+            (producer.averages("density", cells, f64::MIN_POSITIVE), "too short"),
+        ] {
+            let message = answer.expect_err("the request is refused").to_string();
+            assert!(message.contains(part), "the message says {part}: {message}");
+        }
+        // From a jump this near to a boundary, a wave arrives before the shortest time.
+        let near = with_floats(sod_run(), &[(KEY_JUMP, 1.0e-20)]);
+        let beside = ShockTube::accepts(&near).expect("the jump is inside the domain");
+        let refused = beside.averages("density", cells, beside.arrival);
+        let message = refused.expect_err("the time is too short").to_string();
+        assert!(message.ends_with("so ask for t = 0"), "no other time is offered: {message}");
+    }
+
+    /// Sod's run with two equal states of ρ = 1.4 and p = 1, whose sound speed is 1.
+    fn even_run() -> Description {
+        let gas = [LEFT, RIGHT].map(|keys| [(keys.density, 1.4), (keys.pressure, 1.0)]);
+        with_floats(sod_run(), gas.as_flattened())
+    }
+
+    // Goal: a density or a pressure outside the producer's range, and two that differ by too large
+    // a factor, are refused by their keys one step of `f64` outside the limit, and accepted at it.
+    #[test]
+    fn densities_and_pressures_outside_the_limits_are_refused_by_name() {
+        let (largest, least) = (STATE_LARGEST, 1.0 / STATE_LARGEST);
+        let both = |keys: [&'static str; 2], values: [f64; 2]| {
+            let [left, right] = keys;
+            with_floats(even_run(), &[(left, values[0]), (right, values[1])])
+        };
+        for keys in [[LEFT.density, RIGHT.density], [LEFT.pressure, RIGHT.pressure]] {
+            let [left, right] = keys;
+            let one = format!("`{left}` is ");
+            let two = format!("`{left}`, 1.31072");
+            for (inside, outside, refused) in [
+                ([largest; 2], [largest.next_up(); 2], &one),
+                ([least; 2], [least.next_down(); 2], &one),
+                ([RATIO_LARGEST, 1.0], [RATIO_LARGEST.next_up(), 1.0], &two),
+            ] {
+                let accepted = ShockTube::accepts(&both(keys, inside));
+                assert!(accepted.is_ok(), "{left} at {inside:?} is at the limit: {accepted:?}");
+                let message = euler_refusal(&both(keys, outside));
+                assert!(message.starts_with(refused.as_str()), "{left} at {outside:?}: {message}");
+                let named = message.contains(&format!("`{right}`"));
+                assert_eq!(named, refused == &two, "the other key: {message}");
+            }
+        }
+    }
+
+    // Goal: a velocity far above the sound speed, and states that part so fast that they leave
+    // nearly a vacuum, are refused by their keys just outside the limit, and accepted at it; and so
+    // is a value refused that is no density, pressure or velocity. Method: in the even run the
+    // sound speed is 1, so the limits are 1024 for a velocity and 35/8 · 2 = 8.75 for the parting.
+    #[test]
+    fn velocities_outside_the_limits_are_refused_by_name() {
+        let even = even_run();
+        let parting = |speed: f64| [(LEFT.velocity[0], -4.375), (RIGHT.velocity[0], speed)];
+        let cases: [(Changes<'_>, Changes<'_>, &str); 3] = [
+            (
+                &[(LEFT.velocity[0], 1024.0)],
+                &[(LEFT.velocity[0], 1024.0_f64.next_up())],
+                "`euler.left_u` is ",
+            ),
+            (
+                &[(RIGHT.velocity[2], -1024.0)],
+                &[(RIGHT.velocity[2], (-1024.0_f64).next_down())],
+                "`euler.right_w` is ",
+            ),
+            (&parting(4.375), &parting(4.375 + 1.0e-14), "`euler.right_u` is above `euler.left_u`"),
+        ];
+        for (inside, outside, refused) in cases {
+            let accepted = ShockTube::accepts(&with_floats(even.clone(), inside));
+            assert!(accepted.is_ok(), "{inside:?} is at the limit: {accepted:?}");
+            let message = euler_refusal(&with_floats(even.clone(), outside));
+            assert!(message.starts_with(refused), "{outside:?} is refused by: {message}");
+        }
+        for (key, value) in [
+            (LEFT.density, 0.0),
+            (LEFT.density, -1.0),
+            (RIGHT.density, f64::NAN),
+            (RIGHT.pressure, f64::INFINITY),
+            (RIGHT.velocity[1], f64::NAN),
+        ] {
+            let message = euler_refusal(&with_floats(even.clone(), &[(key, value)]));
+            assert!(message.starts_with(&format!("`{key}` is ")), "{value}: {message}");
+        }
+    }
+
+    // Goal: no states, jump and time that the producer accepts reach an assertion in `reference`.
+    // Method: the corners of the limits, and points between them: the ratios of the densities and
+    // of the pressures; the scale of each, whose opposite ends give the fastest and the slowest
+    // sound; the velocities, the transverse ones at their limit and the normal ones up to the
+    // fastest parting and collision; the jump next to either end; and the times 0, the shortest,
+    // the middle and the last.
+    #[test]
+    fn no_accepted_shock_tube_reaches_an_assertion() {
+        let ratios = [1.0 / RATIO_LARGEST, 1.0, RATIO_LARGEST];
+        // The larger value is the scale, and the smaller one is not below the least at any scale.
+        let scales = [STATE_LARGEST, 1.0, RATIO_LARGEST / STATE_LARGEST];
+        let pairs: Vec<(f64, f64)> = ratios
+            .into_iter()
+            .flat_map(|ratio| {
+                scales.map(|scale| {
+                    (scale * math::min(1.0, ratio), scale * math::min(1.0, 1.0 / ratio))
+                })
+            })
+            .chain([(1.0 / STATE_LARGEST, 1.0 / STATE_LARGEST)])
+            .collect();
+        let mut answered = 0_u32;
+        for densities in &pairs {
+            for pressures in &pairs {
+                let values = [
+                    (LEFT.density, densities.0),
+                    (RIGHT.density, densities.1),
+                    (LEFT.pressure, pressures.0),
+                    (RIGHT.pressure, pressures.1),
+                ];
+                answered += answers_at_the_speeds_limits(&with_floats(sod_run(), &values));
+            }
+        }
+        // 100 pairs of gases, 9 pairs of velocities and 3 jumps, each at t = 0 at least.
+        assert!(answered >= 100 * 9 * 3, "only {answered} requests were answered");
+    }
+
+    // Goal: a rarefaction that reaches into a cell by no more than rounding is refused, where
+    // `reference` would assert, and the times round it are answered. Method: the even run with
+    // u = -5 and -3, whose right rarefaction has its head at the speed -3 + 1 = -2, on 8 cells: at
+    // t = 1/16 the head lies on the edge 3/8, and a few steps of `f64` before, just inside cell 3.
+    #[test]
+    fn a_sliver_of_a_rarefaction_in_a_cell_is_refused() {
+        let speeds = [(LEFT.velocity[0], -5.0), (RIGHT.velocity[0], -3.0)];
+        let mut defined = with_floats(even_run(), &speeds);
+        defined.mesh.cells = [8, 1, 1];
+        let producer = ShockTube::accepts(&defined).expect("it is covered");
+        let cells = CellCount::new(8);
+        let step = 0.0625 - 0.0625_f64.next_down();
+        let mut refused = 0;
+        for time in (-512..512).map(|steps| 0.0625 + f64::from(steps) * step) {
+            if let Err(error) = producer.averages("density", cells, time) {
+                let message = error.to_string();
+                assert!(message.contains("the part of cell 3 that a rarefaction"), "{message}");
+                assert!(time < 0.0625, "the head has passed the edge at {time:?}");
+                refused += 1;
+            }
+        }
+        assert!(refused > 0, "a time before 1/16 leaves a sliver");
+        assert!(refused < 64, "only the nearest times are refused, not {refused}");
+    }
+
+    /// Asks for the averages of `states` with velocities up to their limits, for a jump in the
+    /// middle and next to either end, at each time of the test above. Returns how many were
+    /// answered.
+    fn answers_at_the_speeds_limits(states: &Description) -> u32 {
+        let still = ShockTube::accepts(states).expect("the states are within the limits");
+        let sounds = [still.problem.left, still.problem.right]
+            .map(|state| math::sqrt(GAMMA * state.pressure / state.density));
+        let fastest = SPEED_LARGEST * still.sound;
+        // Half of the fastest parting on each side, a little less for the rounding of the sum.
+        let widest = 0.5 * PARTING_FASTEST * (sounds[0] + sounds[1]) * (1.0 - 1.0e-15);
+        let parting = math::min(widest, fastest);
+        let near = 2.0 * parting - fastest;
+        let mut answered = 0;
+        for (left, right) in [
+            (0.0, 0.0),
+            (-parting, parting),
+            (-fastest, near - 1.0e-9 * fastest),
+            (fastest, -fastest),
+            (fastest, fastest),
+            (-fastest, -fastest),
+            (still.sound, still.sound),
+            (fastest, 0.0),
+            (0.0, -fastest),
+        ] {
+            for jump in [f64::MIN_POSITIVE, 0.3, 1.0_f64.next_down()] {
+                let values = [
+                    (LEFT.velocity[0], left),
+                    (LEFT.velocity[1], fastest),
+                    (LEFT.velocity[2], -fastest),
+                    (RIGHT.velocity[0], right),
+                    (RIGHT.velocity[1], -fastest),
+                    (RIGHT.velocity[2], fastest),
+                    (KEY_JUMP, jump),
+                ];
+                let mut defined = with_floats(states.clone(), &values);
+                defined.mesh.cells = [8, 1, 1];
+                let producer = ShockTube::accepts(&defined).expect("the speeds are within limits");
+                answered += answers_between_the_times_limits(&producer);
+            }
+        }
+        answered
+    }
+
+    /// Asks `producer`, of a run on 8 cells, for its averages at t = 0, near the shortest time, and
+    /// at the middle and the last, and checks that a time between its limits has an answer and any
+    /// other is refused. Returns how many were answered.
+    fn answers_between_the_times_limits(producer: &ShockTube) -> u32 {
+        let shortest = SOUND_SHORTEST / producer.sound * (1.0 + 1.0e-15);
+        let last = producer.arrival;
+        let mut answered = 0;
+        for time in [0.0, shortest, 3.0 * shortest, 0.5 * last, last] {
+            let inside = time <= last && (time == 0.0 || time >= shortest);
+            let answer = producer.averages("energy", CellCount::new(8), time);
+            assert_eq!(answer.is_ok(), inside, "{producer:?} at {time:e}: {answer:?}");
+            answered += u32::from(answer.is_ok());
+        }
+        answered
     }
 }

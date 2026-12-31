@@ -20,6 +20,10 @@
 //!   of one problem at two resolutions or more, against their cell counts, with the fitted orders.
 //!   Each run is compared with its exact solution, at the time of the first run's output of that
 //!   number. The paths are as a run's;
+//!
+//!   A run has an exact solution if it is one of the solver's example `advection`, or a shock tube
+//!   of its example `euler` until the first wave reaches a boundary; [`viewer_core::producer`]
+//!   holds the limits, and a run outside them is refused with the one that it breaks;
 //! - `spacetime <output> <variable> <run>`: shows the variable of a 1D run at every time of that
 //!   output, a row of colours for each. The path is as a run's;
 //! - `export <file>`: writes the current scene as SVG. The path holds no spaces, and a relative one
