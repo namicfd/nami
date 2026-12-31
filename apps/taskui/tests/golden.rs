@@ -2,8 +2,7 @@
 //! (ADR-20261201-2115, point 5; ADR-20261222-0830). The code owner owns both.
 //!
 //! The image is Linux's: it is rendered with Mesa's lavapipe and the font `DejaVu Sans`, which
-//! Bazel pins for this test. On macOS only the main thread renders, so the tests are not compiled
-//! there.
+//! Bazel pins for this test.
 //!
 //! When the comparison fails, it leaves the expected image, the render and their difference in the
 //! test's outputs, which Bazel keeps in `.bazel/testlogs/apps/taskui/golden_test/test.outputs/`, or
@@ -15,7 +14,6 @@
 //! only outside its sandbox: `bazel/bazel.sh test --config=check --test_env=UPDATE_GOLDEN=1
 //! --strategy=TestRunner=local //apps/taskui:golden_test`. The pull request shows both images,
 //! says why the picture changed, and waits for the code owner.
-#![cfg(not(target_os = "macos"))]
 
 use std::path::{Path, PathBuf};
 use std::{env, fs, process};

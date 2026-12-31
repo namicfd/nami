@@ -40,6 +40,8 @@
   cargo but a revert.
 - Changed: 2026-12-25, #1283, ruled by the maintainer: point 3 and Enforcement, the script has
   three parts and the macOS gate names the hash (ADR-20261222-1807)
+- Changed: 2026-12-31, #1344, ruled by the maintainer: point 3 and Consequences, the
+  macOS jobs and `gpui-apps.yml` are gone (ADR-20261231-1643)
 
 ## Context
 
@@ -71,9 +73,8 @@ ratchet and the nightly's cargo-gamma on cargo for now.
    point 5, in force: a fault in Bazel has no switch back. It is fixed or reverted.
 3. **The determinism hash is a Bazel test.** `//:determinism` runs the canonical problem set twice
    with the examples that Bazel built, and compares both runs with `crates/solver/determinism.txt`.
-   It lies in `//...`, so the stop gate and CI's gate run it; the macOS gate names it, in the dev
-   and the release profile. `bazel run //:determinism_write` writes the file. The hashes did not
-   change.
+   It lies in `//...`, so the stop gate and CI's gate run it. `bazel run //:determinism_write`
+   writes the file. The hashes did not change.
 4. **check-pr runs a task's acceptance tests through Bazel.** It runs every Bazel test target that
    may hold a name, in the configuration of the gate's first part, and each must pass. It then
    looks in the targets' logs for the line that says that the test of exactly that name passed. A
@@ -122,15 +123,12 @@ ratchet and the nightly's cargo-gamma on cargo for now.
   - Tidy's `cross-ref` no longer reports a citation, below `docs/`, of the three deleted commands
     and the three deleted files named at the end of this section.
   - `bare metal` is no longer a required check of its own (point 5).
-  - `gpui-apps.yml` no longer runs for a change to `.config/**` or `.github/actions/setup/**` alone:
-    both of its path filters, `pull_request` and `push`, drop the two. Only the deleted cargo
-    steps read them. Neither of its jobs is a required check.
   - Tests of the tooling are deleted: `xtask/tests/ci_gate_recipes.rs` and most of
-    `xtask/tests/workflows.rs`. They held the cargo jobs, the `justfile` and the Bazel job in
-    step, and read which commands of a workflow, a recipe or a script run the tests, so that no
-    such step could be skipped or fail unseen. For `gate` the pins under Enforcement stand in
-    their place, and the macOS and mutation jobs keep checks of their own. No test looks any more
-    for a step in another job, an action or a script that runs the workspace's tests.
+    `xtask/tests/workflows.rs`. They held the cargo jobs, the `justfile` and the Bazel job in step,
+    and read which commands of a workflow, a recipe or a script run the tests, so that no such step
+    could be skipped or fail unseen. For `gate` the pins under Enforcement stand in their place, and
+    the determinism and mutation jobs keep checks of their own. No test looks any more for a step in
+    another job, an action or a script that runs the workspace's tests.
 - **`.config/nextest.toml` has no gate that reads it.** It stays as it is, by the ruling, for whoever
   runs nextest by hand.
 - **On GitHub's runners the gate builds cold.** A fork's pull request, and every run while

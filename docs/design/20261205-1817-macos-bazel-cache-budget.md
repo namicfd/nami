@@ -1,5 +1,6 @@
 # ADR-20261205-1817: The macOS Bazel cache's size: a budget that fails the save, not Bazel's limit
 
+- Status: Superseded by ADR-20261231-1643
 - Date: 2026-12-05
 - Deciders: maintainer
 - Amends: ADR-20261205-1214 (point 5, option A's machinery: Bazel's disk-cache size limit;

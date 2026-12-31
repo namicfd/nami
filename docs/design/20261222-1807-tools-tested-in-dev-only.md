@@ -1,14 +1,15 @@
-# ADR-20261222-1807: Release and macOS test product code only; the tools are tested in dev
+# ADR-20261222-1807: Release tests product code only; the tools are tested in dev
 
 - Date: 2026-12-22
 - Deciders: maintainer
 - Summary: The gate's `release` part builds and tests `crates/` and `apps/` only. The project's
   own tools (`xtask`, `agent-token`, `task-model`) are tested in the dev profile, with everything
-  else, on Linux. The post-merge job `gate (macOS arm64)` runs the tests of `crates/` and `apps/`
-  and the determinism hash, in the dev and the release profile, and clippy on two apps.
+  else, on Linux.
 - Changed: 2026-12-25, #1283, ruled by the maintainer: the Summary, points 1 and 3 and new point
   4, Enforcement and Consequences: the part `test-checked` is gone, and the macOS job runs the
   product's tests only, by the ruling of 2026-12-24
+- Changed: 2026-12-31, #1344, ruled by the maintainer: title, Summary, point 4,
+  Enforcement and Consequences: no job runs on macOS (ADR-20261231-1643)
 
 ## Context
 
@@ -32,7 +33,7 @@ The maintainer ruled again on 2026-12-24, once #1266 had built the crates of `cr
 `release-checked` profile, nearly repeated the dev tests, and goes. And the macOS job, which ran
 the whole gate, runs the product's tests in both remaining profiles and the determinism hash in
 both, "and no longer the lints, formatting, tidy or cargo deny", which read the same sources on
-either system.
+either system. On 2026-12-25 they ended the macOS job altogether (ADR-20261231-1643).
 
 ## Decision
 
@@ -44,12 +45,7 @@ either system.
    exclude the packages `agent-token`, `task-model` and `xtask`.
 3. **The determinism probe in `crates/kernels` runs in both profiles** (ADR-20261205-1418,
    Enforcement).
-4. **The macOS job tests the product.** `gate (macOS arm64)` runs `//crates/...`, `//apps/...` and
-   `//:determinism` in the dev and in the release profile. It also runs clippy on
-   `//apps/taskui/...` and `//apps/viewer/...`, the only packages of the product with items that
-   Linux never compiles: `application` and `text_system`, under `#[cfg(not(target_os = "linux"))]`,
-   in each app's `src/window.rs` and `src/headless.rs`. It costs a few compile steps beside the
-   dev tests, whose dependencies it reuses.
+4. **No job runs on macOS** (ADR-20261231-1643).
 
 ## Enforcement
 
@@ -57,30 +53,13 @@ either system.
   letter.
 - Point 2 has nothing left to enforce: `just` is gone (ADR-20261222-2121).
 - Point 3 follows from point 1: the probe is `//crates/kernels:determinism_test`.
-- Point 4: `the_macos_gate_runs_the_product_s_tests_and_only_main_pushes_save_its_cache`, in the
-  same file, reads the job's steps to the letter. That no other package of `crates/` or `apps/` has
-  items that only macOS compiles is for review.
+- Point 4: ADR-20261231-1643, Enforcement.
 
 ## Consequences
 
 - **A loosening:** a tool's test that fails only with optimisations, or only without debug
   assertions, no longer fails the gate.
 - **A loosening:** no check tests at opt-level 3 with debug assertions (ADR-0004, Enforcement).
-- **A loosening:** no check runs these on macOS any more:
-  - clippy and rustc's warnings on `crates/`, `viewer-core` and the tools. None of these packages
-    of the product has an item that only macOS compiles, so what is lost there is a warning that
-    only the absence of a Linux item causes, such as an unused import;
-  - the dylint lints. They never ran on `taskui` and `viewer`, so no item that only macOS compiles
-    loses them;
-  - formatting, tidy and cargo deny, which read the same files on Linux. cargo deny's graphs do not
-    depend on the system it runs on;
-  - the tools' tests. A tool that breaks only on macOS, such as xtask on a file system that ignores
-    case, is found by whoever runs it there. Agents' sessions run on Linux only (ADR-0032);
-  - `//bazel:bare_metal`, which builds for `x86_64-unknown-none` on either system. The gate still
-    builds it before every merge (ADR-20261217-0827).
-- **A failure on macOS hides the steps after it.** `bazel/check-full.sh` runs every part whatever
-  failed before; the macOS job's steps stop at the first failure. So when the dev tests fail, the
-  release tests and clippy report nothing until that is fixed. The job is red either way.
 - **`task-model` is linked into the three apps.** Its own tests are not in the release part. The
   apps' tests, which run its code, stay in the release part.
 - **`//bazel:bare_metal` is built in the dev profile only.** It checks product code: that `base`
@@ -88,8 +67,7 @@ either system.
   either crate that needs `std` and is compiled only when debug assertions are off would no
   longer be found. Today there is none: outside tests, `kernels` uses debug assertions only
   through `debug_assert!`, whose condition is compiled in every profile, and `base` not at all.
-- A new tool outside `crates/` and `apps/` is left out of the release part and the macOS job by
-  itself.
+- A new tool outside `crates/` and `apps/` is left out of the release part by itself.
 
 ## Alternatives considered
 

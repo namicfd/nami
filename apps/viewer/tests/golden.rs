@@ -2,14 +2,12 @@
 //! (ADR-20261217-0004, point 7; ADR-20261222-0830). The code owner owns both.
 //!
 //! The images are Linux's: they are rendered with Mesa's lavapipe and the font `DejaVu Sans`, which
-//! Bazel pins for this test. On macOS only the main thread renders, so the tests are not compiled
-//! there.
+//! Bazel pins for this test.
 //!
 //! When a view changes on purpose, the test leaves its render in the test's outputs, which Bazel
 //! keeps in `.bazel/testlogs/apps/viewer/golden_test/test.outputs/`, or in the temporary directory
 //! without Bazel, and names it: look at it, copy it over the image, and the pull request waits
 //! for the code owner.
-#![cfg(not(target_os = "macos"))]
 
 use std::path::{Path, PathBuf};
 use std::{env, fs, process};

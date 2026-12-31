@@ -9,6 +9,8 @@
 - Changed: 2026-12-22, #1103, ruled by the maintainer: Amends no longer names a deleted ADR
 - Changed: 2026-12-23, #1122, ruled by the maintainer: Amends no longer names ADR-20261204-1926,
   ADR-20261204-2002 and ADR-20261208-0623, which say so themselves
+- Changed: 2026-12-31, #1344, ruled by the maintainer: Enforcement, the name of the
+  test that pins the jobs
 
 ## Context
 
@@ -54,7 +56,7 @@ fail a shard on any undetected mutant, the progress lines, the reports, and the 
 - The selection, `PER_SHARD` and the limits are in `.github/workflows/post-merge.yml`, which is
   code-owned. gamma fails on a `--file` pattern that matches no file, so a renamed directory does
   not pass as an empty run.
-- `a_macos_gate_dispatch_runs_no_nightly_job` in `xtask/tests/workflows.rs` pins, unchanged, the
+- `a_determinism_dispatch_runs_no_mutants_or_canonical_diffs` in `xtask/tests/workflows.rs` pins the
   jobs of `post-merge` and that the shards run only on the schedule or a dispatch of `all`.
 - `expect-budget` and `expect-listed` (tidy) hold the budget to the directives in the tree, so a
   directive that comes back in a tool needs a raise. Nothing else refuses one there.

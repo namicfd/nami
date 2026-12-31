@@ -13,6 +13,8 @@
   clang
 - Changed: 2026-12-25, #1283, ruled by the maintainer: Enforcement, the guard runs on Linux only
   (ADR-20261222-1807)
+- Changed: 2026-12-31, #1344, ruled by the maintainer: Consequences, no test
+  runs on macOS (ADR-20261231-1643)
 
 ## Context
 
@@ -107,7 +109,6 @@ only in review (ADR-20261206-1406, Enforcement).
 - `bazel_hermetic` reruns under Bazel on any change of the checkout, which takes about a
   second.
 - Known gaps, each with its fix or its record:
-  - on macOS, the base programs (ADR-20261206-1406, point 5) are the image's;
   - a test process loads the host's glibc, and the Vulkan loader lists `/etc/vulkan`'s implicit
     layers and reads its settings (`bazel/README.md`, Known limits);
   - taskui's doc test gets none of the pinned driver's environment (#625), and taskui has no doc

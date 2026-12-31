@@ -7,6 +7,8 @@
   gpui from one pinned Zed revision. `cargo deny` checks the apps with their own config and
   everything else with `deny.toml` as before. Every app renders and runs headlessly, so agents
   can test it.
+- Changed: 2026-12-31, #1344, ruled by the maintainer: points 4 and 5 and
+  Enforcement, no CI job runs an app on macOS (ADR-20261231-1643)
 
 ## Context
 
@@ -44,12 +46,11 @@ drive headlessly would be built blind.
    licence or source that the list does not name fails the check.
 4. **Moving the Zed revision is a manifest change.** The code owner approves it (ADR-0008), and
    its pull request reruns both `cargo deny` checks and the apps' tests and headless renders on
-   Linux and macOS. The pinned stable toolchain and the dylint nightly must build that revision.
+   Linux. The pinned stable toolchain and the dylint nightly must build that revision.
 5. **Every app runs headlessly.** It renders any of its states to a PNG without a display, runs
    a script of its actions, and writes its state as JSON and a text snapshot of what it shows
-   after each step. CI runs its tests on Linux, with software Vulkan. On macOS, where headless
-   rendering works only on the main thread and tests run on worker threads, CI runs the tests
-   that do not render and renders through the app's binary.
+   after each step. CI runs its tests on Linux, with software Vulkan. No CI job
+   runs an app on macOS, where a person may (ADR-20261231-1643).
 
 ## Enforcement
 
@@ -71,9 +72,8 @@ CODEOWNERS line and the CI jobs.
   `/apps/taskui/tests/golden/` puts that app's golden images and their comparison under the code
   owner, as test expectations (ADR-0033, point 7). No CODEOWNERS line covers the rest of
   `apps/`.
-- Point 5: on `ubuntu-latest`, `just check` runs each app's tests with Mesa's software Vulkan; on
-  `macos-latest`, a job runs the tests that do not render and the app's headless render through its
-  binary. A new app adds a `Cargo.toml`, so the code owner reviews it, and with it whether it has a
+- Point 5: on `ubuntu-latest`, `just check` runs each app's tests with Mesa's software Vulkan. A
+  new app adds a `Cargo.toml`, so the code owner reviews it, and with it whether it has a
   headless mode; no tidy rule checks that.
 
 ## Consequences

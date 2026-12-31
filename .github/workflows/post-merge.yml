@@ -1,8 +1,7 @@
 # Slow and cross-platform checks that do not block merging (ADR-0009).
-# They run on every push to main and nightly. A failure here means main regressed: the offending
-# merge is reverted, not fixed forward. (The automatic bisect-and-revert bot is still to be built.)
-# The macOS gate checks only the newest main (ADR-20261204-1032): a newer push replaces its
-# waiting job, so the bisect of a macOS failure may span merges that no macOS job checked.
+# They run on every push to main and nightly, or nightly only. A failure here means main regressed:
+# the offending merge is reverted, not fixed forward. (The automatic bisect-and-revert bot is still
+# to be built.)
 name: post-merge
 
 on:
@@ -12,15 +11,15 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
-      # A dispatch without the nightly's jobs, as to test a branch's macOS gate
-      # (ADR-20261205-1920).
+      # A dispatch without the nightly's mutants and canonical diffs, as to run the determinism
+      # matrix on a branch (ADR-20261205-1920).
       only:
         description: >-
-          'macos-gate' runs the macOS gate, Miri and the determinism matrix, which run on every
-          event, without the nightly's mutants and canonical diffs, as to test a branch on
-          macOS; 'all' runs every job the schedule runs.
+          'determinism' runs the determinism matrix, on x86_64 and aarch64, and Miri, without the
+          nightly's mutants and canonical diffs, as to test a branch on aarch64; 'all' runs every
+          job the schedule runs.
         type: choice
-        options: [all, macos-gate]
+        options: [all, determinism]
         default: all
 
 permissions:
@@ -30,78 +29,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Cross-platform: the product's tests, those of `crates/` and `apps/`, on Apple Silicon, in the
-  # `dev` and the `release` profile, each with the determinism hash (`//:determinism`), which
-  # compares this platform's output bits with Linux's (ADR-0005). The rest of the gate, such as
-  # the lints, tidy, cargo deny and the tools' tests, runs on Linux only (ADR-20261222-1807),
-  # but for clippy on the two apps that hold code compiled only here.
-  # The job blocks nothing, so it has room to spare: GitHub's macOS runners differ about 2.5 times
-  # in speed, and a cold run fetches the toolchains and builds the crates, the apps and gpui twice.
-  # On `main`, one job runs and at most one waits, across pushes, the nightly run and dispatches:
-  # a newer run cancels the waiting job, never the running one (ADR-20261204-1032). One job per
-  # push would leave many, on busy days, without one of GitHub's scarce macOS arm64 runners. A
-  # dispatch from another branch gets a group of its own, its run's ID, so that it never
-  # replaces `main`'s waiting job.
-  # It is the only writer of the macOS Bazel cache (ADR-20261205-1214, option A).
-  macos:
-    name: gate (macOS arm64)
-    runs-on: macos-latest
-    timeout-minutes: 90
-    concurrency:
-      group: post-merge-macos-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/bazel-macos
-      # `crates/solver/determinism.txt` holds the hashes that the gate on Linux (`x86_64`) checked
-      # when this commit merged: a difference here is one between the platforms or the profiles,
-      # which ADR-0005 rules out.
-      - name: The product's tests and the determinism hash, dev profile
-        run: bazel/bazel.sh test --config=ci //crates/... //apps/... //:determinism
-      - name: The product's tests and the determinism hash, release profile
-        run: bazel/bazel.sh test --config=ci --config=release //crates/... //apps/... //:determinism
-      # The Linux gate never compiles the items of these two apps under `not(target_os = "linux")`.
-      # Clippy denies warnings, rustc's too, and reuses the dependencies that the `dev` step built.
-      # Last, so that a lint on an app hides no result of the tests.
-      - name: Clippy on the apps with code that only macOS compiles
-        run: bazel/bazel.sh build --config=ci --config=clippy //apps/taskui/... //apps/viewer/...
-      # The disk cache's size after the gate, in the job's summary on every run whose gate
-      # passes (ADR-20261205-1214, point 10).
-      - name: The Bazel disk cache's size
-        run: |
-          size=$(du -sk "${NAMI_BAZEL_CACHE}/disk" | cut -f 1)
-          echo "The macOS Bazel cache after the gate: ${size} KiB." | tee -a "$GITHUB_STEP_SUMMARY"
-      # The cache the save step would keep must leave room in the repository's 10 GB for cargo's
-      # caches: over its budget, the job fails and saves nothing (ADR-20261205-1817). Only a run
-      # that saves checks it, under the save step's condition, so the size fails no run that
-      # does not save.
-      - name: The Bazel disk cache to save is within its budget of 5 GiB
-        if: >-
-          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          env.NAMI_BAZEL_CACHE_HIT != 'true'
-        run: |
-          size=$(du -sk "${NAMI_BAZEL_CACHE}/disk" | cut -f 1)
-          budget=$((5 * 1024 * 1024))
-          if (( size > budget )); then
-            echo "::error::The macOS Bazel cache holds ${size} KiB, over its budget of" \
-              "${budget} KiB (ADR-20261205-1817)."
-            exit 1
-          fi
-      # Saved once per runner image, by the first push to `main` on it whose gate passes within
-      # the budget, so that the repository holds one macOS Bazel cache per runner image in use,
-      # each the size of one cold build, beside the others; a new image starts a new one
-      # (ADR-20261205-1214, point 6), and GitHub evicts the old one 7 days after its last use
-      # (that ADR's Context). Only `main`'s pushes save it, and only
-      # this job: every other macOS job restores it.
-      - name: Save the Bazel disk cache
-        if: >-
-          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          env.NAMI_BAZEL_CACHE_HIT != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.NAMI_BAZEL_CACHE }}/disk
-          key: ${{ env.NAMI_BAZEL_CACHE_KEY }}
-
   # Miri runs the whole test suites of `base`, `kernels` and `alloc-guard`, which holds the
   # repository's only `unsafe` (ADR-0014), on the dylint library's pinned nightly, once under each
   # of several seeds, so that a bug that depends on addresses or on scheduling shows under one of
@@ -127,8 +54,8 @@ jobs:
               -p base -p kernels -p alloc-guard --features libm/force-soft-floats
           done
 
-  # The determinism matrix on x86_64 (ADR-0005), on every event, as Miri; the macOS gate runs
-  # its `aarch64` part. `crates/solver/determinism.txt` holds the hashes that the gate checked,
+  # The determinism matrix on x86_64 (ADR-0005), on every event, as Miri; the next job is its
+  # `aarch64` part. `crates/solver/determinism.txt` holds the hashes that the gate checked,
   # on Linux x86_64 with the `dev` profile and `target-cpu=x86-64-v3` (`.cargo/config.toml`).
   # Each step builds the canonical problem set otherwise than the gate, runs it twice and
   # compares its hashes with that file, and a difference fails the job with a message that
@@ -159,6 +86,26 @@ jobs:
       - name: cargo xtask determinism --miri
         run: cargo xtask determinism --miri
 
+  # The determinism matrix on aarch64 (ADR-0005), nightly or on a dispatch, on GitHub's Linux
+  # arm64 runner: the canonical problem set in the `dev` and in the `release` profile, each run
+  # twice and compared with `crates/solver/determinism.txt`, which holds the hashes that the gate
+  # on Linux x86_64 checked. A difference is one between the platforms, which ADR-0005 rules out.
+  # Through cargo, as the job above: Bazel's toolchains are pinned for Linux on x86_64 only.
+  determinism-aarch64:
+    name: determinism (aarch64)
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04-arm
+    # Cold builds of the command and of the examples in two profiles, as in the job above.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: cargo xtask determinism --profile dev
+        run: cargo xtask determinism --profile dev
+      - name: cargo xtask determinism --profile release
+        run: cargo xtask determinism --profile release
+
   # The ratchet's two canonical additive diffs end to end (ADR-0022): a new text rule and a new
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real
   # cargo and dylint, as a pull request's run and then as the merge group's, without mutation
@@ -173,7 +120,7 @@ jobs:
     name: ratchet (canonical diffs)
     if: >-
       github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' && inputs.only != 'macos-gate')
+      (github.event_name == 'workflow_dispatch' && inputs.only != 'determinism')
     runs-on: ubuntu-latest
     # Their time grows with the rules. Both diffs' ratchets plant the tidy corpus: each planting
     # of a corpus case, several per case, gets a copy of the tree of its own, and a firing one a
@@ -200,7 +147,7 @@ jobs:
     name: mutants (full) shards
     if: >-
       github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' && inputs.only != 'macos-gate')
+      (github.event_name == 'workflow_dispatch' && inputs.only != 'determinism')
     runs-on: ubuntu-latest
     # Setup takes about a minute with the tools cache, as on every pull request. A cache miss
     # builds the tools from source and may run out of these 20 minutes; the night then tests
