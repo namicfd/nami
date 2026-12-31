@@ -178,8 +178,8 @@ impl fmt::Display for System {
 /// does, through each flux's own roundings, and the margins of each method count those of the
 /// flux that rounds most of LLF, HLLE and the exact solver, so the method still picks them. For
 /// Euler only conservation has a margin, which bounds the largest flux of LLF, HLLE and HLLC. For
-/// shallow water conservation has one, which bounds the larger flux of LLF and HLLE, and so has the
-/// lake at rest.
+/// shallow water conservation has one, which bounds the largest flux of LLF, HLLE and HLLC, and so
+/// has the lake at rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Method {
     /// Donor-cell reconstruction with forward Euler: upwind, one stage per step.
