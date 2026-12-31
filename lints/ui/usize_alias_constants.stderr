@@ -1,0 +1,86 @@
+error: `usize` in the associated type `Position` that this `impl` sets, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:18:21
+   |
+LL |     type Position = usize;
+   |                     ^^^^^
+   |
+note: the lint level is defined here
+  --> $DIR/usize_alias_constants.rs:6:9
+   |
+LL | #![deny(nami_usize_alias)]
+   |         ^^^^^^^^^^^^^^^^
+
+error: `usize` in the type of the public constant `GHOSTS`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:22:19
+   |
+LL | pub const GHOSTS: Idx = 2;
+   |                   ^^^
+
+error: `usize` in the type of the public constant `WRITTEN`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:24:20
+   |
+LL | pub const WRITTEN: usize = 2;
+   |                    ^^^^^
+
+error: `usize` in the type of the public constant `OFFSETS`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:26:20
+   |
+LL | pub const OFFSETS: &[Idx] = &[0, 1];
+   |                    ^^^^^^
+
+error: `usize` in the type of the public constant `PLACE`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:28:18
+   |
+LL | pub const PLACE: Option<<Cells as Space>::Position> = None;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `usize` in the type of the public static `FIRST`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:30:19
+   |
+LL | pub static FIRST: Idx = 0;
+   |                   ^^^
+
+error: `usize` in the type of the public static `LAST`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:32:18
+   |
+LL | pub static LAST: [Idx; 2] = [0, 1];
+   |                  ^^^^^^^^
+
+error: `usize` in the type of the public constant `CRATE_WIDE`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:35:34
+   |
+LL |     pub(crate) const CRATE_WIDE: super::Idx = 1;
+   |                                  ^^^^^^^^^^
+
+error: `usize` in the type of the public static `PARENT_WIDE`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:37:36
+   |
+LL |     pub(super) static PARENT_WIDE: super::Idx = 1;
+   |                                    ^^^^^^^^^^
+
+error: `usize` in the type of the public associated constant `GHOSTS`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:47:23
+   |
+LL |     pub const GHOSTS: usize = 2;
+   |                       ^^^^^
+
+error: `usize` in the type of the public associated constant `OFFSET`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:50:23
+   |
+LL |     pub const OFFSET: Option<Idx> = None;
+   |                       ^^^^^^^^^^^
+
+error: `usize` in the type of the public associated constant `GHOSTS`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:54:19
+   |
+LL |     const GHOSTS: usize;
+   |                   ^^^^^
+
+error: `usize` in the type of the public associated constant `PROVIDED`, once aliases are resolved; use a typed index or count such as `CellIndex` or `CellCount`, or `u32` (ADR-0002)
+  --> $DIR/usize_alias_constants.rs:56:21
+   |
+LL |     const PROVIDED: Idx = 2;
+   |                     ^^^
+
+error: aborting due to 13 previous errors
+

@@ -1,5 +1,5 @@
-//! `nami_usize_alias`: no `usize` in a public signature or a field outside `base::index`, after
-//! aliases are resolved (ADR-0002).
+//! `nami_usize_alias`: no `usize` in a public signature, a public constant or static, or a field
+//! outside `base::index`, after aliases are resolved (ADR-0002).
 //!
 //! Tidy's `usize` rule reads the source, so it sees the name `usize` and nothing behind another
 //! name. This lint reads the types that the compiler resolved: an alias, also one from another
@@ -13,6 +13,8 @@
 //!   trait's definition, if the function is declared visible outside the module that holds it. So
 //!   `pub(crate)` counts as public, except at the crate's root, where it says no more than no `pub`
 //!   at all;
+//! - the type of a constant or static, free or an associated constant of an inherent `impl` or of a
+//!   trait's definition, if it is declared visible outside the module that holds it, as above;
 //! - every field of a struct, an enum's variant and a union, private ones too: a field is storage,
 //!   which ADR-0002 wants in `u32`;
 //! - every associated type that a trait's `impl` sets, such as the `Item` of an `Iterator`,
@@ -26,10 +28,10 @@
 //!   Rust's slices are, and must stay usable. The lint cannot tell the two uses apart, so a local
 //!   index is for review.
 //! - The module `index` of the crate `base`, with everything below it: it owns the conversions.
-//! - The methods of a trait's `impl`: the trait dictates their signature, but for the types that
-//!   the `impl` chooses. Of those, an associated type is reported where the `impl` sets it, and a
-//!   trait's type parameter is a known gap (below). The definition of a local trait is read like
-//!   any other signature.
+//! - The methods and constants of a trait's `impl`: the trait dictates their types, but for those
+//!   that the `impl` chooses. Of those, an associated type is reported where the `impl` sets it,
+//!   and a trait's type parameter is a known gap (below). The definition of a local trait is read
+//!   like any other signature or constant.
 //! - `Index::Output`: it is the type of an element that the indexed value stores, so a `usize`
 //!   there is reported at the field that stores it, not a second time.
 //! - An array's length and the value of a const generic: the language makes them `usize`.
@@ -38,14 +40,14 @@
 //!
 //! - A private function whose signature hides `usize` behind another name. Tidy reports a `type`
 //!   alias of `usize` where nami declares it, and the name `usize` in any signature.
-//! - The type of a constant or static. Tidy reports a public free one that names `usize`. Neither
-//!   check reports an associated constant, as in `impl Mesh { pub const GHOSTS: usize = 2; }`.
+//! - A private constant or static whose type is or holds `usize`, named or behind an alias. Tidy
+//!   does not report it either.
 //! - Bounds: `F: Fn(Idx)`, `where I: Iterator<Item = Idx>`, and the `Item` of an argument or return
 //!   type `impl Iterator<Item = Idx>`.
 //! - The return type of an `async fn`, which the compiler wraps in a `Future`. Tidy's `async` rule
 //!   refuses the function itself.
 //! - An `Index::Output` of `usize` whose element is not stored in a field of a local type.
-//! - Functions in `extern` blocks, and closures.
+//! - Functions and statics in `extern` blocks, and closures.
 //! - A type that holds `usize` in its own fields but shows none in its arguments, such as a struct
 //!   of another crate. A local one is reported at its field.
 //! - A `usize` that an `impl` puts in for a trait's type parameter: with `trait At<P> { fn
@@ -63,22 +65,35 @@ use rustc_span::Span;
 
 use crate::solver;
 
-/// Reports `usize` in the signature of a free function that is visible outside its module.
+/// Reports `usize` in the signature of a free function and in the type of a free constant or
+/// static, if the item is visible outside its module.
 pub fn check_item(context: &LateContext<'_>, lint: &'static Lint, item: &Item<'_>) {
-    if let ItemKind::Fn { sig, .. } = item.kind {
-        check_signature(context, lint, item.owner_id.def_id, sig.decl);
+    let member = item.owner_id.def_id;
+    match item.kind {
+        ItemKind::Fn { sig, .. } => check_signature(context, lint, member, sig.decl),
+        ItemKind::Const(_, _, written, _) => {
+            check_value_type(context, lint, member, written.span, "constant");
+        }
+        ItemKind::Static(_, _, written, _) => {
+            check_value_type(context, lint, member, written.span, "static");
+        }
+        _ => {}
     }
 }
 
-/// Reports `usize` in the signature of an inherent method that is visible outside its module, and
-/// in an associated type that a trait's `impl` sets. A method of a trait's `impl` is skipped: the
-/// trait dictates its signature, but for the types that the `impl` chooses.
+/// Reports `usize` in the signature of an inherent method and in the type of an inherent associated
+/// constant, if it is visible outside its module, and in an associated type that a trait's `impl`
+/// sets. A method or constant of a trait's `impl` is skipped: the trait dictates its type, but for
+/// the types that the `impl` chooses.
 pub fn check_impl_item(context: &LateContext<'_>, lint: &'static Lint, item: &ImplItem<'_>) {
     let member = item.owner_id.def_id;
     let in_trait_impl = context.tcx.trait_impl_of_assoc(member.to_def_id()).is_some();
     match item.kind {
         ImplItemKind::Fn(sig, _) if !in_trait_impl => {
             check_signature(context, lint, member, sig.decl);
+        }
+        ImplItemKind::Const(written, _) if !in_trait_impl => {
+            check_value_type(context, lint, member, written.span, "associated constant");
         }
         ImplItemKind::Type(written) => check_associated_type(context, lint, item, written.span),
         ImplItemKind::Fn(..) | ImplItemKind::Const(..) => {}
@@ -109,11 +124,35 @@ fn check_associated_type(
     }
 }
 
-/// Reports `usize` in the signature of a method in the definition of a trait that is visible
-/// outside its module.
+/// Reports `usize` in the signature of a method and in the type of a constant in the definition of
+/// a trait that is visible outside its module.
 pub fn check_trait_item(context: &LateContext<'_>, lint: &'static Lint, item: &TraitItem<'_>) {
-    if let TraitItemKind::Fn(sig, _) = item.kind {
-        check_signature(context, lint, item.owner_id.def_id, sig.decl);
+    let member = item.owner_id.def_id;
+    match item.kind {
+        TraitItemKind::Fn(sig, _) => check_signature(context, lint, member, sig.decl),
+        TraitItemKind::Const(written, ..) => {
+            check_value_type(context, lint, member, written.span, "associated constant");
+        }
+        TraitItemKind::Type(..) => {}
+    }
+}
+
+/// Reports `usize` in the type, written at `span`, of the constant or static `value`, if it is
+/// visible outside its module. `kind` is what the message calls it.
+fn check_value_type(
+    context: &LateContext<'_>,
+    lint: &'static Lint,
+    value: LocalDefId,
+    span: Span,
+    kind: &str,
+) {
+    if !is_visible_outside_module(context, value) || is_in_index_module(context, value) {
+        return;
+    }
+    let value_type = context.tcx.type_of(value).instantiate_identity().skip_norm_wip();
+    if holds_usize(context, value_type) {
+        let name = context.tcx.item_name(value.to_def_id());
+        report(context, lint, span, &format!("the type of the public {kind} `{name}`"));
     }
 }
 
@@ -165,11 +204,11 @@ fn report(context: &LateContext<'_>, lint: &'static Lint, span: Span, place: &st
     span_lint(context, lint, span, message);
 }
 
-/// True if `function` is declared visible outside the module that holds it. Only its own
+/// True if `item` is declared visible outside the module that holds it. Only its own
 /// visibility is read: a `pub` method of a private struct counts, though no outside code names it.
-fn is_visible_outside_module(context: &LateContext<'_>, function: LocalDefId) -> bool {
-    let module = context.tcx.parent_module_from_def_id(function).to_def_id();
-    match context.tcx.visibility(function) {
+fn is_visible_outside_module(context: &LateContext<'_>, item: LocalDefId) -> bool {
+    let module = context.tcx.parent_module_from_def_id(item).to_def_id();
+    match context.tcx.visibility(item) {
         ty::Visibility::Public => true,
         ty::Visibility::Restricted(scope) => scope.to_def_id() != module,
     }

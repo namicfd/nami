@@ -26,7 +26,7 @@ pub const PAN_MAX: i32 = 300_000;
 const PARTS: i64 = 65_536;
 
 /// The most characters of a search's text.
-pub const QUERY_MAX: usize = 100;
+pub const QUERY_MAX: u32 = 100;
 
 /// The size of the window that shows a state, in logical pixels.
 pub const WINDOW: WindowSize = WindowSize { width: 1280, height: 800 };
@@ -239,7 +239,7 @@ impl State {
         let (scroll, end) = (self.view.scroll, self.scroll_max());
         ensure!(scroll <= end, "the details scroll by at most {end} lines, not {scroll}");
         let letters = self.view.query.as_ref().map_or(0, |query| query.chars().count());
-        let short = letters <= QUERY_MAX;
+        let short = u32::try_from(letters).is_ok_and(|count| count <= QUERY_MAX);
         ensure!(short, "a search has at most {QUERY_MAX} characters, not {letters}");
         let zoom = self.view.zoom;
         let allowed = (ZOOM_MIN..=ZOOM_MAX).contains(&zoom);
@@ -775,7 +775,10 @@ mod tests {
     // Goal: a search is as long as allowed and no longer.
     #[test]
     fn a_long_search_is_refused() {
-        let search = |letters: usize| state().after(&Action::Search(Some("é".repeat(letters))));
+        let search = |letters: u32| {
+            let length = usize::try_from(letters).expect("a length fits");
+            state().after(&Action::Search(Some("é".repeat(length))))
+        };
         assert!(search(QUERY_MAX).is_ok(), "as long as allowed");
         let error = search(QUERY_MAX + 1).expect_err("too long");
         assert_eq!(error.to_string(), "a search has at most 100 characters, not 101");

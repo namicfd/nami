@@ -26,7 +26,7 @@ use ndf::read::Output;
 use task_model::json;
 
 use crate::axes::{Axis, Extent, Tick};
-use crate::colormap::Colormap;
+use crate::colormap::{self, Colormap};
 use crate::raster::{Grid, rasterise};
 use crate::request::{self, Profile, ProfileRequest};
 use crate::run::Run;
@@ -394,12 +394,12 @@ fn places<M: MeasureText>(
 /// The colourbar's pixels: one column with a row for each entry of the colormap, the highest at
 /// the top.
 fn bar_pixels() -> RgbaImage {
-    let pixels = RgbaImage::from_fn(1, u32::from(u8::MAX) + 1, |_, row| {
+    let pixels = RgbaImage::from_fn(1, colormap::ENTRIES, |_, row| {
         let index = u8::try_from(u32::from(u8::MAX) - row).expect("a row for each entry");
         let Colour { red, green, blue } = COLORMAP.colour(index);
         Rgba([red, green, blue, u8::MAX])
     });
-    assert_eq!(pixels.dimensions(), (1, 256), "a row for each entry");
+    assert_eq!(pixels.dimensions(), (1, colormap::ENTRIES), "a row for each entry");
     pixels
 }
 
