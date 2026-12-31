@@ -523,8 +523,8 @@ struct Errors {
     water: [[f64; 3]; 2],
 }
 
-/// Asserts that every control of the family `S`, with each flux of each system, passes every check
-/// of its row on the vortex, and returns their errors.
+/// Asserts that every control of the family `S`, with each flux that the table's rows of the system
+/// have, passes every check of its row on the vortex, and returns their errors.
 fn family_passes<S: Family>() -> Errors {
     Errors {
         gas: [
@@ -547,14 +547,14 @@ fn none_is_below<'errors>(least: &[f64; 3], all: impl Iterator<Item = &'errors [
 
 // Goal: every check on the vortex that a row selects passes a correct scheme of it, so no order and
 // no ceiling fails everything, and each ceiling is what ADR-20261215-2128 records. Method: the
-// unsplit controls of every row of the two systems, donor cell and PLM with each limiter and
-// integrator, with each flux, against the vortex's checks of the row; and each ceiling against 1.5
-// times the control's largest error · N² over all three grids, rounded up, bitwise. The controls
-// share nothing and each is deterministic, so a thread per family changes the test's time alone.
-// And the control with the least ceiling of the table's, MC with SSP-RK3 and HLLC or HLLE, has the
-// smallest error on every grid, as `the_vortex_averages_converge_below_every_controls_error` takes
-// Euler's to have, and `every_hydrostatic_hllc_control_passes_the_checks_on_the_vortex` the
-// water's.
+// unsplit controls of every row of the table of the two systems, donor cell and PLM with each
+// limiter and integrator, with each flux of those rows, against the vortex's checks of the row; and
+// each ceiling against 1.5 times the control's largest error · N² over all three grids, rounded up,
+// bitwise. The controls share nothing and each is deterministic, so a thread per family changes the
+// test's time alone. And the control with the least ceiling of the table's, MC with SSP-RK3 and
+// HLLC or HLLE, has the smallest error on every grid, as
+// `the_vortex_averages_converge_below_every_controls_error` takes Euler's to have, and
+// `every_hydrostatic_hllc_control_passes_the_checks_on_the_vortex` the water's.
 #[test]
 fn every_vortex_control_passes_every_check_of_its_properties() {
     let families = thread::scope(|scope| {

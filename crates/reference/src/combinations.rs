@@ -220,9 +220,12 @@ pub const TABLE: [Row; 70] = [
 /// They are paired as M3's are: donor cell under forward Euler (`shallow_water_donor_cell`) and PLM
 /// with each limiter under SSP-RK2 or SSP-RK3 (`shallow_water_plm`).
 ///
-/// They are complete, and what they claim is checked on `reference`'s own controls. [`TABLE`] does
-/// not list them, and [`lookup`] does not find them, until the solver runs them: the plan's
-/// `m4-shallow-combinations` lists them there with the solver's combinations.
+/// They are complete, and `reference`'s own controls pass every check that they select. Tests hold
+/// that for the checks in 1D and on the vortex. The other checks of a box
+/// (`crate::multi_axis::checks`) were run on them once, and no test holds those.
+///
+/// [`TABLE`] does not list them, and [`lookup`] does not find them, until the solver runs them: the
+/// plan's `m4-shallow-combinations` lists them there with the solver's combinations.
 pub const HYDROSTATIC_HLLC_ROWS: [Row; 7] = [
     shallow_water_donor_cell("hydrostatic HLLC"),
     shallow_water_plm(Limiter::Minmod, "hydrostatic HLLC", SspRungeKutta::Two),

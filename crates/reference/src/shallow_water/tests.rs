@@ -4,9 +4,9 @@
 //! waves; the two solutions over a bed against a quadrature, Bernoulli's relation and the balance
 //! laws, and the reach of the boundaries into the window of the second; every positive control
 //! against every check of its properties, and that of each shallow water row of
-//! `crate::combinations::TABLE` and of its rows with hydrostatic HLLC against every check of the
-//! row's; HLLC's flux against its star states; and each negative control against the check that
-//! targets it.
+//! `crate::combinations::TABLE` and `crate::combinations::HYDROSTATIC_HLLC_ROWS` against every
+//! check of the row's in 1D; HLLC's flux against its star states; and each negative control against
+//! the check that targets it.
 
 use std::panic::resume_unwind;
 use std::thread;
@@ -871,7 +871,7 @@ fn twice_the_dissipation_fails_each_order_one_ceiling() {
 }
 
 /// Asserts that PLM with `L` and `I` and half the gravity in its flux fails the simple wave's
-/// ceiling of the row with each Riemann solver.
+/// ceilings of the rows with LLF and HLLE. HLLC's fluxes of h and hu are HLLE's.
 fn half_gravity_fails<L: Slope, I: Stages>() {
     let properties = plm_properties::<L, I>();
     assert_eq!(properties.formal_order, 2, "PLM is of order 2");
@@ -882,7 +882,7 @@ fn half_gravity_fails<L: Slope, I: Stages>() {
 // Goal: the simple wave's ceilings catch a scheme of the wrong gravity, which conserves and
 // converges, to the wrong solution (the plan, `m3-reference-smooth`, Negative controls). Method:
 // PLM with half the pressure in its flux, with each limiter and integrator, fails the ceiling of
-// the row with each Riemann solver at every N; the controls of the problem's gravity pass them
+// the rows with LLF and HLLE at every N; the controls of the problem's gravity pass them
 // (`every_smooth_control_passes_every_check_of_its_properties`).
 #[test]
 fn a_control_with_half_the_gravity_fails_the_simple_wave_ceilings() {
@@ -920,7 +920,7 @@ fn fails_the_shear_wave_alone<S: ShallowWaterScheme>(
 }
 
 /// Asserts that PLM with `L` and `I` that leaves the transverse momentum as it was fails the checks
-/// on the shear wave alone, of the row with each Riemann solver, and that row's ceiling at every N.
+/// on the shear wave alone, of the rows with LLF and HLLE, and that row's ceiling at every N.
 fn still_plm_fails<L: Slope, I: Stages>() {
     type StillPlm<L, I, F> = Stepping<StillAcross<Linear<L, I, F>>>;
     let properties = plm_properties::<L, I>();
@@ -1396,9 +1396,9 @@ fn the_window_is_clean<S: ShallowWaterScheme>() {
 
 /// What a test asserts of each family of controls, chosen at compile time.
 trait Claim {
-    /// Asserts it of donor cell with forward Euler and each of its fluxes.
+    /// Asserts it of donor cell with forward Euler and each flux that the claim is about.
     fn donor_cell();
-    /// Asserts it of PLM with `L` and `I` and each Riemann solver.
+    /// Asserts it of PLM with `L` and `I` and each flux that the claim is about.
     fn plm<L: Slope, I: Stages>();
 }
 
@@ -1773,8 +1773,8 @@ impl Claim for HllcHoldsOnItsRows {
 // Goal: the claims of each of the seven rows of hydrostatic HLLC hold on `reference`'s own scheme
 // of its method and that flux, at the runs' Courant number, before the solver runs them. Method: as
 // `every_shallow_water_row_holds_on_its_control`, with the rows of
-// `crate::combinations::HYDROSTATIC_HLLC_ROWS`: every check that the row's own properties select,
-// but those on the vortex, which `crate::multi_axis` runs.
+// `crate::combinations::HYDROSTATIC_HLLC_ROWS`: every check in 1D that the row's own properties
+// select. `crate::multi_axis` runs those on the vortex.
 #[test]
 fn every_hydrostatic_hllc_row_holds_on_its_control() {
     let rows = rows_with("hydrostatic HLLC");
