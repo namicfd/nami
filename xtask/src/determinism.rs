@@ -1316,7 +1316,7 @@ fn read_blocks(table: &[u8], shape: Shape) -> Result<Vec<Block>, String> {
 ///
 /// The lowest five bits hold the level; above them, the 19 bits of each coordinate are
 /// interleaved (ADR-0038, point 2), x in the lowest bit of each three, as the module doc of
-/// `ndf::blocks` says.
+/// `base::morton` says.
 fn corner(key: u64) -> Option<[u64; 3]> {
     if key.trailing_zeros() < 5 {
         return None;
