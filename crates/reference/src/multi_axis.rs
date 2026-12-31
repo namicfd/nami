@@ -62,9 +62,10 @@ use crate::thresholds::MULTI_AXIS_COURANT_SHARE;
 #[cfg(doc)]
 use crate::thresholds::SHALLOW_WATER_LAKE_ROUNDING;
 
-/// The cells along each transverse axis of a box that holds a problem of fewer axes. The problem's
-/// own have at least 8 times as many, so a transverse axis sets no time step unless signals move 8
-/// times as fast along it.
+/// The cells along each transverse axis of a box that holds a problem of fewer axes.
+///
+/// The problem's own have at least 8 times as many, so a transverse axis sets no time step unless
+/// signals move 8 times as fast along it.
 pub const TRANSVERSE_CELLS: u32 = 4;
 
 /// An equation system that runs with several active axes: [`Euler`] or [`ShallowWater`].
