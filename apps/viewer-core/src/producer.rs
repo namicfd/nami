@@ -1090,8 +1090,8 @@ mod tests {
     // jump at 3/4, where the shock arrives first, at 0.25 / 1.7522, and at 1/4, where the head
     // does, at 0.25 / 1.1832; at t = 0 the cells next to the jump hold the two states. Then a
     // uniform flow of ρ = 1.4, p = 1 and u = ±2, whose sound speed is 1 and whose outer waves
-    // move at 1 and 3: from a jump 0.2 inside the boundary that the flow comes from, only the
-    // faster one arrives, at 0.8 / 3.
+    // move at 1 and 3, both the way of the flow: none reaches the boundary that the flow comes
+    // from, 0.2 from the jump, and the faster one is the first at the other, at 0.8 / 3.
     #[test]
     fn a_jump_off_the_middle_moves_the_solution_and_the_arrival() {
         for (jump, first_right, expected) in [(0.75, 24, "0.1427"), (0.25, 8, "0.2113")] {
