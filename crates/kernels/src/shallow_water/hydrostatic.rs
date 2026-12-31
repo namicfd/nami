@@ -12,9 +12,9 @@
 //! b* = max(b_L, b_R),    h*_K = h_K − (b* − b_K)    for K = L, R.
 //! ```
 //!
-//! **The flux** of [`Hydrostatic`] is that of an inner solver, LLF or HLLE, between the states
-//! `(h*_L, u_L, v_L, b*)` and `(h*_R, u_R, v_R, b*)`. A face has one flux, which its two cells
-//! share. The bed is the same on both sides, so it has no flux.
+//! **The flux** of [`Hydrostatic`] is that of an inner solver, LLF, HLLE or HLLC, between the
+//! states `(h*_L, u_L, v_L, b*)` and `(h*_R, u_R, v_R, b*)`. A face has one flux, which its two
+//! cells share. The bed is the same on both sides, so it has no flux.
 //!
 //! **The source** of [`BedSource`] enters the momentum along the normal only. With `lo` and `hi`
 //! the cell's own states at its low and high face, and h* those of its own side of the two faces:
@@ -79,7 +79,7 @@ fn reconstructed(sides: FaceSides<ShallowWaterPrimitive>) -> FaceSides<ShallowWa
 }
 
 /// The flux of the solver `R` between the hydrostatically reconstructed states of a face (module
-/// doc). `R` is LLF or HLLE.
+/// doc). `R` is LLF, HLLE or HLLC.
 ///
 /// Its flag is that of `R` and `h*_L > 0` and `h*_R > 0`. Where one of the two depths is not
 /// positive, `R` never sees the states of the face, and the flux is 0.

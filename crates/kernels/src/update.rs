@@ -222,7 +222,7 @@ mod tests {
     use super::{FaceFluxes, SourceRow, Sweep, add_source_row, update_row};
     use crate::coordinates::{Cartesian, CellFluxes, CellPosition, CheckedChange, Coordinates};
     use crate::reduce::sum_compensated;
-    use crate::system::{Direction, EquationSystem};
+    use crate::system::Direction;
 
     fn bits(values: &[f64]) -> Vec<u64> {
         values.iter().map(|value| value.to_bits()).collect()
@@ -254,15 +254,6 @@ mod tests {
         fn cell_volume(&self, _direction: Direction, _cell: CellPosition) -> f64 {
             self.volume
         }
-
-        fn geometric_source<E: EquationSystem>(
-            &self,
-            _cell: CellPosition,
-            _primitive: E::Primitive,
-            _parameters: &E::Parameters,
-        ) -> Option<E::Conserved> {
-            None
-        }
     }
 
     /// Coordinates whose areas and volumes differ from face to face and from cell to cell, in
@@ -280,15 +271,6 @@ mod tests {
 
         fn cell_volume(&self, _direction: Direction, cell: CellPosition) -> f64 {
             if cell.along_x.value().is_multiple_of(2) { 2.0 } else { 4.0 }
-        }
-
-        fn geometric_source<E: EquationSystem>(
-            &self,
-            _cell: CellPosition,
-            _primitive: E::Primitive,
-            _parameters: &E::Parameters,
-        ) -> Option<E::Conserved> {
-            None
         }
     }
 
@@ -875,15 +857,6 @@ mod tests {
             let change = self.cartesian.flux_change(direction, cell, fluxes);
             let here = cell.along_x.value() == self.failing;
             CheckedChange { change: change.change, checks_pass: change.checks_pass && !here }
-        }
-
-        fn geometric_source<E: EquationSystem>(
-            &self,
-            cell: CellPosition,
-            primitive: E::Primitive,
-            parameters: &E::Parameters,
-        ) -> Option<E::Conserved> {
-            self.cartesian.geometric_source::<E>(cell, primitive, parameters)
         }
     }
 

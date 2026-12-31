@@ -60,10 +60,14 @@ pub struct CheckedSource<Conserved> {
 
 /// A source term of the equation system `E`.
 ///
-/// It sees the states at a cell's faces and the system's parameters, and not the cell's length, its
-/// position or the time. So it suits a source whose integral over the cell follows from the face
-/// states, as that of a bed's slope does. A source that is given as a density, such as friction or
-/// a constant gravity, needs the cell's length, which the trait does not pass.
+/// It is for a source that balances a flux difference, as that of a bed's slope does: one whose
+/// integral over the cell follows from the states at the cell's faces and the system's parameters,
+/// which is all that it sees. It acts once per sweep.
+///
+/// It does not fit a source that is given as a density, such as friction or a constant gravity.
+/// That needs the cell's own state, its length, its position or the time, which the trait does not
+/// pass. It also acts once per cell, so with two active axes this trait would add it twice. It gets
+/// a trait of its own with the first plan that has one (ADR-20261225-0807, point 7).
 pub trait SourceTerm<E: EquationSystem> {
     /// Whether there is a source. The solver allocates a pool for the source, evaluates it and adds
     /// it only where this is true; it is false for [`NoSource`] alone.
@@ -71,7 +75,8 @@ pub trait SourceTerm<E: EquationSystem> {
 
     /// The source of a cell from the states at its two faces normal to a sweep, in units of a flux
     /// difference, with the flag of its checks. The states, the parameters and the source returned
-    /// are in the face frame.
+    /// are in the face frame. The caller moves the source back into the global frame, which changes
+    /// no bit of its values ([`crate::system::FaceFrame`]).
     fn source(
         faces: CellFaces<E::Primitive>,
         parameters: &E::Parameters,

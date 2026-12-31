@@ -126,6 +126,7 @@
 //! signs bit for bit, except that a bound of zero may keep the sign of its zero: the two sides are
 //! ordered by their depths, and sides of equal depth have the same c.
 
+pub mod hllc;
 pub mod hydrostatic;
 
 use core::ops::{Add, Mul, Sub};
@@ -389,8 +390,8 @@ impl WaveSpeedBounds for ShallowWater {
 
     /// The characteristic speeds of a state are u − c, u and u + c, and 0 for the bed.
     ///
-    /// The range is `[u − c, u + c]`. The bed's 0 is no part of it, since no flux depends on
-    /// the bed.
+    /// The range is `[u − c, u + c]`. The bed's 0 is no part of it, since the physical flux
+    /// does not depend on the bed.
     fn signal_range(
         primitive: ShallowWaterPrimitive,
         parameters: &ShallowWaterParameters,
