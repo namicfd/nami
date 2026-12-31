@@ -294,6 +294,7 @@ CPU time for each row, by the planner's guess.
 The three `m4-reference-*` tasks are references (ADR-0007): a session that claims one claims no
 other task of this plan but a reference. The other tasks do not edit `crates/reference/`, with one
 exception: `m4-shallow-combinations` lists finished rows in the table, and changes none of them.
+It also raises the row counts that the tests there assert.
 
 ## Order
 
@@ -344,7 +345,7 @@ app's approval; the table names what it needs beyond that.
 | `m4-multi-axis` | no | none |
 | `m4-blocks` | no | none for results; perhaps `changes-tests` |
 | `m4-threads` | no | none for results; perhaps `changes-tests` |
-| `m4-shallow-combinations` | yes: `crates/reference/`, one list | perhaps `changes-tests`; the results keep their bits |
+| `m4-shallow-combinations` | yes: `crates/reference/`, one list, and the row counts in the tests of `combinations.rs`, `shallow_water/tests.rs` and `multi_axis/tests.rs` | perhaps `changes-tests`; the results keep their bits |
 | `m4-example` | no | none: new hash lines only (ADR-20261217-1026) |
 
 A task that edits an existing test asks for `changes-tests` only if `cargo xtask test-integrity`
@@ -611,7 +612,7 @@ The solver on `mesh::team`.
 
   The controls with HLLC exist, in tests of their own. The new counts change existing assertions,
   so the PR may need `changes-tests`.
-- The rows go in a commit of their own, since `crates/reference/` is protected.
+- The rows and the counts go in a commit of their own, since `crates/reference/` is protected.
 
 ### m4-example
 
