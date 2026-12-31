@@ -120,7 +120,6 @@ impl ExactSum {
     /// Adds the sum that another accumulator holds, exactly.
     pub fn add_sum(&mut self, other: &Self) {
         *self = Self::from_limbs(&limbs_added(&self.limbs(), &other.limbs()));
-        assert_eq!(self.additions, 0, "the carries are passed on");
     }
 
     /// The limbs, with the carries passed on: equal sums give equal limbs.
@@ -190,7 +189,12 @@ fn carried(limbs: &[i64; LIMB_COUNT]) -> [i64; LIMB_COUNT] {
 /// A number beyond the range of `f64` gives bits from those of infinity on, which are no finite
 /// value's: the caller asserts on them.
 fn rounded_bits(digits: &[i64; LIMB_COUNT]) -> u64 {
-    assert!(digits.iter().all(|&digit| digit >= 0), "the digits of a magnitude are not negative");
+    let [lower @ .., last] = digits;
+    assert!(
+        lower.iter().all(|digit| (0..=DIGIT_MAX.cast_signed()).contains(digit)),
+        "every limb but the last is a digit below 2^32: the carries are passed on"
+    );
+    assert!(*last >= 0, "the number is a magnitude, so its last limb is not negative");
 
     // The window takes the digits from the highest down until it has more bits than the rounding
     // needs. Of the digits below it, only whether any is not zero matters.
