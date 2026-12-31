@@ -20,7 +20,9 @@ use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, meth
 use crate::checks::{Check, godunov, run_burgers_check, run_burgers_checks};
 use crate::combinations::{Row, TABLE};
 use crate::contract::{Boundary, BurgersScheme, Method, Properties, System};
-use crate::thresholds::{BURGERS_EXACT_AVERAGE_ROUNDING, BURGERS_QUADRATURE_COEFFICIENT};
+use crate::thresholds::{
+    BURGERS_COURANT_NUMBER, BURGERS_EXACT_AVERAGE_ROUNDING, BURGERS_QUADRATURE_COEFFICIENT,
+};
 
 /// The resolutions of the exact averages' own tests: the runs', and two coarse ones.
 const TEST_RESOLUTIONS: [u32; 6] = [4, 8, 32, 64, 128, 256];
@@ -298,29 +300,31 @@ fn plm_properties<L: Slope, I: Stages>() -> Properties {
     }
 }
 
-/// Asserts that PLM with `L` and `I` passes with each of the three fluxes.
-fn plm_passes<L: Slope, I: Stages>() {
-    let properties = plm_properties::<L, I>();
-    passes_every_check::<PlmBurgers<L, I, Llf>>(&properties, Llf::SOLVER);
-    passes_every_check::<PlmBurgers<L, I, Hlle>>(&properties, Hlle::SOLVER);
-    passes_every_check::<PlmBurgers<L, I, Godunov>>(&properties, Godunov::SOLVER);
-    assert_eq!(properties.formal_order, 2, "PLM is second order");
+/// Asserts that the rows of the method of `properties` with each Riemann solver claim `properties`,
+/// and so select the checks that these select.
+fn rows_claim(properties: &Properties) {
+    let method = properties.method;
+    for name in ["LLF", "HLLE", "exact"] {
+        let row = burgers_row(method, name);
+        assert_eq!(row.properties, *properties, "{} claims this", row.combination);
+    }
+    assert!(properties.tvd, "{method}: every control claims TVD");
 }
 
 // Goal: every check passes a correct scheme, so a check that fails everything is caught.
-// Method: the 21 controls, donor cell with LLF, HLLE and Godunov, and PLM with each limiter,
-// each integrator and each flux, against every check their properties select.
+// Method: the claims written out in this file are those of the rows, for each method and Riemann
+// solver, so the tests that `every_burgers_row_holds_on_its_control` names run the 21 controls,
+// donor cell with LLF, HLLE and Godunov, and PLM with each limiter, each integrator and each flux,
+// against every check that these very properties select, not a second time here.
 #[test]
 fn every_control_passes_every_check_of_its_properties() {
-    passes_every_check::<DonorCell<Llf>>(&DONOR_CELL, Llf::SOLVER);
-    passes_every_check::<DonorCell<Hlle>>(&DONOR_CELL, Hlle::SOLVER);
-    passes_every_check::<DonorCell<Godunov>>(&DONOR_CELL, Godunov::SOLVER);
-    plm_passes::<Minmod, Rk2>();
-    plm_passes::<Minmod, Rk3>();
-    plm_passes::<VanLeer, Rk2>();
-    plm_passes::<VanLeer, Rk3>();
-    plm_passes::<Central, Rk2>();
-    plm_passes::<Central, Rk3>();
+    rows_claim(&DONOR_CELL);
+    rows_claim(&plm_properties::<Minmod, Rk2>());
+    rows_claim(&plm_properties::<Minmod, Rk3>());
+    rows_claim(&plm_properties::<VanLeer, Rk2>());
+    rows_claim(&plm_properties::<VanLeer, Rk3>());
+    rows_claim(&plm_properties::<Central, Rk2>());
+    rows_claim(&plm_properties::<Central, Rk3>());
 }
 
 /// The one Burgers row of `crate::combinations::TABLE` of `method` with the Riemann solver that
@@ -335,6 +339,8 @@ fn burgers_row(method: Method, name: &str) -> &'static Row {
     assert!(rows.next().is_none(), "{method} with {name} has one row");
     let combination = row.combination;
     assert_eq!(combination.system, "Burgers", "{combination}: its name says Burgers' equation");
+    let spelled = format!("{} with {}", combination.reconstruction, combination.integrator);
+    assert_eq!(spelled, method.to_string(), "{combination}: its name is its method's");
     row
 }
 
@@ -342,42 +348,121 @@ fn burgers_row(method: Method, name: &str) -> &'static Row {
 /// names `name` (`solver`), against every check that the properties of its one Burgers row
 /// select, and returns 1, the rows it served.
 fn holds_on_its_row<S: BurgersScheme>(method: Method, name: &str, solver: RiemannSolver) -> u32 {
-    passes_every_check::<S>(&burgers_row(method, name).properties, solver);
+    let row = burgers_row(method, name);
+    assert!(BURGERS_COURANT_NUMBER < row.courant_limit, "{}: the runs' ν", row.combination);
+    let order = if method == Method::DonorCellForwardEuler { 1 } else { 2 };
+    assert_eq!(row.properties.formal_order, order, "{}: its method's order", row.combination);
+    passes_every_check::<S>(&row.properties, solver);
     1
 }
 
-/// Runs the controls of PLM with `L` and `I`, one per Riemann solver, against their rows, and
-/// returns the rows they served.
-fn plm_holds<L: Slope, I: Stages>() -> u32 {
+/// Asserts that `served` rows are all the Burgers rows of `method` in
+/// `crate::combinations::TABLE`, so a row that the family of `method` gains without a control fails
+/// here.
+fn serves_its_family(method: Method, served: u32) {
+    let family = TABLE
+        .iter()
+        .filter(|row| row.properties.system == System::Burgers && row.properties.method == method);
+    let rows: u32 = family.map(|_| 1).sum();
+    assert!(rows > 0, "{method} has Burgers rows");
+    assert_eq!(rows, served, "every Burgers row of {method} has its control");
+}
+
+/// Runs the donor-cell controls, one per Riemann solver, against their rows, which are all the
+/// Burgers rows of the method.
+fn donor_cell_holds() {
+    let method = Method::DonorCellForwardEuler;
+    let served = holds_on_its_row::<DonorCell<Llf>>(method, "LLF", Llf::SOLVER)
+        + holds_on_its_row::<DonorCell<Hlle>>(method, "HLLE", Hlle::SOLVER)
+        + holds_on_its_row::<DonorCell<Godunov>>(method, "exact", Godunov::SOLVER);
+    serves_its_family(method, served);
+}
+
+/// Runs the controls of PLM with `L` and `I`, one per Riemann solver, against their rows, which are
+/// all the Burgers rows of the method.
+fn plm_holds<L: Slope, I: Stages>() {
     let method = method_of::<L, I>();
     assert!(matches!(method, Method::Plm { .. }), "a PLM control");
-    holds_on_its_row::<PlmBurgers<L, I, Llf>>(method, "LLF", Llf::SOLVER)
+    let served = holds_on_its_row::<PlmBurgers<L, I, Llf>>(method, "LLF", Llf::SOLVER)
         + holds_on_its_row::<PlmBurgers<L, I, Hlle>>(method, "HLLE", Hlle::SOLVER)
-        + holds_on_its_row::<PlmBurgers<L, I, Godunov>>(method, "exact", Godunov::SOLVER)
+        + holds_on_its_row::<PlmBurgers<L, I, Godunov>>(method, "exact", Godunov::SOLVER);
+    serves_its_family(method, served);
 }
 
 // Goal: every Burgers row's claims hold on `reference`'s own scheme of the row's method and
 // Riemann solver at the runs' Courant number, so a row whose TVD or monotone claim its control
 // breaks, as a wrongly derived Courant limit would make it, fails before the solver exists.
-// Method: for each of the 21 controls, each of its own method and Riemann solver, find the one
-// Burgers row of `crate::combinations::TABLE` with them, and run the control against every
-// check that the row's own properties select, the checks against the exact solution included;
-// every Burgers row must have its control.
+// Method: the seven tests named `every_burgers_row_of_*_holds_on_its_control`, one per method, run
+// the 21 controls: each finds the one Burgers row of `crate::combinations::TABLE` with its method
+// and Riemann solver, and runs against every check that the row's own properties select, the
+// checks against the exact solution included. Each of the seven fails if its method has a row
+// without a control. This test runs no control. It fails if a Burgers row is of a method that the
+// list below does not name, or names twice; the list is kept in step with the seven tests by hand,
+// so a method joins it together with its test. They are seven tests because one that calls all 21
+// controls reaches almost as many function instances as `nami_recursion` searches.
 #[test]
 fn every_burgers_row_holds_on_its_control() {
-    let donor_cell = Method::DonorCellForwardEuler;
-    let served = holds_on_its_row::<DonorCell<Llf>>(donor_cell, "LLF", Llf::SOLVER)
-        + holds_on_its_row::<DonorCell<Hlle>>(donor_cell, "HLLE", Hlle::SOLVER)
-        + holds_on_its_row::<DonorCell<Godunov>>(donor_cell, "exact", Godunov::SOLVER)
-        + plm_holds::<Minmod, Rk2>()
-        + plm_holds::<Minmod, Rk3>()
-        + plm_holds::<VanLeer, Rk2>()
-        + plm_holds::<VanLeer, Rk3>()
-        + plm_holds::<Central, Rk2>()
-        + plm_holds::<Central, Rk3>();
-    let rows: u32 =
-        TABLE.iter().filter(|row| row.properties.system == System::Burgers).map(|_| 1).sum();
-    assert_eq!(rows, served, "every Burgers row has its control");
+    let tested = [
+        Method::DonorCellForwardEuler,
+        method_of::<Minmod, Rk2>(),
+        method_of::<Minmod, Rk3>(),
+        method_of::<VanLeer, Rk2>(),
+        method_of::<VanLeer, Rk3>(),
+        method_of::<Central, Rk2>(),
+        method_of::<Central, Rk3>(),
+    ];
+    let rows = TABLE.iter().filter(|row| row.properties.system == System::Burgers);
+    let mut count = 0_u32;
+    for row in rows {
+        let tests = tested.iter().filter(|method| **method == row.properties.method).count();
+        assert_eq!(tests, 1, "{}: list its method once, and add its test", row.combination);
+        count += 1;
+    }
+    assert_eq!(count, 21, "three Riemann solvers for each of the seven methods");
+}
+
+// Goal and method: `every_burgers_row_holds_on_its_control`, for donor cell with forward Euler.
+#[test]
+fn every_burgers_row_of_donor_cell_holds_on_its_control() {
+    donor_cell_holds();
+}
+
+// Goal and method: `every_burgers_row_holds_on_its_control`, for PLM with minmod and SSP-RK2.
+#[test]
+fn every_burgers_row_of_minmod_and_rk2_holds_on_its_control() {
+    plm_holds::<Minmod, Rk2>();
+}
+
+// Goal and method: `every_burgers_row_holds_on_its_control`, for PLM with minmod and SSP-RK3.
+#[test]
+fn every_burgers_row_of_minmod_and_rk3_holds_on_its_control() {
+    plm_holds::<Minmod, Rk3>();
+}
+
+// Goal and method: `every_burgers_row_holds_on_its_control`, for PLM with van Leer's limiter and
+// SSP-RK2.
+#[test]
+fn every_burgers_row_of_van_leer_and_rk2_holds_on_its_control() {
+    plm_holds::<VanLeer, Rk2>();
+}
+
+// Goal and method: `every_burgers_row_holds_on_its_control`, for PLM with van Leer's limiter and
+// SSP-RK3.
+#[test]
+fn every_burgers_row_of_van_leer_and_rk3_holds_on_its_control() {
+    plm_holds::<VanLeer, Rk3>();
+}
+
+// Goal and method: `every_burgers_row_holds_on_its_control`, for PLM with MC and SSP-RK2.
+#[test]
+fn every_burgers_row_of_central_and_rk2_holds_on_its_control() {
+    plm_holds::<Central, Rk2>();
+}
+
+// Goal and method: `every_burgers_row_holds_on_its_control`, for PLM with MC and SSP-RK3.
+#[test]
+fn every_burgers_row_of_central_and_rk3_holds_on_its_control() {
+    plm_holds::<Central, Rk3>();
 }
 
 /// The step h of the Courant-limit test, 2⁻¹⁰, exact in binary: its middle states are 1 − 2h and
