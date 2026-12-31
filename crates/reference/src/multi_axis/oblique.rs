@@ -118,7 +118,7 @@ fn profile_averages(grid: Grid, cells: CellCount, shift: f64) -> Box<[f64]> {
 /// The averages of the conserved variables of the gas that moves at `velocity` along the active
 /// axes of `grid`, `cells` along each, at `time`.
 fn gas_averages(grid: Grid, cells: CellCount, velocity: [f64; 3], time: f64) -> Box<[f64]> {
-    let speed: f64 = velocity.iter().sum();
+    let speed = sum_compensated(velocity);
     assert!(speed >= 1.0, "the wave moves");
     let states: Box<[[f64; 5]]> = profile_averages(grid, cells, speed * time)
         .iter()
