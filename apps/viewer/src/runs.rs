@@ -7,9 +7,9 @@
 //! scalars view show the first run: its diagram, and the drift of the totals in its first scalars
 //! file against the time.
 //!
-//! Every file has to read: a scalars file whose last line is cut off, as a run that was killed
-//! leaves it, refuses the whole command, with that line's number. A script of the other views
-//! still opens such a run.
+//! That scalars file has to read: if its last line is cut off, as a run that was killed leaves it,
+//! the whole command is refused, with that line's number. A script of the other views still opens
+//! such a run. No other scalars file is read, neither the first run's others nor another run's.
 
 use std::path::Path;
 
