@@ -875,10 +875,11 @@ fn plm_holds<L: Slope, I: Stages>() {
 // one Euler row of `crate::combinations::TABLE` with its method and Riemann solver, and runs
 // against every check that the row's own properties select: the generic and the boundary ones,
 // those against the exact Riemann solutions, outflow among them, and those on the smooth waves.
-// Each of the seven fails if its method has a row without a control. This test holds them to the
-// table: every Euler row is of exactly one of their methods, so a row of another method fails here
-// until a test of its own runs its control. They are seven tests because one that calls all 21
-// controls reaches about as many function instances as `nami_recursion` searches.
+// Each of the seven fails if its method has a row without a control. This test runs no control. It
+// fails if an Euler row is of a method that the list below does not name, or names twice; the list
+// is kept in step with the seven tests by hand, so a method joins it together with its test. They
+// are seven tests because one that calls all 21 controls reaches about as many function instances
+// as `nami_recursion` searches.
 #[test]
 fn every_euler_row_holds_on_its_control() {
     let tested = [
@@ -894,7 +895,7 @@ fn every_euler_row_holds_on_its_control() {
     let mut count = 0_u32;
     for row in rows {
         let tests = tested.iter().filter(|method| **method == row.properties.method).count();
-        assert_eq!(tests, 1, "{}: one test runs its control: add its method's", row.combination);
+        assert_eq!(tests, 1, "{}: list its method once, and add its test", row.combination);
         count += 1;
     }
     assert_eq!(count, 21, "three Riemann solvers for each of the seven methods");
@@ -1045,7 +1046,7 @@ fn wrong_gas_fails<L: Slope, I: Stages>() {
 // Goal: the simple wave's ceilings catch a scheme of another gas, which conserves and converges, to
 // the wrong solution. Method: PLM with γ = 5/3 for 7/5, with each limiter and integrator, fails the
 // ceiling of the row with each Riemann solver at every N; the controls of the problem's gas pass
-// them (`every_euler_row_holds_on_its_control`).
+// them (the tests `every_euler_row_of_*_holds_on_its_control`).
 #[test]
 fn a_control_with_the_wrong_gamma_fails_the_simple_wave_ceilings() {
     wrong_gas_fails::<Minmod, Rk2>();
@@ -1115,7 +1116,7 @@ fn fails_the_order<S: EulerScheme>(wave: SmoothWave, formal_order: u8, method: M
 // each wave the no-op, of order 0, fails a first-order claim, and donor cell with HLLC, of order 1,
 // a second-order claim with minmod, van Leer and MC. And PLM with minmod, whose shortfall δ is the
 // larger, fails MC's claim on the entropy wave, which tells the two second-order ratios apart. The
-// controls pass their own claims (`every_euler_row_holds_on_its_control`).
+// controls pass their own claims (the tests `every_euler_row_of_*_holds_on_its_control`).
 #[test]
 fn a_scheme_below_its_claimed_order_fails_the_order_check() {
     for wave in SmoothWave::ALL {
