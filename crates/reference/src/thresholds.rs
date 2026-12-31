@@ -2498,8 +2498,10 @@ mod tests {
     /// `the_euler_measured_ceilings_match_their_controls`,
     /// `the_shallow_water_measured_ceilings_match_their_controls`,
     /// `the_measured_ceilings_over_a_bed_match_their_controls`,
+    /// `the_hydrostatic_hllc_ceilings_match_their_controls`,
     /// `the_vortex_ceilings_match_their_controls` and, of `crate::multi_axis`,
-    /// `every_vortex_control_passes_every_check_of_its_properties` check.
+    /// `every_vortex_control_passes_every_check_of_its_properties` and
+    /// `every_hydrostatic_hllc_control_passes_the_checks_on_the_vortex` check.
     const THRESHOLDS: [(&str, f64); 108] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("BURGERS_COURANT_NUMBER", BURGERS_COURANT_NUMBER),
@@ -5238,7 +5240,8 @@ mod tests {
         scaled
     }
 
-    // Goal: each measured shallow water ceiling is what ADR-20261215-2128 records: 1.5 times the
+    // Goal: each measured shallow water ceiling with LLF or HLLE is what ADR-20261215-2128 records
+    // (`the_hydrostatic_hllc_ceilings_match_their_controls` holds HLLC's): 1.5 times the
     // largest error · N² of `reference`'s own control with the row's limiter, Riemann solver and
     // integrator on each smooth wave over a flat bed at N = 64, 128 and 256, rounded up to three
     // decimals, so a change to a control or a constant fails. Method: re-measure each control, and
@@ -5255,8 +5258,8 @@ mod tests {
         assert!(differing.is_empty(), "the recorded ceilings differ:\n{}", differing.join("\n"));
     }
 
-    /// Re-measures the ceilings of PLM with `L` and `I` with each Riemann solver, and adds a line
-    /// to `differing` for each that is not the recorded one.
+    /// Re-measures the ceilings of PLM with `L` and `I` with LLF and HLLE, and adds a line to
+    /// `differing` for each that is not the recorded one.
     fn water_ceilings<L: Slope, I: Stages>(differing: &mut Vec<String>) {
         water_row_ceilings::<L, I, WaterLlf>(differing);
         water_row_ceilings::<L, I, WaterHlle>(differing);
@@ -5452,8 +5455,9 @@ mod tests {
         assert!(1.01 * most >= recorded, "and no more than 1 % beyond it");
     }
 
-    // Goal: each measured shallow water ceiling over a bed that is not flat is what
-    // ADR-20261215-2128 records: 1.5 times the largest error · N² of `reference`'s own control with
+    // Goal: each measured shallow water ceiling with LLF or HLLE over a bed that is not flat is
+    // what ADR-20261215-2128 records (`the_hydrostatic_hllc_ceilings_match_their_controls`
+    // holds HLLC's): 1.5 times the largest error · N² of `reference`'s own control with
     // the row's limiter, Riemann solver and integrator on the steady flow and on the wave on a
     // slope at N = 64, 128 and 256, rounded up to three decimals, so a change to a control or a
     // constant fails. No leading error is derived for either, so the controls' anchor is
@@ -5472,8 +5476,8 @@ mod tests {
         assert!(differing.is_empty(), "the recorded ceilings differ:\n{}", differing.join("\n"));
     }
 
-    /// Re-measures the ceilings over a bed of PLM with `L` and `I` with each Riemann solver, and
-    /// adds a line to `differing` for each that is not the recorded one.
+    /// Re-measures the ceilings over a bed of PLM with `L` and `I` with LLF and HLLE, and adds a
+    /// line to `differing` for each that is not the recorded one.
     fn bed_ceilings<L: Slope, I: Stages>(differing: &mut Vec<String>) {
         assert!(I::INTEGRATOR.stages() >= 2, "a row of order 2");
         bed_row_ceilings::<L, I, WaterLlf>(differing);

@@ -1548,7 +1548,7 @@ mod tests {
     }
 
     /// The dissipation of HLLC on a jump of `field` alone: HLLE's on a gravity wave, at u ± c, and
-    /// upwind's |u| on the transverse velocity, at u, which so never sets the Courant limit.
+    /// upwind's |u| on the transverse velocity, at u.
     fn hllc_dissipation(field: Field) -> f64 {
         let Field { normal, speed } = field;
         if speed.to_bits() != normal.to_bits() {
@@ -1556,7 +1556,6 @@ mod tests {
         }
         let upwind = normal.abs();
         assert!(upwind <= field.dissipation("HLLE"), "{field:?}: HLLE dissipates no less on v");
-        assert!(upwind < normal.abs() + 1.0, "{field:?}: v does not set the limit");
         upwind
     }
 
@@ -1566,23 +1565,31 @@ mod tests {
     // `the_shallow_water_courant_limits_match_their_derivations`, on the same fields, but with the
     // dissipation of each flux by its own derivation: HLLE's on the gravity waves at u ± c, which
     // is |a| there, and upwind's |u| on v, at u. The least ν that keeps every weight non-negative
-    // is the row's limit, bit for bit, and the field that sets it is the faster gravity wave.
+    // is the row's limit, bit for bit, and every v allows a larger one, so a gravity wave sets it.
     #[test]
     fn the_hydrostatic_hllc_courant_limits_match_their_derivations() {
         for row in &HYDROSTATIC_HLLC_ROWS {
             let Row { combination, properties, courant_limit } = row;
-            let limits = Field::all().into_iter().map(|field| {
-                let (size, dissipation) = (field.speed.abs(), hllc_dissipation(field));
+            let fields = Field::all();
+            let limit_of = |field: &Field| {
+                let (size, dissipation) = (field.speed.abs(), hllc_dissipation(*field));
                 assert!(size <= dissipation, "{field:?}: no weight of a neighbour is < 0");
                 let fastest = field.normal.abs() + 1.0;
                 match properties.method {
                     Method::DonorCellForwardEuler => fastest / dissipation,
                     Method::Plm { .. } => fastest / (dissipation + size),
                 }
-            });
-            let least = limits
+            };
+            let least = fields
+                .iter()
+                .map(limit_of)
                 .fold(f64::INFINITY, |least: f64, limit| if limit < least { limit } else { least });
             assert_eq!(courant_limit.to_bits(), least.to_bits(), "{combination}: ν ≤ {least}");
+            for field in
+                fields.iter().filter(|field| field.speed.to_bits() == field.normal.to_bits())
+            {
+                assert!(limit_of(field) > least, "{combination}: {field:?}: v sets no limit");
+            }
             let expected: f64 = if properties.formal_order == 1 { 1.0 } else { 0.5 };
             assert_eq!(least.to_bits(), expected.to_bits(), "{combination}: 1 or ½");
             for (axes, divided) in [(1, expected), (2, 0.5 * expected)] {
