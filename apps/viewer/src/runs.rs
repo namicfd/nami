@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 use viewer_core::run::Run;
 use viewer_core::scalars::{Against, Quantity};
 
@@ -51,7 +51,6 @@ pub fn actions(directories: &[Box<str>]) -> Result<Vec<Action>> {
     let overlay = Overlay { output, variable: variable.clone(), runs };
     let last = Profiles::open(overlay.clone())?.last();
     shown.extend([Action::Profile(overlay), Action::Time(last)]);
-    ensure!(shown.len() >= 3, "a run has a diagram, a profile and a last time");
     Ok(shown)
 }
 
