@@ -116,7 +116,7 @@ impl fmt::Display for TreeError {
                 assert!(domain.value() > 1, "the domain has several cells along the axis");
                 write!(
                     f,
-                    "blocks of 1 cell along {} cannot divide the domain's {}: a block needs at \
+                    "blocks of 1 cell along {} are too small for the domain's {}: a block needs at \
                      least 2 cells along an axis on which the domain has more than one",
                     axis_name(axis),
                     domain.value()
@@ -198,6 +198,8 @@ impl BlockRange {
 
     /// Iterates over the blocks in the tree's order.
     pub fn numbers(self) -> impl Iterator<Item = BlockNumber> {
+        let end = self.first.0.checked_add(self.count.value());
+        assert!(end.is_some(), "the blocks' numbers fit in u32: {self:?}");
         self.count.indices().map(move |slot| BlockNumber(self.first.0 + slot.value()))
     }
 
@@ -223,11 +225,14 @@ pub struct BlockTree {
 }
 
 impl BlockTree {
-    /// Divides the domain of `grid` into blocks, and allocates their keys.
+    /// Divides the domain of `grid` into blocks, and allocates their keys: 8 bytes for each block.
     ///
-    /// It asserts that every axis of the domain and of a block has a cell, and that the geometry
-    /// is admissible. The caller compares a block's cells with the ghost width, which the tree
-    /// does not know.
+    /// It asserts that every axis of the domain and of a block has a cell, that the geometry is
+    /// admissible, and that the domain's upper faces are finite and above its origin. The caller
+    /// compares a block's cells with the ghost width and the number of blocks with the memory
+    /// budget, neither of which the tree knows. The keys of `u32::MAX` blocks, the most that
+    /// this accepts, take 32 GiB, so a caller whose grid comes from the configuration refuses
+    /// blocks that pass the budget before it calls this.
     ///
     /// # Errors
     ///
@@ -236,6 +241,7 @@ impl BlockTree {
     /// [`TreeError::BeyondCount`] if all blocks are too many for a [`BlockCount`].
     pub fn new(grid: RootGrid) -> Result<Self, TreeError> {
         grid.geometry.assert_admissible();
+        assert_upper_faces(&grid);
         let (blocks_along, count) = blocks_count(&grid)?;
         let [along_x, along_y, _] = blocks_along;
         let mut keys: Box<[Key]> = count
@@ -407,6 +413,16 @@ fn blocks_count(grid: &RootGrid) -> Result<([u32; 3], BlockCount), TreeError> {
     Ok((blocks_along, BlockCount::new(count)))
 }
 
+/// Asserts that the domain of `grid` ends at a finite position above its origin along each axis.
+fn assert_upper_faces(grid: &RootGrid) {
+    let Geometry { row, along_y, along_z } = grid.geometry;
+    for (axis, cells) in [row, along_y, along_z].into_iter().zip(by_axis(grid.domain)) {
+        let upper = axis.origin + f64::from(cells.value()) * axis.spacing;
+        assert!(upper.is_finite(), "the domain's upper face is finite: {axis:?}, {cells:?}");
+        assert!(upper > axis.origin, "the domain has a width: {axis:?}, {cells:?}");
+    }
+}
+
 /// The cells along x, y and z.
 const fn by_axis(cells: InteriorCells) -> [CellCount; 3] {
     [cells.row, cells.along_y, cells.along_z]
@@ -515,10 +531,11 @@ mod tests {
 
     // Goal: a block's origin has the bits of the face that a single block over the domain
     // computes, origin + cell · spacing, and its spacing is the domain's. Method: every block of a
-    // grid whose spacings 0.1 and 0.3 are not exact, and the faces of its last block in numbers.
+    // grid whose spacings 0.1 and 0.3 are not exact, with enough cells that a block's number times
+    // its rounded width, or a fused product, gives other bits, and its last block in numbers.
     #[test]
     fn a_block_starts_at_a_face_of_the_domain() {
-        let tree = BlockTree::new(grid([12, 6, 4], [4, 3, 2], Topology::Bounded)).unwrap();
+        let tree = BlockTree::new(grid([30, 6, 30], [3, 3, 3], Topology::Bounded)).unwrap();
         let axes = |geometry: Geometry| [geometry.row, geometry.along_y, geometry.along_z];
         let domain = axes(tree.grid().geometry);
         for block in numbers(&tree) {
@@ -529,10 +546,22 @@ mod tests {
                 assert_eq!(place.spacing.to_bits(), whole.spacing.to_bits(), "one spacing");
             }
         }
-        assert_eq!(first(&tree, BlockNumber(11)), [8, 3, 2], "the last block's first cell");
-        let last = axes(tree.geometry(BlockNumber(11))).map(|axis| axis.origin);
-        let expected = [-1.0 + 8.0 * 0.1, 0.75, 2.0 + 2.0 * 0.3];
+        assert_eq!(first(&tree, BlockNumber(199)), [27, 3, 27], "the last block's first cell");
+        let last = axes(tree.geometry(BlockNumber(199))).map(|axis| axis.origin);
+        let expected = [-1.0 + 27.0 * 0.1, 0.75, 2.0 + 27.0 * 0.3];
         assert_eq!(last.map(f64::to_bits), expected.map(f64::to_bits), "the last block's origin");
+    }
+
+    // Goal: a domain whose upper face overflows is refused when the tree is made, not when the
+    // geometry of its last block is asked for.
+    #[test]
+    #[should_panic(expected = "the domain's upper face is finite")]
+    fn a_domain_without_a_finite_upper_face_is_rejected() {
+        let shape = grid([1, 1, 8], [1, 1, 4], Topology::Periodic);
+        let wide = AxisGeometry { origin: 0.0, spacing: 1.0e308 };
+        let geometry = Geometry { along_z: wide, ..shape.geometry };
+        let tree = BlockTree::new(RootGrid { geometry, ..shape });
+        unreachable!("BlockTree::new must panic, not return {tree:?}");
     }
 
     // Goal: the neighbour across a face is the block whose cells touch the face, through the
@@ -634,8 +663,10 @@ mod tests {
         assert!(least >= 1, "every member has a block: {ranges:?}");
         assert!(most - least <= 1, "sizes from {least} to {most}: {ranges:?}");
         for range in ranges {
-            let slots = numbers(tree).filter_map(|block| range.slot(block));
-            assert!(slots.eq(range.count().indices()), "the slots of {range:?}");
+            let slots = range.numbers().map(|block| range.slot(block));
+            assert!(slots.eq(range.count().indices().map(Some)), "slots in order: {range:?}");
+            let held = numbers(tree).filter(|&block| range.slot(block).is_some());
+            assert!(held.eq(range.numbers()), "no other block has a slot: {range:?}");
         }
     }
 
@@ -668,7 +699,7 @@ mod tests {
     // axis is inactive there and keeps blocks of one.
     #[test]
     fn a_block_of_one_cell_across_an_active_axis_is_refused() {
-        let message = "blocks of 1 cell along y cannot divide the domain's 4: a block needs at \
+        let message = "blocks of 1 cell along y are too small for the domain's 4: a block needs at \
                        least 2 cells along an axis on which the domain has more than one";
         assert_eq!(refusal([8, 4, 1], [4, 1, 1]).to_string(), message);
         let tree = BlockTree::new(grid([8, 1, 1], [4, 1, 1], Topology::Periodic)).unwrap();
