@@ -19,6 +19,8 @@ and cargo deny, wrappers written for bash 3.2 and BSD tools, and tests compiled 
 The maintainer ruled on 2026-12-25, in their work order (line 11) and on #1282: "macOS testing
 ends, and the PR that does it removes the pins and branches that serve only tests, lints or cargo
 deny there. What a build of nami, the examples and the viewer needs on an Apple Silicon Mac stays."
+The work order, which is not in the repository, says of the macOS job: "In its place: one nightly job
+on a GitHub Linux ARM runner".
 
 ## Decision
 
@@ -31,7 +33,8 @@ deny there. What a build of nami, the examples and the viewer needs on an Apple 
    pinned for Linux on x86_64 only.
 3. **Tests, lints and cargo deny run on Linux only.** Their macOS pins and branches go, and so do
    the `cfg`s that left tests out on macOS. On another system Bazel refuses to build a test whose
-   data are pinned for Linux, and `bazel/hermetic.sh` refuses to run any.
+   data are pinned for Linux, and `bazel/hermetic.sh` refuses to run any. Nothing refuses the lints
+   there; they are unsupported.
 4. **nami still builds and runs on an Apple Silicon Mac.** What that needs stays: the
    `Darwin-arm64` branch of `bazel/bazel.sh` with its bazelisk and Bazel pins, the
    `aarch64-apple-darwin` Rust toolchains and the triple in `MODULE.bazel`'s `SUPPORTED_TRIPLES`,
