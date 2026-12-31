@@ -5,34 +5,18 @@
 //! file, its offset in that file and its length in bytes, each a `u64`. A reader steps by
 //! `record_bytes` and skips the bytes after the fields it knows.
 //!
-//! A [`Key`] is ADR-0038's, point 2: the logical coordinates of the block's lowest corner, in
-//! blocks of the run's finest level, 19 bits per direction, interleaved with x in the lowest
-//! bit of each triple, above a 5-bit field that holds the block's level. Sorted keys are the
-//! tree's order. Until refinement every block is at level 0, and a run of one block has the
-//! single key 0. No other crate encodes keys yet. The outputs plan has the solver write its
-//! blocks' keys with this one, and the viewer place blocks with it and the index's `[mesh]`.
-//! When `mesh` gains Morton keys, its plan moves this encoder to a crate both can depend on, so
-//! that there is one.
+//! A [`Key`] is ADR-0038's, point 2. It lives in [`base::morton`], so that `mesh` and this crate
+//! can share one encoder, and this module re-exports it. The solver writes its blocks' keys with
+//! it, and the viewer places blocks with it and the index's `[mesh]`.
+
+use base::morton::LEVEL_BITS;
+pub use base::morton::{COORDINATE_BITS, Key, LEVEL_MAX};
 
 /// The eight bytes that the file `blocks` starts with.
 pub const MAGIC: [u8; 8] = *b"NDFBLOCK";
 
 /// The bytes of a record in version 1.0: the least that a reader accepts.
 pub const RECORD_BYTES: u32 = 32;
-
-/// The bits of a key's level field, below its coordinates.
-const LEVEL_BITS: u32 = 5;
-
-/// The bits of each coordinate of a block's corner.
-pub const COORDINATE_BITS: u32 = 19;
-
-/// The finest level that a key may hold: a single root block refined 19 times has 2¹⁹ blocks
-/// per direction (ADR-0038, point 2).
-pub const LEVEL_MAX: u32 = 19;
-
-/// A block's Morton key: its level and the lowest corner's coordinates, interleaved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Key(u64);
 
 /// A block's place in the tree's order, counted from zero: its record's place in the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -63,67 +47,6 @@ pub struct TableShape {
     /// The bytes of each record: [`RECORD_BYTES`] in version 1.0, more in a later minor
     /// version.
     pub record_bytes: u32,
-}
-
-impl Key {
-    /// The key of the block at `level` whose lowest corner lies at `corner`, x, y and z, in
-    /// blocks of the run's finest level.
-    #[must_use]
-    pub fn new(level: u32, corner: [u32; 3]) -> Self {
-        assert!(level <= LEVEL_MAX, "a key's level is at most {LEVEL_MAX}: {level}");
-        let limit = 1_u32 << COORDINATE_BITS;
-        assert!(corner.iter().all(|&coordinate| coordinate < limit), "{corner:?} has 19 bits");
-        let mut bits = u64::from(level);
-        for bit in 0..COORDINATE_BITS {
-            for (axis, &coordinate) in [0_u32, 1, 2].iter().zip(&corner) {
-                let set = u64::from((coordinate >> bit) & 1);
-                bits |= set << (LEVEL_BITS + 3 * bit + axis);
-            }
-        }
-        let key = Self(bits);
-        assert_eq!(key.level(), level, "the level field holds the level");
-        key
-    }
-
-    /// The key whose stored bits are `bits`, as the table holds it.
-    #[must_use]
-    pub const fn from_bits(bits: u64) -> Self {
-        Self(bits)
-    }
-
-    /// The key's bits, as the table stores them.
-    #[must_use]
-    pub const fn bits(self) -> u64 {
-        self.0
-    }
-
-    /// The block's level, from the key's level field.
-    #[must_use]
-    pub fn level(self) -> u32 {
-        let field = self.0 & ((1 << LEVEL_BITS) - 1);
-        let level = u32::try_from(field).expect("five bits fit in u32");
-        assert!(level < 1 << LEVEL_BITS, "the field holds five bits");
-        let position = self.0 >> LEVEL_BITS << LEVEL_BITS;
-        assert_eq!(position | u64::from(level), self.0, "the level and the position are the key");
-        level
-    }
-
-    /// The coordinates of the block's lowest corner, x, y and z, in blocks of the run's finest
-    /// level.
-    #[must_use]
-    pub fn corner(self) -> [u32; 3] {
-        let mut corner = [0_u32; 3];
-        for bit in 0..COORDINATE_BITS {
-            for (axis, coordinate) in [0_u32, 1, 2].into_iter().zip(&mut corner) {
-                let set = (self.0 >> (LEVEL_BITS + 3 * bit + axis)) & 1;
-                *coordinate |= u32::try_from(set).expect("one bit fits in u32") << bit;
-            }
-        }
-        // #[gamma::skip(literal.int_increment, reason = "the loop sets only 19 bits")]
-        let limit = 1_u32 << COORDINATE_BITS;
-        assert!(corner.iter().all(|&coordinate| coordinate < limit), "{corner:?} has 19 bits");
-        corner
-    }
 }
 
 impl BlockNumber {
@@ -166,7 +89,7 @@ pub fn encode(records: &[Record]) -> Box<[u8]> {
     let mut table = Vec::with_capacity(MAGIC.len() + records.len() * record_bytes);
     table.extend_from_slice(&MAGIC);
     for record in records {
-        let fields = [record.key.0, u64::from(record.file.0), record.offset, record.length];
+        let fields = [record.key.bits(), u64::from(record.file.0), record.offset, record.length];
         for field in fields {
             table.extend_from_slice(&field.to_le_bytes());
         }
@@ -236,7 +159,7 @@ fn record_decode(record: &[u8], number: u32) -> Result<Record, String> {
         return Err(format!("record {number} names record file {file_field}, past `u32`"));
     };
     let decoded = Record {
-        key: Key(key_field),
+        key: Key::from_bits(key_field),
         file: FileNumber(file_number),
         offset: u64::from_le_bytes(*offset),
         length: u64::from_le_bytes(*length),
@@ -252,7 +175,7 @@ fn record_decode(record: &[u8], number: u32) -> Result<Record, String> {
 fn key_check(bits: u64, number: u32) -> Result<(), String> {
     let used = LEVEL_BITS + 3 * COORDINATE_BITS;
     assert_eq!(used, 62, "a key takes 5 bits of level and 3 × 19 of coordinates");
-    let level = Key(bits).level();
+    let level = Key::from_bits(bits).level();
     if level > LEVEL_MAX {
         return Err(format!(
             "record {number}'s key {bits:#x} has the level {level}, above the {LEVEL_MAX} of \
@@ -264,7 +187,8 @@ fn key_check(bits: u64, number: u32) -> Result<(), String> {
             "record {number}'s key {bits:#x} sets a bit above the {used} that ADR-0038 uses"
         ));
     }
-    assert_eq!(Key::new(level, Key(bits).corner()).0, bits, "the key is its level and corner");
+    let corner = Key::from_bits(bits).corner();
+    assert_eq!(Key::new(level, corner).bits(), bits, "the key is its level and corner");
     Ok(())
 }
 
@@ -276,7 +200,7 @@ fn order_check(decoded: &[Record], next: Key, number: u32) -> Result<(), String>
         return Ok(());
     };
     assert!(number > 0, "a record after the first");
-    let (before, after) = (previous.key.0, next.0);
+    let (before, after) = (previous.key.bits(), next.bits());
     if after == before {
         return Err(format!("record {number} repeats the key {after:#x} of the record before it"));
     }

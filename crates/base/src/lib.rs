@@ -12,4 +12,5 @@
 #![doc(test(attr(deny(warnings))))]
 
 pub mod index;
+pub mod morton;
 pub mod rows;

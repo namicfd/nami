@@ -1,4 +1,4 @@
-227
+226
 apps/viewer-core/src/axes.rs gamma 14
 apps/viewer-core/src/request.rs gamma 1
 apps/viewer-core/src/run.rs gamma 1
@@ -18,7 +18,7 @@ crates/kernels/src/reduce.rs gamma 1
 crates/mesh/src/block.rs gamma 2
 crates/mesh/src/ghost.rs gamma 2
 crates/mesh/src/pool.rs gamma 1
-crates/ndf/src/blocks.rs gamma 5
+crates/ndf/src/blocks.rs gamma 4
 crates/ndf/src/index.rs gamma 35
 crates/ndf/src/listing.rs gamma 3
 crates/ndf/src/names.rs gamma 4

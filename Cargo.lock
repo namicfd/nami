@@ -3179,6 +3179,9 @@ dependencies = [
 [[package]]
 name = "ndf"
 version = "0.0.0"
+dependencies = [
+ "base",
+]
 
 [[package]]
 name = "ndk-sys"
