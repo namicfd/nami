@@ -58,8 +58,8 @@ bazel/bazel.sh run --config=release //crates/solver:euler_example -- run crates/
 bazel/bazel.sh run --config=release //apps/viewer -- open runs/sod runs/llf
 ```
 
-There is an example for each system, with a configuration beside it. Its documentation, at the top
-of the `.rs` file, explains the keys and the schemes.
+There is an example for each system but MHD, which is not built yet, with a configuration beside
+it. Its documentation, at the top of the `.rs` file, explains the keys and the schemes.
 
 | Example | Target | Configuration |
 |---|---|---|
