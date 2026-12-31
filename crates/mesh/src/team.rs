@@ -131,7 +131,8 @@ pub struct Team {
     maxima: Buffers,
     /// For each member, what it gives to a sum. Their rounds are the waits.
     limbs: Buffers,
-    /// For each member, the number of the exchange that it makes. Their rounds are the waits.
+    /// For each member, a buffer without values that it fills for the wait of an exchange. Their
+    /// rounds are the waits.
     exchanges: Buffers,
     /// The buffers of [`Capacity::buffers`]. Their rounds are the exchanges.
     exchanged: Buffers,
@@ -176,7 +177,7 @@ impl Team {
             mark: AtomicU64::new(UNMARKED),
             maxima: Buffers::new(&vec![capacity.maxima; waiting]),
             limbs: Buffers::new(&vec![capacity.limbs; waiting]),
-            exchanges: Buffers::new(&vec![CellCount::new(1); waiting]),
+            exchanges: Buffers::new(&vec![CellCount::new(0); waiting]),
             exchanged: Buffers::new(capacity.buffers),
         }
     }
@@ -401,14 +402,13 @@ impl Member<'_> {
     ///
     /// [`Stopped`] if a member failed before this wait.
     pub fn exchange(&mut self) -> Result<Incoming<'_>, Stopped> {
-        let next = self.exchanges + 1;
-        self.contribute(&self.team.exchanges, iter::once(next));
+        self.contribute(&self.team.exchanges, iter::empty());
         self.wait()?;
         for of_member in self.team.exchanges.of_round(self.waits) {
-            let is_same = of_member.words(self.waits, CellCount::new(1)).eq([next]);
-            assert!(is_same, "every member makes exchange {next} at the same wait");
+            let wait = of_member.round.load(Ordering::Relaxed);
+            assert_eq!(wait, self.waits, "every member makes an exchange at the same wait");
         }
-        self.exchanges = next;
+        self.exchanges += 1;
         assert!(self.exchanges <= self.waits, "each exchange makes one wait");
         Ok(Incoming { team: self.team, round: self.exchanges })
     }
@@ -873,7 +873,7 @@ mod tests {
     /// take the values of another round.
     /// Method: one member exchanges and then waits, where the other waits and then exchanges.
     #[test]
-    #[should_panic(expected = "a buffer that is read was filled in the same round")]
+    #[should_panic(expected = "every member makes an exchange at the same wait")]
     fn an_exchange_that_meets_a_wait_is_refused() {
         let run = Team::run::<_, Infallible, _>(2, ONE_BUFFER, |member| {
             if member.share().member == 0 {
