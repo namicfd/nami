@@ -7,6 +7,8 @@
   instances (`INSTANCES_PER_ROOT_MAX`), down from 100,000; the bound of 500 nested calls stays.
 - Changed: 2026-12-23, #1122, ruled by the maintainer: the Context drops the freeze of ADRs, which
   ADR-20261222-1352 ended
+- Changed: 2026-12-31, #1351, ruled by the maintainer: point 2, the Alternatives and the Evidence,
+  the bound is no longer far above what the workspace's functions reach
 
 ## Context
 
@@ -28,9 +30,11 @@ so the mutants fail.
    `lints/src/recursion.rs`)". The rest of the sentence stands: the bound of 500 nested calls,
    and the report of a function whose search hits a bound.
 2. **The bound is a tightening.** A function whose search reaches more instances is reported,
-   so a lower bound reports more and lets nothing through that 100,000 reported. It stays far
-   above what the workspace's functions reach (Evidence), and above the roughly 500 instances
-   of a chain as deep as the depth bound, so the depth bound still decides such chains.
+   so a lower bound reports more and lets nothing through that 100,000 reported. It is above
+   what the workspace's functions reach (Evidence), but not far above: a test that runs many
+   controls through generic checks can come near it without a cycle, and is then split. It is
+   far above the roughly 500 instances of a chain as deep as the depth bound, so the depth
+   bound still decides such chains.
 
 ## Enforcement
 
@@ -54,12 +58,17 @@ so the mutants fail.
 - **Run the nightly's lint shards under nextest**, which reports a failed test before the
   binary ends. A change to the runner, for a bound that is not needed this large.
 - **A bound just above the measured maximum.** A function that grows a little would then be
-  reported at once; about three times the maximum leaves room.
+  reported at once; 2,048 was about three times the maximum when it was chosen, which left room.
 
 ## Evidence
 
 - On 2026-12-08, a temporary log in the search over `cargo xtask dylint` of the workspace
   measured the most instances that a function reaches: about 705, at `xtask`'s
   `ratchet::cli::run`. 2,048 is about 2.9 times that.
+- On 2026-12-31, the same log over `crates/` and `apps/`, which the lint now runs on, measured
+  1,646, at `reference`'s
+  `shallow_water::tests::every_smooth_control_passes_every_check_of_its_properties`. 2,048 is
+  about 1.24 times that. Two Burgers control tests had reached 1,950 and 1,933 before they were
+  split (#1349).
 - With the bound at 2,048, a full cargo-gamma run on `lints/src/recursion.rs` kills every
   depth-bound mutant, with no timeout (#676).

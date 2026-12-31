@@ -433,17 +433,18 @@ The rows fix the names the solver uses: `Burgers` for the system and `exact` for
 solver; the rest are M0b's. `every_m1_component_has_a_row` checks the Burgers rows as
 `every_m0b_component_has_a_row` checks advection's: 21 rows, 6 uses of each limiter, 7 of each
 Riemann solver and 9 of each SSP integrator, each combination once, and donor cell exactly
-with forward Euler. Those tests and the two on the declared orders read the table only. So
-`every_burgers_row_holds_on_its_control` runs, for each Burgers row, the positive control of
-`m1-reference-exact` with that row's scheme against every check that the row's properties
-select: a row whose TVD or monotone claim its control breaks at the runs' Courant number, as a
-wrongly derived limit would make it, fails before the solver exists. Two existing tests
-change. `every_m0b_component_has_a_row` asserts, over the whole table, 14 rows, 4 uses of each
-limiter, 7 of HLLE, 6 of each SSP integrator and that every row is advection: it comes to count
-the advection rows only, so its numbers stay and its advection assertion holds.
-`a_combination_without_a_row_fails` uses `Burgers` as a system with no row: that element of its
-array becomes a system that no row names. The PR asks the code owner for `changes-tests` only
-if `cargo xtask test-integrity` reports these edits.
+with forward Euler. Those tests and the two on the declared orders read the table only. So the
+seven tests `every_burgers_row_of_*_holds_on_its_control`, one per method, run, for each Burgers
+row, the positive control of `m1-reference-exact` with that row's scheme against every check that
+the row's properties select: a row whose TVD or monotone claim its control breaks at the runs'
+Courant number, as a wrongly derived limit would make it, fails before the solver exists.
+`every_burgers_row_holds_on_its_control` checks that every Burgers row is of exactly one of their
+methods. Two existing tests change. `every_m0b_component_has_a_row` asserts, over the whole
+table, 14 rows, 4 uses of each limiter, 7 of HLLE, 6 of each SSP integrator and that every row is
+advection: it comes to count the advection rows only, so its numbers stay and its advection
+assertion holds. `a_combination_without_a_row_fails` uses `Burgers` as a system with no row: that
+element of its array becomes a system that no row names. The PR asks the code owner for
+`changes-tests` only if `cargo xtask test-integrity` reports these edits.
 
 ### m1-signed-speeds
 
