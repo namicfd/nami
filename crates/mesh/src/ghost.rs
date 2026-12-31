@@ -17,8 +17,9 @@
 //! every face is filled, by either fill, every ghost cell is written before the step reads it
 //! (`TIGER_STYLE.md`, Ghost cells and buffer bleeds).
 //!
-//! A domain of several blocks is filled by [`Exchange`]: a block's ghost cells across a face are
-//! its neighbour's interior cells there, in the same order of axes and over the same rows.
+//! A domain of several blocks is filled by [`Exchange`], in the same order of axes and over the
+//! same rows: a block's ghost cells across a face are its neighbour's cells next to that face, the
+//! neighbour's ghost cells along the earlier axes included.
 //! [`PeriodicFill`] is for a single block, and [`OutflowFill`] fills the faces that have no
 //! neighbour.
 //!
@@ -887,8 +888,8 @@ mod tests {
     // Goal: the ghost cells do not depend on the order in which the blocks are processed
     // (ADR-0038, point 6). Method: the exchange walks a pool in the order of its slots, so the
     // blocks take the slots once in the tree's order and once in an order shuffled from a fixed
-    // seed, for each domain of `SPLITS`, periodic and with outflow, and each block ends with the
-    // same bits.
+    // seed, for each domain of `SPLITS`, periodic and with outflow. Each block ends with the same
+    // bits, which are those of one block over the domain.
     #[test]
     fn a_shuffled_block_order_fills_the_same_bits() {
         let mut moved = 0;
@@ -902,11 +903,12 @@ mod tests {
                 let mut in_disorder = numbered_pool(&tree, &order);
                 exchange_all(&tree, &mut in_order, &blocks);
                 exchange_all(&tree, &mut in_disorder, &order);
+                assert_matches_one_block(&tree, &in_disorder, &order);
                 let expected = bits_by_number(&in_order, &blocks);
                 assert_eq!(bits_by_number(&in_disorder, &order), expected, "{:?}", tree.grid());
             }
         }
-        assert!(moved > 50, "the shuffle moves most of the 104 blocks, not {moved}");
+        assert!(moved > 52, "the shuffle moves most of the 104 blocks, not {moved}");
     }
 
     /// The value that a copy without a slice gives `position` of a block of `layout`: that of

@@ -213,8 +213,11 @@ enum Source {
 /// A pool lends out its blocks in one walk over all of them, so a layer goes through a buffer:
 /// for each side of the axis, every block packs its layer, and then every block unpacks its
 /// neighbour's. The buffers hold one layer for each block, at most a third of the state: a tenth
-/// for blocks of 16³ cells with 2 ghost cells per side. They are allocated at init, in addition
-/// to the pool's budget.
+/// for blocks of 16³ cells with 2 ghost cells per side.
+///
+/// They are allocated at init and are not part of the pool's own budget, so the caller takes
+/// them out of the run's memory budget: for each block, 8 bytes for each value of the largest
+/// layer, by [`layer_values`], over the three axes.
 #[derive(Debug)]
 pub struct Exchange {
     /// The layout of the blocks.
@@ -240,8 +243,8 @@ impl Exchange {
         let tree_cells = [size.row, size.along_y, size.along_z];
         let pool_cells = [row, along_y, along_z].map(|extent| extent.interior);
         assert_eq!(pool_cells, tree_cells, "the pool's blocks have the size of the tree's");
-        let listed = CellCount::from_usize(blocks.len());
-        assert_eq!(pool.taken().value(), listed.value(), "every block of the pool is listed");
+        let listed = u32::try_from(blocks.len()).map(BlockCount::new);
+        assert_eq!(listed, Ok(pool.taken()), "every block of the pool is listed");
         for ((slot, block), &number) in pool.blocks().zip(blocks) {
             let expected = tree.geometry(number);
             assert_eq!(
@@ -290,12 +293,8 @@ impl Exchange {
         mut fill_outside: FillOutside,
     ) {
         assert_eq!(pool.layout(), self.layout, "the pool has the exchange's layout");
-        let held = CellCount::from_usize(self.layers.len());
-        assert_eq!(
-            pool.taken(),
-            BlockCount::new(held.value()),
-            "the pool holds the exchange's blocks"
-        );
+        let held = u32::try_from(self.layers.len()).map(BlockCount::new);
+        assert_eq!(held, Ok(pool.taken()), "the pool holds the exchange's blocks");
         let values = layer_values(self.layout, axis);
         if values.value() == 0 {
             return;
@@ -334,7 +333,7 @@ fn source(slots: &[(BlockNumber, BlockIndex)], neighbour: Neighbour) -> Source {
 /// The layer of `values` values that the block in `slot` has packed into its buffer.
 fn layer_of(buffers: &[Box<[f64]>], slot: BlockIndex, values: CellCount) -> &[f64] {
     assert!(values.value() > 0, "a layer across an active axis holds values");
-    let position = CellIndex::new(slot.value()).to_usize();
+    let position = usize::try_from(slot.value()).expect("usize holds every u32");
     let buffer = buffers.get(position).expect("a source is a slot of the pool");
     buffer.get(..values.to_usize()).expect("a buffer holds any layer")
 }
