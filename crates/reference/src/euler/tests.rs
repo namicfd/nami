@@ -3,8 +3,7 @@
 //! smooth waves; every positive control against every check of its properties, and every Euler row
 //! of the table against its control; and each negative control against the check that targets it.
 
-use std::panic::{catch_unwind, resume_unwind};
-use std::thread;
+use std::panic::catch_unwind;
 
 use base::index::CellCount;
 
@@ -838,53 +837,112 @@ fn holds_on_its_row<S: EulerScheme, F: Solver>(method: Method) -> u32 {
     1
 }
 
-/// Runs the donor-cell controls, one per Riemann solver, against their rows, and returns the rows
-/// they served.
-fn donor_cell_holds() -> u32 {
-    let method = Method::DonorCellForwardEuler;
-    holds_on_its_row::<DonorCell<Llf>, Llf>(method)
-        + holds_on_its_row::<DonorCell<Hlle>, Hlle>(method)
-        + holds_on_its_row::<DonorCell<Hllc>, Hllc>(method)
+/// Asserts that `served` rows are all the Euler rows of `method` in `crate::combinations::TABLE`,
+/// so a row that the family of `method` gains without a control fails here.
+fn serves_its_family(method: Method, served: u32) {
+    let family = TABLE
+        .iter()
+        .filter(|row| row.properties.system == System::Euler && row.properties.method == method);
+    let rows: u32 = family.map(|_| 1).sum();
+    assert!(rows > 0, "{method} has Euler rows");
+    assert_eq!(rows, served, "every Euler row of {method} has its control");
 }
 
-/// Runs the controls of PLM with `L` and `I`, one per Riemann solver, against their rows, and
-/// returns the rows they served.
-fn plm_holds<L: Slope, I: Stages>() -> u32 {
+/// Runs the donor-cell controls, one per Riemann solver, against their rows, which are all the
+/// Euler rows of the method.
+fn donor_cell_holds() {
+    let method = Method::DonorCellForwardEuler;
+    let served = holds_on_its_row::<DonorCell<Llf>, Llf>(method)
+        + holds_on_its_row::<DonorCell<Hlle>, Hlle>(method)
+        + holds_on_its_row::<DonorCell<Hllc>, Hllc>(method);
+    serves_its_family(method, served);
+}
+
+/// Runs the controls of PLM with `L` and `I`, one per Riemann solver, against their rows, which are
+/// all the Euler rows of the method.
+fn plm_holds<L: Slope, I: Stages>() {
     let method = method_of::<L, I>();
-    holds_on_its_row::<Plm<L, I, Llf>, Llf>(method)
+    let served = holds_on_its_row::<Plm<L, I, Llf>, Llf>(method)
         + holds_on_its_row::<Plm<L, I, Hlle>, Hlle>(method)
-        + holds_on_its_row::<Plm<L, I, Hllc>, Hllc>(method)
+        + holds_on_its_row::<Plm<L, I, Hllc>, Hllc>(method);
+    serves_its_family(method, served);
 }
 
 // Goal: every Euler row's claims hold on `reference`'s own scheme of the row's method and Riemann
 // solver at the runs' Courant number, and the scheme keeps every state admissible, so a row that
-// claims too much fails before the solver exists. Method: for each of the 21 controls, find the one
-// Euler row of `crate::combinations::TABLE` with its method and Riemann solver, and run the control
+// claims too much fails before the solver exists. Method: the seven tests named
+// `every_euler_row_of_*_holds_on_its_control`, one per method, run the 21 controls: each finds the
+// one Euler row of `crate::combinations::TABLE` with its method and Riemann solver, and runs
 // against every check that the row's own properties select: the generic and the boundary ones,
 // those against the exact Riemann solutions, outflow among them, and those on the smooth waves.
-// Every Euler row must have its control. The controls share nothing and each is deterministic, so a
-// thread for donor cell and one for each limiter and integrator change the test's time alone.
+// Each of the seven fails if its method has a row without a control. This test runs no control. It
+// fails if an Euler row is of a method that the list below does not name, or names twice; the list
+// is kept in step with the seven tests by hand, so a method joins it together with its test. They
+// are seven tests because one that calls all 21 controls reaches about as many function instances
+// as `nami_recursion` searches.
 #[test]
 fn every_euler_row_holds_on_its_control() {
-    let served: u32 = thread::scope(|scope| {
-        let running = [
-            scope.spawn(donor_cell_holds),
-            scope.spawn(plm_holds::<Minmod, Rk2>),
-            scope.spawn(plm_holds::<Minmod, Rk3>),
-            scope.spawn(plm_holds::<VanLeer, Rk2>),
-            scope.spawn(plm_holds::<VanLeer, Rk3>),
-            scope.spawn(plm_holds::<Central, Rk2>),
-            scope.spawn(plm_holds::<Central, Rk3>),
-        ];
-        assert_eq!(running.len(), 7, "a thread per family");
-        running
-            .into_iter()
-            .map(|family| family.join().unwrap_or_else(|failure| resume_unwind(failure)))
-            .sum()
-    });
-    let rows: u32 =
-        TABLE.iter().filter(|row| row.properties.system == System::Euler).map(|_| 1).sum();
-    assert_eq!(rows, served, "every Euler row has its control");
+    let tested = [
+        Method::DonorCellForwardEuler,
+        method_of::<Minmod, Rk2>(),
+        method_of::<Minmod, Rk3>(),
+        method_of::<VanLeer, Rk2>(),
+        method_of::<VanLeer, Rk3>(),
+        method_of::<Central, Rk2>(),
+        method_of::<Central, Rk3>(),
+    ];
+    let rows = TABLE.iter().filter(|row| row.properties.system == System::Euler);
+    let mut count = 0_u32;
+    for row in rows {
+        let tests = tested.iter().filter(|method| **method == row.properties.method).count();
+        assert_eq!(tests, 1, "{}: list its method once, and add its test", row.combination);
+        count += 1;
+    }
+    assert_eq!(count, 21, "three Riemann solvers for each of the seven methods");
+}
+
+// Goal and method: `every_euler_row_holds_on_its_control`, for donor cell with forward Euler.
+#[test]
+fn every_euler_row_of_donor_cell_holds_on_its_control() {
+    donor_cell_holds();
+}
+
+// Goal and method: `every_euler_row_holds_on_its_control`, for PLM with minmod and SSP-RK2.
+#[test]
+fn every_euler_row_of_minmod_and_rk2_holds_on_its_control() {
+    plm_holds::<Minmod, Rk2>();
+}
+
+// Goal and method: `every_euler_row_holds_on_its_control`, for PLM with minmod and SSP-RK3.
+#[test]
+fn every_euler_row_of_minmod_and_rk3_holds_on_its_control() {
+    plm_holds::<Minmod, Rk3>();
+}
+
+// Goal and method: `every_euler_row_holds_on_its_control`, for PLM with van Leer's limiter and
+// SSP-RK2.
+#[test]
+fn every_euler_row_of_van_leer_and_rk2_holds_on_its_control() {
+    plm_holds::<VanLeer, Rk2>();
+}
+
+// Goal and method: `every_euler_row_holds_on_its_control`, for PLM with van Leer's limiter and
+// SSP-RK3.
+#[test]
+fn every_euler_row_of_van_leer_and_rk3_holds_on_its_control() {
+    plm_holds::<VanLeer, Rk3>();
+}
+
+// Goal and method: `every_euler_row_holds_on_its_control`, for PLM with MC and SSP-RK2.
+#[test]
+fn every_euler_row_of_central_and_rk2_holds_on_its_control() {
+    plm_holds::<Central, Rk2>();
+}
+
+// Goal and method: `every_euler_row_holds_on_its_control`, for PLM with MC and SSP-RK3.
+#[test]
+fn every_euler_row_of_central_and_rk3_holds_on_its_control() {
+    plm_holds::<Central, Rk3>();
 }
 
 /// Asserts that the rows of the method of `properties` with each Riemann solver claim `properties`,
@@ -901,10 +959,10 @@ fn rows_claim(properties: &Properties) {
 // Goal: every check that a row of order 1 or 2 runs passes a correct scheme, so a ceiling, an order
 // or a margin that fails everything is caught, and the controls keep every state admissible.
 // Method: the claims written out in this file are those of the rows, for each method and Riemann
-// solver, so `every_euler_row_holds_on_its_control` runs the 21 controls of donor cell and PLM
-// against every check of these very properties, and they are not run a second time here. Donor cell
-// with Godunov's flux has no row and runs here, under the ceiling of HLLC, whose dissipation on a
-// contact it shares.
+// solver, so the tests that `every_euler_row_holds_on_its_control` names run the 21 controls of
+// donor cell and PLM against every check of these very properties, not a second time here. Donor
+// cell with Godunov's flux has no row and runs here, under the ceiling of HLLC, whose dissipation
+// on a contact it shares.
 #[test]
 fn every_smooth_control_passes_every_check_of_its_properties() {
     rows_claim(&DONOR_CELL);
@@ -988,7 +1046,7 @@ fn wrong_gas_fails<L: Slope, I: Stages>() {
 // Goal: the simple wave's ceilings catch a scheme of another gas, which conserves and converges, to
 // the wrong solution. Method: PLM with γ = 5/3 for 7/5, with each limiter and integrator, fails the
 // ceiling of the row with each Riemann solver at every N; the controls of the problem's gas pass
-// them (`every_euler_row_holds_on_its_control`).
+// them (the tests `every_euler_row_of_*_holds_on_its_control`).
 #[test]
 fn a_control_with_the_wrong_gamma_fails_the_simple_wave_ceilings() {
     wrong_gas_fails::<Minmod, Rk2>();
@@ -1058,7 +1116,7 @@ fn fails_the_order<S: EulerScheme>(wave: SmoothWave, formal_order: u8, method: M
 // each wave the no-op, of order 0, fails a first-order claim, and donor cell with HLLC, of order 1,
 // a second-order claim with minmod, van Leer and MC. And PLM with minmod, whose shortfall δ is the
 // larger, fails MC's claim on the entropy wave, which tells the two second-order ratios apart. The
-// controls pass their own claims (`every_euler_row_holds_on_its_control`).
+// controls pass their own claims (the tests `every_euler_row_of_*_holds_on_its_control`).
 #[test]
 fn a_scheme_below_its_claimed_order_fails_the_order_check() {
     for wave in SmoothWave::ALL {
