@@ -4,7 +4,8 @@
 //! waves; the two solutions over a bed against a quadrature, Bernoulli's relation and the balance
 //! laws, and the reach of the boundaries into the window of the second; every positive control
 //! against every check of its properties, and that of each shallow water row of
-//! `crate::combinations::TABLE` against every check of the row's; and each negative control against
+//! `crate::combinations::TABLE` and `crate::combinations::HYDROSTATIC_HLLC_ROWS` against every
+//! check of the row's in 1D; HLLC's flux against its star states; and each negative control against
 //! the check that targets it.
 
 use std::panic::resume_unwind;
@@ -15,7 +16,7 @@ use base::index::CellCount;
 use super::bed::{FALL, slope_bed, steady_flow};
 use super::controls::{
     BedForce, Donor, DonorCell, DoubleDissipation, Face, FirstStageForce, Flux, Force, Godunov,
-    HalfGravity, Hlle, Llf, NoForce, Solver, Stepping, Still, StillAcross,
+    HalfGravity, Hllc, Hlle, Llf, NoForce, Solver, Stepping, Still, StillAcross,
 };
 use super::exact::{
     GRAVITY, Riemann, STAR_ITERATIONS_MAX, Solution, State, component, exact_cell_averages,
@@ -38,7 +39,7 @@ use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
 use crate::checks::shallow_water::SteppedShallowWater;
 use crate::checks::{Check, run as run_to_end, run_shallow_water_checks};
-use crate::combinations::{Combination, Row, TABLE};
+use crate::combinations::{Combination, Row, TABLE, rows_with};
 use crate::contract::{
     Axis, Boundary, Courant, Method, Properties, ShallowWaterInitial, ShallowWaterProblem,
     ShallowWaterScheme, ShallowWaterVariable, System, shallow_water_row,
@@ -350,8 +351,8 @@ fn passes_every_check<F: Flux>(properties: &Properties, name: &str) {
 // Goal: every check passes a correct scheme, so a check that fails everything is caught, and the
 // controls keep every depth positive on every problem (the plan's open question 4). Method: donor
 // cell with LLF, HLLE and Godunov's flux, against every check their properties select. Godunov's
-// claims no lake at rest: `SHALLOW_WATER_LAKE_ROUNDING` counts the roundings of LLF and HLLE, the
-// fluxes of the rows, and not those of an iterated star state.
+// claims no lake at rest: `SHALLOW_WATER_LAKE_ROUNDING` counts the roundings of LLF and HLLE,
+// whose fluxes of h and hu are those of every row, and not those of an iterated star state.
 #[test]
 fn every_riemann_control_passes_every_check_of_its_properties() {
     passes_every_check::<Llf>(&DONOR_CELL, "LLF");
@@ -870,7 +871,7 @@ fn twice_the_dissipation_fails_each_order_one_ceiling() {
 }
 
 /// Asserts that PLM with `L` and `I` and half the gravity in its flux fails the simple wave's
-/// ceiling of the row with each Riemann solver.
+/// ceilings of the rows with LLF and HLLE. HLLC's fluxes of h and hu are HLLE's.
 fn half_gravity_fails<L: Slope, I: Stages>() {
     let properties = plm_properties::<L, I>();
     assert_eq!(properties.formal_order, 2, "PLM is of order 2");
@@ -881,7 +882,7 @@ fn half_gravity_fails<L: Slope, I: Stages>() {
 // Goal: the simple wave's ceilings catch a scheme of the wrong gravity, which conserves and
 // converges, to the wrong solution (the plan, `m3-reference-smooth`, Negative controls). Method:
 // PLM with half the pressure in its flux, with each limiter and integrator, fails the ceiling of
-// the row with each Riemann solver at every N; the controls of the problem's gravity pass them
+// the rows with LLF and HLLE at every N; the controls of the problem's gravity pass them
 // (`every_smooth_control_passes_every_check_of_its_properties`).
 #[test]
 fn a_control_with_half_the_gravity_fails_the_simple_wave_ceilings() {
@@ -919,7 +920,7 @@ fn fails_the_shear_wave_alone<S: ShallowWaterScheme>(
 }
 
 /// Asserts that PLM with `L` and `I` that leaves the transverse momentum as it was fails the checks
-/// on the shear wave alone, of the row with each Riemann solver, and that row's ceiling at every N.
+/// on the shear wave alone, of the rows with LLF and HLLE, and that row's ceiling at every N.
 fn still_plm_fails<L: Slope, I: Stages>() {
     type StillPlm<L, I, F> = Stepping<StillAcross<Linear<L, I, F>>>;
     let properties = plm_properties::<L, I>();
@@ -1395,9 +1396,9 @@ fn the_window_is_clean<S: ShallowWaterScheme>() {
 
 /// What a test asserts of each family of controls, chosen at compile time.
 trait Claim {
-    /// Asserts it of donor cell with forward Euler and each of its fluxes.
+    /// Asserts it of donor cell with forward Euler and each flux that the claim is about.
     fn donor_cell();
-    /// Asserts it of PLM with `L` and `I` and each Riemann solver.
+    /// Asserts it of PLM with `L` and `I` and each flux that the claim is about.
     fn plm<L: Slope, I: Stages>();
 }
 
@@ -1604,14 +1605,15 @@ fn a_scheme_that_changes_nothing_fails_on_the_slope_alone() {
     }
 }
 
-/// The one shallow water row of `crate::combinations::TABLE` of `method` with the Riemann solver of
-/// `F`.
+/// The one shallow water row of `method` with the Riemann solver of `F`, among those of
+/// `crate::combinations::rows_with`.
 fn row_with<F: Solver>(method: Method) -> &'static Row {
     let name = match F::SOLVER {
         RiemannSolver::Llf => "hydrostatic LLF",
         RiemannSolver::Hlle => "hydrostatic HLLE",
+        RiemannSolver::Hllc => "hydrostatic HLLC",
     };
-    let mut rows = TABLE.iter().filter(|row| {
+    let mut rows = rows_with(name).iter().filter(|row| {
         let ours = row.properties.method == method && row.combination.riemann_solver == name;
         row.properties.system == System::ShallowWater && ours
     });
@@ -1689,6 +1691,149 @@ fn every_shallow_water_row_holds_on_its_control() {
         TABLE.iter().filter(|row| row.properties.system == System::ShallowWater).map(|_| 1).sum();
     assert_eq!(rows, 14, "the plan's fourteen rows");
     assert_eq!(served, rows, "every shallow water row has its control");
+}
+
+// Goal: the control's HLLC is HLLE with the contact restored, as its doc comment derives, so the
+// ceilings are measured from the scheme that the rows name. Method: at faces of subcritical and
+// supercritical flow to either side, with jumps of h, u and v, the fluxes of h, hu and b are HLLE's
+// bit for bit, and those of h and hv are the ones of Toro's star states, F(U_K) + S_K (U*_K − U_K)
+// on the side of the contact speed S*, up to rounding; the mirrored face has the mirrored flux, bit
+// for bit; and a jump of v in water at rest has no flux of hv, where HLLE has one.
+#[test]
+fn the_hllc_flux_restores_the_contact_between_hlles_waves() {
+    let water = |depth: f64, normal: f64, transverse: f64| State {
+        depth: depth / GRAVITY,
+        velocity: [normal, transverse],
+    };
+    for normal in [-2.0, -0.75, -0.25, 0.25, 0.75, 2.0] {
+        let face =
+            Face { left: water(1.0, normal, 0.5), right: water(0.75, normal + 0.125, -0.25) };
+        let (flux, hlle) = (Hllc::flux(&face), Hlle::flux(&face));
+        for part in [0, 1, 3] {
+            assert_eq!(flux[part].to_bits(), hlle[part].to_bits(), "u = {normal}: HLLE's {part}");
+        }
+        let textbook = star_flux(&face);
+        for (found, expected) in [(flux[0], textbook[0]), (flux[2], textbook[1])] {
+            let allowed = SHALLOW_WATER_EXACT_AVERAGE_ROUNDING * f64::EPSILON;
+            assert!((found - expected).abs() <= allowed, "u = {normal}: {found} is {expected}");
+        }
+        let mirrored =
+            Hllc::flux(&Face { left: face.right.mirrored(), right: face.left.mirrored() });
+        let negated = [-flux[0], flux[1], -flux[2]];
+        for (own, other) in negated.into_iter().zip(mirrored) {
+            assert_eq!(own.to_bits(), other.to_bits(), "u = {normal}: the flux is reflected");
+        }
+    }
+    let still = Face { left: water(1.0, 0.0, 0.5), right: water(1.0, 0.0, -0.25) };
+    assert_eq!(Hllc::flux(&still)[2].to_bits(), 0.0_f64.to_bits(), "the jump of v stays");
+    assert!(Hlle::flux(&still)[2] > 0.0, "HLLE smears it");
+}
+
+// Goal: HLLC takes v from the side that the water comes from by the sign of the flux of h, not by
+// that of u, which `the_hllc_flux_restores_the_contact_between_hlles_waves` does not tell apart: at
+// each of its faces with flow the two agree. Method: a dam break from rest, u = 0 on both sides,
+// with a jump of v: the water flows from the deeper side, so the flux of hv is that of h times the
+// v of that side, bit for bit, whichever side it is.
+#[test]
+fn the_hllc_flux_of_a_dam_break_from_rest_takes_v_from_the_deeper_side() {
+    let at_rest =
+        |depth: f64, transverse: f64| State { depth: depth / GRAVITY, velocity: [0.0, transverse] };
+    let (deep, shallow) = (at_rest(1.0, 0.5), at_rest(0.5, -0.25));
+    let from_the_left = Hllc::flux(&Face { left: deep, right: shallow });
+    assert!(from_the_left[0] > 0.0, "the water flows to the right");
+    assert_eq!(from_the_left[2].to_bits(), (from_the_left[0] * 0.5).to_bits(), "the left v");
+    let from_the_right = Hllc::flux(&Face { left: shallow, right: deep });
+    assert!(from_the_right[0] < 0.0, "the water flows to the left");
+    assert_eq!(from_the_right[2].to_bits(), (from_the_right[0] * 0.5).to_bits(), "the right v");
+}
+
+/// The fluxes of h and hv of HLLC at `face` from its star states, as Toro writes them: that of the
+/// left or right state outside the fan, and else F(`U_K`) + `S_K` (U*_K − `U_K`), with U*_K = h*
+/// (1, `v_K`), h* = `h_K` (`S_K` − `u_K`)/(`S_K` − S*).
+fn star_flux(face: &Face) -> [f64; 2] {
+    let (bounds, Face { left, right }) = (face.bounds(), *face);
+    let ([before, _], [after, _]) = (left.velocity, right.velocity);
+    let taken_left = left.depth * (before - bounds.lower);
+    let taken_right = right.depth * (after - bounds.upper);
+    let contact =
+        (bounds.lower * taken_right - bounds.upper * taken_left) / (taken_right - taken_left);
+    let (state, outer) = if contact >= 0.0 { (left, bounds.lower) } else { (right, bounds.upper) };
+    let [normal, transverse] = state.velocity;
+    let own = [state.depth * normal, state.depth * normal * transverse];
+    assert!(bounds.lower < contact, "the contact lies above the lower bound");
+    assert!(contact < bounds.upper, "and below the upper one");
+    if bounds.lower >= 0.0 || bounds.upper <= 0.0 {
+        return own;
+    }
+    let star = state.depth * (outer - normal) / (outer - contact);
+    let gained = outer * (star - state.depth);
+    [own[0] + gained, own[1] + gained * transverse]
+}
+
+/// Claims that the controls with HLLC hold on their rows.
+struct HllcHoldsOnItsRows;
+
+impl Claim for HllcHoldsOnItsRows {
+    fn donor_cell() {
+        let served = holds_on_its_row::<DonorCell<Hllc>, Hllc>(Method::DonorCellForwardEuler);
+        assert_eq!(served, 1, "donor cell has a row");
+        assert_eq!(DONOR_CELL, row_with::<Hllc>(DONOR_CELL.method).properties, "with its claims");
+    }
+
+    fn plm<L: Slope, I: Stages>() {
+        let method = method_of::<L, I>();
+        assert!(matches!(method, Method::Plm { .. }), "{method} is PLM");
+        let served = holds_on_its_row::<Plm<L, I, Hllc>, Hllc>(method);
+        assert_eq!(served, 1, "{method} has a row");
+    }
+}
+
+// Goal: the claims of each of the seven rows of hydrostatic HLLC hold on `reference`'s own scheme
+// of its method and that flux, at the runs' Courant number, before the solver runs them. Method: as
+// `every_shallow_water_row_holds_on_its_control`, with the rows of
+// `crate::combinations::HYDROSTATIC_HLLC_ROWS`: every check in 1D that the row's own properties
+// select. `crate::multi_axis` runs those on the vortex.
+#[test]
+fn every_hydrostatic_hllc_row_holds_on_its_control() {
+    let rows = rows_with("hydrostatic HLLC");
+    assert_eq!(rows.len(), 7, "one row for each family of controls");
+    holds_for_every_family::<HllcHoldsOnItsRows>();
+}
+
+/// Claims that a scheme with HLLC that leaves the transverse momentum as it was, or has too large
+/// an error in it, fails the checks on the shear wave.
+struct HllcFailsWithAWrongTransverseMomentum;
+
+impl Claim for HllcFailsWithAWrongTransverseMomentum {
+    fn donor_cell() {
+        type StillDonor = Stepping<StillAcross<Donor<Hllc, AsDeclared>>>;
+        doubled_fails::<Hllc>();
+        fails_the_shear_wave_alone::<StillDonor>(&DONOR_CELL, Hllc::SOLVER);
+        fails_every_ceiling::<DonorCell<Hlle>>(&DONOR_CELL, &[Hllc::SOLVER], SmoothWave::Shear);
+        assert_ne!(Hllc::SOLVER, Hlle::SOLVER, "each solver has a ceiling of its own");
+    }
+
+    fn plm<L: Slope, I: Stages>() {
+        type StillPlm<L, I> = Stepping<StillAcross<Linear<L, I, Hllc>>>;
+        let properties = plm_properties::<L, I>();
+        assert_eq!(properties.formal_order, 2, "PLM is of order 2");
+        let shear = SmoothWave::Shear;
+        fails_the_shear_wave_alone::<StillPlm<L, I>>(&properties, Hllc::SOLVER);
+        fails_every_ceiling::<StillPlm<L, I>>(&properties, &[Hllc::SOLVER], shear);
+        twice_the_error_fails::<Plm<L, I, Hllc>>(&properties, Hllc::SOLVER);
+    }
+}
+
+// Goal: the ceilings of the rows of hydrostatic HLLC catch a wrong transverse momentum, the one
+// part in which HLLC differs from HLLE. Method: on the shear wave, donor cell with twice HLLC's
+// dissipation, and with HLLE's flux, fail the derived ceiling at every N, and donor cell and PLM
+// that leave hv as it was fail the order and the ceiling there and nothing on the simple wave. Over
+// the beds, twice each PLM control's error is above its ceiling.
+#[test]
+fn the_hydrostatic_hllc_ceilings_catch_a_wrong_transverse_momentum() {
+    let selected = smooth_checks(&DONOR_CELL, Hllc::SOLVER);
+    assert_eq!(selected.len(), 3, "order 1 has a ceiling on the shear wave alone");
+    holds_for_every_family::<HllcFailsWithAWrongTransverseMomentum>();
 }
 
 /// Claims that the controls without the bed's force fail the order over both beds.

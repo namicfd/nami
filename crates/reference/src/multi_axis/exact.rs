@@ -31,16 +31,18 @@
 //! axes in turn, but for donor cell in shallow water. `a_control_split_by_axis_fails_the_order`
 //! holds that for PLM with each limiter, SSP-RK2 and LLF in both systems. Every other flux and
 //! SSP-RK3 leave a lower ratio, measured once, as was donor cell for Euler with each flux. The
-//! nearest to its bound is minmod in shallow water, at 3.446 against 3.482.
+//! nearest to its bound is minmod in shallow water, at 3.446 against 3.482. With HLLC there, the
+//! finest ratios with SSP-RK2 and SSP-RK3 are 3.337 and 3.335 for minmod, and against 3.732 they
+//! are 2.90 and 2.89 for van Leer and 2.64 and 2.63 for MC.
 //!
 //! Known limits: donor cell for shallow water that takes the axes in turn passes every check, here
-//! and in [`checks`](super::checks). Its order is 1 either way, with finest ratios of 1.875 for LLF
-//! and 1.925 for HLLE, measured once; order 1 has no ceiling; and the system has no plane (z, x).
-//! Only PLM's rows judge the sweep of a shallow water scheme. No order is measured in 3D. The
-//! leading error of taking the axes in turn is a sum over pairs of axes, and each pair has the
-//! vortex in its plane, (y, z) by the rotation. The oblique wave does not show that every axis is
-//! updated: a scheme that skips y or z is at 0.27 of its initial distance by the plan's prototype,
-//! under the ½. The embedding shows it.
+//! and in [`checks`](super::checks). Its order is 1 either way, with finest ratios of 1.875 for
+//! LLF, 1.925 for HLLE and 1.932 for HLLC, measured once; order 1 has no ceiling; and the system
+//! has no plane (z, x). Only PLM's rows judge the sweep of a shallow water scheme. No order is
+//! measured in 3D. The leading error of taking the axes in turn is a sum over pairs of axes, and
+//! each pair has the vortex in its plane, (y, z) by the rotation. The oblique wave does not show
+//! that every axis is updated: a scheme that skips y or z is at 0.27 of its initial distance by the
+//! plan's prototype, under the ½. The embedding shows it.
 
 use base::index::CellCount;
 

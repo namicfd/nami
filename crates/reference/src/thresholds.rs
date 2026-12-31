@@ -26,10 +26,10 @@
 //! the smooth waves `EULER_SMOOTH_*`, `EULER_SIMPLE_WAVE_*` and `EULER_ENTROPY_*`. The
 //! `*SHALLOW_WATER*` margins serve M3's runs of the shallow water equations over a bed on [0, 1],
 //! at the same Courant number and with the same time step, c = √(gh) (the M3 plan, Checks). They
-//! bound the size of the fluxes LLF and HLLE, and count the roundings of the bed's source term. Of
-//! the `SHALLOW_WATER_*` constants, `SHALLOW_WATER_ANCHOR_UNIT` and those named for the exact
-//! averages, moved correctly, the shock position and outflow serve the checks against the exact
-//! Riemann solutions (`crate::shallow_water`), and `SHALLOW_WATER_SMOOTH_*`,
+//! bound the size of the fluxes LLF, HLLE and HLLC, and count the roundings of the bed's source
+//! term. Of the `SHALLOW_WATER_*` constants, `SHALLOW_WATER_ANCHOR_UNIT` and those named for the
+//! exact averages, moved correctly, the shock position and outflow serve the checks against the
+//! exact Riemann solutions (`crate::shallow_water`), and `SHALLOW_WATER_SMOOTH_*`,
 //! `SHALLOW_WATER_SIMPLE_WAVE_*` and `SHALLOW_WATER_SHEAR_*` those on the smooth waves over a flat
 //! bed (`crate::shallow_water::smooth`). `SHALLOW_WATER_STEADY_*`, `SHALLOW_WATER_SLOPE_*` and
 //! `SHALLOW_WATER_WINDOW_SHARE` serve the self-tests of the two solutions over a bed that is not
@@ -740,9 +740,9 @@ pub const EULER_SPEED_ROUNDING: f64 = 6.0 * f64::EPSILON;
 /// - the rounding of the new average, 1, and the two compensated sums of the check, 4;
 /// - the k = 4 roundings of δᵢ, 2kφν, with |F| ≤ φ s `M_k`;
 /// - what an outflow run adds, at most 3: the fluxes of the two faces, each the flux of a uniform
-///   state, in which the scheme's roundings (HLLE's are the most, about 11) and those of the
-///   check's own flux, about 6, stay below 32: 2ν · 32/N ≤ 1; the clock, 1; and the check's
-///   products, 6/N ≤ 0.2;
+///   state, in which the scheme's roundings (HLLE's are about 11, and HLLC's of hv, its flux of h
+///   times v = hv/h, 2 more) and those of the check's own flux, about 6, stay below 32: 2ν · 32/N ≤
+///   1; the clock, 1; and the check's products, 6/N ≤ 0.2;
 /// - nothing for the source. The normal momentum is held over a flat bed only, where donor cell has
 ///   one state per cell and h* = h, so that the source is the difference of two equal numbers, and
 ///   0.
@@ -755,6 +755,8 @@ pub const EULER_SPEED_ROUNDING: f64 = 6.0 * f64::EPSILON;
 ///   h (u² + ½c²) ≤ S² H.
 /// - LLF and HLLE average the two physical fluxes with weights that sum to 1 and add at most ½ β S
 ///   |`U_R` − `U_L`|, which is at most β S `M_k`. So φ = 1 + β = 3.
+/// - HLLC's fluxes of h and hu are HLLE's, and that of hv is its flux of h, at most φ S H, times
+///   the v of one side, at most V. So φ holds for it too.
 ///
 /// In all (5 + 3 + 2kφν)/2 · ε, which is 10 at ν = ½ and k = 4. 12 allows one rounding more than
 /// counted (k = 5 gives 11.5), not two (13).
@@ -773,7 +775,8 @@ pub const CONSERVATION_CONSTANT_SHALLOW_WATER: f64 = 12.0;
 ///
 /// - the combination of the registers, 4;
 /// - β = 3, and a face state takes h, u and v from different cells, so that its flux is at most h
-///   (u² + ½c²) ≤ 3/2 S² H: φ = 3/2 + β = 4.5;
+///   (u² + ½c²) ≤ 3/2 S² H: φ = 3/2 + β = 4.5, and HLLC's flux of hv, its flux of h times a face
+///   state's v, is within it as in a donor-cell step;
 /// - the averages inside a step are at most 5/4 of those between steps, a factor on the new average
 ///   and on the sums, 5 · 5/4, and a stage's flux is at most 3/2 of what the step's speed allows, a
 ///   factor on δᵢ and on the source;
@@ -838,7 +841,8 @@ pub const SHALLOW_WATER_BED_ROUNDING: f64 = 2.0 * f64::EPSILON;
 /// After n steps of s stages |h + b − η₀| ≤ n s · this · η₀ and |hu| ≤ n s · this · η₀ c₀, with c₀
 /// = √(gη₀) (`crate::checks::lake`). ADR-0007 asks for a few ULP a step. The factor is derived for
 /// the scheme that the M3 plan's Numerics describe, hydrostatic reconstruction with the flux LLF or
-/// HLLE, at [`COURANT_NUMBER`] and over a bed of at most half the level.
+/// HLLE, at [`COURANT_NUMBER`] and over a bed of at most half the level. HLLC's fluxes of h and hu
+/// are HLLE's, so it holds for HLLC too.
 ///
 /// **What one step introduces.** In exact arithmetic the step keeps the lake. With e the error of h
 /// + b over η₀ and q that of hu over c₀ η₀, in units of u, one forward-Euler step from a lake adds:
@@ -1033,7 +1037,8 @@ pub const OBLIQUE_AVERAGE_ROUNDING: f64 = 16.0;
 ///
 /// The controls of both systems, with every flux and both integrators, measure 0.95 to 1.29 of
 /// their terms at N = 32 and 0.97 to 1.13 at N = 64, which
-/// `the_oblique_fromm_controls_match_their_leading_terms` holds within [`ERROR_CEILING_FACTOR`],
+/// `the_oblique_fromm_controls_match_their_leading_terms` and, for HLLC in shallow water,
+/// `the_hydrostatic_hllc_ceilings_match_their_controls` hold within [`ERROR_CEILING_FACTOR`],
 /// and 0.98 to 1.05 at N = 128, measured once.
 pub const OBLIQUE_FROMM_ERROR_COEFFICIENT_EULER_SSP_RK2: f64 = 0.619_308_472;
 
@@ -1312,10 +1317,21 @@ pub const SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF: f64 = 0.223_870_513;
 /// 1.873, 1.935 and 1.968.
 pub const SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE: f64 = 0.145_319_456;
 
+/// The coefficient of the leading L1 error of donor cell with HLLC and forward Euler on the shear
+/// wave at t = ¼, derived as [`SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF`] is.
+///
+/// HLLC has D = |u| = ½: where h and u are uniform its flux of h is hu, and that of hv is hu times
+/// the v on the side that the water comes from, the upwind flux. So β = ½ (½ − 0.075) = 0.2125.
+///
+/// The control measures 0.9855, 0.993 and 0.996 of it at N = 64, 128 and 256, and with twice β
+/// 1.941, 1.971 and 1.985. HLLE's flux in its place measures 2.106, 2.141 and 2.159, so it fails
+/// this ceiling.
+pub const SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLC: f64 = 0.066_768_398;
+
 /// The leading term of Fromm's L1 error with SSP-RK2 on the shear wave at t = ¼, summed over the
 /// four variables, as the coefficient of Δx² (`crate::shallow_water::smooth`).
 ///
-/// The error is about this · Δx² with each of LLF and HLLE. It anchors the PLM controls that
+/// The error is about this · Δx² with each of LLF, HLLE and HLLC. It anchors the PLM controls that
 /// [`ERROR_CEILINGS_SHALLOW_WATER_PLM`] is measured from (ADR-20261215-2128, rule 3).
 ///
 /// With Fromm's slope on h, u, v and b the scheme keeps h and u uniform too, and v = hv/h is read
@@ -1326,9 +1342,9 @@ pub const SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE: f64 = 0.145_319_456;
 /// [`SMOOTH_THIRD_DERIVATIVE_L1_NORM`], and only hv = v/g errs: ¼ · ½ · 96 (1/12 + μ²/6)/g =
 /// (1 + 2μ²)/g = 1.045/9.8, rounded to nine decimals.
 ///
-/// The controls measure 1.00 to 1.12 of it for N = 64 to 256 and both fluxes. No such term is known
-/// for the simple wave, so its ceilings rest on this anchor of the code that its controls share
-/// with the shear wave's.
+/// The controls measure 1.00 to 1.12 of it for N = 64 to 256 with LLF and HLLE, and 0.98 to 0.99
+/// with HLLC. No such term is known for the simple wave, so its ceilings rest on this anchor of the
+/// code that its controls share with the shear wave's.
 pub const SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2: f64 = 0.106_632_653;
 
 /// The leading term of Fromm's L1 error with SSP-RK3 on the shear wave at t = ¼, as the
@@ -1336,7 +1352,7 @@ pub const SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2: f64 = 0.106_632_6
 ///
 /// As [`SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2`], but SSP-RK3's time error is of a
 /// higher order, which leaves the spatial term, ¼ · ½ · 96/12/g = 1/g, rounded to nine decimals.
-/// The controls measure 1.00 to 1.13 of it.
+/// The controls measure 1.00 to 1.13 of it with LLF and HLLE, and 0.98 to 0.99 with HLLC.
 pub const SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK3: f64 = 0.102_040_816;
 
 /// The measured error ceilings of one shallow water PLM row on the four smooth solutions and on the
@@ -1361,7 +1377,7 @@ pub struct ShallowWaterCeilings {
     pub vortex: f64,
 }
 
-/// The error ceilings of the 12 shallow water PLM rows on the four smooth solutions at their end
+/// The error ceilings of the 18 shallow water PLM rows on the four smooth solutions at their end
 /// times, t = ⅛ for the wave on a slope and ¼ for the others, and on the vortex, as coefficients of
 /// Δx².
 ///
@@ -1393,22 +1409,32 @@ pub struct ShallowWaterCeilings {
 /// | minmod | LLF | SSP-RK3 | 2.1613 | 0.9957 | 0.1070 | 0.2675 | 2.3995 |
 /// | minmod | HLLE | SSP-RK2 | 1.4537 | 1.0295 | 0.0651 | 0.2772 | 1.5356 |
 /// | minmod | HLLE | SSP-RK3 | 1.4524 | 0.9957 | 0.0651 | 0.2674 | 1.5351 |
+/// | minmod | HLLC | SSP-RK2 | 0.7681 | 1.0295 | 0.0651 | 0.2772 | 1.3344 |
+/// | minmod | HLLC | SSP-RK3 | 0.7661 | 0.9957 | 0.0651 | 0.2674 | 1.3337 |
 /// | van Leer | LLF | SSP-RK2 | 0.6119 | 0.4473 | 0.0223 | 0.1312 | 0.7671 |
 /// | van Leer | LLF | SSP-RK3 | 0.6069 | 0.3899 | 0.0222 | 0.1111 | 0.7655 |
 /// | van Leer | HLLE | SSP-RK2 | 0.4653 | 0.4473 | 0.0153 | 0.1312 | 0.5796 |
 /// | van Leer | HLLE | SSP-RK3 | 0.4602 | 0.3899 | 0.0153 | 0.1111 | 0.5778 |
+/// | van Leer | HLLC | SSP-RK2 | 0.3337 | 0.4473 | 0.0153 | 0.1312 | 0.5340 |
+/// | van Leer | HLLC | SSP-RK3 | 0.3277 | 0.3899 | 0.0153 | 0.1111 | 0.5321 |
 /// | MC | LLF | SSP-RK2 | 0.2592 | 0.3357 | 0.0088 | 0.1008 | 0.4736 |
 /// | MC | LLF | SSP-RK3 | 0.2538 | 0.2644 | 0.0088 | 0.0817 | 0.4720 |
 /// | MC | HLLE | SSP-RK2 | 0.2481 | 0.3331 | 0.0087 | 0.1008 | 0.3998 |
 /// | MC | HLLE | SSP-RK3 | 0.2436 | 0.2643 | 0.0086 | 0.0817 | 0.3974 |
+/// | MC | HLLC | SSP-RK2 | 0.2386 | 0.3331 | 0.0087 | 0.1008 | 0.3876 |
+/// | MC | HLLC | SSP-RK3 | 0.2327 | 0.2643 | 0.0086 | 0.0817 | 0.3850 |
 ///
 /// Provenance: measured on 2026-12-25, and re-measured on every run by
 /// `the_shallow_water_measured_ceilings_match_their_controls` and
 /// `the_measured_ceilings_over_a_bed_match_their_controls`, which fail if a control's error moves a
 /// rounded value; the vortex's on 2026-12-31, and re-measured by
 /// `the_vortex_ceilings_match_their_controls` and, on every grid, by
-/// `every_vortex_control_passes_every_check_of_its_properties` of `crate::multi_axis`.
-pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
+/// `every_vortex_control_passes_every_check_of_its_properties` of `crate::multi_axis`. HLLC's were
+/// all measured on 2026-12-31, and are re-measured by
+/// `the_hydrostatic_hllc_ceilings_match_their_controls` and, on the vortex, by
+/// `the_vortex_ceilings_match_their_controls` and, on every grid, by
+/// `every_hydrostatic_hllc_control_passes_the_checks_on_the_vortex` of `crate::multi_axis`.
+pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 18] = [
     ShallowWaterCeilings {
         limiter: Limiter::Minmod,
         solver: WaterSolver::Llf,
@@ -1528,6 +1554,66 @@ pub const ERROR_CEILINGS_SHALLOW_WATER_PLM: [ShallowWaterCeilings; 12] = [
         steady: 0.013,
         slope: 0.123,
         vortex: 0.597,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::Minmod,
+        solver: WaterSolver::Hllc,
+        integrator: SspRungeKutta::Two,
+        shear: 1.153,
+        simple: 1.545,
+        steady: 0.098,
+        slope: 0.416,
+        vortex: 2.002,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::Minmod,
+        solver: WaterSolver::Hllc,
+        integrator: SspRungeKutta::Three,
+        shear: 1.150,
+        simple: 1.494,
+        steady: 0.098,
+        slope: 0.402,
+        vortex: 2.001,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::VanLeer,
+        solver: WaterSolver::Hllc,
+        integrator: SspRungeKutta::Two,
+        shear: 0.501,
+        simple: 0.671,
+        steady: 0.023,
+        slope: 0.197,
+        vortex: 0.802,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::VanLeer,
+        solver: WaterSolver::Hllc,
+        integrator: SspRungeKutta::Three,
+        shear: 0.492,
+        simple: 0.585,
+        steady: 0.023,
+        slope: 0.167,
+        vortex: 0.799,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: WaterSolver::Hllc,
+        integrator: SspRungeKutta::Two,
+        shear: 0.358,
+        simple: 0.500,
+        steady: 0.013,
+        slope: 0.152,
+        vortex: 0.582,
+    },
+    ShallowWaterCeilings {
+        limiter: Limiter::MonotonizedCentral,
+        solver: WaterSolver::Hllc,
+        integrator: SspRungeKutta::Three,
+        shear: 0.350,
+        simple: 0.397,
+        steady: 0.013,
+        slope: 0.123,
+        vortex: 0.578,
     },
 ];
 
@@ -2338,7 +2424,8 @@ mod tests {
         SHALLOW_WATER_ANCHOR_UNIT, SHALLOW_WATER_BED_ROUNDING,
         SHALLOW_WATER_EXACT_AVERAGE_ROUNDING, SHALLOW_WATER_LAKE_ROUNDING,
         SHALLOW_WATER_MOVED_CORRECTLY_RATIO, SHALLOW_WATER_OUTFLOW_RATIO,
-        SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE, SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF,
+        SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLC, SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE,
+        SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF,
         SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2,
         SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK3,
         SHALLOW_WATER_SHOCK_POSITION_TOLERANCE, SHALLOW_WATER_SIMPLE_WAVE_FOOT_ROUNDING,
@@ -2361,7 +2448,7 @@ mod tests {
     use crate::checks::rusanov::{KeepsAverages, PrimitiveUpdate, Rusanov, WrongGas};
     use crate::checks::steps::STEP_LIMIT;
     use crate::checks::{Check, SPEEDS};
-    use crate::combinations::{Row, TABLE};
+    use crate::combinations::{Row, rows_with};
     use crate::contract::{
         BurgersScheme, EulerScheme, EulerVariable, Limiter, Method, ShallowWaterScheme,
         ShallowWaterVariable, SspRungeKutta, System, euler_row, largest_magnitude,
@@ -2388,7 +2475,8 @@ mod tests {
     use crate::multi_axis::{Euler, ShallowWater};
     use crate::shallow_water::controls::{
         DonorCell as WaterCell, DoubleDissipation as WaterDoubled, Godunov as WaterGodunov,
-        HalfGravity, Hlle as WaterHlle, Llf as WaterLlf, Solver as WaterFlux, Still,
+        HalfGravity, Hllc as WaterHllc, Hlle as WaterHlle, Llf as WaterLlf, Solver as WaterFlux,
+        Still,
     };
     use crate::shallow_water::exact::{
         GRAVITY, Riemann as WaterRiemann, Side as WaterSide, Solution as WaterSolution,
@@ -2410,9 +2498,11 @@ mod tests {
     /// `the_euler_measured_ceilings_match_their_controls`,
     /// `the_shallow_water_measured_ceilings_match_their_controls`,
     /// `the_measured_ceilings_over_a_bed_match_their_controls`,
+    /// `the_hydrostatic_hllc_ceilings_match_their_controls`,
     /// `the_vortex_ceilings_match_their_controls` and, of `crate::multi_axis`,
-    /// `every_vortex_control_passes_every_check_of_its_properties` check.
-    const THRESHOLDS: [(&str, f64); 107] = [
+    /// `every_vortex_control_passes_every_check_of_its_properties` and
+    /// `every_hydrostatic_hllc_control_passes_the_checks_on_the_vortex` check.
+    const THRESHOLDS: [(&str, f64); 108] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("BURGERS_COURANT_NUMBER", BURGERS_COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
@@ -2580,6 +2670,7 @@ mod tests {
         ),
         ("SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF", SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF),
         ("SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE", SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE),
+        ("SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLC", SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLC),
         (
             "SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2",
             SHALLOW_WATER_SHEAR_FROMM_ERROR_COEFFICIENT_SSP_RK2,
@@ -5149,7 +5240,8 @@ mod tests {
         scaled
     }
 
-    // Goal: each measured shallow water ceiling is what ADR-20261215-2128 records: 1.5 times the
+    // Goal: each measured shallow water ceiling with LLF or HLLE is what ADR-20261215-2128 records
+    // (`the_hydrostatic_hllc_ceilings_match_their_controls` holds HLLC's): 1.5 times the
     // largest error · N² of `reference`'s own control with the row's limiter, Riemann solver and
     // integrator on each smooth wave over a flat bed at N = 64, 128 and 256, rounded up to three
     // decimals, so a change to a control or a constant fails. Method: re-measure each control, and
@@ -5166,8 +5258,8 @@ mod tests {
         assert!(differing.is_empty(), "the recorded ceilings differ:\n{}", differing.join("\n"));
     }
 
-    /// Re-measures the ceilings of PLM with `L` and `I` with each Riemann solver, and adds a line
-    /// to `differing` for each that is not the recorded one.
+    /// Re-measures the ceilings of PLM with `L` and `I` with LLF and HLLE, and adds a line to
+    /// `differing` for each that is not the recorded one.
     fn water_ceilings<L: Slope, I: Stages>(differing: &mut Vec<String>) {
         water_row_ceilings::<L, I, WaterLlf>(differing);
         water_row_ceilings::<L, I, WaterHlle>(differing);
@@ -5197,6 +5289,61 @@ mod tests {
                 ));
             }
         }
+    }
+
+    // Goal: the ceilings of the rows with hydrostatic HLLC are what their doc comments say: that of
+    // order 1 derived, and those of order 2 1.5 times the largest error · N² of `reference`'s own
+    // control on each smooth solution at N = 64, 128 and 256, rounded up to three decimals
+    // (ADR-20261215-2128). Method: the derived coefficient is t β ‖v₀″‖₁ / g with D = |u|, and
+    // donor cell with HLLC is held to it, as the other fluxes are; the control with Fromm's slope
+    // and HLLC is held to the derived errors on the shear wave and on the oblique wave, which
+    // anchors the measured ones; and those are re-measured and compared bitwise with the table. The
+    // vortex's are compared by `the_vortex_ceilings_match_their_controls`, and on every grid by
+    // `every_hydrostatic_hllc_control_passes_the_checks_on_the_vortex` of `crate::multi_axis`. The
+    // controls share nothing and each is deterministic, so a thread for
+    // each limiter and integrator changes the test's time alone.
+    #[test]
+    fn the_hydrostatic_hllc_ceilings_match_their_controls() {
+        let (normal, speed) = (0.5_f64, 1.5_f64);
+        let diffusion = 0.5 * (normal - COURANT_NUMBER * (normal * normal) / speed);
+        let derived = 0.25 * diffusion * SMOOTH_CURVATURE_L1_NORM / GRAVITY;
+        let recorded = SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLC;
+        assert!(rounded_to_nine_decimals(recorded, derived), "{recorded} must be {derived}");
+        let of_hlle = SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE;
+        assert!(ERROR_CEILING_FACTOR * recorded < of_hlle, "so HLLE fails HLLC's ceiling");
+        water_donor_cell::<WaterHllc>(recorded);
+        water_fromm::<WaterHllc>();
+        let coefficients = [
+            OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK2,
+            OBLIQUE_FROMM_ERROR_COEFFICIENT_SHALLOW_WATER_SSP_RK3,
+        ];
+        oblique_fromm::<ShallowWater, 4>(WaterChoice::Row(WaterSolver::Hllc), coefficients);
+        let differing: Vec<String> = thread::scope(|scope| {
+            let running = [
+                scope.spawn(hllc_differs::<Minmod, Rk2>),
+                scope.spawn(hllc_differs::<Minmod, Rk3>),
+                scope.spawn(hllc_differs::<VanLeer, Rk2>),
+                scope.spawn(hllc_differs::<VanLeer, Rk3>),
+                scope.spawn(hllc_differs::<Central, Rk2>),
+                scope.spawn(hllc_differs::<Central, Rk3>),
+            ];
+            running
+                .into_iter()
+                .flat_map(|row| row.join().unwrap_or_else(|failure| resume_unwind(failure)))
+                .collect()
+        });
+        assert!(differing.is_empty(), "the recorded ceilings differ:\n{}", differing.join("\n"));
+    }
+
+    /// Re-measures the ceilings of PLM with `L`, `I` and HLLC on the four smooth solutions, and
+    /// returns a line for each that is not the recorded one.
+    fn hllc_differs<L: Slope, I: Stages>() -> Vec<String> {
+        let mut differing = Vec::new();
+        water_row_ceilings::<L, I, WaterHllc>(&mut differing);
+        bed_row_ceilings::<L, I, WaterHllc>(&mut differing);
+        assert!(I::INTEGRATOR.stages() >= 2, "a row of order 2");
+        assert!(differing.len() <= 4, "one row on four solutions");
+        differing
     }
 
     // Goal: the bounds that the tests of the smooth shallow water waves' averages compare with have
@@ -5308,8 +5455,9 @@ mod tests {
         assert!(1.01 * most >= recorded, "and no more than 1 % beyond it");
     }
 
-    // Goal: each measured shallow water ceiling over a bed that is not flat is what
-    // ADR-20261215-2128 records: 1.5 times the largest error · N² of `reference`'s own control with
+    // Goal: each measured shallow water ceiling with LLF or HLLE over a bed that is not flat is
+    // what ADR-20261215-2128 records (`the_hydrostatic_hllc_ceilings_match_their_controls`
+    // holds HLLC's): 1.5 times the largest error · N² of `reference`'s own control with
     // the row's limiter, Riemann solver and integrator on the steady flow and on the wave on a
     // slope at N = 64, 128 and 256, rounded up to three decimals, so a change to a control or a
     // constant fails. No leading error is derived for either, so the controls' anchor is
@@ -5328,8 +5476,8 @@ mod tests {
         assert!(differing.is_empty(), "the recorded ceilings differ:\n{}", differing.join("\n"));
     }
 
-    /// Re-measures the ceilings over a bed of PLM with `L` and `I` with each Riemann solver, and
-    /// adds a line to `differing` for each that is not the recorded one.
+    /// Re-measures the ceilings over a bed of PLM with `L` and `I` with LLF and HLLE, and adds a
+    /// line to `differing` for each that is not the recorded one.
     fn bed_ceilings<L: Slope, I: Stages>(differing: &mut Vec<String>) {
         assert!(I::INTEGRATOR.stages() >= 2, "a row of order 2");
         bed_row_ceilings::<L, I, WaterLlf>(differing);
@@ -5502,8 +5650,9 @@ mod tests {
     // a constant fails. Method: re-measure each control and compare bitwise, on the grids that
     // hold its largest: minmod's on all three, as it is at N = 128, and van Leer's and MC's at
     // N = 32 and 64, as it is at N = 32.
-    // `every_vortex_control_passes_every_check_of_its_properties` of `crate::multi_axis`
-    // compares those over all three too. Each system has a thread, which changes the test's
+    // `every_vortex_control_passes_every_check_of_its_properties` of `crate::multi_axis`, and for
+    // HLLC in shallow water `every_hydrostatic_hllc_control_passes_the_checks_on_the_vortex`,
+    // compare those over all three too. Each system has a thread, which changes the test's
     // time alone.
     #[test]
     fn the_vortex_ceilings_match_their_controls() {
@@ -5529,7 +5678,7 @@ mod tests {
         solver: &str,
     ) -> &'static Row {
         let method = Method::Plm { limiter, integrator };
-        let mut rows = TABLE.iter().filter(|row| {
+        let mut rows = rows_with(solver).iter().filter(|row| {
             let ours = row.properties.system == system && row.properties.method == method;
             ours && row.combination.riemann_solver.ends_with(solver)
         });
@@ -5564,6 +5713,7 @@ mod tests {
         let name = match solver {
             WaterSolver::Llf => "LLF",
             WaterSolver::Hlle => "HLLE",
+            WaterSolver::Hllc => "hydrostatic HLLC",
         };
         assert!(vortex > 0.0, "a ceiling is positive");
         let row = plm_row(System::ShallowWater, limiter, integrator, name);

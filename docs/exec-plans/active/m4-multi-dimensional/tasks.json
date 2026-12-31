@@ -218,7 +218,7 @@
         "reference::shallow_water::tests::every_hydrostatic_hllc_row_holds_on_its_control",
         "reference::thresholds::tests::the_hydrostatic_hllc_ceilings_match_their_controls"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m4-exact-totals",
