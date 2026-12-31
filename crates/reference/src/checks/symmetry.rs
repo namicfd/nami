@@ -7,7 +7,7 @@
 
 use base::index::CellCount;
 
-use super::contracts::{Contract, named, rows};
+use super::contracts::{Contract, OneAxis, named, rows};
 use super::{Case, Check, Failure, Run, Shared, each_run, finished, run};
 use crate::contract::{Axis, Boundary, InitialAverages};
 
@@ -16,7 +16,7 @@ use crate::contract::{Axis, Boundary, InitialAverages};
 ///
 /// Both are this check's own, made one after the other: against a shared run, made before other
 /// runs, a scheme whose result alternates from one instance to the next could agree with itself.
-pub(super) fn determinism<C: Contract>(
+pub(crate) fn determinism<C: Contract>(
     cases: &[Case<C::Initial>],
     shared: &mut Shared,
 ) -> Result<(), Failure> {
@@ -45,15 +45,17 @@ pub(super) fn determinism<C: Contract>(
     })
 }
 
-/// The problem reflected about x = ½ gives the reflected averages, bitwise, as the contract
-/// mirrors it: for advection the initial data reversed and the speed negated, with the averages
-/// compared reflected; for Burgers the initial data reversed and negated, since −u(1 − x, t)
-/// solves Burgers' equation when u(x, t) does, with the averages compared reflected and
+/// The problem reflected about the middle of the domain along each axis that it varies along
+/// ([`Contract::active_axes`]) gives the reflected averages, bitwise, as the contract mirrors it.
+/// In 1D the axis is x: for advection the initial data reversed and the speed negated, with the
+/// averages compared reflected; for Burgers the initial data reversed and negated, since −u(1 − x,
+/// t) solves Burgers' equation when u(x, t) does, with the averages compared reflected and
 /// negated; for Euler the initial data reversed and only the normal momentum negated, since
 /// (ρ, −u, v, w, p)(1 − x, t) solves the Euler equations when (ρ, u, v, w, p)(x, t) does, with
 /// the averages compared alike; for shallow water as for Euler, the bed reversed with the depth,
-/// since (h, −u, v, b)(1 − x, t) solves its equations when (h, u, v, b)(x, t) does.
-pub(super) fn mirror_symmetry<C: Contract>(
+/// since (h, −u, v, b)(1 − x, t) solves its equations when (h, u, v, b)(x, t) does. The same holds
+/// along each axis of a box, with the momentum along that axis negated.
+pub(crate) fn mirror_symmetry<C: Contract>(
     cases: &[Case<C::Initial>],
     shared: &mut Shared,
 ) -> Result<(), Failure> {
@@ -61,27 +63,34 @@ pub(super) fn mirror_symmetry<C: Contract>(
     each_run::<C, _>(cases, shared, |case, problem, place| {
         let check = Check::MirrorSymmetry;
         let forward = finished::<C>(place, &problem, case, check)?;
-        let initial_mirrored = C::mirror_initial(C::initial(&problem));
-        assert_eq!(initial_mirrored.cells(), C::initial(&problem).cells(), "the cells are kept");
-        let mirror = C::mirror(&problem, &initial_mirrored);
-        let mirrored = run::<C>(&mirror, case.end_time(), check, case.label())?;
-        let context = C::describe(&problem, case.label());
-        compare::<C>(forward, &mirrored.averages, Relation::Mirror).map_err(|difference| {
-            Failure { check, message: format!("{context}: the mirrored run differs, {difference}") }
-        })?;
-        same_steps(forward, &mirrored, check, &context)
+        let axes = C::active_axes(&problem);
+        assert!(!axes.is_empty(), "a problem varies along at least one axis");
+        for axis in axes {
+            let initial_mirrored = C::mirror_initial(C::initial(&problem), axis);
+            assert_eq!(initial_mirrored.cells(), C::initial(&problem).cells(), "cells are kept");
+            let mirror = C::mirror(&problem, &initial_mirrored);
+            let mirrored = run::<C>(&mirror, case.end_time(), check, case.label())?;
+            let context = C::describe(&problem, case.label());
+            let back = C::reflected(&problem, &mirrored.averages, axis);
+            compare::<C>(forward, &back, Relation::Mirror(axis)).map_err(|difference| Failure {
+                check,
+                message: format!("{context}: the run mirrored along {axis} differs, {difference}"),
+            })?;
+            same_steps(forward, &mirrored, check, &context)?;
+        }
+        Ok(())
     })
 }
 
 /// The problem along y and along z gives the averages and steps of the problem along x, bitwise.
 /// Euler's velocity and momentum turn with the axes, by the cyclic permutation that takes x to
 /// the axis (ADR-0042, point 4), and the averages are turned back before the comparison. Shallow
-/// water is turned to y alone ([`Contract::TURNS`]), since z is its vertical.
+/// water is turned to y alone ([`OneAxis::TURNS`]), since z is its vertical.
 ///
 /// Each of the runs must also lie along its problem's axis, N cells along it and one along
 /// each other axis, as the scheme reports them: else a scheme that ignored the axis and always
 /// ran along x would pass, its runs being one run.
-pub(super) fn rotation<C: Contract>(
+pub(super) fn rotation<C: OneAxis>(
     cases: &[Case<C::Initial>],
     shared: &mut Shared,
 ) -> Result<(), Failure> {
@@ -123,7 +132,7 @@ pub(super) fn rotation<C: Contract>(
 /// flux at x = 0 depend on each of its states in turn: advection runs both signs of a, and among
 /// Burgers' cases the negated smooth profile is the one that makes it depend on the right state
 /// (`crate::burgers::cases`).
-pub(super) fn translation_invariance<C: Contract>(
+pub(super) fn translation_invariance<C: OneAxis>(
     cases: &[Case<C::Initial>],
     shared: &mut Shared,
 ) -> Result<(), Failure> {
@@ -188,7 +197,7 @@ pub(crate) fn translation_verdict(
 }
 
 /// The scheme of `run` reported the cells of `problem`: N along its axis, one along each other.
-fn lies_along<C: Contract>(
+fn lies_along<C: OneAxis>(
     run: &Run,
     problem: &C::Problem<'_>,
     context: &str,
@@ -217,26 +226,45 @@ fn lies_along<C: Contract>(
 
 /// What a run is to the one it is compared with.
 #[derive(Clone, Copy, Debug)]
-enum Relation {
+pub(crate) enum Relation {
     /// The same run: every variable compares as [`Comparison::Same`].
     Same,
-    /// The mirror image: every variable compares as its own `mirror` says.
-    Mirror,
+    /// The mirror image along an axis, with its cells put back in the order of the run's own
+    /// ([`Contract::reflected`]): every variable compares as its own [`Mirror`] says.
+    Mirror(Axis),
 }
 
-/// How a run's averages of one variable map onto another's.
+/// What becomes of a variable in the mirror image of a run, beside the order of its cells.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Comparison {
-    /// Cell i matches cell i.
+pub(crate) enum Mirror {
+    /// It keeps its value.
+    Kept,
+    /// It is negated in the mirror image along this axis, and kept in that along any other: a
+    /// component of the momentum, or Burgers' ū, whose runs are mirrored along x alone.
+    NegatedAlong(Axis),
+}
+
+impl Mirror {
+    /// How the averages of the mirror image along `axis` compare with the run's.
+    fn about(self, axis: Axis) -> Comparison {
+        match self {
+            Self::NegatedAlong(own) if own == axis => Comparison::Negated,
+            Self::NegatedAlong(_) | Self::Kept => Comparison::Same,
+        }
+    }
+}
+
+/// How a run's averages of one variable match another's, cell by cell.
+#[derive(Clone, Copy, Debug)]
+enum Comparison {
+    /// Each cell matches the other run's.
     Same,
-    /// Cell i matches cell N − 1 − i: the other run is the mirror image.
-    Reflected,
-    /// Cell i matches the negation of cell N − 1 − i: the other run is the mirror image, and
-    /// the variable Burgers' ū or a system's normal momentum, which it negates. The sign of a zero
+    /// Each cell matches the negation of the other run's: that is the mirror image, and the
+    /// variable Burgers' ū or a system's normal momentum, which it negates. The sign of a zero
     /// is not compared: x − x is +0 whatever the sign of x, so a correct scheme's zero and its
     /// mirror's are both +0, where negating one would give −0. Every other value is compared
     /// bit for bit.
-    ReflectedNegated,
+    Negated,
 }
 
 /// Compares `run`'s averages with `other` bitwise, variable by variable and cell by cell as
@@ -245,13 +273,17 @@ pub(crate) enum Comparison {
 /// # Errors
 ///
 /// The first cell that differs and both values, as a phrase for an `ERROR` line.
-fn compare<C: Contract>(run: &Run, other: &[f64], relation: Relation) -> Result<(), String> {
+pub(crate) fn compare<C: Contract>(
+    run: &Run,
+    other: &[f64],
+    relation: Relation,
+) -> Result<(), String> {
     assert_eq!(run.averages.len(), other.len(), "the runs have the same cells");
     assert!(!other.is_empty(), "there are averages to compare");
     for ((variable, row), (_, other_row)) in rows::<C>(&run.averages).zip(rows::<C>(other)) {
         let comparison = match relation {
             Relation::Same => Comparison::Same,
-            Relation::Mirror => variable.mirror,
+            Relation::Mirror(axis) => variable.mirror.about(axis),
         };
         compare_row(row, other_row, comparison).map_err(|phrase| named::<C>(variable, &phrase))?;
     }
@@ -268,10 +300,9 @@ fn compare_row(row: &[f64], other: &[f64], comparison: Comparison) -> Result<(),
     assert_eq!(row.len(), other.len(), "the runs have the same cells");
     let (own, matched): (Box<[f64]>, Box<[f64]>) = match comparison {
         Comparison::Same => (row.into(), other.into()),
-        Comparison::Reflected => (row.into(), other.iter().rev().copied().collect()),
-        Comparison::ReflectedNegated => (
+        Comparison::Negated => (
             row.iter().map(|average| 0.0 + average).collect(),
-            other.iter().rev().map(|average| 0.0 - average).collect(),
+            other.iter().map(|average| 0.0 - average).collect(),
         ),
     };
     assert_eq!(matched.len(), own.len(), "every cell is matched");

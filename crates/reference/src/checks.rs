@@ -82,7 +82,7 @@ use core::fmt;
 
 use base::index::CellCount;
 
-use self::contracts::{Advected, Contract, Stepped, Total};
+use self::contracts::{Advected, Contract, OneAxis, Stepped, Total};
 use self::euler::SteppedEuler;
 use self::shallow_water::SteppedShallowWater;
 use self::steps::Stride;
@@ -670,7 +670,7 @@ fn run_shallow_water_check_sharing<S: ShallowWaterScheme>(
 }
 
 /// Runs one of the checks that several systems share, written once over the contract `C`.
-fn run_shared<C: Contract>(
+fn run_shared<C: OneAxis>(
     check: Check,
     cases: &[Case<C::Initial>],
     shared: &mut Shared,
@@ -679,7 +679,7 @@ fn run_shared<C: Contract>(
     assert!(cases.iter().all(|case| case.end_time() > 0.0), "every run ends after time 0");
     let system = C::SYSTEM;
     match check {
-        Check::Finite => invariants::finite::<C>(cases, shared),
+        Check::Finite => invariants::reaches_the_end::<C>(cases, check, shared),
         Check::Conservation { method } => invariants::conservation::<C>(cases, method, shared),
         Check::MaximumPrinciple { method } => {
             invariants::range_preserved::<C>(cases, method, shared)
@@ -863,7 +863,7 @@ pub(crate) struct Shared {
 impl Shared {
     /// An empty place for every run of `cases` along x, `runs_each` at each resolution
     /// ([`Contract::problems`]): one for each sign of the speed for advection, else one.
-    fn new<I: InitialAverages>(cases: &[Case<I>], runs_each: u32) -> Self {
+    pub(crate) fn new<I: InitialAverages>(cases: &[Case<I>], runs_each: u32) -> Self {
         assert!(!cases.is_empty(), "a report runs at least one case");
         assert!(runs_each >= 1, "each resolution has at least one run");
         let initials = cases.iter().flat_map(Case::initials);

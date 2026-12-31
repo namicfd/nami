@@ -13,14 +13,14 @@
 
 use base::index::CellCount;
 
-use super::contracts::{Contract, Reading, Total, Variable, far_cells_of, reach_per_step};
+use super::contracts::{Contract, OneAxis, Reading, Total, Variable, far_cells_of, reach_per_step};
 use super::euler::square_root;
 use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive_through};
-use super::symmetry::Comparison;
+use super::symmetry::Mirror;
 use super::{Case, Check, Failure, Shared, each_run, finished, invariants};
 use crate::contract::{
-    Axis, Boundary, Courant, Method, ShallowWaterInitial, ShallowWaterProblem, ShallowWaterScheme,
-    ShallowWaterVariable, System, largest_magnitude, shallow_water_row,
+    Axis, Boundary, Courant, InitialAverages, Method, ShallowWaterInitial, ShallowWaterProblem,
+    ShallowWaterScheme, ShallowWaterVariable, System, largest_magnitude, shallow_water_row,
 };
 use crate::thresholds::{COURANT_NUMBER, SHALLOW_WATER_BED_ROUNDING, SHALLOW_WATER_SPEED_ROUNDING};
 
@@ -48,10 +48,6 @@ pub(super) fn admissible<S: ShallowWaterScheme>(
 /// The normal momentum is held only over a flat bed, since another exerts a force, and no total of
 /// an outflow run over a bed that is not flat, whose state at the boundaries may not be constant
 /// ([`Total::inflow`]).
-///
-/// The bed is a variable of the state with zero flux and no source. Each cell's height may move by
-/// at most `crate::thresholds::SHALLOW_WATER_BED_ROUNDING` · max |b| per stage. That holds its
-/// total too, and also fails a scheme that moves the bed from cell to cell.
 pub(super) fn conservation<S: ShallowWaterScheme>(
     cases: &[Case<ShallowWaterInitial>],
     method: Method,
@@ -59,10 +55,25 @@ pub(super) fn conservation<S: ShallowWaterScheme>(
 ) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the conservation check runs at least one case");
     invariants::conservation::<SteppedShallowWater<S>>(cases, method, shared)?;
+    bed_kept::<SteppedShallowWater<S>>(cases, method, shared)
+}
+
+/// The bed of the shallow water contract `C` keeps its height in every cell of every run.
+///
+/// It is a variable of the state with zero flux and no source. Each cell's height may move by at
+/// most `crate::thresholds::SHALLOW_WATER_BED_ROUNDING` · max |b| per stage. That holds its total
+/// too, and also fails a scheme that moves the bed from cell to cell.
+pub(crate) fn bed_kept<C: Contract>(
+    cases: &[Case<C::Initial>],
+    method: Method,
+    shared: &mut Shared,
+) -> Result<(), Failure> {
+    assert_eq!(C::SYSTEM, System::ShallowWater, "only shallow water has a bed");
     let check = Check::Conservation { method };
-    each_run::<SteppedShallowWater<S>, _>(cases, shared, |case, problem, place| {
-        let ended = finished::<SteppedShallowWater<S>>(place, &problem, case, check)?;
-        let start = problem.initial().averages(ShallowWaterVariable::Bed);
+    each_run::<C, _>(cases, shared, |case, problem, place| {
+        let ended = finished::<C>(place, &problem, case, check)?;
+        let initial = C::initial(&problem).values();
+        let start = shallow_water_row(initial, ShallowWaterVariable::Bed);
         let end = shallow_water_row(&ended.averages, ShallowWaterVariable::Bed);
         assert_eq!(start.len(), end.len(), "a run keeps its cells");
         let stages = f64::from(ended.steps) * f64::from(method.stages());
@@ -79,7 +90,7 @@ pub(super) fn conservation<S: ShallowWaterScheme>(
             message: format!(
                 "{}: the bed of cell {position} moves from {before:e} to {after:e} in {} steps, \
                  by more than {allowed:e}",
-                SteppedShallowWater::<S>::describe(&problem, case.label()),
+                C::describe(&problem, case.label()),
                 ended.steps,
             ),
         })
@@ -122,21 +133,21 @@ impl Water {
 
 /// The largest of each quantity over a set of states, which set the scales of the margins.
 #[derive(Clone, Copy, Debug)]
-struct Extent {
+pub(crate) struct Extent {
     /// The largest depth H.
-    depth: f64,
+    pub(crate) depth: f64,
     /// The largest signal speed S = |u| + c.
-    speed: f64,
+    pub(crate) speed: f64,
     /// The largest |v|, V.
     transverse: f64,
     /// The largest |b|, B.
-    bed: f64,
+    pub(crate) bed: f64,
 }
 
 impl Extent {
     /// The extent of the states of `averages`, the four variables in the global frame, for the
     /// problem along `axis`.
-    fn spanning(averages: &[f64], axis: Axis, gravity: f64) -> Self {
+    pub(crate) fn spanning(averages: &[f64], axis: Axis, gravity: f64) -> Self {
         let nothing = Self { depth: 0.0, speed: 0.0, transverse: 0.0, bed: 0.0 };
         let extent = cells_in_frame(averages, axis).iter().fold(nothing, |largest, cell| {
             let water = Water::new(*cell, gravity);
@@ -154,7 +165,7 @@ impl Extent {
     }
 
     /// The larger of each quantity of the two extents.
-    fn joined(&self, other: &Self) -> Self {
+    pub(crate) fn joined(&self, other: &Self) -> Self {
         let larger = |own: f64, new: f64| if new > own { new } else { own };
         let joined = Self {
             depth: larger(self.depth, other.depth),
@@ -209,7 +220,7 @@ fn global<T: Copy>(values: [T; 4], axis: Axis) -> [T; 4] {
 
 /// The first cell of `averages` that is not admissible, as a phrase for an `ERROR` line. The
 /// comparison is written so that a NaN is not admissible.
-fn inadmissible_cell(averages: &[f64]) -> Option<String> {
+pub(crate) fn inadmissible_cell(averages: &[f64]) -> Option<String> {
     let depths = shallow_water_row(averages, ShallowWaterVariable::Depth);
     assert!(!depths.is_empty(), "a run has at least one cell");
     let found = depths.iter().enumerate().find(|(_, depth)| {
@@ -341,13 +352,11 @@ impl<S: ShallowWaterScheme> Contract for SteppedShallowWater<S> {
     type Problem<'initial> = ShallowWaterProblem<'initial>;
 
     const SYSTEM: System = System::ShallowWater;
-    /// Not z, which is the vertical (ADR-0042, point 4).
-    const TURNS: &'static [Axis] = &[Axis::AlongY];
     const VARIABLES: &'static [Variable] = &[
-        Variable { name: "h", mirror: Comparison::Reflected },
-        Variable { name: "hu along x", mirror: Comparison::ReflectedNegated },
-        Variable { name: "hu along y", mirror: Comparison::Reflected },
-        Variable { name: "b", mirror: Comparison::Reflected },
+        Variable { name: "h", mirror: Mirror::Kept },
+        Variable { name: "hu along x", mirror: Mirror::NegatedAlong(Axis::AlongX) },
+        Variable { name: "hu along y", mirror: Mirror::Kept },
+        Variable { name: "b", mirror: Mirror::Kept },
     ];
 
     fn problems(initial: &ShallowWaterInitial) -> Box<[ShallowWaterProblem<'_>]> {
@@ -357,7 +366,8 @@ impl<S: ShallowWaterScheme> Contract for SteppedShallowWater<S> {
         Box::new([problem])
     }
 
-    fn mirror_initial(initial: &ShallowWaterInitial) -> ShallowWaterInitial {
+    fn mirror_initial(initial: &ShallowWaterInitial, axis: Axis) -> ShallowWaterInitial {
+        assert_eq!(axis, Axis::AlongX, "data along x is mirrored along it");
         initial.mirrored()
     }
 
@@ -370,55 +380,12 @@ impl<S: ShallowWaterScheme> Contract for SteppedShallowWater<S> {
         ShallowWaterProblem::new(problem.axis(), Courant(problem.courant()), mirrored)
     }
 
-    fn turn_initial(initial: &ShallowWaterInitial, axis: Axis) -> ShallowWaterInitial {
-        initial.turned(axis)
-    }
-
-    fn along<'turned>(
-        problem: &ShallowWaterProblem<'_>,
-        turned: &'turned ShallowWaterInitial,
-        axis: Axis,
-    ) -> ShallowWaterProblem<'turned> {
-        assert_eq!(turned.cells(), problem.cells(), "the turn keeps the cells");
-        assert_eq!(problem.axis(), Axis::AlongX, "a problem is turned from x");
-        ShallowWaterProblem::new(axis, Courant(problem.courant()), turned)
-    }
-
-    fn turned_back(averages: &[f64], axis: Axis) -> Box<[f64]> {
-        let frame = ShallowWaterVariable::in_frame(axis);
-        let back: Box<[f64]> = frame
-            .iter()
-            .flat_map(|variable| shallow_water_row(averages, *variable))
-            .copied()
-            .collect();
-        assert_eq!(back.len(), averages.len(), "the turn keeps the averages");
-        assert!(!back.is_empty(), "a run has at least one cell");
-        back
-    }
-
-    fn translated<'moved>(
-        problem: &ShallowWaterProblem<'_>,
-        moved: &'moved ShallowWaterInitial,
-    ) -> ShallowWaterProblem<'moved> {
-        assert_eq!(moved.cells(), problem.cells(), "the translation keeps the cells");
-        assert_eq!(problem.boundary(), Boundary::Periodic, "only a periodic problem moves");
-        ShallowWaterProblem::new(problem.axis(), Courant(problem.courant()), moved)
-    }
-
-    fn rotated(initial: &ShallowWaterInitial, rotation: u32) -> ShallowWaterInitial {
-        initial.rotated(rotation)
-    }
-
     fn boundary(problem: &ShallowWaterProblem<'_>) -> Boundary {
         problem.boundary()
     }
 
     fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial ShallowWaterInitial {
         problem.initial()
-    }
-
-    fn axis(problem: &ShallowWaterProblem<'_>) -> Axis {
-        problem.axis()
     }
 
     fn describe(problem: &ShallowWaterProblem<'_>, label: &str) -> String {
@@ -523,6 +490,54 @@ impl<S: ShallowWaterScheme> Contract for SteppedShallowWater<S> {
             .collect();
         assert_eq!(totals.len(), Self::VARIABLES.len(), "each variable has a total");
         totals
+    }
+}
+
+impl<S: ShallowWaterScheme> OneAxis for SteppedShallowWater<S> {
+    /// Not z, which is the vertical (ADR-0042, point 4).
+    const TURNS: &'static [Axis] = &[Axis::AlongY];
+
+    fn turn_initial(initial: &ShallowWaterInitial, axis: Axis) -> ShallowWaterInitial {
+        initial.turned(axis)
+    }
+
+    fn along<'turned>(
+        problem: &ShallowWaterProblem<'_>,
+        turned: &'turned ShallowWaterInitial,
+        axis: Axis,
+    ) -> ShallowWaterProblem<'turned> {
+        assert_eq!(turned.cells(), problem.cells(), "the turn keeps the cells");
+        assert_eq!(problem.axis(), Axis::AlongX, "a problem is turned from x");
+        ShallowWaterProblem::new(axis, Courant(problem.courant()), turned)
+    }
+
+    fn turned_back(averages: &[f64], axis: Axis) -> Box<[f64]> {
+        let frame = ShallowWaterVariable::in_frame(axis);
+        let back: Box<[f64]> = frame
+            .iter()
+            .flat_map(|variable| shallow_water_row(averages, *variable))
+            .copied()
+            .collect();
+        assert_eq!(back.len(), averages.len(), "the turn keeps the averages");
+        assert!(!back.is_empty(), "a run has at least one cell");
+        back
+    }
+
+    fn translated<'moved>(
+        problem: &ShallowWaterProblem<'_>,
+        moved: &'moved ShallowWaterInitial,
+    ) -> ShallowWaterProblem<'moved> {
+        assert_eq!(moved.cells(), problem.cells(), "the translation keeps the cells");
+        assert_eq!(problem.boundary(), Boundary::Periodic, "only a periodic problem moves");
+        ShallowWaterProblem::new(problem.axis(), Courant(problem.courant()), moved)
+    }
+
+    fn rotated(initial: &ShallowWaterInitial, rotation: u32) -> ShallowWaterInitial {
+        initial.rotated(rotation)
+    }
+
+    fn axis(problem: &ShallowWaterProblem<'_>) -> Axis {
+        problem.axis()
     }
 }
 

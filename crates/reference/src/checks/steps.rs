@@ -116,7 +116,7 @@ where
 /// # Errors
 ///
 /// The failure of [`Stepwise::step`].
-pub(super) fn drive_through<C: Stepwise>(
+pub(crate) fn drive_through<C: Stepwise>(
     scheme: &mut C,
     course: Course<'_>,
 ) -> Result<Box<[Stride]>, Failure> {
@@ -138,7 +138,7 @@ pub(super) fn drive_through<C: Stepwise>(
 /// # Errors
 ///
 /// The failure of [`Stepwise::step`], or `body`'s.
-pub(super) fn each_step<C, F>(
+pub(crate) fn each_step<C, F>(
     case: &Case<C::Initial>,
     problem: &C::Problem<'_>,
     check: Check,
@@ -211,7 +211,7 @@ fn judge_strides<C: Stepwise>(
 /// with it the margins that grow with the count; the upper bound a step longer than the CFL
 /// limit of the configured ν. A scheme whose count differs from the steps the check drove fails
 /// too, though the margins count the driven steps, since the count is part of the contract.
-pub(super) fn step_rule<C: Stepwise>(
+pub(crate) fn step_rule<C: Stepwise>(
     cases: &[Case<C::Initial>],
     shared: &mut Shared,
 ) -> Result<(), Failure> {
@@ -274,7 +274,7 @@ fn stride_verdict(stride: Stride, end_time: f64, speed: &str) -> Result<(), Stri
 /// the step starts from, which `reference` reads from the averages before the step: exactly for
 /// Burgers, and up to the round-off of that speed for Euler and shallow water
 /// ([`Stride::speed_slack`]).
-pub(super) fn wave_speed_bound<C: Stepwise>(
+pub(crate) fn wave_speed_bound<C: Stepwise>(
     cases: &[Case<C::Initial>],
     shared: &mut Shared,
 ) -> Result<(), Failure> {

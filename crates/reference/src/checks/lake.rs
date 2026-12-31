@@ -10,9 +10,9 @@
 use base::index::CellCount;
 
 use super::shallow_water::SteppedShallowWater;
-use super::steps::each_step;
-use super::{Case, Check, Contract, Failure};
-use crate::advection::{Profile, Shape, initial};
+use super::steps::{Stepwise, each_step};
+use super::{Case, Check, Failure};
+use crate::advection::{Profile, Shape, exact_cell_averages};
 use crate::checks::euler::square_root;
 use crate::contract::{
     Boundary, Method, ShallowWaterInitial, ShallowWaterScheme, ShallowWaterVariable,
@@ -24,7 +24,7 @@ use crate::thresholds::SHALLOW_WATER_LAKE_ROUNDING;
 pub(crate) const LAKE_GRAVITY: f64 = 9.8;
 
 /// The end time of the lakes' runs, that of the M3 plan's smooth problems.
-const LAKE_END_TIME: f64 = 0.25;
+pub(crate) const LAKE_END_TIME: f64 = 0.25;
 
 /// The resolutions of the lakes' runs.
 const LAKE_RESOLUTIONS: [u32; 3] = [32, 64, 128];
@@ -42,7 +42,7 @@ pub(crate) enum LakeBed {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Lake {
     /// The name in an `ERROR` line.
-    label: &'static str,
+    pub(crate) label: &'static str,
     /// The bed.
     pub(crate) bed: LakeBed,
     /// The level η₀ of the surface, above every bed.
@@ -59,19 +59,35 @@ pub(crate) const LAKES: [Lake; 4] = [
 ];
 
 impl LakeBed {
-    /// The bed's averages on `cells` cells, a multiple of 4.
-    pub(crate) fn averages(self, cells: u32) -> Box<[f64]> {
+    /// The largest height that the bed's shape has.
+    fn peak(self) -> f64 {
+        let peak = match self {
+            Self::Bump => 0.375,
+            Self::Step => 0.3,
+        };
+        assert!(peak > 0.0, "the bed is not flat");
+        assert!(peak < 0.4, "every lake covers the bed");
+        peak
+    }
+
+    /// The averages on `cells` cells, a power of two from 4 up, of the bed as a share of its peak.
+    pub(crate) fn shares(self, cells: u32) -> Box<[f64]> {
         assert!(cells.is_multiple_of(4), "the step's ends are cell edges");
-        let bed: Box<[f64]> = match self {
-            Self::Bump => initial(Profile { shape: Shape::Smooth, rotation: 0 }, cells)
-                .averages()
-                .iter()
-                .map(|average| 0.375 * average)
-                .collect(),
+        let smooth = Profile { shape: Shape::Smooth, rotation: 0 };
+        let shares: Box<[f64]> = match self {
+            Self::Bump => exact_cell_averages(smooth, CellCount::new(cells), 0.0),
             Self::Step => (0..cells)
-                .map(|cell| if (cells..2 * cells).contains(&(4 * cell)) { 0.3 } else { 0.0 })
+                .map(|cell| if (cells..2 * cells).contains(&(4 * cell)) { 1.0 } else { 0.0 })
                 .collect(),
         };
+        assert_eq!(CellCount::from_usize(shares.len()).value(), cells, "one average per cell");
+        shares
+    }
+
+    /// The bed's averages on `cells` cells, as [`LakeBed::shares`] takes them.
+    pub(crate) fn averages(self, cells: u32) -> Box<[f64]> {
+        let peak = self.peak();
+        let bed: Box<[f64]> = self.shares(cells).iter().map(|share| peak * share).collect();
         assert_eq!(CellCount::from_usize(bed.len()).value(), cells, "one average per cell");
         assert!(bed.iter().all(|height| (0.0..0.4).contains(height)), "every lake covers the bed");
         bed
@@ -142,44 +158,43 @@ pub(super) fn at_rest<S: ShallowWaterScheme>(method: Method) -> Result<(), Failu
         let case = lake.case();
         assert!(!case.initials().is_empty(), "every lake runs");
         for start in case.initials() {
-            stays_at_rest::<S>(lake, &case, start, method)?;
+            stays_at_rest::<SteppedShallowWater<S>>(lake, &case, start, method)?;
         }
     }
     Ok(())
 }
 
-/// [`at_rest`] for the run of `lake` from `start`, one of the initial data of `case`.
-fn stays_at_rest<S: ShallowWaterScheme>(
+/// The run of `lake` from `start`, one of the initial data of `case`, stays at rest ([`at_rest`]),
+/// with one term of K for each axis that the contract `C` runs it along
+/// (`Contract::active_axes`).
+pub(crate) fn stays_at_rest<C: Stepwise>(
     lake: &Lake,
-    case: &Case<ShallowWaterInitial>,
-    start: &ShallowWaterInitial,
+    case: &Case<C::Initial>,
+    start: &C::Initial,
     method: Method,
 ) -> Result<(), Failure> {
     let check = Check::LakeAtRest { method };
-    let unit = SHALLOW_WATER_LAKE_ROUNDING * f64::from(method.stages());
-    assert!(unit > 0.0, "a scheme rounds");
-    for problem in SteppedShallowWater::<S>::problems(start) {
-        let reached = each_step::<SteppedShallowWater<S>, _>(
-            case,
-            &problem,
-            check,
-            |stride, averages, context| {
-                let allowed = unit * f64::from(stride.driven);
-                let (largest, phrase) = lake.unrest(averages);
-                if largest <= allowed {
-                    return Ok(());
-                }
-                let message = format!(
-                    "{context}: after step {} {phrase}, {largest:e} of the level {}, above \
+    for problem in C::problems(start) {
+        let axes = CellCount::from_usize(C::active_axes(&problem).len()).value();
+        assert!(axes >= 1, "a lake lies along at least one axis");
+        let unit = SHALLOW_WATER_LAKE_ROUNDING * f64::from(method.stages()) * f64::from(axes);
+        assert!(unit > 0.0, "a scheme rounds");
+        let reached = each_step::<C, _>(case, &problem, check, |stride, averages, context| {
+            let allowed = unit * f64::from(stride.driven);
+            let (largest, phrase) = lake.unrest(averages);
+            if largest <= allowed {
+                return Ok(());
+            }
+            let message = format!(
+                "{context}: after step {} {phrase}, {largest:e} of the level {}, above \
                      {allowed:e} for {method}",
-                    stride.driven, lake.level,
-                );
-                Err(Failure { check, message })
-            },
-        )?;
+                stride.driven, lake.level,
+            );
+            Err(Failure { check, message })
+        })?;
         assert!(reached.is_finite(), "each step ends at a finite time");
         if reached < case.end_time() {
-            let context = SteppedShallowWater::<S>::describe(&problem, case.label());
+            let context = C::describe(&problem, case.label());
             let message = format!(
                 "{context}: the run stops at t = {reached}, not at the end time {}",
                 case.end_time(),

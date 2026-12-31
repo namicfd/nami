@@ -12,9 +12,9 @@
 
 use base::index::CellCount;
 
-use super::contracts::{Contract, Reading, Total, Variable, far_cells_of, reach_per_step};
+use super::contracts::{Contract, OneAxis, Reading, Total, Variable, far_cells_of, reach_per_step};
 use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive_through};
-use super::symmetry::Comparison;
+use super::symmetry::Mirror;
 use super::{Case, Check, Failure, Shared, each_run, finished};
 use crate::contract::{
     Axis, Boundary, Courant, EulerInitial, EulerProblem, EulerScheme, EulerVariable, System,
@@ -123,24 +123,24 @@ impl Gas {
 
 /// The largest of each quantity over a set of states, which set the scales of the margins.
 #[derive(Clone, Copy, Debug)]
-struct Extent {
+pub(crate) struct Extent {
     /// The largest density R.
-    density: f64,
+    pub(crate) density: f64,
     /// The largest signal speed S = |u| + c.
-    speed: f64,
+    pub(crate) speed: f64,
     /// The largest |v| and |w|, V₁ and V₂.
     transverse: [f64; 2],
     /// The largest pressure P.
-    pressure: f64,
+    pub(crate) pressure: f64,
     /// The largest |u| + c E/e, with e = p/(γ − 1): the W of
     /// `crate::thresholds::EULER_SPEED_ROUNDING`.
-    width: f64,
+    pub(crate) width: f64,
 }
 
 impl Extent {
     /// The extent of the states of `averages`, the five variables in the global frame, for the
     /// problem along `axis`.
-    fn spanning(averages: &[f64], axis: Axis, gamma: f64) -> Self {
+    pub(crate) fn spanning(averages: &[f64], axis: Axis, gamma: f64) -> Self {
         let nothing =
             Self { density: 0.0, speed: 0.0, transverse: [0.0; 2], pressure: 0.0, width: 0.0 };
         let extent = cells_in_frame(averages, axis).iter().fold(nothing, |largest, cell| {
@@ -165,7 +165,7 @@ impl Extent {
     }
 
     /// The larger of each quantity of the two extents.
-    fn joined(&self, other: &Self) -> Self {
+    pub(crate) fn joined(&self, other: &Self) -> Self {
         let larger = |own: f64, new: f64| if new > own { new } else { own };
         let ([own_second, own_third], [new_second, new_third]) =
             (self.transverse, other.transverse);
@@ -230,7 +230,7 @@ fn global(values: [f64; 5], axis: Axis) -> [f64; 5] {
 /// The cells are read in the face frame of the problem's `axis`, as [`Extent::spanning`] reads
 /// them, so that the two judge the same pressure, bit for bit: it depends in its last digits on
 /// the order in which the momenta are summed.
-fn inadmissible_cell(averages: &[f64], axis: Axis, gamma: f64) -> Option<String> {
+pub(crate) fn inadmissible_cell(averages: &[f64], axis: Axis, gamma: f64) -> Option<String> {
     assert!(gamma > 1.0, "the γ-law has γ above 1");
     let cells = cells_in_frame(averages, axis);
     assert!(!cells.is_empty(), "a run has at least one cell");
@@ -342,11 +342,11 @@ impl<S: EulerScheme> Contract for SteppedEuler<S> {
 
     const SYSTEM: System = System::Euler;
     const VARIABLES: &'static [Variable] = &[
-        Variable { name: "ρ", mirror: Comparison::Reflected },
-        Variable { name: "ρu along x", mirror: Comparison::ReflectedNegated },
-        Variable { name: "ρu along y", mirror: Comparison::Reflected },
-        Variable { name: "ρu along z", mirror: Comparison::Reflected },
-        Variable { name: "E", mirror: Comparison::Reflected },
+        Variable { name: "ρ", mirror: Mirror::Kept },
+        Variable { name: "ρu along x", mirror: Mirror::NegatedAlong(Axis::AlongX) },
+        Variable { name: "ρu along y", mirror: Mirror::Kept },
+        Variable { name: "ρu along z", mirror: Mirror::Kept },
+        Variable { name: "E", mirror: Mirror::Kept },
     ];
 
     fn problems(initial: &EulerInitial) -> Box<[EulerProblem<'_>]> {
@@ -355,7 +355,8 @@ impl<S: EulerScheme> Contract for SteppedEuler<S> {
         Box::new([problem])
     }
 
-    fn mirror_initial(initial: &EulerInitial) -> EulerInitial {
+    fn mirror_initial(initial: &EulerInitial, axis: Axis) -> EulerInitial {
+        assert_eq!(axis, Axis::AlongX, "data along x is mirrored along it");
         initial.mirrored()
     }
 
@@ -368,52 +369,12 @@ impl<S: EulerScheme> Contract for SteppedEuler<S> {
         EulerProblem::new(problem.axis(), Courant(problem.courant()), mirrored)
     }
 
-    fn turn_initial(initial: &EulerInitial, axis: Axis) -> EulerInitial {
-        initial.turned(axis)
-    }
-
-    fn along<'turned>(
-        problem: &EulerProblem<'_>,
-        turned: &'turned EulerInitial,
-        axis: Axis,
-    ) -> EulerProblem<'turned> {
-        assert_eq!(turned.cells(), problem.cells(), "the turn keeps the cells");
-        assert_eq!(problem.axis(), Axis::AlongX, "a problem is turned from x");
-        EulerProblem::new(axis, Courant(problem.courant()), turned)
-    }
-
-    fn turned_back(averages: &[f64], axis: Axis) -> Box<[f64]> {
-        let frame = EulerVariable::in_frame(axis);
-        let back: Box<[f64]> =
-            frame.iter().flat_map(|variable| euler_row(averages, *variable)).copied().collect();
-        assert_eq!(back.len(), averages.len(), "the turn keeps the averages");
-        assert!(!back.is_empty(), "a run has at least one cell");
-        back
-    }
-
-    fn translated<'moved>(
-        problem: &EulerProblem<'_>,
-        moved: &'moved EulerInitial,
-    ) -> EulerProblem<'moved> {
-        assert_eq!(moved.cells(), problem.cells(), "the translation keeps the cells");
-        assert_eq!(problem.boundary(), Boundary::Periodic, "only a periodic problem moves");
-        EulerProblem::new(problem.axis(), Courant(problem.courant()), moved)
-    }
-
-    fn rotated(initial: &EulerInitial, rotation: u32) -> EulerInitial {
-        initial.rotated(rotation)
-    }
-
     fn boundary(problem: &EulerProblem<'_>) -> Boundary {
         problem.boundary()
     }
 
     fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial EulerInitial {
         problem.initial()
-    }
-
-    fn axis(problem: &EulerProblem<'_>) -> Axis {
-        problem.axis()
     }
 
     fn describe(problem: &EulerProblem<'_>, label: &str) -> String {
@@ -517,6 +478,48 @@ impl<S: EulerScheme> Contract for SteppedEuler<S> {
                 inflow: Some(cells * (time * rate)),
             })
             .collect()
+    }
+}
+
+impl<S: EulerScheme> OneAxis for SteppedEuler<S> {
+    fn turn_initial(initial: &EulerInitial, axis: Axis) -> EulerInitial {
+        initial.turned(axis)
+    }
+
+    fn along<'turned>(
+        problem: &EulerProblem<'_>,
+        turned: &'turned EulerInitial,
+        axis: Axis,
+    ) -> EulerProblem<'turned> {
+        assert_eq!(turned.cells(), problem.cells(), "the turn keeps the cells");
+        assert_eq!(problem.axis(), Axis::AlongX, "a problem is turned from x");
+        EulerProblem::new(axis, Courant(problem.courant()), turned)
+    }
+
+    fn turned_back(averages: &[f64], axis: Axis) -> Box<[f64]> {
+        let frame = EulerVariable::in_frame(axis);
+        let back: Box<[f64]> =
+            frame.iter().flat_map(|variable| euler_row(averages, *variable)).copied().collect();
+        assert_eq!(back.len(), averages.len(), "the turn keeps the averages");
+        assert!(!back.is_empty(), "a run has at least one cell");
+        back
+    }
+
+    fn translated<'moved>(
+        problem: &EulerProblem<'_>,
+        moved: &'moved EulerInitial,
+    ) -> EulerProblem<'moved> {
+        assert_eq!(moved.cells(), problem.cells(), "the translation keeps the cells");
+        assert_eq!(problem.boundary(), Boundary::Periodic, "only a periodic problem moves");
+        EulerProblem::new(problem.axis(), Courant(problem.courant()), moved)
+    }
+
+    fn rotated(initial: &EulerInitial, rotation: u32) -> EulerInitial {
+        initial.rotated(rotation)
+    }
+
+    fn axis(problem: &EulerProblem<'_>) -> Axis {
+        problem.axis()
     }
 }
 
