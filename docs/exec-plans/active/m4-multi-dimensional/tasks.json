@@ -143,7 +143,7 @@
         "kernels::shallow_water::hllc::tests::a_supersonic_face_takes_the_upwind_flux",
         "kernels::shallow_water::hllc::tests::the_flux_is_mirror_symmetric_bitwise"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m4-reference-contract",
