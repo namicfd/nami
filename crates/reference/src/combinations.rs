@@ -849,10 +849,10 @@ pub fn lookup<'name>(combination: &Combination<'name>) -> Result<Properties, Mis
 /// [`HYDROSTATIC_HLLC_ROWS`] for theirs, and else [`TABLE`].
 #[cfg(test)]
 pub(crate) fn rows_with(solver: &str) -> &'static [Row] {
+    assert!(!solver.is_empty(), "a Riemann solver has a name");
     let rows: &[Row] = if solver == "hydrostatic HLLC" { &HYDROSTATIC_HLLC_ROWS } else { &TABLE };
     let named = rows.iter().any(|row| row.combination.riemann_solver.ends_with(solver));
     assert!(named, "a row has the Riemann solver {solver}");
-    assert!(!solver.is_empty(), "a Riemann solver has a name");
     rows
 }
 

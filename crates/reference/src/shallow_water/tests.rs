@@ -1729,6 +1729,24 @@ fn the_hllc_flux_restores_the_contact_between_hlles_waves() {
     assert!(Hlle::flux(&still)[2] > 0.0, "HLLE smears it");
 }
 
+// Goal: HLLC takes v from the side that the water comes from by the sign of the flux of h, not by
+// that of u, which `the_hllc_flux_restores_the_contact_between_hlles_waves` does not tell apart: at
+// each of its faces with flow the two agree. Method: a dam break from rest, u = 0 on both sides,
+// with a jump of v: the water flows from the deeper side, so the flux of hv is that of h times the
+// v of that side, bit for bit, whichever side it is.
+#[test]
+fn the_hllc_flux_of_a_dam_break_from_rest_takes_v_from_the_deeper_side() {
+    let at_rest =
+        |depth: f64, transverse: f64| State { depth: depth / GRAVITY, velocity: [0.0, transverse] };
+    let (deep, shallow) = (at_rest(1.0, 0.5), at_rest(0.5, -0.25));
+    let from_the_left = Hllc::flux(&Face { left: deep, right: shallow });
+    assert!(from_the_left[0] > 0.0, "the water flows to the right");
+    assert_eq!(from_the_left[2].to_bits(), (from_the_left[0] * 0.5).to_bits(), "the left v");
+    let from_the_right = Hllc::flux(&Face { left: shallow, right: deep });
+    assert!(from_the_right[0] < 0.0, "the water flows to the left");
+    assert_eq!(from_the_right[2].to_bits(), (from_the_right[0] * 0.5).to_bits(), "the right v");
+}
+
 /// The fluxes of h and hv of HLLC at `face` from its star states, as Toro writes them: that of the
 /// left or right state outside the fan, and else F(`U_K`) + `S_K` (U*_K − `U_K`), with U*_K = h*
 /// (1, `v_K`), h* = `h_K` (`S_K` − `u_K`)/(`S_K` − S*).

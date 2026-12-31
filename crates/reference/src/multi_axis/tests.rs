@@ -628,8 +628,9 @@ fn split_fails<L: Slope>() {
 // Goal: a scheme that takes a full step along one axis after the other fails, though it passes
 // conservation and the embedding, and one that does so in the plane (z, x) alone fails there.
 // Method: minmod, van Leer and MC with SSP-RK2 and LLF, the integrator and the flux with which the
-// split scheme's order is the nearest to the bound, in both systems; and donor cell, split in
-// (z, x) only, whose error there is not that in (x, y).
+// split scheme's order is the nearest to the bound, in both systems (`super::exact` has the ratios
+// of shallow water with HLLC, measured once, which are all lower); and donor cell, split in (z, x)
+// only, whose error there is not that in (x, y).
 #[test]
 fn a_control_split_by_axis_fails_the_order() {
     split_fails::<Minmod>();
