@@ -681,9 +681,11 @@ fn the_public_wave_check_passes_a_control_and_fails_the_initial_state() {
 }
 
 /// The mean of f(s), s = `corner` + (x₁ + … + `x_d`) h over the unit cube of the d = `axes` shares
-/// xₐ and h = `spacing`: the integral of f times the density of the sum, a polynomial on each of
-/// its d unit intervals, where f is one too, as the kinks of f lie at whole multiples of h.
-fn spline_mean(corner: f64, spacing: f64, axes: u32) -> f64 {
+/// xₐ, with h = 1/N for N = `cells`: the integral of f times the density of the sum, a polynomial
+/// on each of its d unit intervals, where f is one too, as the kinks of f lie at whole multiples of
+/// h.
+fn spline_mean(corner: f64, cells: CellCount, axes: u32) -> f64 {
+    let spacing = f64::from(cells.value()).recip();
     let density = |piece: u32, part: f64| match (axes, piece) {
         (2, 0) => part,
         (2, 1) => 1.0 - part,
@@ -711,7 +713,7 @@ fn spline_mean(corner: f64, spacing: f64, axes: u32) -> f64 {
 #[test]
 fn the_oblique_averages_are_those_of_the_density_of_the_sum() {
     let holds = |found: f64, corner: f64, (count, axes): (u32, u32)| {
-        let exact = spline_mean(corner, f64::from(count).recip(), axes);
+        let exact = spline_mean(corner, CellCount::new(count), axes);
         let cells = (0..axes).fold(1.0, |cells, _| cells * f64::from(count));
         let bound = OBLIQUE_AVERAGE_ROUNDING * cells * f64::EPSILON;
         assert!((found - exact).abs() <= bound, "{corner}: {found}, not {exact}, within {bound:e}");

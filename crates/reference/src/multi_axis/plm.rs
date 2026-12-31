@@ -71,6 +71,10 @@ pub(crate) struct Recipe<F> {
 
 impl<F> Recipe<F> {
     /// The slope of a cell from its differences `behind` and `ahead`.
+    ///
+    /// # Symmetric
+    ///
+    /// Swapping `behind` and `ahead` gives the same result, as with each slope of [`slope`].
     fn slope(&self, behind: f64, ahead: f64) -> f64 {
         assert!(behind.is_finite(), "the difference {behind} is finite");
         assert!(ahead.is_finite(), "the difference {ahead} is finite");

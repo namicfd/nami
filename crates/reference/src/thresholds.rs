@@ -5531,7 +5531,7 @@ mod tests {
         let plm = Some(Reconstruction { limiter: Some(limiter), integrator });
         let recipe = Recipe { plm, flux: GasChoice::Row(solver), sweep: Sweep::Together };
         let errors = vortex_errors::<Euler, 5, 2>(row, recipe, [32, 64]);
-        vortex_differs(limiter, errors, vortex, 100.0).map(|measured| {
+        vortex_differs(limiter, errors, vortex, 100).map(|measured| {
             format!("Euler {limiter:?} {solver:?} {integrator:?}: {vortex}, not {measured}")
         })
     }
@@ -5548,7 +5548,7 @@ mod tests {
         let plm = Some(Reconstruction { limiter: Some(limiter), integrator });
         let recipe = Recipe { plm, flux: WaterChoice::Row(solver), sweep: Sweep::Together };
         let errors = vortex_errors::<ShallowWater, 4, 2>(row, recipe, [32, 64]);
-        vortex_differs(limiter, errors, vortex, 1000.0).map(|measured| {
+        vortex_differs(limiter, errors, vortex, 1000).map(|measured| {
             format!("shallow water {limiter:?} {solver:?} {integrator:?}: {vortex}, not {measured}")
         })
     }
@@ -5560,9 +5560,9 @@ mod tests {
         limiter: Limiter,
         errors: [(CellCount, f64); 2],
         recorded: f64,
-        scale: f64,
+        scale: u32,
     ) -> Option<f64> {
-        let measured = vortex_ceiling(&errors, scale);
+        let measured = vortex_ceiling(&errors, f64::from(scale));
         assert!(recorded > 0.0, "a ceiling is positive");
         assert!(measured.is_finite(), "the errors are finite");
         let holds = if limiter == Limiter::Minmod {
