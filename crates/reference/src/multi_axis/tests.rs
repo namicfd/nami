@@ -32,7 +32,7 @@ use super::{
 use crate::checks::Check;
 use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, VanLeer};
-use crate::combinations::{Row, TABLE};
+use crate::combinations::{Row, TABLE, rows_with};
 use crate::contract::{
     Axis, Boundary, Courant, Limiter, Method, Properties, SspRungeKutta, System,
 };
@@ -208,9 +208,9 @@ fn a_reflection_reverses_one_axis() {
     assert_eq!(reversed[2][..4], [100.0, 101.0, 110.0, 111.0], "along z");
 }
 
-/// The row of `system` with `method` and the Riemann solver that the table calls `solver`.
+/// The row of `system` with `method` and the Riemann solver that its combination calls `solver`.
 fn row_of(system: System, method: Method, solver: &str) -> &'static Row {
-    let mut rows = TABLE.iter().filter(|row| {
+    let mut rows = rows_with(solver).iter().filter(|row| {
         let ours = row.properties.method == method && row.combination.riemann_solver == solver;
         row.properties.system == system && ours
     });
@@ -248,6 +248,7 @@ fn water_row<S: Family>(solver: WaterSolver) -> &'static Row {
     let name = match solver {
         WaterSolver::Llf => "hydrostatic LLF",
         WaterSolver::Hlle => "hydrostatic HLLE",
+        WaterSolver::Hllc => "hydrostatic HLLC",
     };
     let (system, row) =
         (System::ShallowWater, row_of(System::ShallowWater, method_of::<S>(), name));
@@ -452,17 +453,17 @@ fn least_errors_of_gas() -> [(CellCount, f64); 3] {
     vortex_errors::<Euler, 5, 3>(row, recipe, RESOLUTIONS)
 }
 
-/// The errors on the vortex of the shallow water control with the least ceiling: MC with HLLE and
+/// The errors on the vortex of the shallow water control with the least ceiling: MC with HLLC and
 /// SSP-RK3.
 fn least_errors_of_water() -> [(CellCount, f64); 3] {
     let mut ceilings = ERROR_CEILINGS_SHALLOW_WATER_PLM;
     ceilings.sort_by(|one, other| one.vortex.total_cmp(&other.vortex));
     let ShallowWaterCeilings { limiter, solver, integrator, .. } = ceilings[0];
     let found = (limiter, solver, integrator);
-    let expected = (Limiter::MonotonizedCentral, WaterSolver::Hlle, SspRungeKutta::Three);
+    let expected = (Limiter::MonotonizedCentral, WaterSolver::Hllc, SspRungeKutta::Three);
     assert_eq!(found, expected, "the most accurate control");
     let row = water_row::<Plm<Central, Rk3>>(solver);
-    let recipe = <Sound<Plm<Central, Rk3>, water::Hlle>>::RECIPE;
+    let recipe = <Sound<Plm<Central, Rk3>, water::Hllc>>::RECIPE;
     assert_eq!(recipe.flux, WaterChoice::Row(solver), "the row's control");
     vortex_errors::<ShallowWater, 4, 3>(row, recipe, RESOLUTIONS)
 }
@@ -470,7 +471,8 @@ fn least_errors_of_water() -> [(CellCount, f64); 3] {
 // Goal: the quadrature of the vortex's averages does not enter any error, so its ceilings and
 // orders judge the scheme. Method: in both systems, doubling the nodes moves the averages by less
 // than a thousandth of the error, on each grid, of the control with the least ceiling. No control
-// has a smaller error on any grid (`every_vortex_control_passes_every_check_of_its_properties`).
+// has a smaller error on any grid (`every_vortex_control_passes_every_check_of_its_properties` and
+// `every_hydrostatic_hllc_control_passes_the_checks_on_the_vortex`).
 #[test]
 fn the_vortex_averages_converge_below_every_controls_error() {
     quadrature_is_below::<Euler, 5>(least_errors_of_gas());
@@ -549,8 +551,10 @@ fn none_is_below<'errors>(least: &[f64; 3], all: impl Iterator<Item = &'errors [
 // integrator, with each flux, against the vortex's checks of the row; and each ceiling against 1.5
 // times the control's largest error · N² over all three grids, rounded up, bitwise. The controls
 // share nothing and each is deterministic, so a thread per family changes the test's time alone.
-// And the control with the least ceiling, MC with SSP-RK3 and HLLC or HLLE, has the smallest error
-// on every grid, as `the_vortex_averages_converge_below_every_controls_error` takes it to have.
+// And the control with the least ceiling of the table's, MC with SSP-RK3 and HLLC or HLLE, has the
+// smallest error on every grid, as `the_vortex_averages_converge_below_every_controls_error` takes
+// Euler's to have, and `every_hydrostatic_hllc_control_passes_the_checks_on_the_vortex` the
+// water's.
 #[test]
 fn every_vortex_control_passes_every_check_of_its_properties() {
     let families = thread::scope(|scope| {
@@ -574,6 +578,32 @@ fn every_vortex_control_passes_every_check_of_its_properties() {
     let [.., most_accurate] = &families;
     none_is_below(&most_accurate.gas[2], gases());
     none_is_below(&most_accurate.water[1], waters());
+}
+
+// Goal: the same for the seven rows of hydrostatic HLLC, which the table does not list yet. Method:
+// as `every_vortex_control_passes_every_check_of_its_properties`, with the unsplit controls of
+// shallow water with HLLC. And MC with SSP-RK3 and HLLC, which has the least ceiling, has the
+// smallest error on every grid: of these controls, and next to the same with HLLE, which that test
+// holds to have the smallest of the table's.
+#[test]
+fn every_hydrostatic_hllc_control_passes_the_checks_on_the_vortex() {
+    let (errors, of_the_table) = thread::scope(|scope| {
+        let of_the_table = scope.spawn(water_passes::<Plm<Central, Rk3>, water::Hlle>);
+        let running = [
+            scope.spawn(water_passes::<Donor, water::Hllc>),
+            scope.spawn(water_passes::<Plm<Minmod, Rk2>, water::Hllc>),
+            scope.spawn(water_passes::<Plm<Minmod, Rk3>, water::Hllc>),
+            scope.spawn(water_passes::<Plm<VanLeer, Rk2>, water::Hllc>),
+            scope.spawn(water_passes::<Plm<VanLeer, Rk3>, water::Hllc>),
+            scope.spawn(water_passes::<Plm<Central, Rk2>, water::Hllc>),
+            scope.spawn(water_passes::<Plm<Central, Rk3>, water::Hllc>),
+        ];
+        let errors = running.map(|row| row.join().unwrap_or_else(|failure| resume_unwind(failure)));
+        (errors, of_the_table.join().unwrap_or_else(|failure| resume_unwind(failure)))
+    });
+    assert_eq!(rows_with("hydrostatic HLLC").len(), errors.len(), "every row has its control");
+    let [.., most_accurate] = &errors;
+    none_is_below(most_accurate, errors.iter().chain([&of_the_table]));
 }
 
 /// PLM with the slope `L` and SSP-RK2.

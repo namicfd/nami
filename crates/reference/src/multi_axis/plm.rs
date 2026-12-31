@@ -227,6 +227,7 @@ impl Fluid<4> for ShallowWater {
         let flux = match choice {
             WaterChoice::Row(WaterSolver::Llf) => water::Llf::flux(&face),
             WaterChoice::Row(WaterSolver::Hlle) => water::Hlle::flux(&face),
+            WaterChoice::Row(WaterSolver::Hllc) => water::Hllc::flux(&face),
             WaterChoice::HalfGravity => water::HalfGravity::flux(&face),
         };
         assert!(flux.iter().all(|part| part.is_finite()), "the flux is finite");

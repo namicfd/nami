@@ -366,6 +366,9 @@ pub enum RiemannSolver {
     Llf,
     /// HLLE, with the bounds on the fan.
     Hlle,
+    /// HLLC: HLLE's fluxes of the depth and the normal momentum, and the transverse velocity from
+    /// the side that the water comes from.
+    Hllc,
 }
 
 /// A check of a shallow water scheme against the exact solution.

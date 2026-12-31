@@ -214,6 +214,25 @@ pub const TABLE: [Row; 70] = [
     shallow_water_plm(Limiter::MonotonizedCentral, "hydrostatic HLLE", SspRungeKutta::Three),
 ];
 
+/// The rows of the shallow water equations over a bed with HLLC between the states of hydrostatic
+/// reconstruction (`docs/exec-plans/active/m4-multi-dimensional/plan.md`, `m4-reference-rows`).
+///
+/// They are paired as M3's are: donor cell under forward Euler (`shallow_water_donor_cell`) and PLM
+/// with each limiter under SSP-RK2 or SSP-RK3 (`shallow_water_plm`).
+///
+/// They are complete, and what they claim is checked on `reference`'s own controls. [`TABLE`] does
+/// not list them, and [`lookup`] does not find them, until the solver runs them: the plan's
+/// `m4-shallow-combinations` lists them there with the solver's combinations.
+pub const HYDROSTATIC_HLLC_ROWS: [Row; 7] = [
+    shallow_water_donor_cell("hydrostatic HLLC"),
+    shallow_water_plm(Limiter::Minmod, "hydrostatic HLLC", SspRungeKutta::Two),
+    shallow_water_plm(Limiter::Minmod, "hydrostatic HLLC", SspRungeKutta::Three),
+    shallow_water_plm(Limiter::VanLeer, "hydrostatic HLLC", SspRungeKutta::Two),
+    shallow_water_plm(Limiter::VanLeer, "hydrostatic HLLC", SspRungeKutta::Three),
+    shallow_water_plm(Limiter::MonotonizedCentral, "hydrostatic HLLC", SspRungeKutta::Two),
+    shallow_water_plm(Limiter::MonotonizedCentral, "hydrostatic HLLC", SspRungeKutta::Three),
+];
+
 /// M0's row (`docs/exec-plans/active/m0-advection/plan.md`, `reference-suite`): linear advection
 /// with donor-cell reconstruction, the LLF flux and forward Euler on a Cartesian mesh with
 /// periodic boundaries.
@@ -627,16 +646,17 @@ const fn euler_plm(
 }
 
 /// The row of the shallow water equations over a bed with donor cell, the `riemann_solver` flux
-/// (`hydrostatic LLF` or `hydrostatic HLLE`) and forward Euler, on a Cartesian mesh with periodic
-/// or outflow boundaries. Its Courant limit is 1.
+/// (`hydrostatic LLF`, `hydrostatic HLLE` or `hydrostatic HLLC`) and forward Euler, on a Cartesian
+/// mesh with periodic or outflow boundaries. Its Courant limit is 1.
 ///
 /// The step is Δt = ν Δx / s with s = max(|ū| + c) over the averages it starts from, c = √(gh), and
 /// u the velocity normal to the faces. At a face, hydrostatic reconstruction (Audusse, Bouchut,
 /// Bristeau, Klein and Perthame 2004) puts both states over the higher of their two beds, b* =
-/// max(`b_L`, `b_R`), and takes the depth h* = h − (b* − b) on each side. LLF or HLLE is then the
-/// flux between the two, over the M3 plan's bounds λ⁻ and λ⁺ on the fan, and the cell's momentum
-/// gains the plan's source S. With η = h + b the surface level, and h, b and h* at the cell's own
-/// side of its high and low face:
+/// max(`b_L`, `b_R`), and takes the depth h* = h − (b* − b) on each side. LLF, HLLE or HLLC is then
+/// the flux between the two, over the M3 plan's bounds λ⁻ and λ⁺ on the fan, and the cell's
+/// momentum gains the plan's source S. HLLC has HLLE's fluxes `F_h` and `F_hu` of h and hu, and
+/// `F_h` times the v of the side that the water comes from for hv (the M4 plan, Several axes). With
+/// η = h + b the surface level, and h, b and h* at the cell's own side of its high and low face:
 ///
 /// S = ½g `h*`²(high) − ½g `h*`²(low) − ½g (h(high) + h(low)) (η(high) − η(low)).
 ///
@@ -647,15 +667,16 @@ const fn euler_plm(
 ///   exact arithmetic. `crate::thresholds::SHALLOW_WATER_LAKE_ROUNDING` counts what rounding adds.
 /// - **Formal order 1.** On smooth data h* = h − (b* − b) with b* − b a Lipschitz function of the
 ///   position times Δx, so both states at a face differ from its state by O(Δx). Each flux is the
-///   mean of the two states' own fluxes less a dissipation times their jump, so those of h and hv
-///   are consistent to first order, as [`euler_donor_cell`]'s are, and so are the part hu² of hu's
-///   flux and the dissipation in it. The mean of the two pressures ½g `h*`² at a face, less that of
-///   the cell's own side, is ±½ g h* times the jump of η across the face, with h* the mean of the
-///   two depths. So in the momentum the pressures and S together leave g h (ηᵢ₊₁ − ηᵢ₋₁)/2 to
-///   leading order, which is Δx g h ∂η/∂x, the gradient of the pressure and the bed's force.
-///   Forward Euler is first order. On the shear wave the leading error is derived, per flux
-///   (`crate::thresholds::SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF` and its HLLE neighbour), and
-///   picks the row's error ceiling.
+///   mean of the two states' own fluxes less a dissipation times their jump, or for hv with HLLC
+///   `F_h` times one side's v, so those of h and hv are consistent to first order, as
+///   [`euler_donor_cell`]'s are, and so are the part hu² of hu's flux and the dissipation in it.
+///   The mean of the two pressures ½g `h*`² at a face, less that of the cell's own side, is ±½ g h*
+///   times the jump of η across the face, with h* the mean of the two depths. So in the momentum
+///   the pressures and S together leave g h (ηᵢ₊₁ − ηᵢ₋₁)/2 to leading order, which is Δx g h
+///   ∂η/∂x, the gradient of the pressure and the bed's force. Forward Euler is first order. On the
+///   shear wave the leading error is derived, per flux
+///   (`crate::thresholds::SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF` and its like), and picks the
+///   row's error ceiling.
 /// - **Neither monotone nor TVD.** Both are properties of a scalar law: the exact solution itself
 ///   leaves the range of its initial data, as the depth does between the two shocks of the plan's
 ///   problem of that name, 1.167 from 1 and 0.5. `crate::checks::select` refuses either claim for a
@@ -679,7 +700,12 @@ const fn euler_plm(
 ///   - HLLE: with b⁻ = min(0, u − c) and b⁺ = max(0, u + c), d = ((b⁺ + b⁻) a − 2 b⁺ b⁻) / (b⁺ −
 ///     b⁻), which lies in [|a|, s] for a in [b⁻, b⁺], as derived there, and is s for the faster
 ///     gravity wave.
-///   - Both have d = s for the faster gravity wave, |a| = s, so the limit is 1. It is reached: the
+///   - HLLC: h and hu do not depend on v, and their flux is HLLE's, so d is HLLE's for both gravity
+///     waves. The field that is left is v, at the speed u. To first order the flux of hv is v times
+///     the change of `F_h`, plus hu times the change of the v that the water comes with. The first
+///     is what h alone carries along, so v obeys the upwind scheme at the speed u, with d = |u|:
+///     |a| ≤ d ≤ s. At u = 0 the second is of second order, and v stays, with d = 0.
+///   - All have d = s for the faster gravity wave, |a| = s, so the limit is 1. It is reached: the
 ///     data (−1)ⁱ in that field is multiplied by 1 − 2ν in each step, and grows for ν > 1.
 ///
 /// Since b* ≥ b, h* ≤ h, and the reconstruction raises neither state's |u| + c. Nothing here is
@@ -709,8 +735,11 @@ const fn shallow_water_donor_cell(riemann_solver: &'static str) -> Row {
 /// that is to run it (`m3-example`).
 const fn shallow_water_combination(riemann_solver: &'static str) -> Combination<'static> {
     assert!(
-        matches!(riemann_solver.as_bytes(), b"hydrostatic LLF" | b"hydrostatic HLLE"),
-        "a shallow water row's Riemann solver is hydrostatic LLF or hydrostatic HLLE",
+        matches!(
+            riemann_solver.as_bytes(),
+            b"hydrostatic LLF" | b"hydrostatic HLLE" | b"hydrostatic HLLC",
+        ),
+        "a shallow water row's Riemann solver is hydrostatic LLF, HLLE or HLLC",
     );
     Combination {
         system: "Shallow",
@@ -721,8 +750,9 @@ const fn shallow_water_combination(riemann_solver: &'static str) -> Combination<
 }
 
 /// The row of the shallow water equations over a bed with PLM with `limiter`, the `riemann_solver`
-/// flux (`hydrostatic LLF` or `hydrostatic HLLE`) and `integrator`, on a Cartesian mesh with
-/// periodic or outflow boundaries, named as [`plm`] names advection's. Its Courant limit is ½.
+/// flux (`hydrostatic LLF`, `hydrostatic HLLE` or `hydrostatic HLLC`) and `integrator`, on a
+/// Cartesian mesh with periodic or outflow boundaries, named as [`plm`] names advection's. Its
+/// Courant limit is ½.
 ///
 /// The slopes are those of h, u, v and b, each limited by itself, and the face states that they
 /// give go through [`shallow_water_donor_cell`]'s hydrostatic reconstruction, flux and source, with
@@ -735,7 +765,9 @@ const fn shallow_water_combination(riemann_solver: &'static str) -> Combination<
 /// - **Formal order 2.** Away from the extrema of smooth data each slope is q′ Δx + O(Δx²), so both
 ///   states at a face are its state up to O(Δx²), h* among them, as b* − b is O(Δx²) there, and the
 ///   fluxes of h and hv, and the part hu² of hu's flux and the dissipation in it, are second order,
-///   as [`euler_plm`]'s are. By [`shallow_water_donor_cell`]'s argument, the pressures and S
+///   as [`euler_plm`]'s are. HLLC's of hv is `F_h` times the mean of the two v, less ½ |`F_h`|
+///   times their jump, whose size is O(Δx²) and changes by O(Δx³) from one face to the next, also
+///   where `F_h` changes its sign. By [`shallow_water_donor_cell`]'s argument, the pressures and S
 ///   together leave g h times the difference of the mean levels ½ (`η_L` + `η_R`) at the cell's two
 ///   faces. Each mean is the level at its face plus Δx² times a smooth function, so the difference
 ///   is Δx ∂η/∂x + O(Δx³). S is evaluated in every stage, from that stage's own water, so SSP-RK2
@@ -810,9 +842,20 @@ pub fn lookup<'name>(combination: &Combination<'name>) -> Result<Properties, Mis
     found.ok_or(MissingRow { combination: *combination })
 }
 
+/// The rows among which a test finds that of a control with the Riemann solver `solver`:
+/// [`HYDROSTATIC_HLLC_ROWS`] for theirs, and else [`TABLE`].
+#[cfg(test)]
+pub(crate) fn rows_with(solver: &str) -> &'static [Row] {
+    let rows: &[Row] = if solver == "hydrostatic HLLC" { &HYDROSTATIC_HLLC_ROWS } else { &TABLE };
+    let named = rows.iter().any(|row| row.combination.riemann_solver.ends_with(solver));
+    assert!(named, "a row has the Riemann solver {solver}");
+    assert!(!solver.is_empty(), "a Riemann solver has a name");
+    rows
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Combination, Row, TABLE, lookup};
+    use super::{Combination, HYDROSTATIC_HLLC_ROWS, Row, TABLE, lookup};
     use crate::checks::{Check, boundary_checks, select};
     use crate::contract::{Boundary, Limiter, Method, SspRungeKutta, System};
     use crate::euler::{EulerCheck, exact_checks};
@@ -1464,6 +1507,89 @@ mod tests {
             assert_eq!(courant_limit.to_bits(), least.to_bits(), "{combination}: ν ≤ {least}");
             let expected: f64 = if properties.formal_order == 1 { 1.0 } else { 0.5 };
             assert_eq!(least.to_bits(), expected.to_bits(), "{combination}: 1 or ½");
+        }
+    }
+
+    // Goal: hydrostatic HLLC has a public row for each scheme that hydrostatic HLLE has, seven in
+    // all, and no other, with the same claims, so that what is checked of the one is checked of the
+    // other. Method: each scheme of the table's rows with hydrostatic HLLE has one row with the
+    // names of its components but the solver's; their properties are equal; and those select the
+    // lake at rest, translation invariance and outflow, and no bound on a scalar.
+    #[test]
+    fn hydrostatic_hllc_has_a_public_row_for_every_scheme() {
+        let mut found = 0;
+        for hlle in TABLE.iter().filter(|row| row.combination.riemann_solver == "hydrostatic HLLE")
+        {
+            let combination =
+                Combination { riemann_solver: "hydrostatic HLLC", ..hlle.combination };
+            let mut rows =
+                HYDROSTATIC_HLLC_ROWS.iter().filter(|row| row.combination == combination);
+            let row = rows.next().expect("every scheme has a row with HLLC");
+            assert!(rows.next().is_none(), "{combination} has one row");
+            assert_eq!(row.properties, hlle.properties, "{combination} claims what HLLE's does");
+            found += 1;
+        }
+        assert_eq!(found, 7, "donor cell, and three limiters times two integrators");
+        assert_eq!(HYDROSTATIC_HLLC_ROWS.len(), found, "no other row");
+        for Row { combination, properties, .. } in &HYDROSTATIC_HLLC_ROWS {
+            assert_eq!(properties.system, System::ShallowWater, "{combination}: its system");
+            assert!(properties.well_balanced, "{combination}: it keeps a lake at rest");
+            let (method, generic) = (properties.method, select(properties));
+            assert!(generic.contains(&Check::LakeAtRest { method }), "{combination}: the lake");
+            assert!(
+                !generic.contains(&Check::TotalVariation { method }),
+                "{combination}: a system"
+            );
+            let periodic = boundary_checks(properties);
+            assert_eq!(*periodic, [Check::TranslationInvariance], "{combination}: periodic");
+            let exact = shallow_water_exact_checks(properties);
+            assert!(exact.contains(&ShallowWaterCheck::Outflow), "{combination}: outflow");
+        }
+    }
+
+    /// The dissipation of HLLC on a jump of `field` alone: HLLE's on a gravity wave, at u ± c, and
+    /// upwind's |u| on the transverse velocity, at u, which so never sets the Courant limit.
+    fn hllc_dissipation(field: Field) -> f64 {
+        let Field { normal, speed } = field;
+        if speed.to_bits() != normal.to_bits() {
+            return field.dissipation("HLLE");
+        }
+        let upwind = normal.abs();
+        assert!(upwind <= field.dissipation("HLLE"), "{field:?}: HLLE dissipates no less on v");
+        assert!(upwind < normal.abs() + 1.0, "{field:?}: v does not set the limit");
+        upwind
+    }
+
+    // Goal: the Courant limits of the rows with hydrostatic HLLC are the ones their doc comments
+    // derive on the linearised system, 1 for donor cell and ½ for PLM, and those over the number of
+    // active axes, so a limit that is too high or too low fails. Method: as
+    // `the_shallow_water_courant_limits_match_their_derivations`, on the same fields, but with the
+    // dissipation of each flux by its own derivation: HLLE's on the gravity waves at u ± c, which
+    // is |a| there, and upwind's |u| on v, at u. The least ν that keeps every weight non-negative
+    // is the row's limit, bit for bit, and the field that sets it is the faster gravity wave.
+    #[test]
+    fn the_hydrostatic_hllc_courant_limits_match_their_derivations() {
+        for row in &HYDROSTATIC_HLLC_ROWS {
+            let Row { combination, properties, courant_limit } = row;
+            let limits = Field::all().into_iter().map(|field| {
+                let (size, dissipation) = (field.speed.abs(), hllc_dissipation(field));
+                assert!(size <= dissipation, "{field:?}: no weight of a neighbour is < 0");
+                let fastest = field.normal.abs() + 1.0;
+                match properties.method {
+                    Method::DonorCellForwardEuler => fastest / dissipation,
+                    Method::Plm { .. } => fastest / (dissipation + size),
+                }
+            });
+            let least = limits
+                .fold(f64::INFINITY, |least: f64, limit| if limit < least { limit } else { least });
+            assert_eq!(courant_limit.to_bits(), least.to_bits(), "{combination}: ν ≤ {least}");
+            let expected: f64 = if properties.formal_order == 1 { 1.0 } else { 0.5 };
+            assert_eq!(least.to_bits(), expected.to_bits(), "{combination}: 1 or ½");
+            for (axes, divided) in [(1, expected), (2, 0.5 * expected)] {
+                let limit = row.courant_limit_for(axes);
+                assert_eq!(limit.to_bits(), divided.to_bits(), "{combination}: {axes} axes");
+            }
+            assert!(COURANT_NUMBER < *courant_limit, "{combination}: the runs' ν is below");
         }
     }
 

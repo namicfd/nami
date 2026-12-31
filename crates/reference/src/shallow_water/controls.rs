@@ -18,6 +18,8 @@
 //! - [`Llf`]: ½ (F(`U_L`) + F(`U_R`)) − ½ s (`U_R` − `U_L`), s = max(|λ⁻|, |λ⁺|);
 //! - [`Hlle`]: (b⁺ F(`U_L`) − b⁻ F(`U_R`) + b⁺ b⁻ (`U_R` − `U_L`)) / (b⁺ − b⁻), with b⁻ = min(0,
 //!   λ⁻) and b⁺ = max(0, λ⁺);
+//! - [`Hllc`], which the M4 plan adds (Several axes): HLLE's flux of h and hu, and for hv the flux
+//!   of h times the transverse velocity of the side that the water comes from;
 //! - [`Godunov`]: F of the exact solution at ξ = 0, 0 on a dry bed;
 //! - [`HalfGravity`]: LLF's with half the pressure, which the shock position exists to catch;
 //! - [`Still`]: none, so that the averages stay, which moved correctly exists to catch.
@@ -262,6 +264,54 @@ impl Solver for Hlle {
             ((upper + lower) * face.normal() - 2.0 * (upper * lower)) / (upper - lower);
         assert!(dissipation > 0.0, "HLLE dissipates on water that moves");
         dissipation
+    }
+}
+
+/// Marks HLLC: HLLE with the contact between its two outer waves restored.
+///
+/// Between `S_L` = λ⁻ < 0 and `S_R` = λ⁺ > 0, Toro's HLLC (Shock-Capturing Methods for Free-Surface
+/// Shallow Flows, 2001) has two star states of one depth h* and one normal velocity S*, parted by
+/// the contact at the speed S*, across which v jumps. With the masses that the outer waves take up,
+/// a = `h_R` (`S_R` − `u_R`) and b = `h_L` (`u_L` − `S_L`), one depth on both sides of the contact
+/// asks for S* = (a `S_L` + b `S_R`)/(a + b), so that h* = (a + b)/(`S_R` − `S_L`), which is HLLE's
+/// middle depth. So h* S* = (a `S_L` + b `S_R`)/(`S_R` − `S_L`), which is HLLE's flux `F_h` of h,
+/// and S* has its sign. The flux of hv on the side K of the contact is `h_K` `u_K` `v_K` + `S_K`
+/// (h* − `h_K`) `v_K` = `F_h` `v_K`. Outside the fan the flux is that of one side, whose hv is
+/// `F_h` `v_K` too.
+///
+/// So the flux of hv is `F_h` times the v that the water comes with. That of hu is HLLE's here (the
+/// M4 plan, Several axes), where Toro's takes h* S* for the middle momentum.
+#[derive(Debug)]
+pub(crate) struct Hllc;
+
+impl Flux for Hllc {
+    fn flux(face: &Face) -> [f64; 4] {
+        let [mass, normal, _, bed] = Hlle::flux(face);
+        let ([_, left], [_, right]) = (face.left.velocity, face.right.velocity);
+        // Three cases, so that a face and its mirror image without flow have the same zero.
+        let transverse = if mass > 0.0 {
+            mass * left
+        } else if mass < 0.0 {
+            mass * right
+        } else {
+            0.0
+        };
+        assert!(mass.is_finite(), "the flux {mass} of the depth is finite");
+        assert!(transverse.is_finite(), "and so is that of the transverse momentum: {transverse}");
+        [mass, normal, transverse, bed]
+    }
+}
+
+impl Solver for Hllc {
+    const SOLVER: RiemannSolver = RiemannSolver::Hllc;
+
+    /// The upwind flux's |u|: where h and u are uniform, `F_h` = hu.
+    fn shear_dissipation(face: &Face) -> f64 {
+        let speed = face.normal().abs();
+        let FanBounds { lower, upper } = face.bounds();
+        assert!(lower < upper, "the fan has a width");
+        assert!(speed <= larger(lower.abs(), upper.abs()), "the contact lies inside the fan");
+        speed
     }
 }
 

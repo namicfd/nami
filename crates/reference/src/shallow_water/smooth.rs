@@ -55,7 +55,8 @@ use crate::contract::{
 use crate::thresholds::{
     COURANT_NUMBER, ERROR_CEILING_FACTOR, ERROR_CEILINGS_SHALLOW_WATER_PLM,
     ERROR_RATIO_FIRST_ORDER, ERROR_RATIO_SECOND_ORDER, ERROR_RATIO_SECOND_ORDER_MINMOD,
-    SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE, SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF,
+    SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLC, SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE,
+    SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF,
 };
 
 /// The resolutions of every run on a smooth solution.
@@ -464,6 +465,7 @@ fn error_ceiling(
             let coefficient = match solver {
                 RiemannSolver::Llf => SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_LLF,
                 RiemannSolver::Hlle => SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLE,
+                RiemannSolver::Hllc => SHALLOW_WATER_SHEAR_ERROR_COEFFICIENT_HLLC,
             };
             ERROR_CEILING_FACTOR * coefficient * spacing
         }

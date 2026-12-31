@@ -34,8 +34,9 @@
 //! nearest to its bound is minmod in shallow water, at 3.446 against 3.482.
 //!
 //! Known limits: donor cell for shallow water that takes the axes in turn passes every check, here
-//! and in [`checks`](super::checks). Its order is 1 either way, with finest ratios of 1.875 for LLF
-//! and 1.925 for HLLE, measured once; order 1 has no ceiling; and the system has no plane (z, x).
+//! and in [`checks`](super::checks). Its order is 1 either way, with finest ratios of 1.875 for
+//! LLF, 1.925 for HLLE and 1.932 for HLLC, measured once; order 1 has no ceiling; and the system
+//! has no plane (z, x).
 //! Only PLM's rows judge the sweep of a shallow water scheme. No order is measured in 3D. The
 //! leading error of taking the axes in turn is a sum over pairs of axes, and each pair has the
 //! vortex in its plane, (y, z) by the rotation. The oblique wave does not show that every axis is
