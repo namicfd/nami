@@ -120,9 +120,9 @@ speed. The formula needs only arithmetic and square roots.
 
 Prototype, against exact solutions: the speeds held the shock in all of 16 000 single fast shocks
 and all of 16 000 symmetric collisions. At B = 0, over 80 000 random states with ρ in 10^±2, p in
-10^±3 and |Δu| up to 3 c, the exact fan of Euler was not held in about 11 % of the cases, and in
-about 18 % by the usual estimate, min(u) − max(c_f) and max(u) + max(c_f). The shares depend on how
-the states are drawn. Neither is a bound on the exact fan.
+10^±3 and |Δu| up to 3 times the left sound speed, the exact fan of Euler was not held in about 11 %
+of the cases, and in about 18 % by the usual estimate, min(u) − max(c_f) and max(u) + max(c_f). The
+shares depend on how the states are drawn. Neither is a bound on the exact fan.
 
 ### The edge electric field
 
@@ -280,9 +280,9 @@ f(s) = 16z²(1 − z)² with z the fraction of s.
   densities between the waves are 1.4903, 1.4905, 1.6345, 1.4734, 1.309 and 1.309. The first two
   are equal in the exact solution, as a rotational discontinuity does not change ρ.
 - **The Alfvén wave of finite amplitude.** B_⊥ = ½(cos φ, sin φ) with tan(φ/2) = f(s), so that the
-  cosine and sine are rational; v_⊥ = −B_⊥/√ρ, B_x = ρ = p = 1. |B| and p are constant, so the wave
-  moves at the Alfvén speed without changing, however large. It is exact, since it satisfies the
-  equations with p* constant.
+  cosine and sine are rational; v_⊥ = −B_⊥/√ρ, v_x = ½, B_x = ρ = p = 1. |B| and p are constant, so
+  the wave moves at v_x plus the Alfvén speed, 3/2, without changing, however large. It is exact,
+  since it satisfies the equations with p* constant.
 - **The seven linear waves** on ρ = 1, p = 3/5, B = (1, 3/2, 0), whose speeds are ½, 1 and 2, with
   GS08's eigenvectors (Eq. A.1 of the arXiv version), amplitude 10⁻⁶ and profile f. The entropy wave
   has v_x = 1.
@@ -299,7 +299,9 @@ f(s) = 16z²(1 − z)² with z the fraction of s.
   It is exact: d(p + ½|B|²)/dr = (ρv_θ² − B_θ²)/r holds because r dr = −½R² dβ, and v_z and B_z are
   constant along the circles on which everything moves. The faces' averages are differences of
   A_z = κR²β⁴/8. The cells' come from a quadrature with a bounded error, as M4's vortex.
-- **The Alfvén wave along (1, 1, 1),** for a moved-correctly check in 3D.
+- **The Alfvén wave along (1, 1, 1),** for a moved-correctly check in 3D: a uniform flow (½, ½, ½),
+  a field of 1 along the wave, and the 1D profile at s = x+y+z − (3/2 + √3)t with the transverse
+  axes (1, −1, 0)/√2 and (1, 1, −2)/√6.
 - **The field loop:** the vortex's B_θ with κ = 10⁻³, in a uniform flow (1, ½, 1). B_z must stay
   zero, which GS08 use as a test of the consistency of the edge fields with the fluxes.
 - **Every 1D problem,** embedded.
@@ -350,7 +352,8 @@ from `reference`'s own formula. It says nothing on the fan.
   SSP-RK3 gives nearly the same. LLF with minmod has almost no margin. The recommended rows leave it
   out (question 5);
 - **the wave along (1, 1, 1)** has moved correctly at t = ⅛ and N = 32, by the ratio ½ that Euler's
-  has. Prototype: at most 0.22 for every row, where a no-op has 1;
+  has. Prototype, in L1 over all variables: at most 0.22 for donor cell and 0.03 for van Leer, where
+  a no-op has 1;
 - **the field loop's B_z** stays below a bound counted in ε per stage. Prototype: at most
   7·10⁻¹⁶ of the loop's scale after 652 steps.
 
