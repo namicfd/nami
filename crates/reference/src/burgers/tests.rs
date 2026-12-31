@@ -311,11 +311,12 @@ fn rows_claim(properties: &Properties) {
     assert!(properties.tvd, "{method}: every control claims TVD");
 }
 
-// Goal: every check passes a correct scheme, so a check that fails everything is caught.
-// Method: the claims written out in this file are those of the rows, for each method and Riemann
-// solver, so the tests that `every_burgers_row_holds_on_its_control` names run the 21 controls,
-// donor cell with LLF, HLLE and Godunov, and PLM with each limiter, each integrator and each flux,
-// against every check that these very properties select, not a second time here.
+// Goal: the claims written out in this file are the rows' claims, so every check that they select
+// passes a correct scheme, and a check that fails everything is caught. Method: compare them with
+// the row of each method and Riemann solver. So the tests that
+// `every_burgers_row_holds_on_its_control` names run the 21 controls, donor cell with LLF, HLLE and
+// Godunov, and PLM with each limiter, each integrator and each flux, against every check that these
+// very properties select, not a second time here.
 #[test]
 fn every_control_passes_every_check_of_its_properties() {
     rows_claim(&DONOR_CELL);
