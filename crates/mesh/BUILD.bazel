@@ -5,4 +5,5 @@ load("//bazel:cargo_package.bzl", "cargo_package")
 cargo_package(
     name = "mesh",
     workspace_deps = ["//crates/base"],
+    workspace_dev_deps = ["//crates/alloc-guard"],
 )
