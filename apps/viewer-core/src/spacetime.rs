@@ -399,7 +399,8 @@ fn bar_pixels() -> RgbaImage {
         let Colour { red, green, blue } = COLORMAP.colour(index);
         Rgba([red, green, blue, u8::MAX])
     });
-    assert_eq!(pixels.dimensions(), (1, colormap::ENTRIES), "a row for each entry");
+    let entries = COLORMAP.entries().len();
+    assert_eq!(usize::try_from(pixels.height()), Ok(entries), "a row for each entry");
     pixels
 }
 
