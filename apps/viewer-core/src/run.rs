@@ -170,12 +170,15 @@ fn time_read(listed: &OutputTime, known: &[RunTime]) -> Result<RunTime, Error> {
 pub(crate) mod support {
     use std::{env, io, process};
 
+    use base::index::CellCount;
     use ndf::blocks::{BlockNumber, Key};
     use ndf::index::{
         BuildFields, Centring, Coordinates, Description, Mesh, OutputSection, ProblemSection,
         ValueType, Variable, VariableNumber,
     };
+    use ndf::names::INDEX_FILE;
     use ndf::write::{Layout, Values, Writer};
+    use reference::euler::exact::{Riemann, State, exact_cell_averages};
 
     use super::*;
 
@@ -318,6 +321,51 @@ pub(crate) mod support {
             output.write(block, VariableNumber::new(0), values).expect("a block can be written");
         }
         output.finish().expect("the output can be finished");
+    }
+
+    /// The parameters of Sod's shock tube, as the solver's Euler example records them.
+    const SOD: &str = "\n[problem.parameters]\nmesh.boundary = \"outflow\"\neuler.gamma = 1.4e0\n\
+                       euler.profile = \"shock tube\"\neuler.jump = 5e-1\n\
+                       euler.left_density = 1e0\neuler.left_u = 0e0\neuler.left_v = 0e0\n\
+                       euler.left_w = 0e0\neuler.left_pressure = 1e0\n\
+                       euler.right_density = 1.25e-1\neuler.right_u = 0e0\n\
+                       euler.right_v = 0e0\neuler.right_w = 0e0\n\
+                       euler.right_pressure = 1e-1\neuler.wave_density = 5e-1\n\
+                       euler.wave_v = 0e0\neuler.wave_w = 0e0\n\n[mesh]\n";
+
+    /// A run of Sod's shock tube whose density is wrong in one cell.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct SodRun {
+        /// The cells along x.
+        pub(crate) cells: u32,
+        /// The time.
+        pub(crate) time: f64,
+        /// How much too high the density of the first cell is.
+        pub(crate) error: f64,
+    }
+
+    /// Writes the first time of the output `field` of the run `name` below `scratch`, whose
+    /// directory it makes: the density of `sod`, `reference`'s averages but for the error.
+    pub(crate) fn write_sod(scratch: &Scratch, name: &str, sod: SodRun) {
+        let gas = |density, pressure| State { density, velocity: [0.0; 3], pressure };
+        let riemann = Riemann { left: gas(1.0, 1.0), right: gas(0.125, 0.1), origin: 0.5 };
+        let cells = CellCount::new(sod.cells);
+        let [mut density, ..] = exact_cell_averages(riemann, cells, sod.time);
+        density[0] += sod.error;
+        let run = scratch.0.join(name);
+        fs::create_dir_all(&run).expect("the run's directory can be created");
+        write(&run, &Written { time: sod.time, ..Written::new(Values::F64(&density)) });
+        let index = run.join("field").join("000000.ndf").join(INDEX_FILE);
+        let mut text = fs::read_to_string(&index).expect("the index can be read");
+        for (old, new) in [
+            ("\nname = \"advection\"\n", "\nname = \"euler\"\n"),
+            ("\nsystem = \"advection\"\n", "\nsystem = \"euler\"\n"),
+            ("\n[mesh]\n", SOD),
+        ] {
+            assert_eq!(text.matches(old).count(), 1, "the index holds {old:?} once");
+            text = text.replace(old, new);
+        }
+        fs::write(&index, text).expect("the index can be written");
     }
 }
 
