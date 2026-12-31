@@ -143,7 +143,8 @@ const PARTING_FASTEST: f64 = 4.375;
 
 /// The shortest way that sound goes in either state until a time after t = 0 that [`ShockTube`]
 /// answers at, in widths of the domain, 2⁻⁴⁰. The places of the waves are rounded to about 2⁻⁵³, so
-/// before that time they do not tell the speeds inside a rarefaction.
+/// near a way of that length they no longer tell the speeds inside a rarefaction. The limit keeps a
+/// factor of about 2¹³ from there.
 const SOUND_SHORTEST: f64 = 1.0 / 1_099_511_627_776.0;
 
 /// The axes, in the order of the mesh's arrays.
@@ -356,8 +357,8 @@ impl Producer for ShockTube {
         }
         if time > 0.0 && time * self.sound < SOUND_SHORTEST {
             bail!(
-                "t = {time:e} is too short for the places of the waves to be told apart: ask for \
-                 t = 0, or for a time from {:e} on",
+                "t = {time:e} is too short: the waves have to move well beyond the rounding of \
+                 their places, so ask for t = 0, or for a time from {:e} on",
                 SOUND_SHORTEST / self.sound
             );
         }
@@ -1056,8 +1057,7 @@ mod tests {
     // Goal: the averages are refused from the time on at which a wave has passed a boundary, on
     // either side, and before t = 0; the message gives the last time. Method: Sod's shock, whose
     // published speed is 1.7522, reaches x = 1 at t = 0.28536; in the mirrored problem it reaches
-    // x = 0 then. At that time cell 31 still holds the undisturbed state next to the boundary; one
-    // step of `f64` later the request is refused.
+    // x = 0 then. A request at that time is answered, and one step of `f64` later it is refused.
     #[test]
     fn a_time_after_a_wave_has_reached_a_boundary_is_refused() {
         let mirrored = with_floats(
@@ -1115,7 +1115,7 @@ mod tests {
     }
 
     // Goal: `averages` refuses a variable that the producer lacks, a cell count that is not the
-    // run's, and a time so short that the places of the waves are lost to rounding, at its limit:
+    // run's, and a time above 0 that is below the shortest one, at that limit:
     // in Sod's problem the smaller sound speed is √(1.4 · 0.1 / 0.125) = 1.0583.
     #[test]
     fn a_shock_tubes_averages_refuse_what_they_lack() {
@@ -1143,36 +1143,49 @@ mod tests {
         }
     }
 
-    // Goal: states that `reference` would assert on are refused by their keys, each just outside
-    // its limit, and accepted at it: a density or a pressure out of range, two that differ by too
-    // large a factor, a velocity far above the sound speed, and states that part so fast that they
-    // leave nearly a vacuum. Method: two equal states of ρ = 1.4 and p = 1, whose sound speed is 1,
-    // so that the limits are 1024 for a velocity and 35/8 · 2 = 8.75 for the parting.
+    /// Sod's run with two equal states of ρ = 1.4 and p = 1, whose sound speed is 1.
+    fn even_run() -> Description {
+        let gas = [LEFT, RIGHT].map(|keys| [(keys.density, 1.4), (keys.pressure, 1.0)]);
+        with_floats(sod_run(), gas.as_flattened())
+    }
+
+    // Goal: a density or a pressure outside the producer's range, and two that differ by too large
+    // a factor, are refused by their keys one step of `f64` outside the limit, and accepted at it.
     #[test]
-    fn states_outside_the_limits_are_refused_by_name() {
-        let even = with_floats(
-            sod_run(),
-            &[
-                (LEFT.density, 1.4),
-                (LEFT.pressure, 1.0),
-                (RIGHT.density, 1.4),
-                (RIGHT.pressure, 1.0),
-            ],
-        );
-        let ratio = 1.0 / RATIO_LARGEST;
-        let scaled = |pressure: f64| [(LEFT.pressure, pressure), (RIGHT.pressure, pressure)];
-        let [_, low_right] = scaled(ratio);
-        let [_, lower_right] = scaled(ratio.next_down());
-        let parting = |speed: f64| [(LEFT.velocity[0], -4.375), (RIGHT.velocity[0], speed)];
+    fn densities_and_pressures_outside_the_limits_are_refused_by_name() {
         let (largest, least) = (STATE_LARGEST, 1.0 / STATE_LARGEST);
-        let cases: [(Changes<'_>, Changes<'_>, &str); 6] = [
-            (&scaled(largest), &scaled(largest.next_up()), "`euler.left_pressure` is "),
-            (&scaled(least), &scaled(least.next_down()), "`euler.left_pressure` is "),
-            (
-                &[low_right],
-                &[lower_right],
-                "`euler.left_pressure`, 1e0, and `euler.right_pressure`",
-            ),
+        let both = |keys: [&'static str; 2], values: [f64; 2]| {
+            let [left, right] = keys;
+            with_floats(even_run(), &[(left, values[0]), (right, values[1])])
+        };
+        for keys in [[LEFT.density, RIGHT.density], [LEFT.pressure, RIGHT.pressure]] {
+            let [left, right] = keys;
+            let one = format!("`{left}` is ");
+            let two = format!("`{left}`, 1.31072");
+            for (inside, outside, refused) in [
+                ([largest; 2], [largest.next_up(); 2], &one),
+                ([least; 2], [least.next_down(); 2], &one),
+                ([RATIO_LARGEST, 1.0], [RATIO_LARGEST.next_up(), 1.0], &two),
+            ] {
+                let accepted = ShockTube::accepts(&both(keys, inside));
+                assert!(accepted.is_ok(), "{left} at {inside:?} is at the limit: {accepted:?}");
+                let message = euler_refusal(&both(keys, outside));
+                assert!(message.starts_with(refused.as_str()), "{left} at {outside:?}: {message}");
+                let named = message.contains(&format!("`{right}`"));
+                assert_eq!(named, refused == &two, "the other key: {message}");
+            }
+        }
+    }
+
+    // Goal: a velocity far above the sound speed, and states that part so fast that they leave
+    // nearly a vacuum, are refused by their keys just outside the limit, and accepted at it; and so
+    // is a value refused that is no density, pressure or velocity. Method: in the even run the
+    // sound speed is 1, so the limits are 1024 for a velocity and 35/8 · 2 = 8.75 for the parting.
+    #[test]
+    fn velocities_outside_the_limits_are_refused_by_name() {
+        let even = even_run();
+        let parting = |speed: f64| [(LEFT.velocity[0], -4.375), (RIGHT.velocity[0], speed)];
+        let cases: [(Changes<'_>, Changes<'_>, &str); 3] = [
             (
                 &[(LEFT.velocity[0], 1024.0)],
                 &[(LEFT.velocity[0], 1024.0_f64.next_up())],
