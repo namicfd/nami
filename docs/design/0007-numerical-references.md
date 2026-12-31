@@ -4,6 +4,7 @@
 - Deciders: maintainer
 - Summary: References live in a code-owned crate, land before the feature, and are anchored to Toro, SymPy and PyClaw. Thresholds are human-owned.
 - Changed: 2026-12-24, #1271, ruled by the maintainer: the row on invariants compares the lake at rest to a few ULP a step, since its round-off builds up over a run ([question 2 of the M3 plan](https://github.com/namicfd/nami/pull/1235#issuecomment-8025869016))
+- Changed: 2026-12-31, #1327, ruled by the maintainer: the row on the convergence order names the polynomial vortex, where it named the isentropic one, whose usual form needs an exponential, which `reference` does not have ([question 2 of the M4 plan](https://github.com/namicfd/nami/pull/1296#issuecomment-8061523605))
 
 ## Context
 
@@ -39,7 +40,7 @@ Every test is tagged with its tier.
 |---|---|---|---|
 | Invariants (every run) | conservation to round-off (compensated sums), positivity, TVD / maximum principle, entropy decay, free-stream preservation, lake-at-rest, ∇·B, CFL ≥ true max eigenvalue | exact or a few ULP; the lake at rest: a few ULP a step | nobody (code) |
 | Symmetry and determinism | mirror-symmetric input gives mirror output; a 1D problem rotated to y and z; same-seed rerun hash | bitwise | nobody |
-| Convergence order (smooth problems only) | MMS, linear waves, isentropic vortex at ≥ 3 resolutions | observed order p ≥ p_formal − δ **and** an absolute error ceiling | human (thresholds) |
+| Convergence order (smooth problems only) | MMS, linear waves, polynomial vortex at ≥ 3 resolutions | observed order p ≥ p_formal − δ **and** an absolute error ceiling | human (thresholds) |
 | Exact solutions (discontinuous problems) | Sod and Toro 1–5 via the exact solver, Burgers Rankine–Hugoniot shock speed, dam-break | L1 error ceiling, one-sided rate bounds | human-written anchors |
 | Reference regression | Shu–Osher, Brio–Wu, Orszag–Tang norms and probe values | bitwise on CI (ADR-0005), with provenance | human-approved PR only |
 

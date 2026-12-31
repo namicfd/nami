@@ -12,6 +12,9 @@
   which test anchors each system's control
 - Changed: 2026-12-24, #1259, ruled by the maintainer: Enforcement no longer counts the tests that
   re-measure the ceilings, so a new equation system does not make it wrong
+- Changed: 2026-12-31, #1327, ruled by the maintainer: point 6, the vortex in 2D runs its order and
+  its ceiling on N = 32, 64 and 128 along each axis
+  ([question 2 of the M4 plan](https://github.com/namicfd/nami/pull/1296#issuecomment-8061523605))
 
 ## Context
 
@@ -72,7 +75,8 @@ for minmod only, on N = 64, 128 and 256 for every order-2 row, with MC and van L
    δ = 0.1, which `ORDER_SHORTFALL` cites as its source. Its doc comment records the reason,
    minmod's measured finest-pair ratios of 3.646 and 3.660 at 128/256, between 2^1.8 = 3.482
    and 2^1.9 = 3.732. Every other order-2 row keeps δ = 0.1, and every order-2 row runs its
-   order and its ceiling on N = 64, 128 and 256.
+   order and its ceiling on N = 64, 128 and 256, but for the vortex in 2D, on which it runs them
+   on N = 32, 64 and 128 along each axis.
 7. **The rest of point 7 stands.** Every other threshold is derived or cites its source, none
    other may be measured, and no ceiling may be taken from the output of the code under test.
 
