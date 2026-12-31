@@ -147,6 +147,11 @@ const PARTING_FASTEST: f64 = 4.375;
 /// factor of about 2¹³ from there.
 const SOUND_SHORTEST: f64 = 1.0 / 1_099_511_627_776.0;
 
+/// The narrowest piece of a cell that [`ShockTube`] lets the right rarefaction fill, 2⁻⁵⁰ of the
+/// domain. `reference::euler::exact` mirrors the ends of that piece about the jump, which rounds
+/// each by up to 3 · 2⁻⁵⁴, so it takes one below 3 · 2⁻⁵³ for empty at some places, and asserts.
+const PIECE_NARROWEST: f64 = 4.0 * f64::EPSILON;
+
 /// The axes, in the order of the mesh's arrays.
 const AXES: [Axis; 3] = [Axis::AlongX, Axis::AlongY, Axis::AlongZ];
 
@@ -277,6 +282,10 @@ impl Producer for Advection {
 ///
 /// The solution is that on the whole line, so it is the run's only until its first wave reaches a
 /// boundary, and [`Producer::averages`] refuses a later time.
+///
+/// It is also not quite the run's where the jump lies inside the first or the last cell and the gas
+/// flows in there faster than sound: the outflow boundary copies that cell's average of both
+/// states, and not the state beyond the jump.
 #[derive(Clone, Copy, Debug)]
 pub struct ShockTube {
     /// The two states, in the frame of the active axis, and the place of the jump, within the
@@ -290,6 +299,8 @@ pub struct ShockTube {
     sound: f64,
     /// The time at which the first wave reaches a boundary.
     arrival: f64,
+    /// The speeds of the tail and the head of the wave on the right, equal for a shock.
+    right_wave: [f64; 2],
 }
 
 impl Producer for ShockTube {
@@ -310,14 +321,15 @@ impl Producer for ShockTube {
         let (axis, cells) = active_cells(&definition.mesh, EULER, SHOCK_TUBE_CELLS_FEWEST)?;
         assert!(cells.value().is_power_of_two(), "the mesh was checked");
         let riemann = Riemann { left, right, origin };
-        let [first, .., last] = Solution::new(riemann).speeds();
+        let [first, _, _, right_tail, last] = Solution::new(riemann).speeds();
         // A wave that moves away from a boundary never reaches it, as the first one does not in a
         // supersonic flow to the right.
         let to_lower = if first < 0.0 { origin / -first } else { f64::INFINITY };
         let to_upper = if last > 0.0 { (1.0 - origin) / last } else { f64::INFINITY };
         let arrival = if to_lower < to_upper { to_lower } else { to_upper };
         assert!(arrival.is_finite(), "the first wave moves left or the last one right");
-        Ok(Self { problem: riemann, axis, cells, sound, arrival })
+        let right_wave = [right_tail, last];
+        Ok(Self { problem: riemann, axis, cells, sound, arrival, right_wave })
     }
 
     fn times(&self) -> Times {
@@ -356,16 +368,46 @@ impl Producer for ShockTube {
             );
         }
         if time > 0.0 && time * self.sound < SOUND_SHORTEST {
+            let shortest = SOUND_SHORTEST / self.sound;
+            let other = if shortest < self.arrival {
+                format!(", or for {shortest:e} on")
+            } else {
+                String::new()
+            };
             bail!(
                 "t = {time:e} is too short: the waves have to move well beyond the rounding of \
-                 their places, so ask for t = 0, or for a time from {:e} on",
-                SOUND_SHORTEST / self.sound
+                 their places, so ask for t = 0{other}"
             );
         }
+        self.refuse_sliver(time)?;
         let rows = exact::exact_cell_averages(self.problem, cells, time);
         let values = rows.into_iter().nth(row).expect("the function gives a row a variable");
         assert_eq!(values.len(), cells.to_usize(), "one average per cell");
         Ok(Averages { values, accuracy: Accuracy::Exact })
+    }
+}
+
+impl ShockTube {
+    /// Checks that at `time` the right rarefaction fills no piece of a cell that is narrower than
+    /// [`PIECE_NARROWEST`], but for none at all.
+    fn refuse_sliver(&self, time: f64) -> anyhow::Result<()> {
+        assert!(time >= 0.0, "the time was checked, got {time}");
+        let [tail, head] = self.right_wave.map(|speed| self.problem.origin + time * speed);
+        assert!(tail <= head, "the head of a wave runs ahead of its tail: {tail}, {head}");
+        let count = f64::from(self.cells.value());
+        for cell in self.cells.indices() {
+            let low = f64::from(cell.value()) / count;
+            let high = f64::from(cell.value() + 1) / count;
+            let width = math::min(high, head) - math::max(low, tail);
+            if width > 0.0 && width < PIECE_NARROWEST {
+                bail!(
+                    "at t = {time:?} a rarefaction reaches into cell {} by {width:e} only, which \
+                     the exact solution cannot tell from rounding: ask for another time",
+                    cell.value()
+                );
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1141,6 +1183,12 @@ mod tests {
             let message = answer.expect_err("the request is refused").to_string();
             assert!(message.contains(part), "the message says {part}: {message}");
         }
+        // From a jump this near to a boundary, a wave arrives before the shortest time.
+        let near = with_floats(sod_run(), &[(KEY_JUMP, 1.0e-20)]);
+        let beside = ShockTube::accepts(&near).expect("the jump is inside the domain");
+        let refused = beside.averages("density", cells, beside.arrival);
+        let message = refused.expect_err("the time is too short").to_string();
+        assert!(message.ends_with("so ask for t = 0"), "no other time is offered: {message}");
     }
 
     /// Sod's run with two equal states of ρ = 1.4 and p = 1, whose sound speed is 1.
@@ -1250,6 +1298,31 @@ mod tests {
         }
         // 100 pairs of gases, 9 pairs of velocities and 3 jumps, each at t = 0 at least.
         assert!(answered >= 100 * 9 * 3, "only {answered} requests were answered");
+    }
+
+    // Goal: a rarefaction that reaches into a cell by no more than rounding is refused, where
+    // `reference` would assert, and the times round it are answered. Method: the even run with
+    // u = -5 and -3, whose right rarefaction has its head at the speed -3 + 1 = -2, on 8 cells: at
+    // t = 1/16 the head lies on the edge 3/8, and a few steps of `f64` before, just inside cell 3.
+    #[test]
+    fn a_sliver_of_a_rarefaction_in_a_cell_is_refused() {
+        let speeds = [(LEFT.velocity[0], -5.0), (RIGHT.velocity[0], -3.0)];
+        let mut defined = with_floats(even_run(), &speeds);
+        defined.mesh.cells = [8, 1, 1];
+        let producer = ShockTube::accepts(&defined).expect("it is covered");
+        let cells = CellCount::new(8);
+        let step = 0.0625 - 0.0625_f64.next_down();
+        let mut refused = 0;
+        for time in (-512..512).map(|steps| 0.0625 + f64::from(steps) * step) {
+            if let Err(error) = producer.averages("density", cells, time) {
+                let message = error.to_string();
+                assert!(message.contains("a rarefaction reaches into cell 3"), "{message}");
+                assert!(time < 0.0625, "the head has passed the edge at {time:?}");
+                refused += 1;
+            }
+        }
+        assert!(refused > 0, "a time before 1/16 leaves a sliver");
+        assert!(refused < 64, "only the nearest times are refused, not {refused}");
     }
 
     /// Asks for the averages of `states` with velocities up to their limits, for a jump in the
