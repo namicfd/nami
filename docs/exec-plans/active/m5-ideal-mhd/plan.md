@@ -35,6 +35,7 @@ M4 has six open tasks. On 2026-12-31 they are `m4-team`, `m4-multi-axis`, `m4-bl
 | M5 task | Waits for | Why |
 |---|---|---|
 | `m5-mhd-system`, `m5-hlld`, `m5-corner-field` | nothing in M4 | they touch only `kernels` and ADRs |
+| `m5-face-ghosts` | nothing in M4 | it touches only `mesh::ghost`, which M4 has finished |
 | `m5-reference-exact` | nothing in M4 | new files in `reference` |
 | `m5-reference-contract` and the references after it | `m4-shallow-combinations` | a new `System` changes `combinations.rs` and the tests of `multi_axis` |
 | `m5-mhd-1d` and all solver tasks after it | `m4-example` | they share the solver's files and hashes |
@@ -118,9 +119,10 @@ speed. The formula needs only arithmetic and square roots.
   claim is a bound. Here there is no such claim to protect.
 
 Prototype, against exact solutions: the speeds held the shock in all of 16 000 single fast shocks
-and all of 16 000 symmetric collisions. At B = 0, over 80 000 random states, the exact fan of Euler
-was not held in about 11 % of the cases, and in about 18 % by the usual estimate, min(u) − max(c_f)
-and max(u) + max(c_f). So neither is a bound on the exact fan.
+and all of 16 000 symmetric collisions. At B = 0, over 80 000 random states with ρ in 10^±2, p in
+10^±3 and |Δu| up to 3 c, the exact fan of Euler was not held in about 11 % of the cases, and in
+about 18 % by the usual estimate, min(u) − max(c_f) and max(u) + max(c_f). The shares depend on how
+the states are drawn. Neither is a bound on the exact fan.
 
 ### The edge electric field
 
@@ -192,27 +194,34 @@ does not change in exact arithmetic.
 ### Blocks and threads
 
 - **What is exchanged.** The cells, as in M4. Of the face component a, only the layers across the
-  axes other than a, with `mesh::ghost::Exchange` and M4's buffers between threads. The axes keep
-  their order, x, y, z.
+  axes other than a, in the order x, y, z, with M4's buffers between threads.
+- **A face layer is one row longer.** `mesh::ghost` copies only the interior cells along the axes
+  after the layer's own. The upper face of the last cell lies in a ghost slot, so its row would be
+  left out, and the edge fields at the block's upper corners need it. So `m5-face-ghosts` gives the
+  exchange and both fills a layer for faces, which takes the n + 1 faces of the block along a.
+  Exchanging component a along a as well would not do: at an outflow boundary the fill would
+  overwrite the upper face.
 - **A face that two blocks share** is stored by both and updated by both, from the same inputs in
   the same order. So the two copies stay equal bit for bit, and are never exchanged. In builds with
   debug assertions the solver asserts it at every step for blocks of one thread. The decomposition
   test covers the rest.
 - **Edge fields are not exchanged.** Each block computes those on its own surface from the extra
   layer of fluxes, whose inputs are ghost cells with their owner's bits.
-- **NaN in the ghosts** (`ghost-nan-fill`) covers the face pools too. A ghost of component a beyond
-  the block along a is never filled, so in debug builds it stays NaN and shows if it is read.
+- **NaN in the ghosts** (`ghost-nan-fill`) covers the face pools too, but for the upper face of the
+  last cell, which is data. A slot of component a beyond that face is never filled, so in debug
+  builds it stays NaN and shows if it is read.
 - **An outflow boundary** copies the transverse layers from the nearest interior row. The face on
   the boundary itself is updated like any other.
 
 ### The initial field
 
 A problem gives the averages of B over the faces. A helper takes them from the averages of a vector
-potential over the edges, plus a uniform field, by differences, so that the divergence is round-off
-by construction. Init refuses a field whose divergence is above a bound on that round-off:
-|Σ_a ΔB_a/Δx_a| · min Δx may be at most K · ε · N · max|B|, with N the most cells along an axis. The
-factor N is there because a potential of size |B| times the domain's length is divided by Δx.
-`m5-ct-one-block` derives K by counting the operations.
+potential over the edges, plus a uniform field, by differences. It computes each edge's value once,
+so that its rounding cancels in the divergence, which is then round-off by construction. Init
+refuses a field whose divergence is above a bound on that round-off: the largest |Σ_a ΔB_a/Δx_a| ·
+min Δx may be at most K · ε · max|B|. `m5-ct-one-block` derives K by counting the operations. The
+bound assumes that each difference of the potential is about as large as B itself. Init refuses a
+field that comes from much larger ones that cancel.
 
 ### What stays bitwise, and why
 
@@ -275,7 +284,8 @@ f(s) = 16z²(1 − z)² with z the fraction of s.
   moves at the Alfvén speed without changing, however large. It is exact, since it satisfies the
   equations with p* constant.
 - **The seven linear waves** on ρ = 1, p = 3/5, B = (1, 3/2, 0), whose speeds are ½, 1 and 2, with
-  GS08's eigenvectors (their Eq. 79), amplitude 10⁻⁶ and profile f. The entropy wave has v_x = 1.
+  GS08's eigenvectors (Eq. A.1 of the arXiv version), amplitude 10⁻⁶ and profile f. The entropy wave
+  has v_x = 1.
 - **Uniform flow.**
 
 **In 2D and 3D:**
@@ -304,19 +314,21 @@ from `reference`'s own formula. It says nothing on the fan.
 
 - **Test 2a:** moved correctly, and the position of each fast shock as M2 does it, from a window
   whose ends lie in constant states.
-- **Observed order** on the Alfvén wave, at N = 64, 128 and 256. Prototype, finest ratio:
+- **Observed order** on the Alfvén wave to t = ¼, at N = 64, 128 and 256 and 0.9 of the row's limit.
+  The end time matters: after a whole period, LLF and HLLE with donor cell or minmod fall below
+  their bounds. Prototype, finest ratio:
 
   | Row | Bound today | LLF, HLLE, HLLD |
   |---|---|---|
   | donor cell | 1.866 | 1.94, 1.95, 1.97 |
   | PLM minmod, SSP-RK2 | 3.482 | 3.59, 3.61, 3.67 |
   | PLM van Leer, SSP-RK2 | 3.732 | 4.00, 4.01, 4.01 |
-  | PLM MC, SSP-RK2 | 3.732 | 3.92 |
+  | PLM MC, SSP-RK2 | 3.732 | 3.93, 3.92, 3.92 |
 
 - **The linear waves** hold the error of each family of waves. Its ceilings are derived for order 1,
   and measured by ADR-20261215-2128 for order 2, with Fromm's scheme as the anchor on the same
-  control code. Prototype, all seven waves at 128/256: minmod 3.59 to 3.71, van Leer 3.93 to 4.23
-  and MC 3.78 to 4.52, with LLF and HLLD.
+  control code. Prototype, all seven waves at t = ¼, N = 128 and 256: minmod 3.59 to 3.71, van Leer
+  3.93 to 4.23 and MC 3.78 to 4.52, with LLF and HLLD.
 
 **In a box** they are M4's, on the contract with faces:
 
@@ -337,8 +349,8 @@ from `reference`'s own formula. It says nothing on the fan.
 
   SSP-RK3 gives nearly the same. LLF with minmod has almost no margin. The recommended rows leave it
   out (question 5);
-- **the wave along (1, 1, 1)** has moved correctly at N = 32, by the ratio ½ that Euler's has.
-  Prototype: at most 0.22 for every row, where a no-op has 1;
+- **the wave along (1, 1, 1)** has moved correctly at t = ⅛ and N = 32, by the ratio ½ that Euler's
+  has. Prototype: at most 0.22 for every row, where a no-op has 1;
 - **the field loop's B_z** stays below a bound counted in ε per stage. Prototype: at most
   7·10⁻¹⁶ of the loop's scale after 652 steps.
 
@@ -376,13 +388,13 @@ m5-mhd-system ──┬── m5-hlld
 m5-reference-exact, m4-shallow-combinations ── m5-reference-contract ── m5-reference-rows
 m5-reference-rows ── m5-reference-box
 m4-example, m5-hlld, m5-reference-rows ── m5-mhd-1d
-m5-mhd-1d, m5-corner-field, m5-reference-box ── m5-ct-one-block ── m5-ct-blocks ── m5-ct-restart
-m5-ct-restart ── m5-mhd-example
+m5-mhd-1d, m5-corner-field, m5-face-ghosts, m5-reference-box ── m5-ct-one-block
+m5-ct-one-block ── m5-ct-blocks ── m5-ct-restart ── m5-mhd-example
 ```
 
-- **Can start at once:** `m5-mhd-system` and `m5-reference-exact`, once the code owner has decided
-  question 1 for the first and question 4 for the second. `m5-hlld` and `m5-corner-field` follow
-  before M4 ends.
+- **Can start at once:** `m5-face-ghosts`; and `m5-mhd-system` and `m5-reference-exact`, once the
+  code owner has decided question 1 for the first and question 4 for the second. `m5-hlld` and
+  `m5-corner-field` follow before M4 ends.
 - **The solver tasks** run in series: they share `time_loop.rs`, `problem.rs` and the tests.
 
 ## Tasks
@@ -395,6 +407,7 @@ app's approval; the table names what it needs beyond that.
 | `m5-mhd-system` | yes: ADR-20261225-0807, ADR-0036 | none |
 | `m5-hlld` | no | none |
 | `m5-corner-field` | yes: a new policy ADR, ADR-0003, ADR-0043 | none |
+| `m5-face-ghosts` | no | none |
 | `m5-reference-exact` | yes: `crates/reference/` | none |
 | `m5-reference-contract` | yes: `crates/reference/`, ADR-0042 | perhaps `changes-tests` |
 | `m5-reference-rows` | yes: `crates/reference/` | perhaps `changes-tests`: tests that count the table |
@@ -417,7 +430,8 @@ and the bounds of "Bounds on the wave speeds", behind the traits of ADR-20261225
   b_⊥²), where a² = γp/ρ and b = B/√ρ. This form has no cancellation under the root.
 - **The normal field:** a trait with one function, which returns a face-frame state with the given
   normal field. MHD alone implements it.
-- **MHD joins** `crates/kernels/tests/equation_systems.rs`, as M3's plan says.
+- **MHD joins** `crates/kernels/tests/equation_systems.rs`, as M3's plan says, in a test of its own
+  name over the same checks.
 - **The ADRs,** by the answer to question 1: ADR-20261225-0807 gains the trait in its list, its
   point 3 says what MHD's bounds are proven for, and point 10 no longer calls them open. ADR-0036,
   point 2, names BKW beside Guermond and Popov.
@@ -460,6 +474,21 @@ and the bounds of "Bounds on the wave speeds", behind the traits of ADR-20261225
   of zero takes the mean; the update of a small box of faces from arbitrary edge fields leaves the
   divergence of each cell at zero, exactly, on dyadic numbers; and one test per assertion.
 
+### m5-face-ghosts
+
+Layers of a face component in `mesh::ghost` ("Blocks and threads").
+
+- **The layer** across an axis b ≠ a of a pool that holds component a takes the n + 1 faces of the
+  block along a: the interior positions and the first ghost slot after them. Its extent along the
+  third axis is as for cells. It serves `Exchange`, `layer_pack`, `layer_unpack` and `layer_values`,
+  `PeriodicFill` and `OutflowFill`. The caller says what the pool holds: cells, or faces along a
+  given axis. A layer of component a across a is refused.
+- **Cells keep their layers,** and existing calls their results.
+- **Tests:** as for the cells (`m4-block-exchange`), a domain of distinct face values, cut into
+  blocks, has the transverse ghosts of one block over the whole domain, the row of the upper face
+  included, in 2D and 3D, for each component, with periodic and outflow boundaries; and the upper
+  face itself keeps its value.
+
 ### m5-reference-exact
 
 `reference::mhd` (new): the exact solutions of "Problems" that need no contract.
@@ -485,7 +514,7 @@ MHD's 1D contract and the checks on it, as `m2-reference-contract` did for Euler
 - **Positive control:** donor cell with Rusanov's flux.
 - **Negative controls:** a flux without the magnetic tension fails test 2a; a wave speed that leaves
   out B fails the wave-speed bound; a mirror that leaves B_x alone fails; a scheme that takes the
-  x field as normal on every axis fails the rotation; a varying B_x in the initial data is refused.
+  x field as normal on every axis fails the rotation; a problem whose B_x varies cannot be made.
 
 ### m5-reference-rows
 
@@ -575,9 +604,10 @@ the Alfvén wave in 3D.
 
 - Tests through `solver::cli::execute`, on several blocks and threads: the vortex meets its row's
   public ceiling, and the 3D wave passes the public moved-correctly check.
-- **The determinism hash** gets one problem per component of the rows, as
-  `the_canonical_set_covers_the_components_of_the_other_systems` asks, among them one in 1D, one in
-  2D and one in 3D on several blocks and threads. Existing lines do not change.
+- **The determinism hash** gets problems in 1D, in 2D, and in 3D on several blocks and threads.
+  Together they run each of the rows' solvers, limiters and integrators. A new test holds the set to
+  that, since the test of the other systems asks only for HLLD, and for nothing while MHD has no
+  problem. Existing lines do not change.
 
 ## Part 2
 
@@ -589,7 +619,9 @@ Its plan will hold these, with what is known today:
 - **Benchmarks with stored data** (ADR-0042, point 5): Brio–Wu, Orszag–Tang, the rotor, the MHD
   blast and the field loop, compared with pinned Athena++. They need a tool that makes the data and
   its provenance, which does not exist yet.
-- **Athena++'s linear waves as published,** if question 4 keeps them.
+- **Linear waves in 3D against pinned Athena++** on a uniform grid with VL2, if question 4 is
+  answered so. Its published thresholds belong to runs with static refinement, so nami can run those
+  no earlier than M8.
 - **Positivity:** first-order flux correction for low-β flows, and what a proof in several
   dimensions needs. For schemes like these, Wu 2018 shows that a discrete divergence-free condition
   is necessary for positivity.
@@ -610,7 +642,8 @@ Its plan will hold these, with what is known today:
   arXiv:1807.11467, whose speeds make HLL positive too. Read in part.
 - **Athena++'s `mhd_linwave.py`,** on its master branch, read on 2026-12-31: thresholds for VL2 with
   second-order reconstruction, HLLD and Roe, on sinusoids in 3D on 32 × 16 × 16 and 64 × 32 × 32
-  cells.
+  cells. Every run that it holds to a threshold has static mesh refinement, with regions set in
+  `athinput.linear_wave3d`.
 - **Derived here,** and checked only by the prototypes: the vortex, the rational profile of the
   Alfvén wave, the bitwise order of E^c, and the convexity argument for widened bounds.
 - **Not measured:** the time of the reference suite, and the cost of the select.
@@ -624,9 +657,9 @@ Its plan will hold these, with what is known today:
    - (a) **BKW's speeds, and an exception for MHD in both ADRs:** its speeds are proven to keep
      density and pressure positive with LLF and HLLE in 1D, not to hold the exact fan. Pro: a
      published proof of what the rule is for; arithmetic and square roots only; at B = 0 they missed
-     the exact fan less often than (b), about 11 % against 18 % of random states. Con: the rule
-     becomes weaker for one system; two more square roots per side; BKW prove nothing for HLLD, nor
-     in several dimensions.
+     the exact fan less often than (b), in one sample of random states about 11 % against 18 %. Con:
+     the rule becomes weaker for one system; two more square roots per side; BKW prove nothing for
+     HLLD, nor in several dimensions.
    - (b) **The usual estimate,** min(u) − max(c_f) and max(u) + max(c_f), with the same exception.
      Pro: the simplest and cheapest, and a common choice for HLLD. Con: the planner found no proof
      of positivity for it with LLF or HLLE.
@@ -665,17 +698,20 @@ Its plan will hold these, with what is known today:
 
 4. **What anchors MHD.** ADR-0042, point 2, names "Ryu–Jones Riemann problems and linear waves
    against Athena++'s published thresholds". Two things stand in the way. The thresholds that
-   Athena++ publishes belong to VL2, sinusoids and 3D grids of 64 × 32 × 32 cells. `reference` has
-   no sine, and VL2 comes in part 2. And the planner could not get Ryu and Jones's printed tables.
-   It decides `m5-reference-exact` and `m5-reference-contract`.
+   Athena++ publishes belong to runs with static mesh refinement, VL2 and sinusoids, on 3D grids of
+   up to 64 × 32 × 32 cells. nami gets refinement in M8 and VL2 in part 2, and `reference` has no
+   sine. And the planner could not get Ryu and Jones's printed tables. It decides
+   `m5-reference-exact` and `m5-reference-contract`.
    - (a) **In part 1, the Ryu–Jones test 2a against the printed table, and linear waves against
-     their exact solution** with GS08's published eigenvectors. Athena++'s thresholds move to part
-     2, with VL2. ADR-0042, point 2, says so. Pro: published numbers and published eigenvectors, and
-     an exact solution is a sharper test than another code's threshold. Con: until part 2, no number
-     from another MHD code is used. If the session cannot get the paper, you or someone with access
-     has to supply the table of test 2a.
-   - (b) **Athena++'s thresholds in part 1 too.** Pro: ADR-0042 as written. Con: VL2 and a sine for
-     `reference` must come first, so CT waits for both.
+     their exact solution** with GS08's published eigenvectors. Part 2 compares nami with pinned
+     Athena++ on a uniform grid, with VL2 in both. The published thresholds wait for M8. ADR-0042,
+     point 2, says so. Pro: published numbers and published eigenvectors, and an exact solution is a
+     sharper test than another code's threshold. Con: until part 2, no number from another MHD code
+     is used. If the session cannot get the paper, you or someone with access has to supply the
+     table of test 2a.
+   - (b) **Athena++'s published thresholds in part 1, on a uniform grid.** Pro: closest to ADR-0042
+     as written. Con: they were set for another grid, so passing or failing them says less than it
+     seems; and VL2 and a sine for `reference` must come first, so CT waits for both.
    - (c) **Without the printed table,** the jump conditions alone hold test 2a. Pro: needs no paper.
      Con: the anchor would then be the planner's and session's own solution. The jump conditions
      check it, but nothing published does.

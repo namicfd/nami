@@ -21,7 +21,7 @@
         "kernels::mhd::tests::the_bounds_are_mirror_symmetric_bitwise",
         "kernels::mhd::tests::the_bounds_hold_both_states_ranges",
         "kernels::mhd::tests::the_bounds_hold_exact_fast_shocks",
-        "kernels::equation_systems::every_system_passes_the_checks_of_the_interface"
+        "kernels::equation_systems::mhd_passes_the_checks_of_the_interface"
       ],
       "passes": false
     },
@@ -67,6 +67,23 @@
       "passes": false
     },
     {
+      "id": "m5-face-ghosts",
+      "title": "mesh::ghost: layers of a face component, with the row of the block's upper face, for the exchange and both boundary fills",
+      "depends_on": [],
+      "owner_paths": [
+        "crates/mesh/src/ghost.rs",
+        "crates/mesh/src/ghost"
+      ],
+      "acceptance": [
+        "mesh::ghost::tests::a_face_component_in_blocks_has_the_ghosts_of_one_block",
+        "mesh::ghost::tests::a_face_layer_holds_the_row_of_the_upper_face",
+        "mesh::ghost::tests::a_face_layer_along_its_own_axis_is_refused",
+        "mesh::ghost::tests::the_fills_of_a_face_component_reach_the_upper_face",
+        "mesh::ghost::tests::outflow_leaves_the_upper_face_itself_alone"
+      ],
+      "passes": false
+    },
+    {
       "id": "m5-reference-exact",
       "title": "reference::mhd: the Ryu-Jones test 2a held to its jump conditions and its published table, the Alfven wave of finite amplitude and the seven linear waves, with their cell averages",
       "depends_on": [],
@@ -108,6 +125,7 @@
         "reference::mhd::tests::a_flux_without_magnetic_tension_fails_test_2a",
         "reference::mhd::tests::a_wave_speed_without_the_field_fails_the_bound",
         "reference::mhd::tests::a_mirror_that_leaves_the_normal_field_alone_fails",
+        "reference::mhd::tests::a_problem_with_a_varying_normal_field_is_refused",
         "reference::mhd::tests::a_scheme_that_ignores_the_face_frame_fails_the_rotation_check",
         "reference::mhd::tests::a_no_op_fails_every_moved_correctly_check"
       ],
@@ -160,6 +178,7 @@
         "reference::multi_axis::tests::every_mhd_row_passes_every_check_of_a_box",
         "reference::multi_axis::tests::the_magnetised_vortex_satisfies_the_balance_laws",
         "reference::multi_axis::tests::the_mean_of_the_faces_as_edge_field_fails_the_embedding",
+        "reference::multi_axis::tests::a_flux_that_is_only_nearly_consistent_fails_the_embedding",
         "reference::multi_axis::tests::faces_updated_by_the_cells_fluxes_fail_the_divergence",
         "reference::multi_axis::tests::an_edge_field_of_the_wrong_sign_fails_the_magnetised_vortex",
         "reference::multi_axis::tests::cells_that_are_not_the_mean_of_their_faces_fail",
@@ -182,7 +201,7 @@
     {
       "id": "m5-ct-one-block",
       "title": "Constrained transport in the solver along two and three axes on one block: the face and edge pools, the stage, and the initial field with its divergence checked",
-      "depends_on": ["m5-mhd-1d", "m5-corner-field", "m5-reference-box"],
+      "depends_on": ["m5-mhd-1d", "m5-corner-field", "m5-face-ghosts", "m5-reference-box"],
       "owner_paths": [
         "crates/solver",
         "docs/ARCHITECTURE.md"
@@ -234,7 +253,8 @@
       "acceptance": [
         "solver::mhd_example::the_vortex_meets_its_rows_error_ceiling_on_many_blocks",
         "solver::mhd_example::the_wave_along_three_axes_moves_correctly_on_several_threads",
-        "xtask::determinism::tests::the_canonical_set_covers_the_components_of_the_other_systems"
+        "xtask::determinism::tests::the_canonical_set_covers_mhd_in_one_two_and_three_dimensions",
+        "xtask::determinism::tests::the_canonical_set_covers_every_mhd_component"
       ],
       "passes": false
     }
