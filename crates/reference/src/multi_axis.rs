@@ -8,7 +8,7 @@
 //! one step at a time, as they do in 1D. The checks follow from the properties of the row
 //! ([`checks`]), and a run with d active axes steps at the share
 //! [`MULTI_AXIS_COURANT_SHARE`] of the row's Courant limit for d axes
-//! ([`Row::courant_limit_for`]).
+//! ([`Row::courant_limit_for`]). A run of fewer axes that a box is compared with takes the box's ν.
 //!
 //! **The checks that 1D has too** are the same code, run over a box (`crate::checks`): finite
 //! first, admissible states, conservation, the step rule, the wave-speed bound, determinism, mirror
@@ -21,8 +21,9 @@
 //! - **embedding:** a 1D problem in a box with [`TRANSVERSE_CELLS`] cells along each transverse
 //!   axis has the bits and the steps of the 1D run at the same ν, whichever axis it lies along, in
 //!   2D and for Euler in 3D. Each is compared with the one 1D run along x, so the check also holds
-//!   every rotation of a 1D problem to the same bits, and a scheme that skips an axis fails it
-//!   along that axis. For Euler a 2D problem in 3D is held alike to the 2D run;
+//!   every rotation of a 1D problem to the same bits. A scheme that skips y or z fails it along
+//!   that axis, and one that skips x along the others. For Euler a 2D problem in 3D is held alike
+//!   to the 2D run;
 //! - **rotation:** for Euler, a 2D problem in the plane (x, y) has the same bits in the plane (y,
 //!   z). In (z, x) it does not, since the update adds the differences in the order x, y, z. Shallow
 //!   water has no third axis, and so no such check;

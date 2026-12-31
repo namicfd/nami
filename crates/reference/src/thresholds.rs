@@ -34,8 +34,11 @@
 //! bed (`crate::shallow_water::smooth`). `SHALLOW_WATER_STEADY_*`, `SHALLOW_WATER_SLOPE_*` and
 //! `SHALLOW_WATER_WINDOW_SHARE` serve the self-tests of the two solutions over a bed that is not
 //! flat. The `MULTI_AXIS_*` constants serve M4's runs of the Euler and the shallow water equations
-//! with several active axes (`crate::multi_axis`; the M4 plan, Checks). Such a run is held to the
-//! constants of the same system in 1D where the doc of either says that they cover it.
+//! with several active axes (`crate::multi_axis`; the M4 plan, Checks). Such a run is held to 1D's
+//! constants too. Those of the signal speeds bound the speed along one axis, whichever it is; that
+//! of the step rule holds for the least step over the axes, since a minimum does not round; and
+//! that of the bed counts the combinations of registers, which are the same. Of PLM's conservation
+//! and of the lake at rest the docs of the `MULTI_AXIS_*` constants and of the lake's say it.
 //!
 //! Notation: ε is `f64::EPSILON` (2⁻⁵²) and u = ε/2 is the unit round-off, the largest relative
 //! error of one rounding. ν is the Courant number, t the end time. FVM is R. J. `LeVeque`'s
@@ -886,9 +889,9 @@ pub const SHALLOW_WATER_BED_ROUNDING: f64 = 2.0 * f64::EPSILON;
 /// 2.8, and the check's own sum adds 1. So donor cell stays below 21.5 n ≤ 24 n, and PLM, with the
 /// 3/2 assumed above, below 31.6 n ≤ 48 n and 40.4 n ≤ 72 n. Those figures were computed once:
 /// `m4_margins_match_their_derivations` recomputes them on 16 × 16 cells, where they are 12.6, 12.9
-/// and 16.8. **It is derived for these grids only.** Unlike in 1D, the build-up grows with the
-/// cells: computed once on 64 × 64, donor cell's is 21.3, and with the rest, which is no smaller
-/// there than 3.8, that is above 24 n at n = 1.
+/// and 16.8. **It is derived for these grids only.** In 1D the build-up levels off as the cells
+/// grow in number, and on these grids it does not: computed once on 64 × 64, donor cell's is 21.3,
+/// and with the rest, which is no smaller there than 3.8, that is above 24 n at n = 1.
 ///
 /// A centred source without the hydrostatic step gives |hu|/√g = 0.016 at N = 64 (the M3 plan,
 /// Checks), more than 10¹⁰ times this bound after 200 stages.

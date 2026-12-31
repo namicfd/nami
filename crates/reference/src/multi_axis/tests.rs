@@ -151,8 +151,8 @@ fn every_row_of_a_system_selects_the_checks_of_a_box() {
     assert_eq!(rows, 35, "21 rows of Euler and 14 of shallow water");
 }
 
-// Goal: the averages of the uniform flows are ones that SSP-RK3 returns, and the test for that sees
-// one that it does not. Method: go through multiples of 1/10 until the rounded weights move one.
+// Goal: the test that uniform flow puts its averages to, whether SSP-RK3 returns them, sees one
+// that it does not. Method: go through multiples of 1/10 until the rounded weights move one.
 #[test]
 fn some_uniform_average_is_not_returned_exactly() {
     assert!(is_returned_exactly(1.0), "⅓ + ⅔ rounds to 1");

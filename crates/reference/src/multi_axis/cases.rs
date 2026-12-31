@@ -296,8 +296,8 @@ fn line<E: Laws>(
     Start { label, end_time, problem: E::problem(grid, setting, averages.into()) }
 }
 
-/// A Courant number to set up the 1D problems and the planes at, until a check gives them that of
-/// the box it puts them in.
+/// A Courant number to set up the 1D problems at, until a check gives them that of the box it puts
+/// them in.
 const COURANT_UNSET: f64 = 1.0;
 
 impl Suite<Euler> {

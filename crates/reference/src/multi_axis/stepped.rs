@@ -63,8 +63,8 @@ fn averages_of<S: BoxScheme>(scheme: &S, grid: Grid) -> Box<[f64]> {
     averages
 }
 
-/// The bound that `reported` gives of a step along the axis where it is the least above the speed
-/// that it must reach, with that speed.
+/// The scheme's wave-speed bound of a step ([`BoxScheme::wave_speed_max`]) along the axis where it
+/// is the least above the speed that it must reach, with that speed.
 #[derive(Clone, Copy, Debug)]
 struct Tightest {
     /// The largest signal speed along the axis.
