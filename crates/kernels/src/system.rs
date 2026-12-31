@@ -215,8 +215,9 @@ pub trait WaveSpeedBounds: EquationSystem {
     /// [`SignalSpeeds::UNBOUNDED`] where the system knows no finite bounds.
     /// The states and parameters are in the face frame.
     ///
-    /// That the bounds hold every wave is a proof that each system owes (ADR-0036, point 2): a
-    /// solver can check only that they are ordered and hold both ranges.
+    /// That the bounds hold every wave is a proof that each system owes (ADR-0036, point 2). No
+    /// check of a solver shows it: LLF and HLLE compare the bounds with the two states alone
+    /// (`crate::riemann`, The checks on the fan).
     fn signal_speeds(
         left: Self::Primitive,
         right: Self::Primitive,
