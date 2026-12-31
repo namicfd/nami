@@ -104,7 +104,8 @@ UNMODELLED = [
     "tests/*/main.rs",
 ]
 
-# The tests run on Linux only; on any other system, such as macOS, their build fails here.
+# The tests run on Linux only. On any other system, such as macOS, the build of a test with pinned
+# data fails here, and bazel/hermetic.sh refuses to start the others.
 _HOSTS = "nami's tests run on Linux only (ADR-20261231-1643); on a Mac, build and run its programs"
 
 def on_linux(value):
@@ -419,7 +420,7 @@ def _pinned_test_tools(name):
     """What the unit and integration tests of package `name` load beyond their own files.
 
     Only the GUI apps' tests, taskui's and viewer's, load something: on Linux, the pinned
-    driver and fonts of their env. taskui's get the pinned git too, on both systems.
+    driver and fonts of their env. taskui's get the pinned git too.
 
     Args:
         name: the package's name.
