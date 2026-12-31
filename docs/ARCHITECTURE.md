@@ -699,7 +699,7 @@ regenerate it, as for PyClaw.
 They are compared through norms and probe values against their reference data:
 
 - **Hydrodynamics:** Sod, Shu–Osher, Woodward–Colella blast, double Mach reflection,
-  Kelvin–Helmholtz, and the isentropic vortex for convergence.
+  Kelvin–Helmholtz, and the polynomial vortex for convergence.
 - **MHD:** Brio–Wu, Orszag–Tang, rotor, MHD blast, field loop, oblique linear waves in 3D.
 
 ### 7.6 The split gate
