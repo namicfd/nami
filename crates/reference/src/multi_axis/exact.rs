@@ -28,7 +28,10 @@
 //! systems, run once and held by no test. With SSP-RK3 the axes in turn fail the embedding, by
 //! round-off alone: its weights ⅓ and ⅔ do not give back the bits of an average that a sweep leaves
 //! unchanged. Here a control that never changes an average fails, and so does one that takes the
-//! axes in turn, but for donor cell in shallow water.
+//! axes in turn, but for donor cell in shallow water. `a_control_split_by_axis_fails_the_order`
+//! holds that for PLM with each limiter, SSP-RK2 and LLF in both systems. Every other flux and
+//! SSP-RK3 leave a lower ratio, measured once, as was donor cell for Euler with each flux. The
+//! nearest to its bound is minmod in shallow water, at 3.446 against 3.482.
 //!
 //! Known limits: donor cell for shallow water that takes the axes in turn passes every check, here
 //! and in [`checks`](super::checks). Its order is 1 either way, with finest ratios of 1.875 for LLF
@@ -97,7 +100,8 @@ pub fn vortex_checks(properties: &Properties) -> Box<[BoxCheck]> {
 /// `solver`, selects on the scheme `S`, and returns the failures, at most one per check.
 ///
 /// A run in the plane (x, y) that leaves a value that is not finite or a state that is not
-/// admissible is the one failure. In the plane (z, x) that is the order's failure.
+/// admissible is the one failure. In the plane (z, x) its failure, whose check is `Finite` or
+/// `Admissible`, takes the place of the order's, and the ceiling may fail beside it.
 #[must_use]
 pub fn check_euler_vortex<S: BoxScheme<System = Euler>>(
     row: &Row,

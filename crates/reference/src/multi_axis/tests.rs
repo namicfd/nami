@@ -469,7 +469,8 @@ fn least_errors_of_water() -> [(CellCount, f64); 3] {
 
 // Goal: the quadrature of the vortex's averages does not enter any error, so its ceilings and
 // orders judge the scheme. Method: in both systems, doubling the nodes moves the averages by less
-// than a thousandth of the error, on each grid, of the control with the least ceiling.
+// than a thousandth of the error, on each grid, of the control with the least ceiling. No control
+// has a smaller error on any grid (`every_vortex_control_passes_every_check_of_its_properties`).
 #[test]
 fn the_vortex_averages_converge_below_every_controls_error() {
     quadrature_is_below::<Euler, 5>(least_errors_of_gas());
@@ -477,8 +478,9 @@ fn the_vortex_averages_converge_below_every_controls_error() {
 }
 
 /// Asserts that the control `S` of `row` passes every check of it on the vortex, and that
-/// `ceiling`, if it has one, is what its errors give with the digits of `scale`.
-fn passes<S, const VARIABLES: usize>(row: &Row, ceiling: Option<f64>, scale: f64)
+/// `ceiling`, if it has one, is what its errors give with the digits of `scale`. Returns its error
+/// on each grid.
+fn passes<S, const VARIABLES: usize>(row: &Row, ceiling: Option<f64>, scale: f64) -> [f64; 3]
 where
     S: BoxScheme,
     S::System: Whirl<VARIABLES>,
@@ -493,34 +495,52 @@ where
         let measured = vortex_ceiling(&errors, scale);
         assert_eq!(recorded.to_bits(), measured.to_bits(), "{name}: {recorded}, not {measured}");
     }
+    errors.map(|(_, error)| error)
 }
 
-/// Asserts what [`passes`] does of the Euler control of the family `S` with the flux `F`, and
-/// returns 1, the rows it served.
-fn gas_passes<S: Family, F: gas::Solver>() -> u32 {
+/// Asserts and returns what [`passes`] does, for the Euler control of the family `S` with the flux
+/// `F`.
+fn gas_passes<S: Family, F: gas::Solver>() -> [f64; 3] {
     let row = gas_row::<S>(F::SOLVER);
     let ceiling = euler_ceiling(&row.properties, F::SOLVER);
-    passes::<GasControl<Sound<S, F>>, 5>(row, ceiling, 100.0);
-    1
+    passes::<GasControl<Sound<S, F>>, 5>(row, ceiling, 100.0)
 }
 
-/// Asserts what [`gas_passes`] does, for shallow water.
-fn water_passes<S: Family, F: water::Solver>() -> u32 {
+/// Asserts and returns what [`gas_passes`] does, for shallow water.
+fn water_passes<S: Family, F: water::Solver>() -> [f64; 3] {
     let row = water_row::<S>(F::SOLVER);
     let ceiling = water_ceiling(&row.properties, F::SOLVER);
-    passes::<WaterControl<Sound<S, F>>, 4>(row, ceiling, 1000.0);
-    1
+    passes::<WaterControl<Sound<S, F>>, 4>(row, ceiling, 1000.0)
+}
+
+/// The errors on the vortex of the controls of one family, on each grid.
+struct Errors {
+    /// Those of Euler with LLF, HLLE and HLLC.
+    gas: [[f64; 3]; 3],
+    /// Those of shallow water with LLF and HLLE.
+    water: [[f64; 3]; 2],
 }
 
 /// Asserts that every control of the family `S`, with each flux of each system, passes every check
-/// of its row on the vortex, and returns the rows they served.
-fn family_passes<S: Family>() -> u32 {
-    let gas =
-        gas_passes::<S, gas::Llf>() + gas_passes::<S, gas::Hlle>() + gas_passes::<S, gas::Hllc>();
-    let water = water_passes::<S, water::Llf>() + water_passes::<S, water::Hlle>();
-    assert_eq!(gas, 3, "a row for each flux of the gas");
-    assert_eq!(water, 2, "and for each flux of the water");
-    gas + water
+/// of its row on the vortex, and returns their errors.
+fn family_passes<S: Family>() -> Errors {
+    Errors {
+        gas: [
+            gas_passes::<S, gas::Llf>(),
+            gas_passes::<S, gas::Hlle>(),
+            gas_passes::<S, gas::Hllc>(),
+        ],
+        water: [water_passes::<S, water::Llf>(), water_passes::<S, water::Hlle>()],
+    }
+}
+
+/// Asserts that no control in `all` has a smaller error than `least` on any grid.
+fn none_is_below<'errors>(least: &[f64; 3], all: impl Iterator<Item = &'errors [f64; 3]>) {
+    assert!(least.is_sorted_by(|coarse, fine| coarse > fine), "the error falls");
+    for errors in all {
+        let above = errors.iter().zip(least).all(|(error, bound)| error >= bound);
+        assert!(above, "the errors {errors:?} are not all at least {least:?}");
+    }
 }
 
 // Goal: every check on the vortex that a row selects passes a correct scheme of it, so no order and
@@ -529,9 +549,11 @@ fn family_passes<S: Family>() -> u32 {
 // integrator, with each flux, against the vortex's checks of the row; and each ceiling against 1.5
 // times the control's largest error · N² over all three grids, rounded up, bitwise. The controls
 // share nothing and each is deterministic, so a thread per family changes the test's time alone.
+// And the control with the least ceiling, MC with SSP-RK3 and HLLC or HLLE, has the smallest error
+// on every grid, as `the_vortex_averages_converge_below_every_controls_error` takes it to have.
 #[test]
 fn every_vortex_control_passes_every_check_of_its_properties() {
-    let served: u32 = thread::scope(|scope| {
+    let families = thread::scope(|scope| {
         let running = [
             scope.spawn(family_passes::<Donor>),
             scope.spawn(family_passes::<Plm<Minmod, Rk2>>),
@@ -541,15 +563,17 @@ fn every_vortex_control_passes_every_check_of_its_properties() {
             scope.spawn(family_passes::<Plm<Central, Rk2>>),
             scope.spawn(family_passes::<Plm<Central, Rk3>>),
         ];
-        running
-            .into_iter()
-            .map(|family| family.join().unwrap_or_else(|failure| resume_unwind(failure)))
-            .sum()
+        running.map(|family| family.join().unwrap_or_else(|failure| resume_unwind(failure)))
     });
-    let several = [System::Euler, System::ShallowWater];
-    let rows: u32 =
-        TABLE.iter().filter(|row| several.contains(&row.properties.system)).map(|_| 1).sum();
-    assert_eq!(rows, served, "every row has its control");
+    let rows_of =
+        |system: System| TABLE.iter().filter(|row| row.properties.system == system).count();
+    let gases = || families.iter().flat_map(|family| &family.gas);
+    let waters = || families.iter().flat_map(|family| &family.water);
+    assert_eq!(rows_of(System::Euler), gases().count(), "every Euler row has its control");
+    assert_eq!(rows_of(System::ShallowWater), waters().count(), "and every row of the water");
+    let [.., most_accurate] = &families;
+    none_is_below(&most_accurate.gas[2], gases());
+    none_is_below(&most_accurate.water[1], waters());
 }
 
 /// PLM with the slope `L` and SSP-RK2.
@@ -573,11 +597,12 @@ fn split_fails<L: Slope>() {
 
 // Goal: a scheme that takes a full step along one axis after the other fails, though it passes
 // conservation and the embedding, and one that does so in the plane (z, x) alone fails there.
-// Method: van Leer and MC with SSP-RK2 and LLF, the flux with which the split scheme's order is the
-// nearest to the bound, in both systems; and donor cell, split in (z, x) only, whose error there is
-// not that in (x, y).
+// Method: minmod, van Leer and MC with SSP-RK2 and LLF, the integrator and the flux with which the
+// split scheme's order is the nearest to the bound, in both systems; and donor cell, split in
+// (z, x) only, whose error there is not that in (x, y).
 #[test]
 fn a_control_split_by_axis_fails_the_order() {
+    split_fails::<Minmod>();
     split_fails::<VanLeer>();
     split_fails::<Central>();
     let row = gas_row::<Donor>(GasSolver::Llf);

@@ -52,7 +52,7 @@ mod stepped;
 mod systems;
 #[cfg(test)]
 mod tests;
-mod vortex;
+pub(crate) mod vortex;
 
 use core::fmt;
 use core::marker::PhantomData;

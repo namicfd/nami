@@ -2284,6 +2284,8 @@ const _: () = assert!(ERROR_RATIO_FIRST_ORDER > 1.0, "2^(1 − δ) must be above
 mod tests {
     use core::cmp::Ordering;
     use core::f64::consts::LN_2;
+    use std::panic::resume_unwind;
+    use std::thread;
 
     use base::index::{CellCount, CellIndex};
 
@@ -2377,9 +2379,12 @@ mod tests {
         Flow, ISOLATED_SHOCKS, OUTFLOW_END_TIME, RESOLUTIONS, RiemannProblem, RiemannSolver,
         shock_errors,
     };
-    use crate::multi_axis::exact::{oblique_error, vortex_ceiling, vortex_errors};
+    use crate::multi_axis::exact::{
+        RESOLUTIONS as BOX_RESOLUTIONS, oblique_error, vortex_ceiling, vortex_errors,
+    };
     use crate::multi_axis::oblique::Oblique;
     use crate::multi_axis::plm::{Fluid, GasChoice, Recipe, Reconstruction, Sweep, WaterChoice};
+    use crate::multi_axis::vortex::Whirl;
     use crate::multi_axis::{Euler, ShallowWater};
     use crate::shallow_water::controls::{
         DonorCell as WaterCell, DoubleDissipation as WaterDoubled, Godunov as WaterGodunov,
@@ -5494,16 +5499,24 @@ mod tests {
     // Goal: each vortex ceiling is what ADR-20261215-2128 records: 1.5 times the largest error · N²
     // of `reference`'s own unsplit control with the row's limiter, Riemann solver and integrator,
     // rounded up to two decimals for Euler and three for shallow water, so a change to a control or
-    // a constant fails. Method: re-measure each control at N = 32 and 64. For van Leer and MC the
-    // largest is at N = 32, so the rounded value is the ceiling bitwise, and for minmod at N = 128,
-    // so it is below. The runs at N = 128 take eight times as long, and
-    // `every_vortex_control_passes_every_check_of_its_properties` of `crate::multi_axis` makes
-    // them: it compares every ceiling bitwise with the largest over all three grids.
+    // a constant fails. Method: re-measure each control and compare bitwise, on the grids that
+    // hold its largest: minmod's on all three, as it is at N = 128, and van Leer's and MC's at
+    // N = 32 and 64, as it is at N = 32.
+    // `every_vortex_control_passes_every_check_of_its_properties` of `crate::multi_axis`
+    // compares those over all three too. Each system has a thread, which changes the test's
+    // time alone.
     #[test]
     fn the_vortex_ceilings_match_their_controls() {
-        let gas = ERROR_CEILINGS_EULER_PLM.iter().filter_map(gas_vortex_differs);
-        let water = ERROR_CEILINGS_SHALLOW_WATER_PLM.iter().filter_map(water_vortex_differs);
-        let differing: Vec<String> = gas.chain(water).collect();
+        let differing: Vec<String> = thread::scope(|scope| {
+            let of_gas = scope.spawn(|| {
+                let rows = ERROR_CEILINGS_EULER_PLM.iter();
+                rows.filter_map(gas_vortex_differs).collect::<Vec<_>>()
+            });
+            let rows = ERROR_CEILINGS_SHALLOW_WATER_PLM.iter();
+            let water: Vec<_> = rows.filter_map(water_vortex_differs).collect();
+            let gas = of_gas.join().unwrap_or_else(|failure| resume_unwind(failure));
+            gas.into_iter().chain(water).collect()
+        });
         assert!(differing.is_empty(), "the recorded ceilings differ:\n{}", differing.join("\n"));
     }
 
@@ -5539,8 +5552,8 @@ mod tests {
         let row = plm_row(System::Euler, limiter, integrator, name);
         let plm = Some(Reconstruction { limiter: Some(limiter), integrator });
         let recipe = Recipe { plm, flux: GasChoice::Row(solver), sweep: Sweep::Together };
-        let errors = vortex_errors::<Euler, 5, 2>(row, recipe, [32, 64]);
-        vortex_differs(limiter, errors, vortex, 100).map(|measured| {
+        let measured = measured_vortex_ceiling::<Euler, 5>(row, recipe, 100.0);
+        (measured.to_bits() != vortex.to_bits()).then(|| {
             format!("Euler {limiter:?} {solver:?} {integrator:?}: {vortex}, not {measured}")
         })
     }
@@ -5556,30 +5569,33 @@ mod tests {
         let row = plm_row(System::ShallowWater, limiter, integrator, name);
         let plm = Some(Reconstruction { limiter: Some(limiter), integrator });
         let recipe = Recipe { plm, flux: WaterChoice::Row(solver), sweep: Sweep::Together };
-        let errors = vortex_errors::<ShallowWater, 4, 2>(row, recipe, [32, 64]);
-        vortex_differs(limiter, errors, vortex, 1000).map(|measured| {
+        let measured = measured_vortex_ceiling::<ShallowWater, 4>(row, recipe, 1000.0);
+        (measured.to_bits() != vortex.to_bits()).then(|| {
             format!("shallow water {limiter:?} {solver:?} {integrator:?}: {vortex}, not {measured}")
         })
     }
 
-    /// The ceiling that `errors`, those at N = 32 and 64, give with the digits of `scale`, if it
-    /// contradicts `recorded`: minmod's error · N² is the largest at N = 128, so its ceiling is
-    /// above that, and every other limiter's is the largest at N = 32, so it is that.
-    fn vortex_differs(
-        limiter: Limiter,
-        errors: [(CellCount, f64); 2],
-        recorded: f64,
-        scale: u32,
-    ) -> Option<f64> {
-        let measured = vortex_ceiling(&errors, f64::from(scale));
-        assert!(recorded > 0.0, "a ceiling is positive");
-        assert!(measured.is_finite(), "the errors are finite");
-        let holds = if limiter == Limiter::Minmod {
-            measured < recorded
+    /// The ceiling that the errors on the vortex of the PLM control `recipe` of `row` give, rounded
+    /// up to a multiple of 1/`scale`, from the grids that hold its largest error · N²: N = 128 is
+    /// left out but for minmod, as every other limiter's is at N = 32.
+    fn measured_vortex_ceiling<M, const VARIABLES: usize>(
+        row: &Row,
+        recipe: Recipe<M::Flux>,
+        scale: f64,
+    ) -> f64
+    where
+        M: Fluid<VARIABLES> + Whirl<VARIABLES>,
+    {
+        let limiter = recipe.plm.and_then(|plm| plm.limiter);
+        let measured = if limiter == Some(Limiter::Minmod) {
+            let errors = vortex_errors::<M, VARIABLES, 3>(row, recipe, BOX_RESOLUTIONS);
+            vortex_ceiling(&errors, scale)
         } else {
-            measured.to_bits() == recorded.to_bits()
+            vortex_ceiling(&vortex_errors::<M, VARIABLES, 2>(row, recipe, [32, 64]), scale)
         };
-        (!holds).then_some(measured)
+        assert!(limiter.is_some(), "a row of order 2 has a limiter");
+        assert!(measured.is_finite(), "the errors are finite");
+        measured
     }
 
     // Goal: the unsplit controls, from which the vortex's ceilings come, are anchored to theory
