@@ -653,7 +653,9 @@ impl Solution {
 ///   γp/ρ; and Newton's method finds the star pressure within 32 iterations;
 /// - the waves part from each other in `f64`, and after t = 0 the places in a fan tell its speeds
 ///   apart: velocities far above the sound speed, or a time so short that the waves have moved by
-///   no more than the rounding of their places, can break this.
+///   no more than the rounding of their places, can break this;
+/// - no cell holds a piece of the right rarefaction so narrow, below about 2⁻⁵¹, that its two ends
+///   round to one place when they are mirrored about the jump.
 #[must_use]
 pub fn exact_cell_averages(problem: Riemann, cells: CellCount, time: f64) -> [Box<[f64]>; 5] {
     let count = cells.value();
