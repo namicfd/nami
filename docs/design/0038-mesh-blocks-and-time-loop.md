@@ -55,10 +55,10 @@ ADR-0037 fixes the extension points, and this ADR fixes the structure they run o
 ## Enforcement
 
 - `alloc-guard`: the planned `alloc-after-init` test covers refinement and coarsening steps once
-  AMR exists. `alloc-guard` counts per thread today (ADR-0014), so it would miss an allocation in
-  a worker thread. Once the thread pool exists (M4, ADR-0039), the test must count allocations
-  on every thread. That changes what ADR-0014 says about its counters, so M4's plan amends
-  ADR-0014 when it does it.
+  AMR exists. `alloc-guard` counts per thread (ADR-0014), so a test of several threads (ADR-0039)
+  checks each of them: the function that every thread runs wraps that thread's own steps after
+  init in `assert_no_allocations`. `crates/mesh/tests/team_allocations.rs` does so for the
+  functions through which the threads meet. A thread whose steps are not wrapped is not checked.
 - A test over the crate graph (`xtask/tests/crate_graph.rs`, added by the M0 scaffold) checks that
   `kernels` depends only on `base` and `libm`. The compiler does not: a `no_std` crate can depend
   on a `std` crate.
