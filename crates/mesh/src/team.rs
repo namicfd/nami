@@ -928,7 +928,8 @@ mod tests {
 
     /// Goal: a member that takes its values late still gets those of its round.
     /// Method: member 1 takes the first round's value only after member 0 has put that of the
-    /// second into the same buffer. With one copy of the buffer it would get this one.
+    /// second into the same buffer. With one copy of the buffer, that would be all that is left to
+    /// take.
     #[test]
     fn a_late_taker_gets_the_values_of_its_round() {
         let run = Team::run::<_, Infallible, _>(2, ONE_BUFFER, |member| {

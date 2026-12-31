@@ -5,7 +5,8 @@
 //! each wraps its own rounds in `assert_no_allocations` (ADR-0038, Enforcement).
 //!
 //! It misses: what a member allocates in its first round, where the standard library of some
-//! systems creates a lock on its first use; and any thread that is not a member of the team.
+//! systems creates a lock on its first use; the closing wait, and what `Team::run` does after it;
+//! and any thread that is not a member of the team.
 
 use core::convert::Infallible;
 
