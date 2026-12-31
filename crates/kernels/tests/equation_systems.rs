@@ -2,7 +2,7 @@
 //! of the traits in `kernels::system` that ADR-20261225-0807 lists.
 //!
 //! A system joins by an implementation of [`Sampled`], which gives its parameters and states to
-//! check, and a line in the test.
+//! check, and a line in each of the two tests.
 //!
 //! **What this does not show.** These checks tie the functions of a system to each other. A mistake
 //! that all of them share passes:
@@ -55,6 +55,12 @@ trait Sampled: WaveSpeedBounds + AdmissibleStates {
 
     /// Admissible states to check, in the global frame.
     fn states() -> Vec<Self::Primitive>;
+
+    /// A few of [`Sampled::states`], for the test that also runs where the pairs of all of them
+    /// take too long. By default all of them: a system overrides it if it has many.
+    fn few_states() -> Vec<Self::Primitive> {
+        Self::states()
+    }
 
     /// States that are not admissible: a value at or below 0 where the system needs a positive one,
     /// and values that are not finite.
@@ -176,6 +182,23 @@ impl Sampled for Euler {
         states
     }
 
+    /// Each velocity once. The four that move have the least and the largest density and pressure
+    /// in all combinations. Beside the state at rest, one is slower and one faster than sound in
+    /// each direction. Between two of them are fans of two shocks, of two rarefactions and of one
+    /// of each, and, but for γ = 1.1, one that opens a vacuum.
+    fn few_states() -> Vec<EulerPrimitive> {
+        let [rest, slow_right, slow_left, fast_right, fast_left] = VELOCITIES;
+        [
+            (0.7, rest, 1.1),
+            (0.01, slow_right, 46.3),
+            (5.9, slow_left, 46.3),
+            (0.01, fast_right, 0.03),
+            (5.9, fast_left, 0.03),
+        ]
+        .map(|(density, velocity, pressure)| EulerPrimitive { density, velocity, pressure })
+        .to_vec()
+    }
+
     fn inadmissible_states() -> Vec<EulerPrimitive> {
         [
             (0.0, 0.1, 1.1),
@@ -246,6 +269,26 @@ impl Sampled for ShallowWater {
             }));
         }
         states
+    }
+
+    /// Each velocity once, and each depth with its bed. Beside the state at rest, one is slower and
+    /// one faster than the celerity in each direction. Between two of them are fans of two
+    /// shocks, of two rarefactions and of one of each, and one that opens a dry bed.
+    fn few_states() -> Vec<ShallowWaterPrimitive> {
+        let [rest, slow_right, slow_left, fast_right, fast_left] = VELOCITIES;
+        [
+            (0.9, rest, 0.0),
+            (5.3, slow_right, 0.1),
+            (5.3, slow_left, 0.1),
+            (0.003, fast_right, 0.7),
+            (1.7, fast_left, -0.3),
+        ]
+        .map(|(depth, [along_x, along_y, _], bed)| ShallowWaterPrimitive {
+            depth,
+            velocity: [along_x, along_y],
+            bed,
+        })
+        .to_vec()
     }
 
     fn inadmissible_states() -> Vec<ShallowWaterPrimitive> {
@@ -466,11 +509,28 @@ fn check_fans<S: Sampled>(states: &[S::Primitive], parameters: &S::Parameters, c
 }
 
 /// Runs every check on every state and all parameters of the system `S`.
+fn check_system<S: Sampled>() {
+    check_system_on::<S>(&S::states());
+}
+
+/// Runs every check on the few states and all parameters of the system `S`.
+fn check_system_on_few_states<S: Sampled>() {
+    let all: Vec<_> =
+        S::states().into_iter().map(|state| bits(&S::primitive_values(state))).collect();
+    let few = S::few_states();
+    for &state in &few {
+        let values = S::primitive_values(state);
+        assert!(all.contains(&bits(&values)), "{}: {values:?} is one of all the states", S::NAME);
+    }
+    check_system_on::<S>(&few);
+}
+
+/// Runs every check on each of the `states`, and on each pair of them, with all parameters of the
+/// system `S`.
 ///
 /// The checks of the flux and the signal speeds take the states and the parameters as those of an x
 /// face, whose frame is the global one. [`check_face_frame`] ties the other frames to it.
-fn check_system<S: Sampled>() {
-    let states = S::states();
+fn check_system_on<S: Sampled>(states: &[S::Primitive]) {
     assert!(states.len() > 1, "{}: there are states to check", S::NAME);
     assert!(!S::inadmissible_states().is_empty(), "{}: there are states to refuse", S::NAME);
     assert!(!S::DIRECTIONS.is_empty(), "{}: there is a direction to check", S::NAME);
@@ -479,15 +539,15 @@ fn check_system<S: Sampled>() {
     assert_eq!(bits(&zeros), vec![0; zeros.len()], "{}: `ZERO` is zero", S::NAME);
     for parameters in S::parameters() {
         let with = format!("{} with {:?}", S::NAME, S::parameter_values(parameters));
-        for &state in &states {
+        for &state in states {
             let case = format!("{with}, {:?}", S::primitive_values(state));
             check_conversions::<S>(state, &parameters, &case);
             check_face_frame::<S>(state, &parameters, &case);
             check_signal_range::<S>(state, &parameters, &case);
             check_equal_states::<S>(state, &parameters, &case);
         }
-        check_refusals::<S>(&states, &parameters, &with);
-        check_fans::<S>(&states, &parameters, &with);
+        check_refusals::<S>(states, &parameters, &with);
+        check_fans::<S>(states, &parameters, &with);
     }
 }
 
@@ -496,9 +556,25 @@ fn check_system<S: Sampled>() {
 // and faster than their waves and of both signs, most of which round. Each margin is derived where
 // it is used, and the module doc says what the checks cannot show.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "takes 18 min per seed on GitHub's runner, of the job's 45 for four seeds: the test \
+              on a few states runs the same checks"
+)]
 fn every_system_passes_the_checks_of_the_interface() {
     check_system::<Advection>();
     check_system::<Burgers>();
     check_system::<Euler>();
     check_system::<ShallowWater>();
+}
+
+// Goal: every check of the interface also runs where the test above is too slow to run.
+// Method: the same checks and parameters on a few of the same states. All pairs of states are
+// checked, so their number sets the time. The test asserts that they are among the states above.
+#[test]
+fn a_few_states_of_every_system_pass_the_checks_of_the_interface() {
+    check_system_on_few_states::<Advection>();
+    check_system_on_few_states::<Burgers>();
+    check_system_on_few_states::<Euler>();
+    check_system_on_few_states::<ShallowWater>();
 }
