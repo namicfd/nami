@@ -82,7 +82,7 @@
         "mesh::tree::tests::the_partition_is_contiguous_and_even_to_one_block",
         "mesh::tree::tests::a_block_that_does_not_divide_the_domain_is_refused"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m4-block-exchange",
