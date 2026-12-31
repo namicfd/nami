@@ -17,10 +17,10 @@
 //! overwritten two rounds later, after a wait that every reader has made.
 //!
 //! Members that meet with different calls are a bug in the program. Each buffer holds the number
-//! of the round that filled it and of the values it got, and maxima and sums have buffers of their
-//! own. So a member that would read values that nobody gave it in this round panics instead of
-//! reading those of an earlier one. Nothing detects a member that makes fewer waits than the
-//! others: they wait for it for ever.
+//! of the round that filled it and of the values it got, maxima and sums have buffers of their own,
+//! and an exchange checks that every member makes it at the same wait. So a member that would read
+//! values that nobody gave it in this round panics instead of reading those of an earlier one.
+//! Nothing detects a member that makes fewer waits than the others: they wait for it for ever.
 //!
 //! # Failures and panics
 //!
@@ -131,6 +131,8 @@ pub struct Team {
     maxima: Buffers,
     /// For each member, what it gives to a sum. Their rounds are the waits.
     limbs: Buffers,
+    /// For each member, the number of the exchange that it makes. Their rounds are the waits.
+    exchanges: Buffers,
     /// The buffers of [`Capacity::buffers`]. Their rounds are the exchanges.
     exchanged: Buffers,
 }
@@ -174,6 +176,7 @@ impl Team {
             mark: AtomicU64::new(UNMARKED),
             maxima: Buffers::new(&vec![capacity.maxima; waiting]),
             limbs: Buffers::new(&vec![capacity.limbs; waiting]),
+            exchanges: Buffers::new(&vec![CellCount::new(1); waiting]),
             exchanged: Buffers::new(capacity.buffers),
         }
     }
@@ -398,8 +401,14 @@ impl Member<'_> {
     ///
     /// [`Stopped`] if a member failed before this wait.
     pub fn exchange(&mut self) -> Result<Incoming<'_>, Stopped> {
+        let next = self.exchanges + 1;
+        self.contribute(&self.team.exchanges, iter::once(next));
         self.wait()?;
-        self.exchanges += 1;
+        for of_member in self.team.exchanges.of_round(self.waits) {
+            let is_same = of_member.words(self.waits, CellCount::new(1)).eq([next]);
+            assert!(is_same, "every member makes exchange {next} at the same wait");
+        }
+        self.exchanges = next;
         assert!(self.exchanges <= self.waits, "each exchange makes one wait");
         Ok(Incoming { team: self.team, round: self.exchanges })
     }
@@ -853,6 +862,26 @@ mod tests {
                 member.maximum(&mut [1.0])?;
             } else {
                 member.sum(&mut [1])?;
+            }
+            Ok(())
+        });
+        assert!(run.is_err(), "the assertion comes first");
+    }
+
+    /// Goal: an exchange that meets another call is refused, although the members make equally many
+    /// waits. Without the check their exchanges would no longer be numbered alike, and one could
+    /// take the values of another round.
+    /// Method: one member exchanges and then waits, where the other waits and then exchanges.
+    #[test]
+    #[should_panic(expected = "a buffer that is read was filled in the same round")]
+    fn an_exchange_that_meets_a_wait_is_refused() {
+        let run = Team::run::<_, Infallible, _>(2, ONE_BUFFER, |member| {
+            if member.share().member == 0 {
+                let _: Incoming<'_> = member.exchange()?;
+                member.wait()?;
+            } else {
+                member.wait()?;
+                let _: Incoming<'_> = member.exchange()?;
             }
             Ok(())
         });
