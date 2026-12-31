@@ -14,8 +14,8 @@
   a doc example links on Linux, as `bazel/c_tool.sh` names its `bash` by path and runs no `env`
 - Changed: 2026-12-25, #1283, ruled by the maintainer: Enforcement, rule 5, which wrappers the
   macOS gate runs (ADR-20261222-1807)
-- Changed: 2026-12-31, #1344, ruled by the maintainer: the Summary, points 1 and 5,
-  Enforcement, Consequences and Alternatives: the wrappers run on Linux only (ADR-20261231-1643)
+- Changed: 2026-12-31, #1344, ruled by the maintainer: the Summary, the Context,
+  point 5, Enforcement, Consequences and Alternatives: the wrappers run on Linux only (ADR-20261231-1643)
 
 ## Context
 

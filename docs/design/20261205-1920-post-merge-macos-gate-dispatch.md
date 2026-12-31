@@ -7,9 +7,9 @@
   `only: all` (the default) runs what the schedule runs.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: Amends and point 3 no longer name a deleted
   ADR
-- Changed: 2026-12-31, #1344, ruled by the maintainer: title, Summary, points 1 to
-  3, Enforcement and Consequences: the choice is `determinism`, for the determinism matrix with its
-  ARM job, as the macOS gate is gone (ADR-20261231-1643)
+- Changed: 2026-12-31, #1344, ruled by the maintainer: title, Summary, Context,
+  points 1 to 3, Enforcement, Consequences and Alternatives: the choice is `determinism`, for the
+  determinism matrix with its ARM job, as the macOS gate is gone (ADR-20261231-1643)
 
 ## Context
 

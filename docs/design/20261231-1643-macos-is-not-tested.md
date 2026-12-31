@@ -32,9 +32,9 @@ on a GitHub Linux ARM runner".
    dispatch. It builds with cargo, as `determinism (x86-64)` does, because Bazel's toolchains are
    pinned for Linux on x86_64 only.
 3. **Tests, lints and cargo deny run on Linux only.** Their macOS pins and branches go, and so do
-   the `cfg`s that left tests out on macOS. On another system Bazel refuses to build a test whose
-   data are pinned for Linux, and `bazel/hermetic.sh` refuses to run any. Nothing refuses the lints
-   there; they are unsupported.
+   the `cfg`s that left tests out on macOS, except where the tested code is itself compiled on
+   Linux only. On another system Bazel refuses to build a test whose data are pinned for Linux, and
+   `bazel/hermetic.sh` refuses to run any. Nothing refuses the lints there; they are unsupported.
 4. **nami still builds and runs on an Apple Silicon Mac.** What that needs stays: the
    `Darwin-arm64` branch of `bazel/bazel.sh` with its bazelisk and Bazel pins, the
    `aarch64-apple-darwin` Rust toolchains and the triple in `MODULE.bazel`'s `SUPPORTED_TRIPLES`,
