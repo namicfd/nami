@@ -481,7 +481,9 @@ finite-volume codes, and especially in agent-written ones.
   `release-checked` builds, fill new and scratch buffers with NaN, so that reading a cell that was
   never written trips the finite-state assertion. This is nami's version of TigerStyle's "buffer
   bleed" rule: an under-filled buffer is a silent wrong answer, and it can also break determinism.
-  `[planned:ghost-nan-fill]`
+  In those builds `Solver::stage` also sets every ghost cell of the state to NaN before it fills
+  any, and the test `a_ghost_fill_left_out_stops_the_stage` shows that a stage which leaves out the
+  fill of one face stops at an assertion on the state.
 - **Each boundary-condition type has its own reference.** In the literature, boundary conditions were
   where agents were weakest (ADR-0007). `[reference:periodic]`
   `[reference:translation-invariance]` `[reference:outflow]`
