@@ -234,7 +234,7 @@
         "solver::diagnostics::tests::the_total_is_the_exact_sum_rounded_once_times_the_volume",
         "solver::diagnostics::tests::the_total_does_not_depend_on_the_order_of_the_blocks"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m4-multi-axis",

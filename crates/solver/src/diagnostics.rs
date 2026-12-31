@@ -21,7 +21,7 @@
 use core::{fmt, mem};
 use std::io::{self, Write};
 
-use kernels::reduce::sum_compensated;
+use kernels::exact_sum::ExactSum;
 
 /// Opens a step's line, before the step number.
 const STEP_KEY: &str = "{\"step\":";
@@ -96,18 +96,28 @@ pub struct ErrorWriter<Sink> {
     line: Box<[u8]>,
 }
 
-/// Conservation total of one variable over one Cartesian block: the sum of its cell averages,
-/// times the cell volume that all its cells share.
+/// Adds the cell averages of one variable in one block to `sum`, exactly.
 ///
-/// The sum is compensated, as ADR-0005 asks for conservation totals. Never add the totals of
-/// several blocks with `+`: ADR-0039 combines them in an exact accumulator, so that the result
-/// does not depend on the order or placement of the blocks. M0 has one block.
-#[must_use]
-pub fn conservation_total(cell_averages: &[f64], cell_volume: f64) -> f64 {
+/// Give it every block of the domain, in any order: the sum does not depend on the order, nor on
+/// how the cells are cut into blocks (ADR-0039). Sums of separate groups of blocks combine with
+/// [`ExactSum::add_sum`], also exactly.
+pub fn block_add(sum: &mut ExactSum, cell_averages: &[f64]) {
     assert!(!cell_averages.is_empty(), "a block has at least one cell");
+    for &average in cell_averages {
+        sum.add_value(average);
+    }
+}
+
+/// Conservation total of one variable: the exact `sum` of its cell averages over all blocks,
+/// rounded once, times the cell volume that all cells share.
+///
+/// Never add the totals of several blocks with `+`, which rounds each one: add their cells to one
+/// sum with [`block_add`].
+#[must_use]
+pub fn conservation_total(sum: &ExactSum, cell_volume: f64) -> f64 {
     assert!(cell_volume.is_finite(), "the cell volume must be finite, not {cell_volume}");
     assert!(cell_volume > 0.0, "the cell volume must be positive, not {cell_volume}");
-    let total = sum_compensated(cell_averages) * cell_volume;
+    let total = sum.rounded() * cell_volume;
     assert!(total.is_finite(), "a conservation total must be finite; overflow is a bug");
     total
 }
@@ -318,10 +328,22 @@ mod tests {
     use core::str;
     use std::io::{Cursor, ErrorKind};
 
+    use kernels::exact_sum::ExactSum;
+    use kernels::reduce::sum_compensated;
+
     use super::{
-        ERROR_LINE_CAPACITY, ErrorWriter, FLOAT_TEXT_LENGTH_MAX, StepRecord, StepWriter,
+        ERROR_LINE_CAPACITY, ErrorWriter, FLOAT_TEXT_LENGTH_MAX, StepRecord, StepWriter, block_add,
         conservation_total, step_writer_names, write_step_line,
     };
+
+    /// The conservation total of the cells of `blocks`, added block by block in their order.
+    fn total_of(blocks: &[&[f64]], cell_volume: f64) -> f64 {
+        let mut sum = ExactSum::zero();
+        for block in blocks {
+            block_add(&mut sum, block);
+        }
+        conservation_total(&sum, cell_volume)
+    }
 
     /// Splits the bytes a writer wrote into lines, each with its newline.
     fn lines(bytes: &[u8]) -> Vec<&str> {
@@ -491,12 +513,60 @@ mod tests {
         assert_eq!(str::from_utf8(&storage), Ok(expected));
     }
 
-    // Goal: a total of one block is the compensated sum times the cell volume. Method: values
-    // whose plain sum loses the small terms.
+    // Goal: a total of one block keeps the small terms that a plain sum loses. Method: ones
+    // between large terms that cancel.
     #[test]
     fn a_conservation_total_is_compensated() {
-        let total = conservation_total(&[1.0, 1.0e100, 1.0, -1.0e100], 0.5);
+        let total = total_of(&[&[1.0, 1.0e100, 1.0, -1.0e100]], 0.5);
         assert_eq!(total.to_bits(), 1.0_f64.to_bits());
+    }
+
+    // Goal: a total is the exact sum of all cells, rounded once, times the cell volume, for one
+    // block and for several. Method: 1 + 2^-53 + 2^-106 lies just above the middle between 1 and
+    // the next number, 1 + 2^-52, and so rounds up. Rounding before the last term is added, as
+    // the compensated sum or a sum for each block does, leaves the middle, which rounds to 1.
+    #[test]
+    fn the_total_is_the_exact_sum_rounded_once_times_the_volume() {
+        let half = f64::EPSILON / 2.0;
+        let cells = [1.0, half, half * half];
+        assert_eq!(sum_compensated(&cells).to_bits(), 1.0_f64.to_bits(), "rounded more than once");
+        let [first, second, third] = cells;
+        let cuts: [&[&[f64]]; 4] = [
+            &[&cells],
+            &[&[first, second], &[third]],
+            &[&[first], &[second, third]],
+            &[&[first], &[second], &[third]],
+        ];
+        for blocks in cuts {
+            for volume in [1.0, 0.125, 0.1] {
+                let expected = (1.0 + f64::EPSILON) * volume;
+                let total = total_of(blocks, volume);
+                assert_eq!(total.to_bits(), expected.to_bits(), "{blocks:?} times {volume}");
+            }
+        }
+    }
+
+    // Goal: the blocks in any order give the same bits. Method: all orders of three blocks whose
+    // large terms cancel across blocks, so that adding the blocks' own totals with `+` gives 3 in
+    // one order and 0 in another, while the exact sum of the cells is 4.
+    #[test]
+    fn the_total_does_not_depend_on_the_order_of_the_blocks() {
+        let [first, second, third]: [&[f64]; 3] = [&[1.0e100, 1.0], &[-1.0e100, 0.0], &[2.0, 1.0]];
+        let [one, two, three] = [first, second, third].map(|block| total_of(&[block], 1.0));
+        assert_eq!(((one + two) + three).to_bits(), 3.0_f64.to_bits(), "the ones are lost");
+        assert_eq!(((one + three) + two).to_bits(), 0.0_f64.to_bits(), "all is lost");
+        let orders = [
+            [first, second, third],
+            [first, third, second],
+            [second, first, third],
+            [second, third, first],
+            [third, first, second],
+            [third, second, first],
+        ];
+        for blocks in orders {
+            let total = total_of(&blocks, 0.5);
+            assert_eq!(total.to_bits(), 2.0_f64.to_bits(), "{blocks:?}");
+        }
     }
 
     // Goal: a NaN total is a bug and stops the run (negative space).

@@ -88,6 +88,7 @@ use base::rows::{AxisExtent, RowPosition, VariableIndex};
 use kernels::advection::Advection;
 use kernels::burgers::Burgers;
 use kernels::euler::Euler;
+use kernels::exact_sum::ExactSum;
 use kernels::shallow_water::ShallowWater;
 use mesh::block::Block;
 use ndf::blocks::{BlockNumber, Key as BlockKey};
@@ -100,7 +101,7 @@ use crate::config::{
     Config, ConfigError, Declaration, Input, KIND_SCALARS, Key, Kind, OUTPUT_PATTERN, OutputKind,
     OutputTable, Reason, Reduction, STEP_INTERVAL, TIME_INTERVAL, alternatives, echo,
 };
-use crate::diagnostics::{ErrorWriter, StepRecord, StepWriter, conservation_total};
+use crate::diagnostics::{ErrorWriter, StepRecord, StepWriter, block_add, conservation_total};
 use crate::output::{
     self, Contents, FieldOutput, FieldWriter, Initialised, Output, Provenance, RESULTS_VERSION,
     Request, StateLayout, WriteError,
@@ -1858,6 +1859,20 @@ fn interior_gather(block: &Block<'_>, variable: VariableIndex, cells: &mut [f64]
     assert!(chunks.into_remainder().is_empty(), "the cells hold whole rows");
 }
 
+/// The volume of a cell of `solver`, which all cells of all its blocks share.
+fn cell_volume<P: Problem>(solver: &Solver<P>) -> f64 {
+    let mut volumes = solver.blocks().map(|(_, block)| {
+        let geometry = block.geometry();
+        geometry.row.spacing * geometry.along_y.spacing * geometry.along_z.spacing
+    });
+    let volume = volumes.next().expect("a solver holds a block");
+    assert!(volume > 0.0, "the cell volume is positive, not underflowed: {volume}");
+    for other in volumes {
+        assert_eq!(other.to_bits(), volume.to_bits(), "the cells of all blocks have one volume");
+    }
+    volume
+}
+
 /// Copies the interior cells of `variable` of `block` of `solver` into `cells`, in the order in
 /// which an output stores them and `Solver::restore` reads them back.
 fn state_gather<P: Problem>(
@@ -2135,19 +2150,17 @@ where
         if !scalars.iter().any(|output| due(output.step_interval)) {
             return Ok(());
         }
-        let mut blocks = solver.blocks();
-        let (_, block) = blocks.next().expect("a solver holds a block");
-        // Several blocks need ADR-0039's exact accumulator to add their totals.
-        assert!(blocks.next().is_none(), "M0 runs one block");
-        let geometry = block.geometry();
-        let volume = geometry.row.spacing * geometry.along_y.spacing * geometry.along_z.spacing;
-        assert!(volume > 0.0, "the cell volume is positive, not underflowed: {volume}");
+        let volume = cell_volume(solver);
         // #[gamma::skip(expr.decrement, reason = "far fewer variables than u32::MAX")]
         let variable_numbers = 0..u32::MAX;
         for (variable, total) in variable_numbers.map(VariableIndex::new).zip(&mut *totals) {
-            // #[gamma::skip(call_result.default, reason = "interior_gather returns nothing")]
-            interior_gather(&block, variable, cells);
-            *total = conservation_total(cells, volume);
+            let mut sum = ExactSum::zero();
+            for (_, block) in solver.blocks() {
+                // #[gamma::skip(call_result.default, reason = "interior_gather returns nothing")]
+                interior_gather(&block, variable, cells);
+                block_add(&mut sum, cells);
+            }
+            *total = conservation_total(&sum, volume);
         }
         let record = StepRecord {
             step: u64::from(steps),
