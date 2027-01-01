@@ -99,7 +99,8 @@ where
     assert!(!context.is_empty(), "a failure names its run");
     assert!(steps_most <= STEP_LIMIT, "a run takes at most STEP_LIMIT steps");
     // #[gamma::skip(expr.increment, range.exclusive_to_inclusive, reason = "steps_most ends it")]
-    for _ in 0..STEP_LIMIT {
+    let turns = 0..STEP_LIMIT;
+    for _ in turns {
         if scheme.time() >= time || scheme.steps() >= steps_most {
             // #[gamma::skip(loop.break_to_continue, reason = "the rest of the loop does nothing")]
             break;
