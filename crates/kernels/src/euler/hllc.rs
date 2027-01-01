@@ -68,6 +68,7 @@ impl RiemannSolver<Euler> for Hllc {
             "the right face state must be admissible",
         );
         let (speeds, bounded) = bounded_or_still(Euler::signal_speeds(left, right, parameters));
+        // #[gamma::skip(logical.and_remove_left, reason = "gamma runs a checked build")]
         if cfg!(debug_assertions) && !bounded {
             return CheckedFlux::REFUSED;
         }
@@ -76,6 +77,7 @@ impl RiemannSolver<Euler> for Hllc {
         // A checked build leaves what is not finite to the row's assertion, which names the cell
         // (`crate::riemann`, A flux that is not finite). The fan can overflow where the flux does
         // not, such as in the star density on the side that does not hold the face.
+        // #[gamma::skip(logical.and_remove_left, reason = "gamma runs a checked build")]
         if cfg!(debug_assertions) && !(flux.is_finite() & fan.is_representable()) {
             return CheckedFlux { flux, checks_pass: false };
         }
@@ -89,6 +91,7 @@ impl RiemannSolver<Euler> for Hllc {
             is_density(fan.right.star_density(fan.contact)),
             "the right star density must be positive and finite",
         );
+        // #[gamma::skip(bitwise.and_to_or, reason = "a checked build has stopped at a false one")]
         let checks_pass = fan.checks_pass(*parameters) & bounded & flux.is_finite();
         CheckedFlux { flux, checks_pass }
     }
@@ -153,7 +156,9 @@ impl Fan {
         debug_assert!(right.speed.is_finite(), "`Fan::new` takes a finite upper bound");
         let admissible_left = Euler::is_admissible(left.ahead, &parameters);
         let admissible_right = Euler::is_admissible(right.ahead, &parameters);
+        // #[gamma::skip(relational.le_to_lt, reason = "at a tie the star density is not finite")]
         let held_left = left.speed <= contact;
+        // #[gamma::skip(relational.le_to_lt, reason = "at a tie the star density is not finite")]
         let held_right = contact <= right.speed;
         let density_left = is_density(left.star_density(contact));
         let density_right = is_density(right.star_density(contact));
@@ -639,5 +644,77 @@ mod tests {
         for sides in seen_by_the_fan.into_iter().flat_map(on_either_side) {
             assert!(!Fan::new(speeds, sides).checks_pass(parameters), "{sides:?}");
         }
+    }
+
+    // Goal: a face whose fan has no finite bounds gets no flux in a checked build, but zero in its
+    // place (`CheckedFlux::REFUSED`). Method: two streams of density 1 and pressure 1 that collide
+    // at ±1000 at γ = 1.001, whose p̂ is too large for an `f64`. The fluxes of either state, and of
+    // a fan that stands still, are not zero.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_fan_without_bounds_gets_no_flux_in_a_checked_build() {
+        let parameters = EulerParameters::new(1.001);
+        let stream = |normal| state(1.0, [normal, 0.0, 0.0], 1.0);
+        let (left, right) = (stream(1000.0), stream(-1000.0));
+        assert!(Euler::signal_speeds(left, right, &parameters).is_unbounded(), "the bounds");
+        let face = Hllc::flux(left, right, &parameters);
+        assert!(!face.checks_pass, "the flag");
+        assert_eq!(bits(values(face.flux)), [0; 5], "no flux: {:?}", face.flux);
+    }
+
+    // Goal: a star density of 0 clears the flag, and the fan is not representable. Method: a gas of
+    // density 1 at rest, with the pressures 5 on the left and 1 on the right and the outer waves at
+    // 0 and 4. The left wave sweeps up no mass, so that S* = (1 − 5)/(0 − 4) = 1, inside the fan,
+    // ρ*_L = 0 and ρ*_R = 4/3. In the mirror image ρ*_R is 0.
+    #[test]
+    fn a_star_density_of_zero_clears_the_flag() {
+        let pressures = Pressures { left: 5.0, right: 1.0 };
+        let speeds = SignalSpeeds { lower: 0.0, upper: 4.0 };
+        assert!(!flag_at_rest(pressures, speeds), "the flag");
+        let gas = |pressure| state(1.0, [0.0; 3], pressure);
+        let sides = Sides { left: gas(pressures.left), right: gas(pressures.right) };
+        let image = SignalSpeeds { lower: -4.0, upper: 0.0 };
+        for fan in [Fan::new(speeds, sides), Fan::new(image, mirrored(sides))] {
+            assert_eq!(fan.contact.abs().to_bits(), f64::to_bits(1.0), "S* = {}", fan.contact);
+            assert!(!fan.is_representable(), "a star density of 0 is not representable");
+        }
+    }
+
+    /// 2 to the power of a normal number's `exponent`, from 0 to 1023.
+    fn power_of_two(exponent: u64) -> f64 {
+        assert!(exponent <= 1023, "2 to the power of {exponent} is too large for an `f64`");
+        f64::from_bits((1023 + exponent) << 52)
+    }
+
+    // Goal: where an outer wave stands still at the face, the flux is that of the state it moves
+    // into, `F_L` at `S_L = 0` and `F_R` at `S_R = 0`, and does not use the star state. In exact
+    // arithmetic the star flux is the same there, so the star energy is made too large for an
+    // `f64`. Method: γ = 3/2, by hand, every value exact, with the outer waves at 0 and 2⁴¹:
+    // - left: ρ = 2⁹⁰⁰, u = 2⁴⁰, faster than sound, and p = 2⁹⁷⁸; so m_L = −2⁹⁴⁰, E = 2⁹⁸⁰, and F_L
+    //   is ρu = 2⁹⁴⁰, ρu² + p = 5/4 · 2⁹⁸⁰ and u (E + p) = 5/4 · 2¹⁰²⁰;
+    // - right: ρ = 2⁹⁰⁰, u = 0 and p = 2⁹⁷⁸ + 2⁹⁸⁰ − 3 · 2⁹³⁵; so m_R = 2⁹⁴¹ and S* = 2⁻⁵;
+    // - then ρ*_L = 2⁹⁰⁰ · 2⁴⁵ = 2⁹⁴⁵ is finite, but E*_L is about 5/4 · 2¹⁰²⁵.
+    #[test]
+    fn an_outer_wave_that_stands_still_leaves_the_flux_of_its_state() {
+        let parameters = EulerParameters::new(1.5);
+        let (density, normal) = (power_of_two(900), power_of_two(40));
+        let pressure = power_of_two(978);
+        let pushed = pressure + (power_of_two(980) - 3.0 * power_of_two(935));
+        let sides = Sides {
+            left: state(density, [normal, 0.0, 0.0], pressure),
+            right: state(density, [0.0; 3], pushed),
+        };
+        let fan = Fan::new(SignalSpeeds { lower: 0.0, upper: power_of_two(41) }, sides);
+        assert_eq!(fan.contact.to_bits(), f64::to_bits(1.0 / 32.0), "S* = {}", fan.contact);
+        assert!(fan.checks_pass(parameters), "the checks");
+        let (mass, momentum) = (power_of_two(940), 1.25 * power_of_two(980));
+        let energy = 1.25 * power_of_two(1020);
+        let flux_left = bits(values(fan.flux(parameters)));
+        assert_eq!(flux_left, bits([mass, momentum, 0.0, 0.0, energy]), "the flux at S_L = 0");
+        let speeds = SignalSpeeds { lower: -power_of_two(41), upper: 0.0 };
+        let image = Fan::new(speeds, mirrored(sides));
+        assert!(image.checks_pass(parameters), "the checks of the mirror image");
+        let flux_right = bits(values(image.flux(parameters)));
+        assert_eq!(flux_right, bits([-mass, momentum, 0.0, 0.0, -energy]), "the flux at S_R = 0");
     }
 }

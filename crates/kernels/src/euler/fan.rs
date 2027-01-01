@@ -218,12 +218,15 @@ impl Collision {
             return 0.0;
         }
         // An infinite growth stands for every one that these bounds cannot limit.
+        // #[gamma::skip(relational.gt_to_ge, reason = "a positive number over 0 is infinite too")]
         let growth = if denominator > 0.0 { above(numerator / denominator) } else { f64::INFINITY };
         if !growth.is_finite() {
+            // #[gamma::skip(expr.decrement, expr.increment, reason = "∞ − 1 and ∞ + 1 are ∞")]
             return f64::INFINITY;
         }
         let logarithm = above(above(above(above(math::log1p(growth))) * gamma) / half);
         if logarithm > LOG_GROWTH_MAX {
+            // #[gamma::skip(expr.decrement, expr.increment, reason = "∞ − 1 and ∞ + 1 are ∞")]
             return f64::INFINITY;
         }
         above(above(math::expm1(logarithm)))
@@ -237,6 +240,7 @@ impl Collision {
             let ratio = above(self.low.pressure / self.high.pressure);
             debug_assert!(ratio > 0.0, "the pressures are positive");
             let excess_high = above(above(ratio * above(1.0 + excess_low)) - 1.0);
+            // #[gamma::skip(relational.gt_to_ge, reason = "at a tie both values are 0")]
             [excess_low, if excess_high > 0.0 { excess_high } else { 0.0 }]
         } else {
             // Both are 0, or the pressures are equal and the two are one number, with one bound.
@@ -266,6 +270,7 @@ pub(super) fn wave_bounds(
     } else if side_right.pressure < side_left.pressure {
         false
     } else {
+        // #[gamma::skip(relational.le_to_lt, reason = "equal sides give the same bits")]
         side_left.density <= side_right.density
     };
     let (excess_left, excess_right) = if left_lower {
@@ -289,7 +294,7 @@ pub(super) fn wave_bounds(
 
 #[cfg(test)]
 mod tests {
-    use super::{above, below, wave_bounds};
+    use super::{Collision, LOG_GROWTH_MAX, Side, above, below, wave_bounds};
     use crate::euler::hllc::Hllc;
     use crate::euler::{Euler, EulerParameters, EulerPrimitive};
     use crate::math;
@@ -566,5 +571,155 @@ mod tests {
         let SignalSpeeds { lower, upper } = wave_bounds(left, right, EulerParameters::new(1.001));
         assert!(lower.is_finite(), "the lower bound just inside is finite: {lower:e}");
         assert!(upper.is_finite(), "the upper bound just inside is finite: {upper:e}");
+    }
+
+    /// The distance of a wave from the velocity of the state it moves into.
+    #[derive(Clone, Copy, Debug)]
+    struct Distance {
+        /// The bound on it that the module gives.
+        bound: f64,
+        /// The square of the exact distance, by hand. It is exact where the root rounds.
+        square: f64,
+    }
+
+    /// Asserts that the bound is at least the exact distance, and more by at most 2 · 10⁻¹⁴ of it.
+    fn assert_bounds(distance: Distance, name: &str) {
+        let Distance { bound, square } = distance;
+        assert!(bound > 0.0, "{name}: {distance:?} is positive");
+        assert!(bound * bound >= square, "{name}: {distance:?} holds the wave");
+        assert!(bound * bound <= square * (1.0 + 4.0e-14), "{name}: {distance:?} is tight");
+    }
+
+    // Goal: the bounds hold p̂'s exact wave speeds between two different pressures, where p̂ is
+    // above both, and they are tight. Method: γ = 3/2, so that z = 1/6 and p̂ = (N/D)⁶, with h =
+    // 1/4, by hand. The gas A has p = 1 and ρ = 3/2, so c = 1, and the gas B has p = 64 = 2⁶ and ρ
+    // = 24, so c = 2. Then D = 1 + 2/2 = 2 and N = 1 + 2 + w/4. The square of a wave's distance is
+    // c² (1 + 5/6 (p̂/p − 1)).
+    // - w = 20: N/D = 4 and p̂ = 4096, so the squares are 1 + 5/6 · 4095 = 3413.5 and 4 (1 + 5/6 ·
+    //   63) = 214.
+    // - w = 5: N/D = 17/8, so p̂/p_A = (17/8)⁶ = 24137569/2¹⁸ and p̂/p_B = (17/16)⁶ = 24137569/2²⁴,
+    //   which is above 1 by less than 1.
+    #[test]
+    fn the_bounds_hold_a_pressure_above_both_of_two_different_ones() {
+        let parameters = EulerParameters::new(1.5);
+        let sixth_power = 24_137_569.0;
+        let cases =
+            [(20.0, [4096.0, 64.0]), (5.0, [sixth_power / 262_144.0, sixth_power / 16_777_216.0])];
+        for (closing, [ratio_low, ratio_high]) in cases {
+            let square_low = 1.0 + 5.0 * (ratio_low - 1.0) / 6.0;
+            let square_high = 4.0 * (1.0 + 5.0 * (ratio_high - 1.0) / 6.0);
+            let low = state([1.5, 0.0, 1.0]);
+            let high = |normal| state([24.0, normal, 64.0]);
+            let speeds = wave_bounds(low, high(-closing), parameters);
+            assert_bounds(Distance { bound: -speeds.lower, square: square_low }, "A on the left");
+            assert_bounds(
+                Distance { bound: speeds.upper + closing, square: square_high },
+                "B on the right",
+            );
+            let image = wave_bounds(high(closing), low, parameters);
+            assert_bounds(
+                Distance { bound: closing - image.lower, square: square_high },
+                "B on the left",
+            );
+            assert_bounds(Distance { bound: image.upper, square: square_low }, "A on the right");
+        }
+    }
+
+    // Goal: the bounds hold where the ratio of the pressures is the smallest positive `f64`, whose
+    // lower bound is 0, which has no logarithm. Method: γ = 3/2 and two gases at rest with c = 1
+    // and the pressures 2⁻¹⁰⁰⁰ and 2⁷⁴. By hand, N = 2 and D = 1 + 2⁻¹⁷⁹, so p̂/p_A is 2⁶ to
+    // rounding. The square of A's distance is 1 + 5/6 · 63 = 53.5, and B's wave is a rarefaction
+    // that moves at c = 1.
+    #[test]
+    fn the_bounds_hold_at_the_smallest_ratio_of_the_pressures() {
+        let (pressure_low, pressure_high) = (f64::from_bits(23 << 52), f64::from_bits(1097 << 52));
+        let ratio = pressure_low / pressure_high;
+        assert_eq!(ratio.to_bits(), 1, "the ratio is the smallest positive number");
+        let low = state([1.5 * pressure_low, 0.0, pressure_low]);
+        let high = state([1.5 * pressure_high, 0.0, pressure_high]);
+        let speeds = wave_bounds(low, high, EulerParameters::new(1.5));
+        assert_bounds(Distance { bound: -speeds.lower, square: 53.5 }, "A's wave");
+        assert_bounds(Distance { bound: speeds.upper, square: 1.0 }, "B's wave");
+    }
+
+    // Goal: where p̂ is at most both pressures, each outer wave is bounded by the bound on its own
+    // side's sound speed, with no margin for a shock. Method: γ = 3/2 and gases that separate, so
+    // that N/D is below the (γ − 1)/(2γ)-th power of both pressures:
+    // - at w = −1, with pressures that are neighbouring `f64`s, and with equal ones;
+    // - at w = −10⁻¹⁷ and equal pressures, with sound speeds of 3 and 3/1024. There the rounding
+    //   error of N is about 2 · 10⁻¹⁷ c_B, against w/4. It is below that only if the denser gas is
+    //   taken for B, which gives the tighter bound.
+    #[test]
+    fn gases_that_separate_have_waves_at_the_speed_of_sound() {
+        let parameters = EulerParameters::new(1.5);
+        let cases = [
+            [[1.0, 0.0, 6.0], [1.0, 1.0, f64::next_up(6.0)]],
+            [[1.0, 0.0, 6.0], [1.0, 1.0, 6.0]],
+            [[1.0, 0.0, 6.0], [1_048_576.0, 1.0e-17, 6.0]],
+        ];
+        for sides in cases {
+            let [left, right] = sides.map(state);
+            let sound_left = Side::new(left, parameters).sound_upper;
+            let sound_right = Side::new(right, parameters).sound_upper;
+            let speeds = wave_bounds(left, right, parameters);
+            let [[_, normal_left, _], [_, normal_right, _]] = sides;
+            let lower = below(normal_left - sound_left);
+            let upper = above(normal_right + sound_right);
+            assert_eq!(speeds.lower.to_bits(), lower.to_bits(), "{sides:?}: the left wave");
+            assert_eq!(speeds.upper.to_bits(), upper.to_bits(), "{sides:?}: the right wave");
+        }
+    }
+
+    // Goal: an upper bound of 0 on N is enough to say that p̂ is not above `p_A`. Method: γ = 3/2,
+    // and bounds chosen so that N's comes out as 0, in units of the smallest `f64`: `c_B e` is 0
+    // and steps to 1, w/4 is −3 and steps to −2, and their sum −1 steps to 0. No two states are
+    // known that give it, so the sides are built by hand.
+    #[test]
+    fn a_numerator_of_zero_gives_no_excess() {
+        let smallest = f64::from_bits(1);
+        let side =
+            Side { normal: 0.0, density: 1.0, pressure: 1.0, sound_lower: 1.0, sound_upper: 0.0 };
+        let collision = Collision { low: side, high: side, closing: -12.0 * smallest };
+        let excess = collision.excess_low(EulerParameters::new(1.5));
+        assert!(excess.abs() <= 0.0, "the excess is 0, not {excess:e}");
+    }
+
+    // Goal: the bounds are finite where ln(p̂/p) comes out as `LOG_GROWTH_MAX` itself, the largest
+    // for which they are computed, and unbounded just above. Method: γ = 3/2, and two gases with c
+    // = 3 that collide at the speed found by bisection to be the largest with finite bounds. The
+    // excess shows that the logarithm is the limit there.
+    #[test]
+    fn the_largest_logarithm_still_has_finite_bounds() {
+        let parameters = EulerParameters::new(1.5);
+        let (fastest, resting) = (5.004_290_584_309_282e52, state([1.0, 0.0, 6.0]));
+        let side = Side::new(resting, parameters);
+        let collision = Collision { low: side, high: side, closing: above(fastest) };
+        let largest = above(above(math::expm1(LOG_GROWTH_MAX)));
+        let excess = collision.excess_low(parameters);
+        assert_eq!(excess.to_bits(), largest.to_bits(), "the logarithm is at the limit");
+        let speeds = wave_bounds(state([1.0, fastest, 6.0]), resting, parameters);
+        assert!(speeds.lower.is_finite() & speeds.upper.is_finite(), "at the limit: {speeds:?}");
+        let faster = state([1.0, fastest.next_up(), 6.0]);
+        let beyond = wave_bounds(faster, resting, parameters);
+        assert!(beyond.is_unbounded(), "one step faster: {beyond:?}");
+    }
+
+    // Goal: where one wave alone has no finite bound, both bounds are the unbounded ones. Method:
+    // γ = 3/2, and on the left a gas whose squared sound speed is one step below the largest `f64`.
+    // The gas on the right has the higher pressure and a sound speed of about 1.2. It moves away at
+    // a speed of 2, at which p̂ is below both pressures, so its wave has a finite bound. And the
+    // mirror image.
+    #[test]
+    fn one_wave_without_a_finite_bound_leaves_the_fan_unbounded() {
+        let parameters = EulerParameters::new(1.5);
+        let tiny = 1.0 / 1024.0;
+        let light = state([tiny, 0.0, tiny * (f64::MAX / 1.5).next_down()]);
+        let dense = |normal| state([1.0e306, normal, 1.0e306]);
+        assert!(Side::new(light, parameters).sound_upper.is_infinite(), "the light gas");
+        assert!(Side::new(dense(2.0), parameters).sound_upper < 2.0, "the dense gas");
+        let speeds = wave_bounds(light, dense(2.0), parameters);
+        assert!(speeds.is_unbounded(), "the light gas on the left: {speeds:?}");
+        let image = wave_bounds(dense(-2.0), light, parameters);
+        assert!(image.is_unbounded(), "the light gas on the right: {image:?}");
     }
 }
