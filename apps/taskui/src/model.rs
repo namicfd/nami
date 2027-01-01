@@ -1082,13 +1082,24 @@ mod tests {
             let spoiled = text.replacen(&from, &format!("\"no-{key}\": "), 1);
             from_json(&spoiled).expect_err("a key is missing").to_string()
         };
-        for key in ["name", "id", "title", "section", "kind", "holder", "claimed_at", "age", "tip"]
-        {
+        for key in [
+            "name",
+            "id",
+            "title",
+            "section",
+            "kind",
+            "holder",
+            "session",
+            "claimed_at",
+            "age",
+            "tip",
+        ] {
             assert_eq!(refused(key), format!("`{key}` is not a string"));
         }
         for key in ["tasks", "depends_on", "owner_paths", "acceptance", "waiting", "can_stack_on"] {
             assert_eq!(refused(key), format!("`{key}` is not an array"));
         }
+        assert_eq!(refused("active"), "`active` is not a boolean");
         assert_eq!(refused("state"), "a task has no `state`");
     }
 }

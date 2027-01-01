@@ -346,7 +346,8 @@ fn heading_text(lane: &ChartLane, folded: u32) -> String {
 fn status_line(text: String, size: WindowSize) -> Option<Element> {
     assert!(!text.is_empty(), "a status line says something");
     let above = size.height.checked_sub(STATUS_HEIGHT)?;
-    let top = i16::try_from(above).expect("the line begins in the window");
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "WINDOW_SIDE_MAX fits an i16")]
+    let top = i16::try_from(above).ok()?;
     let area = Area { left: 0, top, width: size.width, height: STATUS_HEIGHT };
     let shown = Element { identifier: STATUS.to_owned(), kind: Kind::Status, text, area };
     (size.width > 0).then_some(shown)
@@ -437,7 +438,8 @@ impl Viewport {
             let begin = first.max(0);
             let extent = end.min(side.into()) - begin;
             let length = u16::try_from(extent).ok().filter(|&pixels| pixels > 0)?;
-            Some((i16::try_from(begin).expect("the part begins in the window"), length))
+            // #[gamma::skip(try.propagate_to_unwrap, reason = "WINDOW_SIDE_MAX fits an i16")]
+            Some((i16::try_from(begin).ok()?, length))
         };
         let (left, width) = part(across, self.size.width)?;
         let (top, height) = part(down, self.size.height)?;
