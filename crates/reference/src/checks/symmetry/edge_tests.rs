@@ -183,18 +183,20 @@ fn failure_of<S: Scheme>(check: Check) -> Failure {
     failure
 }
 
-/// Asserts that a NaN in the runs that `C` picks fails `check` as finite first, and a step too many
-/// there fails it as itself, each in the run `run` names.
-fn assert_second_run_is_judged<C: Choice>(check: Check, run: &str) {
-    assert!(!run.is_empty(), "a failure names its run");
+/// Asserts that a NaN in the runs that `C` picks fails `check` as finite first, in the run that
+/// `picked` names, and that a step too many there fails it as itself, in the run that `judged`
+/// names.
+fn assert_second_run_is_judged<C: Choice>(check: Check, picked: &str, judged: &str) {
+    assert!(!picked.is_empty(), "a failure names its run");
+    assert!(!judged.is_empty(), "a failure names its run");
     let nan = failure_of::<Altered<C, Averages>>(check);
     assert_eq!(nan.check, Check::Finite, "{check}: a NaN fails finite first: {nan}");
-    let found = nan.message.contains(&format!("in {check} at t = 0.0625"));
-    assert!(found, "the run is {check}'s: {nan}");
+    let start = format!("{picked}, in {check} at t = 0.0625: ");
+    assert!(nan.message.starts_with(&start), "the line starts with {start}: {nan}");
     let count = failure_of::<Altered<C, Count>>(check);
     assert_eq!(count.check, check, "a step too many fails {check} as itself: {count}");
     // Each step is 0.45/32, so a run to 1/16 takes ⌈2/0.45⌉ = 5.
-    assert_eq!(count.message, format!("{run}: 6 steps against 5"), "{check} compares the steps");
+    assert_eq!(count.message, format!("{judged}: 6 steps against 5"), "{check} compares the steps");
 }
 
 // Goal: determinism judges the second of its two runs as it does the first: a value that is not
@@ -204,7 +206,7 @@ fn assert_second_run_is_judged<C: Choice>(check: Check, run: &str) {
 #[test]
 fn a_wrong_second_run_fails_determinism() {
     let run = "step, N = 32, a = 1, along x";
-    assert_second_run_is_judged::<Second>(Check::Determinism, run);
+    assert_second_run_is_judged::<Second>(Check::Determinism, run, run);
     let bound = failure_of::<Altered<Second, Bound>>(Check::Determinism);
     assert_eq!(bound.check, Check::Determinism, "another bound fails determinism: {bound}");
     let expected = format!("{run}: the wave-speed bounds of two runs differ, 1e0 and 2e0");
@@ -216,14 +218,16 @@ fn a_wrong_second_run_fails_determinism() {
 // is not.
 #[test]
 fn a_wrong_mirrored_run_fails_mirror_symmetry() {
-    assert_second_run_is_judged::<Leftward>(Check::MirrorSymmetry, "step, N = 32, a = 1, along x");
+    let (picked, judged) = ("step, N = 32, a = -1, along x", "step, N = 32, a = 1, along x");
+    assert_second_run_is_judged::<Leftward>(Check::MirrorSymmetry, picked, judged);
 }
 
 // Goal: rotation judges the turned run (symmetry and determinism tier). Method: upwind that is
 // altered along y alone.
 #[test]
 fn a_wrong_turned_run_fails_rotation() {
-    assert_second_run_is_judged::<AlongY>(Check::Rotation, "step, N = 32, a = 1, along y");
+    let run = "step, N = 32, a = 1, along y";
+    assert_second_run_is_judged::<AlongY>(Check::Rotation, run, run);
 }
 
 // Goal: translation invariance judges the run from the moved data (symmetry and determinism tier).
@@ -232,7 +236,7 @@ fn a_wrong_turned_run_fails_rotation() {
 #[test]
 fn a_wrong_moved_run_fails_translation_invariance() {
     let run = "step, N = 32, a = 1, along x";
-    assert_second_run_is_judged::<Moved>(Check::TranslationInvariance, run);
+    assert_second_run_is_judged::<Moved>(Check::TranslationInvariance, run, run);
 }
 
 // Goal: each bitwise check reports a first run that is not finite as finite first, not as a panic
