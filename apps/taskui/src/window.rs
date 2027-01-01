@@ -127,11 +127,19 @@ mod tests {
     use std::os::fd::AsRawFd as _;
     use std::os::unix::net::UnixListener;
     use std::path::PathBuf;
+    use std::sync::Arc;
     use std::{env, process};
 
-    use gpui::GraphicalEnvironment;
+    use anyhow::bail;
+    use gpui::{
+        Decorations, GraphicalEnvironment, HeadlessAppContext, NoopTextSystem, TestAppContext,
+        WindowAppearance, WindowHandle,
+    };
 
-    use super::check;
+    use super::{check, open};
+    use crate::app::{Theme, testing};
+    use crate::live::Source;
+    use crate::view::BoardView;
 
     // Goal: a display is accepted only if something answers on its socket, whose name is absolute
     // or lies in the runtime directory, and a refusal says what is missing, so that gpui does not
@@ -169,5 +177,61 @@ mod tests {
         }
         drop(listener);
         fs::remove_dir_all(&directory).expect("the test's directory is removed");
+    }
+
+    /// A source that no test here reads from.
+    fn unread() -> Source {
+        Source::File(PathBuf::from("/nonexistent/board.json"))
+    }
+
+    /// The theme of the state that `window` shows.
+    fn theme(window: WindowHandle<BoardView>, context: &mut TestAppContext) -> Theme {
+        let read =
+            window.update(context, |view, _, _| view.state().map(|state| state.view().theme));
+        read.expect("the window is open").expect("a live view has a state")
+    }
+
+    // Goal: the window opens at the size that a state is laid out for, in the desktop's theme, and
+    // takes that theme again when the desktop says that its appearance has changed. Method: gpui's
+    // test platform holds the window, whose desktop is light, while the state starts dark. Its
+    // public calls cannot change that appearance, but a change of the decorations tells the window
+    // the same news; before it, the view is made dark. gpui also reports the appearance once by
+    // itself after it has opened the window, so the first theme is read before that.
+    #[test]
+    fn the_window_opens_at_its_size_and_follows_the_desktop() {
+        let mut context = TestAppContext::single();
+        let start = testing::state();
+        assert_eq!(start.view().theme, Theme::Dark, "the state starts dark");
+        let (window, first) = context.update(|app| {
+            let opened = open(start, unread(), app).expect("the window opens");
+            let view = opened.read(app).expect("the window is open");
+            (opened, view.state().map(|state| state.view().theme))
+        });
+        assert_eq!(first, Some(Theme::Light), "the desktop's theme, before gpui reports it");
+        let content = window.update(&mut context, |_, opened, _| opened.viewport_size());
+        let full = content.map(|area| (f32::from(area.width), f32::from(area.height)));
+        assert_eq!(full.expect("the window is open"), (1280.0, 800.0), "a state's window");
+
+        let darkened = window
+            .update(&mut context, |view, _, updates| view.follow(WindowAppearance::Dark, updates));
+        assert!(darkened.is_ok(), "the window is open");
+        assert_eq!(theme(window, &mut context), Theme::Dark, "made dark");
+        context.simulate_window_decorations_change(window.into(), Decorations::Server);
+        context.run_until_parked();
+        assert_eq!(theme(window, &mut context), Theme::Light, "the desktop's theme again");
+    }
+
+    // Goal: a window that gpui cannot make is an error that says so, with gpui's reason. Method: a
+    // headless app whose renderer cannot be made.
+    #[test]
+    fn a_window_that_cannot_open_is_an_error() {
+        let mut headless = HeadlessAppContext::with_platform(
+            Arc::new(NoopTextSystem::new()),
+            Arc::new(()),
+            || bail!("no driver"),
+        );
+        let opened = headless.update(|app| open(testing::state(), unread(), app));
+        let error = opened.expect_err("there is no renderer");
+        assert_eq!(format!("{error:#}"), "open a window: no driver");
     }
 }

@@ -252,4 +252,21 @@ mod tests {
             assert_eq!(given(refused), Err(USAGE.to_owned()), "{refused:?}");
         }
     }
+
+    // Goal: an option in the place of the script is refused, whatever its name, since the script
+    // was forgotten, and not run as a file of that name.
+    #[test]
+    fn an_option_is_no_script() {
+        let words = ["taskui", "script", "--steps", "--out", "out"];
+        assert_eq!(command(words.map(str::to_owned).into_iter()), Err(USAGE.to_owned()));
+    }
+
+    // Goal: a run without arguments prints the usage of every command, `taskui <png>` first, each
+    // on a line of its own.
+    #[test]
+    fn no_argument_gives_every_usage() {
+        let usage = command(["taskui".to_owned()].into_iter()).expect_err("no command");
+        let first = "usage: taskui <png>: renders the fixed board to that PNG file";
+        assert_eq!(usage, format!("{first}\n{USAGE}"), "a line, then the others");
+    }
 }
