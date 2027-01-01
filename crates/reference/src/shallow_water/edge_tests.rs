@@ -20,9 +20,11 @@ fn slices(rows: &[Box<[f64]>; 4]) -> [&[f64]; 4] {
     rows.each_ref().map(|row| &**row)
 }
 
-/// Water of the depth, the normal velocity and the transverse velocity given.
-fn water(depth: f64, normal: f64, transverse: f64) -> State {
-    State { depth, velocity: [normal, transverse] }
+/// Water of the depth and the velocity given, its normal component first.
+fn water(depth: f64, velocity: [f64; 2]) -> State {
+    assert!(depth > 0.0, "every problem has water on both sides");
+    assert!(velocity.iter().all(|part| part.abs() <= 5.0), "the plan's fastest water has |u| = 5");
+    State { depth, velocity }
 }
 
 // Goal: the problems are those of the M3 plan (The references), with the names that an `ERROR`
@@ -30,13 +32,13 @@ fn water(depth: f64, normal: f64, transverse: f64) -> State {
 // which names the problems.
 #[test]
 fn the_problems_are_those_of_the_plan() {
-    let (deep, shallow) = (water(1.0, 0.0, 0.0), water(0.7, 0.0, 0.0));
+    let (deep, shallow) = (water(1.0, [0.0, 0.0]), water(0.7, [0.0, 0.0]));
     let expected = [
         ("dam break", 0.1_f64, deep, shallow, 0.5),
-        ("near-dry bore", 0.08, water(0.001, 0.0, 0.0), deep, 0.6),
-        ("two shocks", 0.1, water(1.0, 3.0, 0.0), water(0.5, 0.0, 0.0), 0.4),
-        ("two rarefactions", 0.05, water(1.0, -5.0, 0.0), water(1.0, 5.0, 0.0), 0.5),
-        ("sheared dam break", 0.1, water(1.0, 0.0, 0.5), water(0.7, 0.0, -0.25), 0.5),
+        ("near-dry bore", 0.08, water(0.001, [0.0, 0.0]), deep, 0.6),
+        ("two shocks", 0.1, water(1.0, [3.0, 0.0]), water(0.5, [0.0, 0.0]), 0.4),
+        ("two rarefactions", 0.05, water(1.0, [-5.0, 0.0]), water(1.0, [5.0, 0.0]), 0.5),
+        ("sheared dam break", 0.1, water(1.0, [0.0, 0.5]), water(0.7, [0.0, -0.25]), 0.5),
     ];
     assert_eq!(RiemannProblem::ALL.len(), expected.len(), "every problem is in the table");
     for (problem, (label, end_time, left, right, origin)) in
@@ -51,8 +53,9 @@ fn the_problems_are_those_of_the_plan() {
 }
 
 // Goal: the cases of the generic checks are the problems and the periodic dam break, each to its
-// end time (`super::cases`). Method: their labels and end times, in order: the plan's, and for the
-// periodic one that of the sheared dam break, whose states it has.
+// end time at N = 32, 64 and 128 (`super::cases`). Method: their labels, end times and cells, in
+// order: the plan's times, and for the periodic one that of the sheared dam break, whose states it
+// has.
 #[test]
 fn the_cases_are_the_problems_and_the_periodic_dam_break() {
     let found: Vec<(&str, u64)> =
@@ -66,6 +69,10 @@ fn the_cases_are_the_problems_and_the_periodic_dam_break() {
         ("periodic dam break", 0.1),
     ];
     assert_eq!(found, expected.map(|(label, time)| (label, time.to_bits())), "label and end time");
+    for case in &cases() {
+        let cells: Vec<u32> = case.initials().iter().map(|own| own.cells().value()).collect();
+        assert_eq!(cells, [32, 64, 128], "the grids of the {}", case.label());
+    }
 }
 
 // Goal: the outflow runs are the dam break and then its mirror image, each to t = ¼, under the
@@ -247,6 +254,7 @@ fn the_window_round_a_shock_has_the_nearest_edges() {
 /// hu, N times the integral that puts the shock `shifts` cells from its place, and 0 elsewhere.
 fn integrals_shifted_by(problem: RiemannProblem, shifts: [f64; 2], cells: u32) -> [Box<[f64]>; 4] {
     assert!(cells.is_multiple_of(32), "a 32nd is a cell edge");
+    assert!(shifts.iter().all(|shift| shift.abs() <= 1.0), "a shift is at most a cell");
     let window = ShockWindow::new(problem);
     let (behind, ahead) = (window.behind.conserved(), window.ahead.conserved());
     let (from, until) = (f64::from(window.first) / 32.0, f64::from(window.last) / 32.0);
