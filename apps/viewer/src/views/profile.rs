@@ -207,7 +207,7 @@ impl Profiles {
         }
         assert_eq!(series.len(), self.overlay.runs.len(), "a series for each run");
         // #[gamma::skip(iter.first_to_last, reason = "the check below refuses axes that differ")]
-        // #[gamma::skip(try.propagate_to_unwrap, literal, reason = "`open` refuses no run")]
+        // #[gamma::skip(try.propagate_to_unwrap, literal, reason = "an open overlay has a run")]
         let axis = axes.first().context("a profile needs a run")?;
         ensure!(
             axes.iter().all(|other| other == axis),
