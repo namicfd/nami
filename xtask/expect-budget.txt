@@ -1,4 +1,4 @@
-304
+307
 apps/taskui/src/app.rs gamma 5
 apps/taskui/src/chart.rs gamma 4
 apps/taskui/src/details.rs gamma 3
@@ -21,6 +21,8 @@ apps/viewer-core/src/svg.rs gamma 14
 apps/viewer/src/frame.rs gamma 1
 apps/viewer/src/main.rs gamma 2
 apps/viewer/src/paint.rs gamma 11
+apps/viewer/src/script.rs gamma 1
+apps/viewer/src/views/profile.rs gamma 2
 apps/viewer/src/window.rs gamma 3
 crates/alloc-guard/src/lib.rs gamma 2
 crates/alloc-guard/src/lib.rs unsafe_code 1
