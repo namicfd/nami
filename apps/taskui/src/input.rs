@@ -194,8 +194,14 @@ fn whole_steps(rest: &mut i32, turned: Turned) -> i32 {
 /// a twenty-fifth of the zoom, so that it looks the same at each.
 fn zoomed(zoom: u16, steps: i32) -> u16 {
     let mut percent = zoom;
-    for _ in 0..steps.saturating_abs().min(STEPS_MAX) {
-        let step = percent.div_euclid(25).max(1);
+    let count = steps
+        .saturating_abs()
+        // #[gamma::skip(expr.increment, expr.decrement, reason = "fewer lead from end to end")]
+        .min(STEPS_MAX);
+    for _ in 0..count {
+        // At least 1, as the smallest zoom is 25 percent.
+        let step = percent.div_euclid(25);
+        // #[gamma::skip(relational.gt_to_ge, literal.int_decrement, reason = "steps is not 0")]
         let next = if steps > 0 { percent + step } else { percent - step };
         percent = next.clamp(ZOOM_MIN, ZOOM_MAX);
     }
@@ -399,5 +405,76 @@ mod tests {
         }
         let begun = View { query: Some(String::new()), ..View::initial() };
         assert_eq!(key("backspace", None, &begun), None, "nothing to take away");
+    }
+
+    // Goal: a press that moves straight up or down is a drag from the fourth pixel on, as one to
+    // the side is.
+    #[test]
+    fn a_drag_may_go_straight_up_or_down() {
+        let scene = state().scene(WINDOW);
+        let start = Point { left: 100, top: 120 };
+        for far in [-4, 4] {
+            let mut pointer = Pointer::idle();
+            pointer.press(start, &scene);
+            let shake = Point { top: start.top + far - far.signum(), ..start };
+            assert_eq!(pointer.drag(shake), None, "three pixels of {far}");
+            let moved = Point { top: start.top + far, ..start };
+            let pan = Some(Action::Pan(Pan { left: 0, top: far }));
+            assert_eq!(pointer.drag(moved), pan, "all of {far}");
+        }
+    }
+
+    // Goal: a click is on what is drawn last at its place, an edge is none to click on, and a
+    // press that slips onto the details is no click. Method: the test board, where the edge between
+    // the first two cards is at 44,100 and 9 high, and the second card begins at 108; a copy of
+    // that card drawn over it; and the details, which begin at 900.
+    #[test]
+    fn a_click_is_on_the_topmost_card_or_heading() {
+        let shown = state();
+        assert_eq!(click(&shown, Point { left: 44, top: 103 }), Some(Action::Deselect), "an edge");
+        let mut scene = shown.scene(WINDOW);
+        let held = scene.elements.iter().find(|element| element.identifier == "a-held");
+        let mut over = held.expect("the card").clone();
+        over.identifier = "over".to_owned();
+        scene.elements.push(over);
+        let place = Point { left: 100, top: 120 };
+        let mut pointer = Pointer::idle();
+        pointer.press(place, &scene);
+        let topmost = Some(Action::Select("over".to_owned()));
+        assert_eq!(pointer.release(place, &scene), topmost, "the card drawn last");
+        let selected = shown.after(&Action::Select("a-held".to_owned())).expect("a task");
+        let beside = selected.scene(WINDOW);
+        pointer.press(Point { left: 899, top: 400 }, &beside);
+        assert_eq!(pointer.release(Point { left: 900, top: 400 }, &beside), None, "the details");
+    }
+
+    // Goal: the wheel scrolls the details by a single line down, and not before it is whole.
+    #[test]
+    fn the_wheel_scrolls_by_one_line() {
+        let shown = state().after(&Action::Select("a-held".to_owned())).expect("a task");
+        let scene = shown.scene(WINDOW);
+        let view = Shown { state: &shown, scene: &scene };
+        let details = Point { left: 1000, top: 200 };
+        let mut pointer = Pointer::idle();
+        assert_eq!(pointer.turn(1 - TURN_LINE, details, view), None, "less than a line");
+        let down = Some(Action::ScrollDetails(1));
+        assert_eq!(pointer.turn(-1, details, view), down, "the rest of it");
+    }
+
+    // Goal: during a search, a key whose name has two letters types nothing either, and neither
+    // does a text with a control character among others.
+    #[test]
+    fn a_search_takes_only_text() {
+        let searching = View { query: Some("ab".to_owned()), ..View::initial() };
+        assert_eq!(key("up", None, &searching), None, "an arrow");
+        assert_eq!(key("v", Some("c\n"), &searching), None, "a line's end after a letter");
+    }
+
+    // Goal: a zoom step is a twenty-fifth of the zoom, which is one percent at the smallest.
+    #[test]
+    fn a_zoom_step_is_a_twenty_fifth() {
+        for (zoom, steps, expected) in [(25, 1, 26), (26, -1, 25), (100, 1, 104), (100, -1, 96)] {
+            assert_eq!(zoomed(zoom, steps), expected, "{steps} from {zoom}");
+        }
     }
 }

@@ -98,10 +98,11 @@ fn paragraphs(section: &str) -> Vec<String> {
         let text = line.trim();
         let fence = text.starts_with("```");
         if text.is_empty() {
+            // #[gamma::skip(assign_value.default, reason = "the default of a bool is false")]
             open = false;
         } else if fence || fenced || !open || starts_block(text) {
             found.push(line.trim_end().to_owned());
-            open = !fence && !fenced && !is_heading(text);
+            open = !fence && !is_heading(text);
         } else {
             let last = found.last_mut().expect("an open paragraph has a first line");
             last.push(' ');
@@ -117,12 +118,14 @@ fn paragraphs(section: &str) -> Vec<String> {
 fn starts_block(text: &str) -> bool {
     assert!(!text.is_empty(), "a blank line begins nothing");
     let numbered = text.split_once(". ").is_some_and(|(number, _)| number.parse::<u32>().is_ok());
+    // #[gamma::skip(collection.reverse_array, reason = "any mark will do, in any order")]
     numbered || is_heading(text) || ["- ", "* ", "|"].iter().any(|mark| text.starts_with(mark))
 }
 
 /// True if `text`, a line without the space around it, is a heading. A `#` without a space after
 /// it is none but, say, an issue's number.
 fn is_heading(text: &str) -> bool {
+    // #[gamma::skip(logical.and_remove_left, reason = "without a # it starts with no space")]
     text.starts_with('#') && text.trim_start_matches('#').starts_with(' ')
 }
 
@@ -193,5 +196,47 @@ mod tests {
         ];
         assert_eq!(paragraphs(section), expected, "each block on its lines");
         assert!(paragraphs("").is_empty(), "no section, no lines");
+    }
+
+    // Goal: a done and a ready task say so in a word, and a part without text makes no line.
+    // Method: two tasks of the test board, one of them without its title, written out by hand.
+    #[test]
+    fn a_done_or_ready_task_says_so_in_a_word() {
+        let shown = state();
+        let [alpha, beta] = shown.board().plans() else { panic!("the test board has two plans") };
+        let mut untitled = alpha.tasks[0].clone();
+        untitled.title.clear();
+        let done = lines(alpha, &untitled);
+        let expected =
+            [(Style::Name, "a-done"), (Style::State, "done"), (Style::Text, "in plan alpha")];
+        assert_eq!(plain(&done), expected, "a done task without a title");
+        let ready = lines(beta, &beta.tasks[0]);
+        let wanted = [
+            (Style::Name, "b-ready"),
+            (Style::Title, "The task b-ready"),
+            (Style::State, "ready"),
+            (Style::Text, "in plan beta"),
+        ];
+        assert_eq!(plain(&ready), wanted, "a ready task");
+    }
+
+    // Goal: a blank line ends a paragraph, a star begins a list item as a dash does, and the lines
+    // of a code block stay apart, also where its fence names a language and no blank line is near.
+    #[test]
+    fn blank_lines_stars_and_fences_keep_lines_apart() {
+        let section = "One\ntwo.\n\nThree.\n* first\n* second\n  goes on\n\
+                       ```rust\nlet one;\nlet two;\n```\nLast.";
+        let expected = [
+            "One two.",
+            "Three.",
+            "* first",
+            "* second goes on",
+            "```rust",
+            "let one;",
+            "let two;",
+            "```",
+            "Last.",
+        ];
+        assert_eq!(paragraphs(section), expected, "each block on its lines");
     }
 }
