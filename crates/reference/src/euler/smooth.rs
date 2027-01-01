@@ -118,6 +118,10 @@ impl SmoothRun {
     #[must_use]
     pub fn initial(self) -> EulerInitial {
         let averages = exact_smooth_averages(self.wave, self.cells(), 0.0);
+        // The largest E is the shear wave's, 5/2 + ½ · 3/2 · (1 + 5/64) < 3.31. A run from a far
+        // larger one would take far more steps.
+        let [.., energy] = &averages;
+        assert!(energy.iter().all(|average| *average <= 4.0), "E is at most 3.31 on every wave");
         EulerInitial::new(GAMMA, Boundary::Periodic, averages)
     }
 
@@ -265,6 +269,7 @@ pub(crate) fn smooth_errors<S: EulerScheme>(wave: SmoothWave) -> Result<[(u32, f
 /// The L1 errors of the runs `evolved` on `wave`, coarsest first, or the message of the first that
 /// failed.
 fn errors_of(wave: SmoothWave, evolved: &Evolved) -> Result<[(u32, f64); 3], String> {
+    // #[gamma::skip(literal.float_to_one, reason = "each error is set before it is read")]
     let mut errors = RESOLUTIONS.map(|cells| (cells, 0.0));
     for ((cells, error), ended) in errors.iter_mut().zip(evolved) {
         let run = SmoothRun::new(wave, *cells);
@@ -327,6 +332,7 @@ fn error_ceiling(
             ERROR_CEILING_FACTOR * coefficient * spacing
         }
         (2, Method::Plm { limiter, integrator }, wave) => {
+            // #[gamma::skip(try.propagate_to_unwrap, reason = "the table has a row for each")]
             let row = ERROR_CEILINGS_EULER_PLM.iter().find(|row| {
                 row.limiter == limiter && row.solver == solver && row.integrator == integrator
             })?;
@@ -414,3 +420,6 @@ pub fn error_ceiling_on_averages(
     }
     outcome
 }
+
+#[cfg(test)]
+mod edge_tests;
