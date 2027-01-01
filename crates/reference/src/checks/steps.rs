@@ -98,8 +98,11 @@ where
     assert!(time.is_finite(), "a run advances to a finite time");
     assert!(!context.is_empty(), "a failure names its run");
     assert!(steps_most <= STEP_LIMIT, "a run takes at most STEP_LIMIT steps");
-    for _ in 0..STEP_LIMIT {
+    // #[gamma::skip(expr.increment, range.exclusive_to_inclusive, reason = "steps_most ends it")]
+    let turns = 0..STEP_LIMIT;
+    for _ in turns {
         if scheme.time() >= time || scheme.steps() >= steps_most {
+            // #[gamma::skip(loop.break_to_continue, reason = "the rest of the loop does nothing")]
             break;
         }
         let stride = scheme.step(time, check, context)?;
@@ -126,6 +129,7 @@ pub(crate) fn drive_through<C: Stepwise>(
         Ok(())
     })?;
     assert!(strides.iter().all(|stride| stride.driven >= 1), "each step was driven");
+    // #[gamma::skip(relational.lt_to_le, reason = "a scheme counts each step it drives")]
     let ordered = strides.is_sorted_by(|before, after| before.driven < after.driven);
     assert!(ordered, "the steps are in the order driven");
     Ok(strides.into())
@@ -303,3 +307,6 @@ fn bound_verdict(stride: Stride, name: &str) -> Result<(), String> {
         ))
     }
 }
+
+#[cfg(test)]
+mod edge_tests;

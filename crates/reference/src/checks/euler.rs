@@ -62,7 +62,11 @@ pub(super) fn admissible<S: EulerScheme>(
 pub(crate) fn square_root(value: f64) -> f64 {
     assert!(value >= ROOT_ARGUMENT_MIN, "{value:e} is below the values a root is taken of");
     assert!(value <= ROOT_ARGUMENT_MAX, "{value:e} is above the values a root is taken of");
-    root_within(value, ROOT_ITERATIONS_MAX)
+    root_within(
+        value,
+        // #[gamma::skip(expr.increment, expr.decrement, reason = "55 iterations are enough")]
+        ROOT_ITERATIONS_MAX,
+    )
 }
 
 /// [`square_root`] in at most `iterations_max` iterations, asserting that they converge.
@@ -75,6 +79,7 @@ pub(crate) fn root_within(value: f64, iterations_max: u32) -> f64 {
         let next = f64::midpoint(root, value / root);
         if next >= root {
             converged = true;
+            // #[gamma::skip(loop.break_to_continue, loop.delete_break, reason = "the root stays")]
             break;
         }
         root = next;
@@ -166,6 +171,7 @@ impl Extent {
 
     /// The larger of each quantity of the two extents.
     pub(crate) fn joined(&self, other: &Self) -> Self {
+        // #[gamma::skip(relational.gt_to_ge, reason = "a tie is between equal values")]
         let larger = |own: f64, new: f64| if new > own { new } else { own };
         let ([own_second, own_third], [new_second, new_third]) =
             (self.transverse, other.transverse);
@@ -198,6 +204,7 @@ impl Extent {
 fn cells_in_frame(averages: &[f64], axis: Axis) -> Box<[[f64; 5]]> {
     let rows = EulerVariable::in_frame(axis).map(|variable| euler_row(averages, variable));
     let [density, normal, second, third, energy] = rows;
+    // #[gamma::skip(iter.all_to_any, reason = "euler_row cuts five equal rows")]
     let cells_each = rows.iter().all(|row| row.len() == density.len());
     assert!(cells_each, "every variable has the same cells");
     let momenta = normal.iter().zip(second).zip(third);
@@ -536,6 +543,9 @@ fn filling(averages: &[f64], axis: Axis, gamma: f64) -> [f64; 5] {
     assert!(rates.iter().all(|rate| rate.is_finite()), "the fluxes of the far states are finite");
     global(rates, axis)
 }
+
+#[cfg(test)]
+mod edge_tests;
 
 #[cfg(test)]
 mod tests {
