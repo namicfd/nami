@@ -36,6 +36,7 @@ fn cases(end_time: f64) -> [Case; 1] {
         })
         .collect();
     assert_eq!(initials.len(), 2, "one start per resolution");
+    assert!(end_time > 0.0, "a run ends after time 0");
     [Case::new("jump", end_time, initials)]
 }
 
@@ -68,6 +69,7 @@ impl<const FOURTH: u32, const CELL: u32, const SPACINGS: u32> Scheme
         self.averages.copy_from_slice(&self.initial);
         if time.to_bits() == (END_TIME * f64::from(FOURTH) / 4.0).to_bits() {
             let factor = 1.0 + f64::from(SPACINGS) * f64::EPSILON;
+            assert!(factor > 1.0, "the raised average is larger in magnitude");
             self.averages[CellCount::new(CELL).to_usize()] *= factor;
         }
         self.steps += 4;
@@ -149,14 +151,16 @@ struct HalvesTransverse {
 
 impl ShallowWaterScheme for HalvesTransverse {
     fn new(problem: &ShallowWaterProblem<'_>) -> Self {
-        let rows =
+        let rows: [Box<[f64]>; 4] =
             ShallowWaterVariable::ALL.map(|variable| problem.initial().averages(variable).into());
         assert_eq!(problem.axis(), Axis::AlongX, "conservation runs along x");
+        assert!(rows[2].iter().all(|momentum: &f64| *momentum > 0.0), "there is some to lose");
         Self { rows, axis: problem.axis(), time: 0.0, steps: 0 }
     }
 
     fn step_toward(&mut self, time: f64) {
         assert!(time > self.time, "a step is taken toward a later time");
+        assert_eq!(self.steps, 0, "one step reaches the end");
         for momentum in &mut self.rows[2] {
             *momentum *= 0.5;
         }
@@ -200,6 +204,7 @@ fn slope(boundary: Boundary) -> [Case<ShallowWaterInitial>; 1] {
         })
         .collect();
     assert!(initials.iter().all(|initial| !initial.is_flat()), "a slope is not flat");
+    assert_eq!(initials.len(), 2, "one start per resolution");
     [Case::new("slope", END_TIME, initials)]
 }
 
@@ -332,6 +337,7 @@ fn a_nan_in_an_outflow_run_fails_finite_first() {
     let outcome = run_euler_check::<Rusanov<rusanov::ProducesNan>>(check, &cases);
     let failure = outcome.expect_err("NaN is not finite");
     assert_eq!(failure.check, Check::Finite, "it fails as finite first: {failure}");
+    assert!(failure.message.starts_with("rest, N = 32, along x"), "the run: {failure}");
     assert!(failure.message.contains(", in conservation after step 1: "), "the step: {failure}");
 }
 
@@ -345,6 +351,7 @@ fn a_nan_bound_before_the_first_step_fails_finite_first() {
     let outcome = run_shallow_water_check::<HalvesTransverse>(check, &slope(Boundary::Outflow));
     let failure = outcome.expect_err("NaN is not finite");
     assert_eq!(failure.check, Check::Finite, "it fails as finite first: {failure}");
+    assert!(failure.message.starts_with("slope, N = 32, along x"), "the run: {failure}");
     let ending = ", in conservation: the wave-speed bound is NaN";
     assert!(failure.message.ends_with(ending), "the line ends with {ending}: {failure}");
 }
@@ -358,6 +365,7 @@ fn a_total_after_one_that_is_not_held_is_checked() {
     let outcome = run_shallow_water_check::<HalvesTransverse>(check, &slope(Boundary::Periodic));
     let failure = outcome.expect_err("half of the momentum along y is lost");
     assert_eq!(failure.check, check, "it fails conservation itself: {failure}");
+    assert!(failure.message.starts_with("slope, N = 32, along x"), "the run: {failure}");
     assert!(failure.message.contains(": in hu along y, N |M_end"), "the variable: {failure}");
 }
 

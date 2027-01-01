@@ -42,6 +42,7 @@ impl BurgersScheme for Swells {
     fn new(problem: &BurgersProblem<'_>) -> Self {
         let averages: Box<[f64]> = problem.initial().averages().into();
         assert!(!averages.is_empty(), "a row has at least one cell");
+        assert_eq!(problem.axis(), Axis::AlongX, "the run lies along x");
         Self { averages, axis: problem.axis(), time: 0.0, steps: 0, wave_speed: 0.0 }
     }
 
@@ -88,6 +89,7 @@ fn a_burgers_run_keeps_its_largest_average_and_its_last_bound() {
     let ended = outcome.expect("every value is finite");
     assert_eq!(ended.steps, 2, "the row takes two steps");
     assert_eq!(ended.totals.len(), 1, "Burgers' equation has one variable");
+    assert_eq!(ended.totals[0].inflow, Some(0.0), "nothing flows into a periodic run");
     let scale = ended.totals[0].scale;
     assert_eq!(scale.to_bits(), 96.0_f64.to_bits(), "N max |ū| = {scale}");
     assert_eq!(ended.wave_speed.to_bits(), 3.0_f64.to_bits(), "the bound {}", ended.wave_speed);
