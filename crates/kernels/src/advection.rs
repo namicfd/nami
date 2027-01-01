@@ -125,11 +125,12 @@ impl EquationSystem for Advection {
     }
 
     /// F·n = (a·n) u.
+    ///
+    /// It is not finite where it is too large for an `f64`. The solvers fold that into their flag
+    /// (`crate::riemann`, A flux that is not finite).
     fn flux_physical(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
         debug_assert!(primitive.value.is_finite(), "the advected scalar must be finite");
-        let flux = parameters.velocity_normal() * primitive.value;
-        debug_assert!(flux.is_finite(), "the advection flux must be finite");
-        Scalar { value: flux }
+        Scalar { value: parameters.velocity_normal() * primitive.value }
     }
 
     /// The magnitude |a·n| of the speed of the one wave, whatever the state.
@@ -179,6 +180,7 @@ impl AdmissibleStates for Advection {
 #[cfg(test)]
 mod tests {
     use super::{Advection, AdvectionParameters, Scalar};
+    use crate::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
     use crate::system::{AdmissibleStates, Direction, EquationSystem, FaceFrame, WaveSpeedBounds};
 
     /// A velocity with distinct, exactly representable components of both signs.
@@ -287,15 +289,30 @@ mod tests {
         unreachable!("the flux must panic, not return {flux:?}");
     }
 
-    // Goal: a flux that overflows from finite inputs fails in the flux (checked builds).
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // Goal: a flux that overflows from finite inputs is rejected by the flag of both solvers that
+    // run advection, in every build and with no panic at the face, so that the row's assertion can
+    // name the cell, as `a_state_that_overflows_the_flux_names_the_cell_and_the_cause` of the
+    // solver's time loop shows. Method: the product of 1e300 and 1e300 is ∞ in `f64`, on both sides
+    // of the face and on one side only, whichever side the wave comes from.
     #[test]
-    #[should_panic(expected = "the advection flux must be finite")]
     fn overflowing_flux_is_rejected() {
-        let parameters = AdvectionParameters { velocity: [1.0e300, 0.0, 0.0] };
-        let flux = Advection::flux_physical(Scalar { value: 1.0e300 }, &parameters);
-        unreachable!("the flux must panic, not return {flux:?}");
+        let (huge, one) = (Scalar { value: 1.0e300 }, Scalar { value: 1.0 });
+        let pairs = [(huge, huge), (huge, one), (one, huge)];
+        let cases = [1.0e300, -1.0e300].into_iter().flat_map(|speed| {
+            let parameters = AdvectionParameters { velocity: [speed, 0.0, 0.0] };
+            pairs.map(|(left, right)| (parameters, left, right))
+        });
+        for (parameters, left, right) in cases {
+            let physical = Advection::flux_physical(huge, &parameters);
+            assert!(physical.value.is_infinite(), "{parameters:?}: {physical:?}");
+            let llf =
+                <LocalLaxFriedrichs as RiemannSolver<Advection>>::flux(left, right, &parameters);
+            let hlle = <Hlle as RiemannSolver<Advection>>::flux(left, right, &parameters);
+            for (face, solver) in [(llf, "LLF"), (hlle, "HLLE")] {
+                assert!(!face.checks_pass, "{solver}, {parameters:?}, {left:?}, {right:?}");
+                assert!(!face.flux.value.is_finite(), "{solver}, {left:?}, {right:?}: {face:?}");
+            }
+        }
     }
 
     // Goal: a NaN in a transverse component of the velocity fails in the conversion to
