@@ -8,8 +8,8 @@
 //!   on everything).
 //! - `nami_underscore_must_use`: no `#[must_use]` value bound to an `_name` and dropped
 //!   (`TIGER_STYLE.md`, Errors).
-//! - `nami_usize_alias`: no `usize` in a public signature or a field outside `base::index`, after
-//!   aliases are resolved (ADR-0002).
+//! - `nami_usize_alias`: no `usize` in a public signature, a public constant or static, or a field
+//!   outside `base::index`, after aliases are resolved (ADR-0002).
 //!
 //! What every lint misses: the repository's own tools, which the gate does not lint
 //! (ADR-20261223-0701), and code that the gate does not compile. A gate's dylint step builds every
@@ -244,22 +244,23 @@ dylint_linting::declare_lint! {
     /// ### What it does
     ///
     /// Reports a parameter or return type of a function declared visible outside its own module,
-    /// the type of any field of a struct, enum variant or union, and any associated type that a
+    /// the type of a constant or static declared visible so, associated constants included, the
+    /// type of any field of a struct, enum variant or union, and any associated type that a
     /// trait's `impl` sets, such as the `Item` of an `Iterator`, if it is or holds `usize` once
     /// aliases and associated types are resolved, such as `Idx` after `type Idx = usize;` or
-    /// `&[Idx]`. A method of a trait's definition is as visible as its trait. The module
-    /// `base::index` is exempt, and so are the methods of a trait's `impl`, whose signature the
-    /// trait dictates but for the types that the `impl` chooses, and `Index::Output`, whose
-    /// element is reported at the field that stores it. An array length and a const generic are
-    /// `usize` by the language, and are not reported.
+    /// `&[Idx]`. A method or constant of a trait's definition is as visible as its trait. The
+    /// module `base::index` is exempt, and so are the methods and constants of a trait's `impl`,
+    /// whose types the trait dictates but for those that the `impl` chooses, and `Index::Output`,
+    /// whose element is reported at the field that stores it. An array length and a const generic
+    /// are `usize` by the language, and are not reported.
     ///
     /// Locals are out of scope, whether their type is written or inferred: `values.len()`, the
     /// position from `enumerate` and the bounds of a slice are `usize`, and must stay usable. Not
-    /// seen either: a private function (tidy's `usize` reports one that names `usize`), a
-    /// constant or static, associated ones included, a type that an `impl` puts in for a trait's
-    /// type parameter, the return type of an `async fn`, a function in an `extern` block, a
-    /// closure, a bound such as `F: Fn(Idx)` or `impl Iterator<Item = Idx>`, and a `usize` inside
-    /// a type that shows none in its arguments, such as a struct of another crate.
+    /// seen either: a private function (tidy's `usize` reports one that names `usize`), a private
+    /// constant or static, a type that an `impl` puts in for a trait's type parameter, the return
+    /// type of an `async fn`, a function or static in an `extern` block, a closure, a bound such as
+    /// `F: Fn(Idx)` or `impl Iterator<Item = Idx>`, and a `usize` inside a type that shows none in
+    /// its arguments, such as a struct of another crate.
     ///
     /// ### Why is this bad?
     ///
@@ -268,7 +269,7 @@ dylint_linting::declare_lint! {
     /// looks like such a type and is none.
     pub NAMI_USIZE_ALIAS,
     Deny,
-    "`usize` in a public signature or a field, after aliases are resolved (ADR-0002)"
+    "`usize` in a public signature, constant, static or any field, aliases resolved (ADR-0002)"
 }
 
 dylint_linting::declare_lint_pass!(NamiUsizeAlias => [NAMI_USIZE_ALIAS]);

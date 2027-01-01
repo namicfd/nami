@@ -19,8 +19,9 @@
 
 use crate::scene::Colour;
 
-/// The number of entries of a colormap, one for each `u8`.
-pub const ENTRIES: usize = 256;
+/// The number of entries of a colormap, one for each `u8`. The tables' types write the number out,
+/// because an array's length is a `usize`.
+pub const ENTRIES: u32 = 256;
 
 /// An entry of a colormap.
 #[derive(Clone, Copy, Debug)]
@@ -43,7 +44,7 @@ pub enum Colormap {
 impl Colormap {
     /// The map's entries, for the lowest value to the highest.
     #[must_use]
-    pub const fn entries(self) -> &'static [Entry; ENTRIES] {
+    pub const fn entries(self) -> &'static [Entry; 256] {
         match self {
             Self::Sequential => &SEQUENTIAL,
             Self::Diverging => &DIVERGING,
@@ -68,7 +69,7 @@ const fn entry(rgb: u32, lightness: f64) -> Entry {
 }
 
 /// The sequential map, `inferno`.
-static SEQUENTIAL: [Entry; ENTRIES] = [
+static SEQUENTIAL: [Entry; 256] = [
     entry(0x0000_0004, 0.079),
     entry(0x0001_0005, 0.157),
     entry(0x0001_0106, 0.373),
@@ -328,7 +329,7 @@ static SEQUENTIAL: [Entry; ENTRIES] = [
 ];
 
 /// The diverging map, from blue to red.
-static DIVERGING: [Entry; ENTRIES] = [
+static DIVERGING: [Entry; 256] = [
     entry(0x000A_5399, 35.105),
     entry(0x0010_549A, 35.565),
     entry(0x0015_559B, 36.029),
