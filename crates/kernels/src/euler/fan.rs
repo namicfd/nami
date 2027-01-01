@@ -647,9 +647,9 @@ mod tests {
     // side's sound speed, with no margin for a shock. Method: γ = 3/2 and gases that separate, so
     // that N/D is below the (γ − 1)/(2γ)-th power of both pressures:
     // - at w = −1, with pressures that are neighbouring `f64`s, and with equal ones;
-    // - at w = −10⁻¹⁷ and equal pressures, with sound speeds of 3 and 3/1024. There the rounding
-    //   error of N is about 2 · 10⁻¹⁷ c_B, against w/4. It is below that only if the denser gas is
-    //   taken for B, which gives the tighter bound.
+    // - at w = −10⁻¹⁷ and equal pressures, with sound speeds of 3 and 3/1024. In g's numerator, w/4
+    //   − c_B e, the bound on −c_B e is then about 2 · 10⁻¹⁷ c_B. It is below |w|/4 only if the
+    //   denser gas is taken for B, which gives the tighter bound.
     #[test]
     fn gases_that_separate_have_waves_at_the_speed_of_sound() {
         let parameters = EulerParameters::new(1.5);
@@ -671,10 +671,10 @@ mod tests {
         }
     }
 
-    // Goal: an upper bound of 0 on N is enough to say that p̂ is not above `p_A`. Method: γ = 3/2,
-    // and bounds chosen so that N's comes out as 0, in units of the smallest `f64`: `c_B e` is 0
-    // and steps to 1, w/4 is −3 and steps to −2, and their sum −1 steps to 0. No two states are
-    // known that give it, so the sides are built by hand.
+    // Goal: an upper bound of 0 on g's numerator, h w − c_B e, is enough to say that p̂ is at most
+    // `p_A`. Method: γ = 3/2, and bounds chosen so that it comes out as 0, in units of the smallest
+    // `f64`: −c_B e is 0 and steps to 1, w/4 is −3 and steps to −2, and their sum −1 steps to 0. No
+    // two states are known that give it, so the sides are built by hand.
     #[test]
     fn a_numerator_of_zero_gives_no_excess() {
         let smallest = f64::from_bits(1);

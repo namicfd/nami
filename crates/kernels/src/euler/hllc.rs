@@ -689,7 +689,7 @@ mod tests {
     // Goal: where an outer wave stands still at the face, the flux is that of the state it moves
     // into, `F_L` at `S_L = 0` and `F_R` at `S_R = 0`, and does not use the star state. In exact
     // arithmetic the star flux is the same there, so the star energy is made too large for an
-    // `f64`. Method: γ = 3/2, by hand, every value exact, with the outer waves at 0 and 2⁴¹:
+    // `f64`. Method: γ = 3/2, by hand, S* and the fluxes exact, with the outer waves at 0 and 2⁴¹:
     // - left: ρ = 2⁹⁰⁰, u = 2⁴⁰, faster than sound, and p = 2⁹⁷⁸; so m_L = −2⁹⁴⁰, E = 2⁹⁸⁰, and F_L
     //   is ρu = 2⁹⁴⁰, ρu² + p = 5/4 · 2⁹⁸⁰ and u (E + p) = 5/4 · 2¹⁰²⁰;
     // - right: ρ = 2⁹⁰⁰, u = 0 and p = 2⁹⁷⁸ + 2⁹⁸⁰ − 3 · 2⁹³⁵; so m_R = 2⁹⁴¹ and S* = 2⁻⁵;
