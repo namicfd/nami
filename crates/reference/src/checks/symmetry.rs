@@ -143,6 +143,7 @@ pub(super) fn translation_invariance<C: OneAxis>(
         if C::boundary(&problem) != Boundary::Periodic {
             return Ok(());
         }
+        // #[gamma::skip(literal.int_increment, reason = "only whether it is 0 is read")]
         periodic_runs += 1;
         let initial = C::initial(&problem);
         let rotation = initial.cells().value().div_euclid(2);
@@ -341,3 +342,6 @@ fn same_steps(run: &Run, other: &Run, check: Check, context: &str) -> Result<(),
         })
     }
 }
+
+#[cfg(test)]
+mod edge_tests;
