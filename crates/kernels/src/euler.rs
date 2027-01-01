@@ -305,7 +305,9 @@ impl WaveSpeedBounds for Euler {
         right: EulerPrimitive,
         parameters: &EulerParameters,
     ) -> SignalSpeeds {
+        // #[gamma::skip(call_result.default, reason = "the call gives (), whose default is ()")]
         debug_assert_admissible(left, *parameters);
+        // #[gamma::skip(call_result.default, reason = "the call gives (), whose default is ()")]
         debug_assert_admissible(right, *parameters);
         let waves = fan::wave_bounds(left, right, *parameters);
         if waves.is_unbounded() {
@@ -336,14 +338,16 @@ impl AdmissibleStates for Euler {
     /// and a positive, finite square of the sound speed (module doc). A velocity that is not finite
     /// has a square that is not finite.
     fn is_admissible(primitive: EulerPrimitive, parameters: &EulerParameters) -> bool {
-        let EulerPrimitive { density, velocity, pressure } = primitive;
+        let EulerPrimitive { density, velocity, .. } = primitive;
         let sound_squared = sound_speed_squared(primitive, *parameters);
+        // With ρ > 0, a positive and finite γp/ρ leaves only a positive, finite p and a finite ρ.
+        // It is not positive at p ≤ 0, infinite at p = ∞, 0 at ρ = ∞, and NaN at ∞/∞ or where ρ
+        // or p is NaN.
+        // #[gamma::skip(relational.gt_to_ge, reason = "at ρ = 0, γp/ρ is not finite")]
         let density_positive = density > 0.0;
-        let pressure_positive = pressure > 0.0;
         let sound_positive = sound_squared > 0.0;
-        let positive = density_positive & pressure_positive & sound_positive;
-        let finite = density.is_finite() & pressure.is_finite() & sound_squared.is_finite();
-        positive & finite & all_finite(squares(velocity))
+        let positive = density_positive & sound_positive;
+        positive & sound_squared.is_finite() & all_finite(squares(velocity))
     }
 
     /// The first conserved variable that is not finite, else the density if it is not positive,
@@ -923,6 +927,71 @@ mod tests {
                 let expected = [-mass, normal, -first, -second, -energy].map(f64::to_bits);
                 assert_eq!(conserved_bits(flux), expected, "{test:?}");
             }
+        }
+    }
+
+    // Goal: `conserved_from_primitive`, `flux_physical`, `signal_speed_max`, `signal_range` and
+    // `signal_speeds` each stop a checked build at a primitive state that is not admissible.
+    // Method: γ = 3/2 and a state that nothing else stops. A pressure of 0 gives the sound speed 0
+    // and finite results. `signal_speeds` reads the transverse velocity nowhere but
+    // in its two checks where the fan has no finite bounds, as at γ = 1.001 between two streams
+    // that collide at ±1000, so there one side has an infinite one. The same calls with admissible
+    // states return.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_state_that_is_not_admissible_stops_a_checked_build() {
+        let parameters = EulerParameters::new(1.5);
+        let stops = |pressure| {
+            let state = normal_state([1.0, 0.5, pressure]);
+            [
+                catch_unwind(|| _ = Euler::conserved_from_primitive(state, &parameters)).is_err(),
+                catch_unwind(|| _ = Euler::flux_physical(state, &parameters)).is_err(),
+                catch_unwind(|| _ = Euler::signal_speed_max(state, &parameters)).is_err(),
+                catch_unwind(|| _ = Euler::signal_range(state, &parameters)).is_err(),
+            ]
+        };
+        assert_eq!(stops(1.0), [false; 4], "an admissible state");
+        assert_eq!(stops(0.0), [true; 4], "a pressure of 0");
+
+        let heavy = EulerParameters::new(1.001);
+        let stream = |normal, transverse| EulerPrimitive {
+            density: 1.0,
+            velocity: [normal, transverse, 0.0],
+            pressure: 1.0,
+        };
+        let speeds = |transverse_left, transverse_right| {
+            let left = stream(1000.0, transverse_left);
+            let right = stream(-1000.0, transverse_right);
+            catch_unwind(|| Euler::signal_speeds(left, right, &heavy))
+        };
+        let admissible = speeds(0.0, 0.0).expect("admissible states do not stop the build");
+        assert!(admissible.is_unbounded(), "the fan has no finite bounds: {admissible:?}");
+        assert!(speeds(f64::INFINITY, 0.0).is_err(), "the left state");
+        assert!(speeds(0.0, f64::INFINITY).is_err(), "the right state");
+    }
+
+    // Goal: the refusal of a conserved state names its first variable that is not finite, in the
+    // order density, momentum along x, y and z, energy, with the value. Method: for each variable,
+    // a state that is −∞ there, 1 before it and ∞ after it.
+    #[test]
+    fn the_first_variable_that_is_not_finite_is_named() {
+        let parameters = EulerParameters::new(1.5);
+        let (one, infinity) = (1.0, f64::INFINITY);
+        let cases = [
+            ([-infinity, infinity, infinity, infinity, infinity], "density"),
+            ([one, -infinity, infinity, infinity, infinity], "x momentum"),
+            ([one, one, -infinity, infinity, infinity], "y momentum"),
+            ([one, one, one, -infinity, infinity], "z momentum"),
+            ([one, one, one, one, -infinity], "energy"),
+        ];
+        for ([density, along_x, along_y, along_z, energy], name) in cases {
+            let momentum = [along_x, along_y, along_z];
+            let state = EulerConserved { density, momentum, energy };
+            let refused = Euler::inadmissible_variable(state, &parameters)
+                .expect("a state that is not finite is refused");
+            assert_eq!(refused.name, name, "{state:?}: the variable");
+            assert_eq!(refused.value.to_bits(), (-infinity).to_bits(), "{state:?}: its value");
         }
     }
 }
