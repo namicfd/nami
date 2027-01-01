@@ -60,6 +60,7 @@ pub fn rasterise(grid: &Grid, range: Extent, colormap: Colormap) -> Result<RgbaI
         let colour = colormap.colour(index);
         bytes.extend(Rgba([colour.red, colour.green, colour.blue, u8::MAX]).0);
     }
+    // #[gamma::skip(literal, reason = "each value gives four bytes, so nothing reads it")]
     RgbaImage::from_raw(*columns, *rows, bytes).context("four bytes a value fill the raster")
 }
 

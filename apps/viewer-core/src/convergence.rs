@@ -31,6 +31,10 @@ use crate::run::Run;
 /// The fewest resolutions that have an order.
 const RESOLUTIONS_FEWEST: usize = 2;
 
+// [`convergence`] merges equal neighbours only, which tells one resolution from more, but not two
+// from three: 8, 16 and 8 cells stay three counts.
+const _: () = assert!(RESOLUTIONS_FEWEST == 2, "merging neighbours only tells one from more");
+
 /// A norm that an error is measured in, as [`Norms`] defines it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Norm {
