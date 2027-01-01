@@ -158,7 +158,7 @@ pub fn space_time(request: &SpaceTimeRequest) -> Result<SpaceTime> {
         .with_context(|| format!("no space-time diagram of {}", run.display()))?;
     let numbers = rows.iter().map(|row| row.request.number);
     assert!(numbers.eq(listed.times.iter().map(|time| time.number)), "a row for each output time");
-    // #[gamma::skip(try.propagate_to_unwrap, reason = "the profiles read these outputs")]
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "only a change since the profiles fails")]
     let lines = rows.iter().map(line_of).collect::<Result<Box<[Line]>>>()?;
     for ((row, line), next) in rows.iter().zip(&lines).zip(lines.iter().skip(1)) {
         ensure!(
@@ -356,7 +356,6 @@ fn places<M: MeasureText>(
     measure: &M,
 ) -> Result<Places> {
     let Style { size, font, intervals } = style;
-    // #[gamma::skip(collection.reverse_array, reason = "every side is checked, in any order")]
     for side in [size.width, size.height, font.size] {
         assert!(side.is_finite(), "a scene and its font have finite sizes, got {style:?}");
         assert!(side > 0.0, "a scene and its font have positive sizes, got {style:?}");
@@ -628,8 +627,8 @@ mod tests {
         assert!(refused.to_string().contains("the value 2 in column 1 of row 0"), "{refused}");
     }
 
-    // Goal: a run that is not there is an error, not a panic, also when it goes after its profiles
-    // were read and before its mesh is.
+    // Goal: a run that is not there is an error, not a panic, and so is the mesh of a profile whose
+    // run has gone since it was read.
     #[test]
     fn a_run_that_is_gone_is_an_error() {
         let run = scratch("a_run_that_is_gone");
@@ -887,6 +886,19 @@ mod tests {
         assert!(domain.contains("got 1e301"), "{domain}");
         let values = refused([0.0, 0.5, 1.0], [1.0, 2.0e301]);
         assert!(values.contains("got 2e301"), "{values}");
+    }
+
+    // Goal: a scene's sizes are checked from its width on, so of two wrong ones the first is named.
+    // Method: a width that is finite but negative, and a height that is not finite.
+    #[test]
+    #[should_panic(expected = "positive sizes")]
+    fn the_first_wrong_size_is_named() {
+        let run = scratch("the_first_wrong_size");
+        write_time(&run, (0, 0.0), &[1.0, 2.0]);
+        let diagram = space_time(&asked(&run)).expect("a 1D run");
+        let size = Size { width: -1.0, height: f64::NAN };
+        let laid_out = lay_out(&diagram, &Style { size, ..style(400.0) }, &Monospace);
+        assert!(laid_out.is_err(), "it panics before this");
     }
 
     // Goal: the JSON holds each row's profile, in order, with its time and the hash of its data.
