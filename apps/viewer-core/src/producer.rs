@@ -629,6 +629,7 @@ fn active_cells(mesh: &Mesh, producer: &str, fewest: u32) -> anyhow::Result<(Axi
     if upper.to_bits() != 1.0_f64.to_bits() {
         bail!("`mesh.upper.{name}` is {upper:e}, and the exact averages need the domain [0, 1)");
     }
+    // A statement of its own, so that the skip covers this limit alone.
     // #[gamma::skip(expr.increment, reason = "one more than the most is no power of two")]
     let few_enough = (..=CELLS_MOST).contains(&cells);
     if cells < fewest || !few_enough || !cells.is_power_of_two() {
@@ -1358,8 +1359,8 @@ mod tests {
     // Goal: right of the jump a cell's part of a rarefaction keeps its width when it is mirrored,
     // however narrow it is, so no time is refused. Method: the even run with u = -1 and 1, whose
     // right head moves at 1 + 1 = 2 and is at the edge 3/4 of 8 cells at t = 1/8. At the times
-    // after it, the part of cell 6 is from one double wide on, and its mirrored place, just below
-    // 1/4, is exact.
+    // from there on, the part of cell 6 grows from nothing through a width of one double, and its
+    // mirrored place, just below 1/4, is exact.
     #[test]
     fn a_sliver_right_of_the_jump_is_answered() {
         let speeds = [(LEFT.velocity[0], -1.0), (RIGHT.velocity[0], 1.0)];
