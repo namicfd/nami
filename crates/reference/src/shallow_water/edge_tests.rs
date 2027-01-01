@@ -23,7 +23,8 @@ fn slices(rows: &[Box<[f64]>; 4]) -> [&[f64]; 4] {
 /// Water of the depth and the velocity given, its normal component first.
 fn water(depth: f64, velocity: [f64; 2]) -> State {
     assert!(depth > 0.0, "every problem has water on both sides");
-    assert!(velocity.iter().all(|part| part.abs() <= 5.0), "the plan's fastest water has |u| = 5");
+    let slow = velocity.iter().all(|part| part.abs() <= 5.0);
+    assert!(slow, "the fastest water of the plan's problems has |u| = 5");
     State { depth, velocity }
 }
 
