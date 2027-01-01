@@ -6,7 +6,7 @@
 //! they are `debug_assert!` (ADR-0004, ADR-0043), and its checks on the fan are also folded
 //! without a branch into the flag it returns with the flux, [`CheckedFlux::checks_pass`]. The
 //! loop over the row asserts the flags once per row, in every build (ADR-20261215-1518). That the
-//! flux of LLF, HLLE and HLLC is finite is an operating condition, so it is in the flag alone,
+//! flux of a solver is finite is an operating condition, so it is in the flag alone,
 //! without a `debug_assert!` (A flux that is not finite, below). The update asserts it again, in
 //! every build, on the rows of fluxes it reads (`crate::update`): the pair that ADR-0004 asks for
 //! across the boundary. In release builds, where the solver's `debug_assert!`s are off, the row's
@@ -41,13 +41,8 @@
 //! a speed near that of sound from a pressure of about 1e205, far below where its bounds do. The
 //! solver then returns a flux that is not finite with a false flag, in every build, so that the
 //! row's assertion names the cell and the cause, as for a fan without bounds. A `debug_assert!` at
-//! the face would stop the run before that. So LLF, HLLE and HLLC have none on their flux, and
-//! Euler's `flux_physical` and `conserved_from_primitive` have none on their results.
-//!
-//! The other systems still assert at the face that their physical flux is finite, so there a
-//! checked build stops without naming the cell. A release build names it with LLF and HLLE, but not
-//! with the exact solver for Burgers, whose flag does not hold that its flux is finite: there the
-//! update's check of the fluxes stops the run.
+//! the face would stop the run before that. So no solver has one on its flux, and no system has one
+//! on the results of `flux_physical` and `conserved_from_primitive`.
 
 use crate::math;
 use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds, Zero};
@@ -266,7 +261,7 @@ fn fan_checks<E: WaveSpeedBounds>(
 /// `w_j` is computed as `−(w_l w_r) (b⁺ − b⁻)`, which equals b⁺ b⁻ / (b⁺ − b⁻). While
 /// b⁺ − b⁻ is finite it cannot overflow where b⁺ b⁻ would: `w_l w_r` is at most ¼. Finite
 /// bounds whose difference overflows, such as ±1e308, still make `w_j` NaN, and the flux with
-/// it. A checked build stops at the assertion on `w_j`, and a release build at the solver's flag.
+/// it, which clears the solver's flag.
 #[derive(Clone, Copy, Debug)]
 pub struct Hlle;
 
@@ -322,7 +317,7 @@ fn hlle_flagged<E: WaveSpeedBounds>(
     );
     let weight_jump = -(weight_left * weight_right) * width;
     debug_assert!(
-        weight_jump <= 0.0,
+        weight_jump <= 0.0 || width.is_infinite(),
         "the jump's weight is b⁺ b⁻ / (b⁺ − b⁻) ≤ 0, unless b⁺ − b⁻ overflows and makes it NaN",
     );
     let Sides { left, right } = sides;

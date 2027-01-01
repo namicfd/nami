@@ -29,12 +29,11 @@
 //! **What catches a value that is not finite.** The kernels assert, in release builds too, that
 //! every row they write is finite: the reconstruction its face states, the register combination
 //! S1 and S2, and the update the new state. The fluxes are asserted on both sides of the
-//! boundary (ADR-0004): LLF, HLLE and HLLC fold into the flag that they return at each face that
-//! their flux is finite, the exact solver for Burgers asserts it in builds with debug assertions,
-//! and the update asserts, in every build, that the rows of fluxes it reads are finite. A value
-//! that a step makes non-finite from finite data, such as a flux that overflows, therefore stops
-//! the run with a panic in the first of those assertions that sees it; NaN is always a bug
-//! (ADR-0005). The face loops assert the solvers' flags once per row, in every build
+//! boundary (ADR-0004): every Riemann solver folds into the flag that it returns at each face that
+//! its flux is finite, and the update asserts, in every build, that the rows of fluxes it reads are
+//! finite. A value that a step makes non-finite from finite data, such as a flux that overflows,
+//! therefore stops the run with a panic in the first of those assertions that sees it; NaN is
+//! always a bug (ADR-0005). The face loops assert the solvers' flags once per row, in every build
 //! (ADR-20261215-1518). Their checks on the bounds are in them too, since a wrong wave-speed bound
 //! gives a finite wrong flux, which the other checks pass. The message names the cell above the
 //! first face whose flag is false, and says so where the cause is that a system has no finite
@@ -2367,6 +2366,46 @@ mod tests {
         let mut solver = init(run, &[f64::MAX, f64::MAX, 1.0, 1.0]);
         let result = solver.step(1.0);
         unreachable!("the step must panic, not return {result:?}");
+    }
+
+    /// One step at a = 2 along x of four cells, the third of which holds 1e308, with the
+    /// combination `C`: the physical flux of that cell is 2 · 1e308, which is ∞ in `f64`.
+    fn overflowing_step<C: Combination<System = Advection>>() -> Vec<f64> {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 2.0, courant: 0.5, end: 1.0 };
+        let initialised = init_with::<C>(run, &[1.0, 1.0, 1.0e308, 1.0], &[]);
+        let mut solver = initialised.expect("the averages are finite, so the run initialises");
+        let step = solver.step(1.0).expect("the step is taken");
+        assert!(step > 0.0, "the step moves the time forward");
+        averages(&solver)
+    }
+
+    // Goal: a physical flux of advection that is too large for an `f64` stops the run in every
+    // build at the row's assertion, which names the cell and this cause, and not at the face, which
+    // does not know the cell. The first face that reads the third cell's flux is its low face.
+    #[test]
+    #[should_panic(
+        expected = "in the AlongX sweep, row RowPosition { along_y: CellIndex(0), along_z: \
+                    CellIndex(0) }, at the low face of cell (2, 0, 0): the flux between the states \
+                    on its two sides is not finite: a state or a speed there is too large for the \
+                    flux to fit in an f64"
+    )]
+    fn a_velocity_that_overflows_the_flux_names_the_cell_and_the_cause() {
+        let averages = overflowing_step::<AdvectionDonorCellLlf>();
+        unreachable!("the step must panic, not give {averages:?}");
+    }
+
+    // Goal: the same with HLLE, which weights the third cell's flux by 0 at that face, since the
+    // wave comes from the other side: 0 · ∞ is NaN.
+    #[test]
+    #[should_panic(
+        expected = "at the low face of cell (2, 0, 0): the flux between the states on its two \
+                    sides is not finite: a state or a speed there is too large for the flux to \
+                    fit in an f64"
+    )]
+    fn a_velocity_that_overflows_hlles_flux_names_the_cell_and_the_cause() {
+        let averages = overflowing_step::<AdvectionDonorCellHlle>();
+        unreachable!("the step must panic, not give {averages:?}");
     }
 
     /// The largest left state at which [`FlagsLargeStates`] keeps LLF's flag.

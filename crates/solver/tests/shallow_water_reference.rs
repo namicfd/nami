@@ -1,6 +1,7 @@
 //! The solver's combinations for the shallow water equations against their reference suite
 //! (ADR-0007, ADR-0042), and what init and a step refuse of the system: a depth that is not
-//! positive, a step of the bed that reaches the water's surface, and an active z axis.
+//! positive, a step of the bed that reaches the water's surface, a flux too large for an `f64`, and
+//! an active z axis.
 //!
 //! [`Adapter`] runs a combination of the solver as a `reference::contract::ShallowWaterScheme`:
 //! each run of a check is a [`Solver`] of its own, set up from the check's problem through the
@@ -991,5 +992,47 @@ fn an_active_z_axis_is_refused_naming_its_key() {
     for axis in [Axis::AlongX, Axis::AlongY] {
         let solver = along(axis).expect("init accepts x and y");
         assert_eq!(solver.steps().value(), 0, "a run along {axis} starts");
+    }
+}
+
+/// The message of the panic at which the first step along `axis` of the combination `C` stops.
+///
+/// Four periodic cells of water at rest have the depth 1e150, but for the third, which has the
+/// depth 1e160. The gravity is 1e-160, so that the waves are no faster than 1.
+fn overflow_message<C: Combination<System = ShallowWater>>(axis: Axis) -> String {
+    let (shallow, deep): (f64, f64) = (1.0e150, 1.0e160);
+    assert!((shallow * shallow).is_finite(), "the flux ½gh² of the other cells is finite");
+    assert!((deep * deep).is_infinite(), "the third cell's ½gh² is not, as computed");
+    let water = still_water([shallow, shallow, deep, shallow], [0.0; 4]);
+    let setup = Setup { axis, gravity: 1.0e-160, ..STILL };
+    let mut solver = setup.init::<C>(water).expect("the averages are admissible");
+    let stopped = panic::catch_unwind(panic::AssertUnwindSafe(|| solver.step(END_TIME)));
+    let payload = stopped.expect_err("the step stops at the row's assertion");
+    let message = payload.downcast_ref::<String>().expect("the assertion formats its message");
+    assert!(!message.is_empty(), "the assertion has a message");
+    message.clone()
+}
+
+// Goal: an admissible state with finite bounds on its waves, whose physical flux is too large for
+// an `f64`, stops the run in every build at the row's assertion, with a message that names the cell
+// and this cause, for hydrostatic LLF and HLLE along x and y. Method: the square of the third
+// cell's depth overflows. The first face that reads it is its low face.
+#[test]
+fn a_flux_too_large_for_an_f64_names_the_cell_and_the_cause() {
+    let sweeps = [
+        (Axis::AlongX, "in the AlongX sweep", "at the low face of cell (2, 0, 0)"),
+        (Axis::AlongY, "in the AlongY sweep", "at the low face of cell (0, 2, 0)"),
+    ];
+    for (axis, sweep, cell) in sweeps {
+        let messages = [
+            ("LLF", overflow_message::<ShallowWaterDonorCellLlf>(axis)),
+            ("HLLE", overflow_message::<ShallowWaterDonorCellHlle>(axis)),
+        ];
+        for (solver, message) in messages {
+            assert!(message.contains(sweep), "{solver}, the sweep: {message}");
+            let cause = "the flux between the states on its two sides is not finite: a state or a \
+                         speed there is too large for the flux to fit in an f64";
+            assert!(message.contains(&format!("{cell}: {cause}")), "{solver}: {message}");
+        }
     }
 }

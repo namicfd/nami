@@ -1,4 +1,5 @@
-//! The solver's Burgers combinations against the Burgers reference suite (ADR-0007, ADR-0042).
+//! The solver's Burgers combinations against the Burgers reference suite (ADR-0007, ADR-0042), and
+//! the stop at a flux too large for an `f64`.
 //!
 //! [`Adapter`] runs a combination of the solver as a `reference::contract::BurgersScheme`: each
 //! run of a check is a [`Solver`] of its own, set up from the check's problem through the
@@ -718,5 +719,58 @@ fn run_one_after_another(lines: &[Listed]) {
     assert!(lines.len() <= LINES_PER_THREAD, "a thread runs {LINES_PER_THREAD} lines at most");
     for line in lines {
         run_against_its_row(line);
+    }
+}
+
+/// The message of the panic at which the first step along `axis` of the combination `C` stops.
+///
+/// Four periodic cells hold 1, but for the third, which holds 1e200. The run ends at 1e-200, so
+/// that its steps, of about 6e-202, are few enough for init.
+fn overflow_message<C: Combination<System = Burgers>>(axis: Axis) -> String {
+    let huge: f64 = 1.0e200;
+    assert!((0.5 * (huge * huge)).is_infinite(), "the third cell's flux ½u² overflows");
+    let [cells_x, cells_y, cells_z] = Axis::ALL.map(|other| if other == axis { 4 } else { 1 });
+    let end = 1.0e-200;
+    let text = format!(
+        "[mesh]\ncells_x = {cells_x}\ncells_y = {cells_y}\ncells_z = {cells_z}\n\
+         boundary = \"periodic\"\n\n[time]\ncourant = 0.25\nend = {end:?}\n\n\
+         [memory]\nbudget_bytes = {BUDGET_BYTES}\n\n[run]\ndirectory = \".\"\n",
+    );
+    let input = Input { file: "burgers_reference.toml", text: &text, overrides: &[] };
+    let config = Config::parse(input, &SOLVER_KEYS).expect("the run's configuration parses");
+    let averages = Box::from([1.0, 1.0, huge, 1.0]);
+    let problem = Averages::<C> { averages, combination: PhantomData };
+    let mut solver = Solver::init(&config, problem).expect("the averages are finite");
+    let stopped = panic::catch_unwind(panic::AssertUnwindSafe(|| solver.step(end)));
+    let payload = stopped.expect_err("the step stops at the row's assertion");
+    let message = payload.downcast_ref::<String>().expect("the assertion formats its message");
+    assert!(!message.is_empty(), "the assertion has a message");
+    message.clone()
+}
+
+// Goal: a state whose physical flux is too large for an `f64` stops the run in every build at the
+// row's assertion, with a message that names the cell and this cause, for LLF, HLLE and the exact
+// solver along each axis. Method: the third cell holds 1e200, whose square overflows. The first
+// face that reads it is its low face, a rarefaction from 1 to 1e200, where Godunov's flux is ½: the
+// exact solver stops there too, since it reads the fluxes of both sides.
+#[test]
+fn a_flux_too_large_for_an_f64_names_the_cell_and_the_cause() {
+    let sweeps = [
+        (Axis::AlongX, "in the AlongX sweep", "at the low face of cell (2, 0, 0)"),
+        (Axis::AlongY, "in the AlongY sweep", "at the low face of cell (0, 2, 0)"),
+        (Axis::AlongZ, "in the AlongZ sweep", "at the low face of cell (0, 0, 2)"),
+    ];
+    for (axis, sweep, cell) in sweeps {
+        let messages = [
+            ("LLF", overflow_message::<BurgersDonorCellLlf>(axis)),
+            ("HLLE", overflow_message::<BurgersDonorCellHlle>(axis)),
+            ("exact", overflow_message::<BurgersDonorCellExact>(axis)),
+        ];
+        for (solver, message) in messages {
+            assert!(message.contains(sweep), "{solver}, the sweep: {message}");
+            let cause = "the flux between the states on its two sides is not finite: a state or a \
+                         speed there is too large for the flux to fit in an f64";
+            assert!(message.contains(&format!("{cell}: {cause}")), "{solver}: {message}");
+        }
     }
 }

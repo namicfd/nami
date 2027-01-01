@@ -322,6 +322,9 @@ impl EquationSystem for ShallowWater {
     }
 
     /// The momentum is h times the velocity.
+    ///
+    /// A momentum too large for an `f64` is returned as it is, not finite. Each solver that adds it
+    /// to its flux folds that into its flag (`crate::riemann`, A flux that is not finite).
     fn conserved_from_primitive(
         primitive: ShallowWaterPrimitive,
         parameters: &ShallowWaterParameters,
@@ -329,12 +332,13 @@ impl EquationSystem for ShallowWater {
         debug_assert_admissible(primitive, *parameters);
         let ShallowWaterPrimitive { depth, velocity, bed } = primitive;
         let momentum = velocity.map(|component| depth * component);
-        let conserved = ShallowWaterConserved { depth, momentum, bed };
-        debug_assert!(conserved.is_finite(), "the conserved shallow water state must be finite");
-        conserved
+        ShallowWaterConserved { depth, momentum, bed }
     }
 
     /// F·n = (hu, hu² + ½gh², huv, 0). The bed has no flux, so that it is constant in time.
+    ///
+    /// It is not finite where it is too large for an `f64`, as is h², from h of about 1.3e154. The
+    /// solvers fold that into their flag (`crate::riemann`, A flux that is not finite).
     fn flux_physical(
         primitive: ShallowWaterPrimitive,
         parameters: &ShallowWaterParameters,
@@ -343,13 +347,11 @@ impl EquationSystem for ShallowWater {
         let ShallowWaterPrimitive { depth, velocity: [normal, transverse], bed: _ } = primitive;
         let mass = depth * normal;
         let pressure = pressure(depth, *parameters);
-        let flux = ShallowWaterConserved {
+        ShallowWaterConserved {
             depth: mass,
             momentum: [mass * normal + pressure, mass * transverse],
             bed: 0.0,
-        };
-        debug_assert!(flux.is_finite(), "the shallow water flux must be finite");
-        flux
+        }
     }
 
     /// The bound is |u| + c, the larger magnitude of the ends of the signal range, bit for bit.

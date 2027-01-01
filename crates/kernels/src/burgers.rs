@@ -67,11 +67,12 @@ impl EquationSystem for Burgers {
     ///
     /// The square is its one rounding: halving is exact unless the half is subnormal. f(−u) is
     /// f(u) bit for bit, since (−u)(−u) is u u exactly, and f(u) is +0 or positive, never −0.
+    ///
+    /// It is ∞ where u² is too large for an `f64`, from |u| of about 1.3e154. The solvers fold that
+    /// into their flag (`crate::riemann`, A flux that is not finite).
     fn flux_physical(primitive: Scalar, _parameters: &BurgersParameters) -> Scalar {
         debug_assert!(primitive.value.is_finite(), "the Burgers state must be finite");
-        let flux = 0.5 * (primitive.value * primitive.value);
-        debug_assert!(flux.is_finite(), "the Burgers flux must be finite");
-        Scalar { value: flux }
+        Scalar { value: 0.5 * (primitive.value * primitive.value) }
     }
 
     /// The magnitude |u| of the characteristic speed u.
@@ -155,6 +156,12 @@ impl AdmissibleStates for Burgers {
 /// transonic, or the smaller of `f(u_L)` and `f(u_R)` where it is. The M1 plan leaves those to
 /// the unit tests, which take every case, and to the reference checks that it runs on every
 /// Burgers combination: the smooth problem's error ceiling and the transonic check.
+///
+/// The flag also holds that the flux is finite, in every build and with no `debug_assert!`
+/// (`crate::riemann`, A flux that is not finite). Where the physical flux of either side is too
+/// large for an `f64`, the solver returns the sum of the two, which is ∞, with a false flag, and
+/// the run stops there, as with LLF and HLLE. Godunov's flux itself can be finite there, such as ½
+/// at a rarefaction from u = 1 to u = 1e200.
 #[derive(Clone, Copy, Debug)]
 pub struct ExactBurgers;
 
@@ -167,20 +174,21 @@ impl RiemannSolver<Burgers> for ExactBurgers {
             flux_right: Burgers::flux_physical(right, parameters).value,
         };
         let face = exact_flagged(sides, *parameters);
-        debug_assert!(
-            face.flux.value.is_finite(),
-            "the exact flux must be finite; NaN is always a bug (ADR-0005)"
-        );
         // #[gamma::skip(stmt.delete_call, reason = "the exact flux always passes the check")]
         // #[gamma::skip(call.replace_with_default, reason = "the exact flux always passes it")]
         // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         debug_assert_godunov(sides, face.flux.value);
-        face
+        // A select between two values, not an exit from the face loop (ADR-20261215-1518).
+        let sides_finite = sides.flux_left.is_finite() & sides.flux_right.is_finite();
+        let overflowed = Scalar { value: sides.flux_left + sides.flux_right };
+        let flux = if sides_finite { face.flux } else { overflowed };
+        CheckedFlux { flux, checks_pass: face.checks_pass & flux.is_finite() }
     }
 }
 
-/// Godunov's flux between the `sides`, and the flag that [`ExactBurgers::flux`] returns with
-/// it, from [`godunov_checks`].
+/// Godunov's flux between the `sides`, and the flag of [`godunov_checks`].
+/// [`ExactBurgers::flux`] returns both where the physical fluxes of both `sides` are finite, and
+/// folds into the flag that its flux is finite.
 ///
 /// It has no `debug_assert!` on Godunov's inequalities, so that a test can see the flag false:
 /// `flux` asserts them per face, in checked builds, on what this returns. It reads the states
@@ -243,14 +251,17 @@ struct Sides {
 /// Asserts Godunov's inequalities for the flux `flux` between the `sides`, per face in checked
 /// builds: at a rarefaction, `u_L ≤ u_R`, it is at most both sides' physical fluxes, and at a
 /// shock at least both. [`godunov_checks`] folds the same comparisons into the flag.
+///
+/// They hold for a flux that is ∞ too, and a flux that is NaN fails them. They compare with each
+/// side on its own, since `math::min` and `math::max` would stop the run at an infinite flux.
 fn debug_assert_godunov(sides: Sides, flux: f64) {
     let rarefaction = sides.left <= sides.right;
     debug_assert!(
-        !rarefaction || flux <= math::min(sides.flux_left, sides.flux_right),
+        !rarefaction || (flux <= sides.flux_left && flux <= sides.flux_right),
         "at a rarefaction the exact flux must be at most both sides' physical fluxes",
     );
     debug_assert!(
-        rarefaction || flux >= math::max(sides.flux_left, sides.flux_right),
+        rarefaction || (flux >= sides.flux_left && flux >= sides.flux_right),
         "at a shock the exact flux must be at least both sides' physical fluxes",
     );
 }
@@ -579,15 +590,45 @@ mod tests {
         unreachable!("the exact flux must panic, not return {flux}");
     }
 
-    // Goal: a flux that overflows from a finite state fails in the flux (checked builds): the
-    // square of 1e200 is ∞ in `f64`.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // Goal: a flux that overflows from a finite state is rejected by the flag of each solver that
+    // runs Burgers, in every build and with no panic at the face, so that the row's assertion can
+    // name the cell, as `a_flux_too_large_for_an_f64_names_the_cell_and_the_cause` of the solver's
+    // Burgers tests shows. Method: the square of 1e200 is ∞ in `f64`. By the case:
+    // - both sides overflow, in equal states, a shock that stays on the face, a rarefaction and a
+    //   transonic one;
+    // - one side does: at a shock, whose flux is that side's, and at rarefactions, where Godunov's
+    //   flux is the other side's or 0;
+    // - the states ±1e308, whose difference overflows too, which makes the weight of HLLE's jump
+    //   NaN.
+    // Each pair is tried with its mirror image.
     #[test]
-    #[should_panic(expected = "the Burgers flux must be finite")]
     fn an_overflowing_flux_is_rejected() {
-        let flux = Burgers::flux_physical(Scalar { value: 1.0e200 }, &BurgersParameters);
-        unreachable!("the flux must panic, not return {flux:?}");
+        let physical = Burgers::flux_physical(Scalar { value: 1.0e200 }, &BurgersParameters);
+        assert!(physical.value.is_infinite(), "the physical flux: {physical:?}");
+        let pairs = [
+            (1.0e200, 1.0e200),
+            (1.0e200, -1.0e200),
+            (1.0e200, 1.0e201),
+            (-1.0e200, 1.0e200),
+            (1.0e200, 1.0),
+            (1.0, 1.0e200),
+            (-1.0, 1.0e200),
+            (-1.0e308, 1.0e308),
+        ];
+        let mirrored = pairs.map(|(left, right)| (-right, -left));
+        let parameters = BurgersParameters;
+        for (left, right) in pairs.into_iter().chain(mirrored) {
+            let (below, above) = (Scalar { value: left }, Scalar { value: right });
+            let faces = [
+                <LocalLaxFriedrichs as RiemannSolver<Burgers>>::flux(below, above, &parameters),
+                <Hlle as RiemannSolver<Burgers>>::flux(below, above, &parameters),
+                <ExactBurgers as RiemannSolver<Burgers>>::flux(below, above, &parameters),
+            ];
+            for (face, solver) in faces.into_iter().zip(["LLF", "HLLE", "exact"]) {
+                assert!(!face.checks_pass, "{solver}, {left:e}, {right:e}: {face:?}");
+                assert!(!face.flux.value.is_finite(), "{solver}, {left:e}, {right:e}: {face:?}");
+            }
+        }
     }
 
     // Goal: the scalar is its own primitive and conserved variable, and the face frame leaves
