@@ -213,6 +213,10 @@ fn a_distance_exactly_at_the_ratio_passes() {
     assert!(message.starts_with("L1 distance "), "it says what it saw: {message}");
     let run = Run::new(RiemannProblem::ToroOne, 32);
     assert_eq!(moved_correctly_on_averages(run, slices(&exact)), Ok(()), "the public check");
+    let initial = run.initial();
+    let still = EulerVariable::ALL.map(|variable| initial.averages(variable));
+    let failure = moved_correctly_on_averages(run, still).expect_err("the data did not move");
+    assert_eq!(failure.check, EulerCheck::MovedCorrectly, "it fails as itself: {failure}");
 }
 
 // Goal: the window round a shock starts and ends at the 32nds nearest to the middle between the
@@ -265,17 +269,18 @@ fn integrals_shifted_by(shifts: [f64; 3], cells: u32) -> [Box<[f64]>; 5] {
 
 // Goal: an integral larger by D puts the shock D/(U_b − U_a) further right, in cells, for each of
 // ρ, ρu and E in that order (`super::shock_errors`). Method: integrals that put it ¼, −½ and ¾ of a
-// cell away at every N, to 2⁻⁴⁰: the integrals, of order 1, round by less than 2⁻⁵⁰, which N / (U_b
-// − U_a) ≤ 128 / 0.14 raises to below 2⁻⁴⁰.
+// cell away, at every N of the runs and at 1024, where a 32nd is 32 cells, to 2¹⁶ ε = 2⁻³⁶: the
+// integrals, below 1, round by less than 2⁻⁵⁰, which N / (U_b − U_a) ≤ 1024 / 0.14 < 2¹³ raises to
+// 2⁻³⁷.
 #[test]
 fn the_shock_errors_are_the_shifts_of_the_integrals() {
     let shifts = [0.25, -0.5, 0.75];
-    for cells in RESOLUTIONS {
+    for cells in RESOLUTIONS.into_iter().chain([1024]) {
         let rows = integrals_shifted_by(shifts, cells);
         let errors = shock_errors(RiemannProblem::ToroOne, slices(&rows));
         for (error, shift) in errors.into_iter().zip(shifts) {
             let off = (error - shift).abs();
-            assert!(off <= 2.0_f64.powi(-40), "N = {cells}: {error} cells, not {shift}");
+            assert!(off <= 65_536.0 * f64::EPSILON, "N = {cells}: {error} cells, not {shift}");
         }
     }
 }
@@ -299,7 +304,7 @@ fn each_integral_alone_can_misplace_the_shock() {
 
 // Goal: a shock placed exactly at the tolerance passes, to either side, and one just past it fails.
 // Method: at N = 32 the integral of ρ that puts Sod's shock one cell away gives exactly ±1, by a
-// rounding that the test asserts, and 2⁻⁴⁰ of a cell more fails.
+// rounding that the test asserts, and 2¹² ε of a cell more fails.
 #[test]
 fn a_shock_exactly_at_the_tolerance_passes() {
     let judge = |shift: f64| {
@@ -312,7 +317,7 @@ fn a_shock_exactly_at_the_tolerance_passes() {
         let (error, outcome) = judge(most);
         assert_eq!(error.to_bits(), most.to_bits(), "the density puts it {error} cells away");
         assert_eq!(outcome, Ok(()), "exactly at the tolerance");
-        let (above, refused) = judge(most * (1.0 + 2.0_f64.powi(-40)));
+        let (above, refused) = judge(most * (1.0 + 4096.0 * f64::EPSILON));
         assert!(above.abs() > EULER_SHOCK_POSITION_TOLERANCE, "{above} is past {most}");
         assert!(refused.is_err(), "just past the tolerance");
     }

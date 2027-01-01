@@ -7,14 +7,15 @@ use super::{
     seventh_root_within, smaller, star_pressure,
 };
 
-/// A gas with the density, the normal velocity and the pressure given.
-fn gas(density: f64, normal: f64, pressure: f64) -> State {
+/// A gas with the density, the normal velocity and the pressure given, in that order.
+fn gas([density, normal, pressure]: [f64; 3]) -> State {
     State { density, velocity: [normal, 0.0, 0.0], pressure }
 }
 
-/// A gas with ρ = γ, whose sound speed is √p.
-fn simple(normal: f64, pressure: f64) -> State {
-    gas(GAMMA, normal, pressure)
+/// A gas with ρ = γ, whose sound speed is √p, with the normal velocity and the pressure given, in
+/// that order.
+fn simple([normal, pressure]: [f64; 2]) -> State {
+    gas([GAMMA, normal, pressure])
 }
 
 // Goal: of two equal values the larger and the smaller are the first, which shows only in the sign
@@ -65,8 +66,8 @@ fn more_iterations_than_it_needs_leave_a_seventh_root_as_it_is() {
 #[test]
 fn the_pressure_between_two_rarefactions_is_the_closed_form() {
     let between = |opening: f64| {
-        let left = simple(0.5 * -opening, 1.0);
-        let right = gas(11.2, 0.5 * opening, 128.0);
+        let left = simple([0.5 * -opening, 1.0]);
+        let right = gas([11.2, 0.5 * opening, 128.0]);
         let pressure = rarefaction_pressure(left, right);
         let mirrored = rarefaction_pressure(right.mirrored(), left.mirrored());
         assert_eq!(pressure.to_bits(), mirrored.to_bits(), "the mirrored states, at {opening}");
@@ -89,7 +90,7 @@ fn the_pressure_between_two_rarefactions_is_the_closed_form() {
 // rounds the same slope, √(5/(7ρp)), to other bits.
 #[test]
 fn a_jump_to_the_pressure_ahead_is_that_of_a_rarefaction() {
-    let state = simple(0.0, 9.0);
+    let state = simple([0.0, 9.0]);
     assert_eq!(state.sound().to_bits(), 3.0_f64.to_bits(), "c = √9");
     let jump = Side::new(state).jump(9.0);
     assert_eq!(jump.change.to_bits(), 0.0_f64.to_bits(), "no change, not {}", jump.change);
@@ -104,10 +105,10 @@ fn a_jump_to_the_pressure_ahead_is_that_of_a_rarefaction() {
 fn a_wave_of_no_strength_has_the_tail_of_a_rarefaction() {
     let normal = 1.0 + f64::EPSILON;
     let Wave { head, tail, star } =
-        Side::new(simple(1.0, 1.0)).wave(Contact { pressure: 1.0, normal });
+        Side::new(simple([1.0, 1.0])).wave(Contact { pressure: 1.0, normal });
     assert_eq!(head.to_bits(), 0.0_f64.to_bits(), "u − c = 0, not {head}");
     assert_eq!(tail.to_bits(), f64::EPSILON.to_bits(), "u* − c = ε, not {tail}");
-    assert_eq!(star, simple(normal, 1.0), "the gas behind is that ahead, at u*");
+    assert_eq!(star, simple([normal, 1.0]), "the gas behind is that ahead, at u*");
 }
 
 // Goal: between two equal states the star pressure is theirs, bit for bit, and the first iteration
@@ -117,7 +118,7 @@ fn a_wave_of_no_strength_has_the_tail_of_a_rarefaction() {
 #[test]
 fn equal_states_have_their_own_pressure_between_them() {
     for pressure in [3.0, 0.1] {
-        let state = simple(0.25, pressure);
+        let state = simple([0.25, pressure]);
         assert!(rarefaction_pressure(state, state) > pressure, "the closed form rounds up");
         let star = star_pressure(state, state, 1);
         assert_eq!(star.pressure.to_bits(), pressure.to_bits(), "p* = {}", star.pressure);
@@ -130,7 +131,7 @@ fn equal_states_have_their_own_pressure_between_them() {
 #[test]
 #[should_panic(expected = "converges within 0 iterations")]
 fn a_star_pressure_without_iterations_is_refused() {
-    let state = simple(0.0, 1.0);
+    let state = simple([0.0, 1.0]);
     let star = star_pressure(state, state, 0);
     assert!(star.pressure > 0.0, "unreachable: the iteration must be refused");
 }
@@ -140,7 +141,7 @@ fn a_star_pressure_without_iterations_is_refused() {
 // so 5 (1 − s) = 1/4, s = 0.95 and p* = 0.95⁷ = 0.698 337 296 093 75.
 #[test]
 fn states_that_part_slowly_have_a_pressure_below_theirs() {
-    let star = star_pressure(simple(-0.25, 1.0), simple(0.25, 1.0), 32);
+    let star = star_pressure(simple([-0.25, 1.0]), simple([0.25, 1.0]), 32);
     let error = (star.pressure / 0.698_337_296_093_75 - 1.0).abs();
     assert!(error <= 64.0 * f64::EPSILON, "p* = {}, off by {error:e}", star.pressure);
 }
@@ -157,7 +158,7 @@ fn slow(left: State, right: State) -> Solution {
 // steps, and not within 31; the solution is found.
 #[test]
 fn a_solution_may_take_all_its_iterations() {
-    let (left, right) = (gas(6.85e-6, 0.0, 4.13e6), gas(5.03e4, 4.28e5, 8.11e-6));
+    let (left, right) = (gas([6.85e-6, 0.0, 4.13e6]), gas([5.03e4, 4.28e5, 8.11e-6]));
     let star = star_pressure(left, right, 64);
     assert_eq!(star.iterations, 31, "the steps before the iteration that finds it converged");
     let [found, _] = slow(left, right).stars();
@@ -168,7 +169,7 @@ fn a_solution_may_take_all_its_iterations() {
 #[test]
 #[should_panic(expected = "converges within 32 iterations")]
 fn a_solution_that_needs_one_iteration_more_is_refused() {
-    let (left, right) = (gas(6.92e-6, 0.0, 3.93e6), gas(4.89e4, 4.15e5, 8.0e-6));
+    let (left, right) = (gas([6.92e-6, 0.0, 3.93e6]), gas([4.89e4, 4.15e5, 8.0e-6]));
     assert_eq!(star_pressure(left, right, 64).iterations, 32, "the steps it needs");
     let [found, _] = slow(left, right).stars();
     assert!(found.pressure > 0.0, "unreachable: the solution must be refused");
