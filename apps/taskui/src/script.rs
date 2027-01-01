@@ -294,4 +294,19 @@ mod tests {
         let message = "step 1 of the script: `scope` is \"soon\"; the scopes are: now, everything";
         assert_eq!(format!("{soon:#}"), message);
     }
+
+    // Goal: an action whose key is missing is an error that names the key, and no panic, for each
+    // action that reads one and that the tests above leave out.
+    #[test]
+    fn a_missing_key_is_named() {
+        for (step, wrong) in [
+            (r#"{"action": "zoom-at", "left": 1, "top": 1}"#, "`percent` is not a number"),
+            (r#"{"action": "zoom-at", "percent": 80, "left": 1}"#, "`top` is not a number"),
+            (r#"{"action": "scroll-details"}"#, "`lines` is not a number"),
+            (r#"{"action": "search"}"#, "`text` is not a string"),
+        ] {
+            let error = parse(&format!("[{step}]")).expect_err(step);
+            assert_eq!(format!("{error:#}"), format!("step 1 of the script: {wrong}"), "{step}");
+        }
+    }
 }
