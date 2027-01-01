@@ -317,6 +317,7 @@ impl EquationSystem for ShallowWater {
         debug_assert!(conserved.is_finite(), "the conserved shallow water state must be finite");
         debug_assert!(conserved.depth > 0.0, "the depth must be positive");
         let primitive = primitive_unchecked(conserved);
+        // #[gamma::skip(call_result.default, reason = "the call gives (), whose default is ()")]
         debug_assert_admissible(primitive, *parameters);
         primitive
     }
@@ -375,7 +376,9 @@ impl WaveSpeedBounds for ShallowWater {
         right: ShallowWaterPrimitive,
         parameters: &ShallowWaterParameters,
     ) -> SignalSpeeds {
+        // #[gamma::skip(call_result.default, reason = "the call gives (), whose default is ()")]
         debug_assert_admissible(left, *parameters);
+        // #[gamma::skip(call_result.default, reason = "the call gives (), whose default is ()")]
         debug_assert_admissible(right, *parameters);
         let waves = wave_bounds(left, right, *parameters);
         if waves.is_unbounded() {
@@ -416,6 +419,7 @@ impl AdmissibleStates for ShallowWater {
     ) -> bool {
         let ShallowWaterPrimitive { depth, velocity, bed } = primitive;
         let squared = celerity_squared(primitive, *parameters);
+        // #[gamma::skip(relational.gt_to_ge, reason = "at h = 0, gh is 0 and refused")]
         let depth_positive = depth > 0.0;
         let squared_positive = squared > 0.0;
         let finite = depth.is_finite() & bed.is_finite() & squared.is_finite();
@@ -604,6 +608,7 @@ struct Sides {
 /// dry bed, and ∞ where no `f64` bounds the depth.
 fn star_depth_above(sides: Sides, parameters: ShallowWaterParameters) -> f64 {
     let Sides { left, right } = sides;
+    // #[gamma::skip(relational.lt_to_le, reason = "sides of equal depth have the same c")]
     let (low, high) = if right.depth < left.depth { (right, left) } else { (left, right) };
     let closing = above(left.normal - right.normal);
     debug_assert!(closing.is_finite(), "admissible velocities have finite squares");
@@ -611,10 +616,12 @@ fn star_depth_above(sides: Sides, parameters: ShallowWaterParameters) -> f64 {
     let deficit = above(2.0 * above(high.celerity_upper - low.celerity_lower) + closing);
     // A quarter of 2c_L + 2c_R + u_L − u_R, which is p + 4 c_low: its square over g is h_RR.
     let quarter = above(low.celerity_upper + above(0.25 * deficit));
+    // #[gamma::skip(relational.le_to_lt, reason = "no sum here is −5e−324, which steps up to 0")]
     if quarter <= 0.0 {
         return 0.0;
     }
     let two_rarefaction = above(above(quarter * quarter) / parameters.gravity);
+    // #[gamma::skip(relational.le_to_lt, reason = "no sum here is −5e−324, which steps up to 0")]
     if two_rarefaction >= f64::INFINITY || deficit <= 0.0 {
         return two_rarefaction;
     }
@@ -622,12 +629,14 @@ fn star_depth_above(sides: Sides, parameters: ShallowWaterParameters) -> f64 {
     let change_low = low.velocity_change_below(two_rarefaction, parameters);
     let change_high = high.velocity_change_below(two_rarefaction, parameters);
     let surplus = below(below(change_low + change_high) - closing);
+    // #[gamma::skip(relational.le_to_lt, reason = "at q = 0 the chord gives `h_RR` too")]
     if surplus <= 0.0 {
         return two_rarefaction;
     }
     let share = above(deficit / below(deficit + surplus));
     let chord = above(low.depth + above(above(two_rarefaction - low.depth) * share));
     debug_assert!(chord > low.depth, "the chord's root is above the lower depth");
+    // #[gamma::skip(relational.lt_to_le, reason = "at a tie both are the same")]
     if chord < two_rarefaction { chord } else { two_rarefaction }
 }
 
@@ -1361,5 +1370,119 @@ mod tests {
             let refused = catch_unwind(|| ShallowWaterParameters::new(gravity));
             assert!(refused.is_err(), "{gravity} is refused");
         }
+    }
+
+    // Goal: both conversions, `flux_physical`, `signal_speed_max`, `signal_range` and
+    // `signal_speeds` each stop a checked build at a state that is not admissible. Method: a
+    // transverse velocity of 1e200, whose square is not finite, and which nothing else stops: the
+    // depth and every conserved variable are ordinary numbers. `signal_speeds` reads the transverse
+    // velocity nowhere but in its two checks where the fan has no finite bounds, as between depths
+    // 1e320 apart. The same calls with admissible states return.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_state_that_is_not_admissible_stops_a_checked_build() {
+        let parameters = ShallowWaterParameters::new(1.0);
+        let stops = |transverse| {
+            let state = ShallowWaterPrimitive { velocity: [0.5, transverse], ..state([1.0, 0.0]) };
+            let conserved =
+                ShallowWaterConserved { depth: 1.0, momentum: [0.5, transverse], bed: 0.0 };
+            [
+                catch_unwind(|| _ = ShallowWater::primitive_from_conserved(conserved, &parameters))
+                    .is_err(),
+                catch_unwind(|| _ = ShallowWater::conserved_from_primitive(state, &parameters))
+                    .is_err(),
+                catch_unwind(|| _ = ShallowWater::flux_physical(state, &parameters)).is_err(),
+                catch_unwind(|| _ = ShallowWater::signal_speed_max(state, &parameters)).is_err(),
+                catch_unwind(|| _ = ShallowWater::signal_range(state, &parameters)).is_err(),
+            ]
+        };
+        assert_eq!(stops(3.0), [false; 5], "an admissible state");
+        assert_eq!(stops(1.0e200), [true; 5], "a transverse velocity of 1e200");
+
+        let speeds = |transverse_left, transverse_right| {
+            let (shallow, deep) = (state([1.0e-320, 0.0]), state([1.0, 0.0]));
+            let left = ShallowWaterPrimitive { velocity: [0.0, transverse_left], ..shallow };
+            let right = ShallowWaterPrimitive { velocity: [0.0, transverse_right], ..deep };
+            catch_unwind(|| ShallowWater::signal_speeds(left, right, &parameters))
+        };
+        let admissible = speeds(0.0, 0.0).expect("admissible states do not stop the build");
+        assert!(admissible.is_unbounded(), "the fan has no finite bounds: {admissible:?}");
+        assert!(speeds(1.0e200, 0.0).is_err(), "the left state");
+        assert!(speeds(0.0, 1.0e200).is_err(), "the right state");
+    }
+
+    // Goal: the refusal of a conserved state names its first variable that is not finite, in the
+    // order depth, momentum along x and y, bed, with the value. Method: for each variable, a state
+    // that is −∞ there, 1 before it and ∞ after it.
+    #[test]
+    fn the_first_variable_that_is_not_finite_is_named() {
+        let parameters = ShallowWaterParameters::new(GRAVITY);
+        let (one, infinity) = (1.0, f64::INFINITY);
+        let cases = [
+            ([-infinity, infinity, infinity, infinity], "depth"),
+            ([one, -infinity, infinity, infinity], "x momentum"),
+            ([one, one, -infinity, infinity], "y momentum"),
+            ([one, one, one, -infinity], "bed"),
+        ];
+        for ([depth, along_x, along_y, bed], name) in cases {
+            let state = ShallowWaterConserved { depth, momentum: [along_x, along_y], bed };
+            let refused = ShallowWater::inadmissible_variable(state, &parameters)
+                .expect("a state that is not finite is refused");
+            assert_eq!(refused.name, name, "{state:?}: the variable");
+            assert_eq!(refused.value.to_bits(), (-infinity).to_bits(), "{state:?}: its value");
+        }
+    }
+
+    // Goal: at h = h_K the wave is a rarefaction, as the module doc's formulas have it. So its
+    // distance is the bound on c_K itself, without a shock's factor, and the lower bound on
+    // f_K(h_K) is no more than twice the lower bound on c_K minus the upper one.
+    // Method: g = 4 and h = 1 give c = 2, which the two bounds enclose.
+    #[test]
+    fn a_wave_that_keeps_the_depth_is_a_rarefaction() {
+        let parameters = ShallowWaterParameters::new(4.0);
+        let side = Side::new(state([1.0, 0.0]), parameters);
+        let (lower, upper) = (side.celerity_lower, side.celerity_upper);
+        assert!(lower < 2.0, "{lower} is below c = 2");
+        assert!(upper > 2.0, "{upper} is above c = 2");
+        let distance = side.wave_distance(1.0);
+        assert_eq!(distance.to_bits(), upper.to_bits(), "the distance {distance} is the bound");
+        let change = side.velocity_change_below(1.0, parameters);
+        assert!(change <= 2.0 * (lower - upper), "{change:e} at {lower} and {upper}");
+    }
+
+    // Goal: where the streams separate faster than 2c_L + 2c_R, the fan opens a dry bed, and ĥ is 0
+    // exactly. Method: g = 1 and h = 1 give c = 1, so the sum 2c_L + 2c_R + u_L − u_R is 4 − 20.
+    #[test]
+    fn streams_that_open_a_dry_bed_have_a_star_depth_of_zero() {
+        let star = star_depth([[1.0, -10.0], [1.0, 10.0]], 1.0);
+        assert_eq!(star.to_bits(), 0.0_f64.to_bits(), "ĥ = {star:e}");
+    }
+
+    // Goal: where p = −φ(a) is 0, h* is the smaller depth a and so is h_RR, and ĥ is that depth up
+    // to rounding. Method: g = 1 and the depths 1 and 1e4 give c = 1 and 100, and u_R − u_L = 2
+    // (100 − 1) = 198 gives p = 0 and h_RR = (2 + 200 − 198)²/16 = 1. The rounding error of 100 is
+    // far more than the exact φ(h_RR) = 0, so that the computed one is not positive.
+    #[test]
+    fn a_wave_that_vanishes_leaves_the_smaller_depth() {
+        for sides in [[[1.0, 0.0], [1.0e4, 198.0]], [[1.0e4, -198.0], [1.0, 0.0]]] {
+            let star = star_depth(sides, 1.0);
+            assert!(star >= 1.0, "{sides:?}: ĥ = {star} is not below h* = 1");
+            assert!(star <= 1.0 + 1.0e-12, "{sides:?}: ĥ = {star} is h_RR = 1 up to rounding");
+        }
+    }
+
+    // Goal: ĥ is at most the bound on h_RR, also where the steps away from the fan take the chord's
+    // root past it. Method: depths of 16 units of the smallest `f64`, where a step is a whole unit.
+    // g = 2^1000 gives gh = 2^−70 and c = 2^−35, and a collision at u_L − u_R = 2c gives h_RR = (4c
+    // + 2c)²/(16g) = 36 units. The division by g is the one operation whose step is not far below a
+    // unit, so the bound on h_RR is 37. The chord's root takes three more such steps.
+    #[test]
+    fn the_star_depth_is_at_most_the_two_rarefaction_depth() {
+        let gravity = f64::from_bits((1023 + 1000) << 52);
+        let (depth, celerity) = (f64::from_bits(16), f64::from_bits((1023 - 35) << 52));
+        let star = star_depth([[depth, celerity], [depth, -celerity]], gravity);
+        assert!(star > depth, "ĥ = {star:e}: two shocks are deeper than their states");
+        assert!(star <= f64::from_bits(37), "ĥ = {star:e} is at most 37 units");
     }
 }
