@@ -338,20 +338,16 @@ impl AdmissibleStates for Euler {
     /// and a positive, finite square of the sound speed (module doc). A velocity that is not finite
     /// has a square that is not finite.
     fn is_admissible(primitive: EulerPrimitive, parameters: &EulerParameters) -> bool {
-        let EulerPrimitive { density, velocity, pressure } = primitive;
+        let EulerPrimitive { density, velocity, .. } = primitive;
         let sound_squared = sound_speed_squared(primitive, *parameters);
+        // With ρ > 0, a positive and finite γp/ρ leaves only a positive, finite p and a finite ρ.
+        // It is not positive at p ≤ 0, infinite at p = ∞, 0 at ρ = ∞, and NaN at ∞/∞ or where ρ
+        // or p is NaN.
         // #[gamma::skip(relational.gt_to_ge, reason = "at ρ = 0, γp/ρ is not finite")]
         let density_positive = density > 0.0;
-        // #[gamma::skip(relational.gt_to_ge, reason = "at p = 0, γp/ρ is not positive")]
-        let pressure_positive = pressure > 0.0;
         let sound_positive = sound_squared > 0.0;
-        // The reasons of the next two skips are about the first `&` of each line. The skips hold
-        // for the second one too, whose `|` the tests below tell from the code.
-        // #[gamma::skip(bitwise.and_to_or, reason = "else γp/ρ is not positive and finite")]
-        let positive = density_positive & pressure_positive & sound_positive;
-        // #[gamma::skip(bitwise.and_to_or, reason = "else γp/ρ is not positive and finite")]
-        let finite = density.is_finite() & pressure.is_finite() & sound_squared.is_finite();
-        positive & finite & all_finite(squares(velocity))
+        let positive = density_positive & sound_positive;
+        positive & sound_squared.is_finite() & all_finite(squares(velocity))
     }
 
     /// The first conserved variable that is not finite, else the density if it is not positive,
