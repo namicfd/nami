@@ -27,6 +27,8 @@ fn plm(limiter: Limiter) -> Method {
 
 /// The properties of a periodic Euler row.
 fn row(formal_order: u8, method: Method) -> Properties {
+    assert!(formal_order >= 1, "a formal order is at least 1");
+    assert_eq!(formal_order == 1, method == DONOR_CELL, "donor cell alone is of order 1");
     Properties {
         system: System::Euler,
         formal_order,
@@ -90,16 +92,22 @@ fn a_row_selects_the_checks_of_its_order() {
         }));
         let selected = smooth_checks(&row(formal_order, method), solver);
         assert_eq!(&*selected, &*expected, "the checks of order {formal_order}");
+        let on_waves = selected.iter().all(|check| check.wave().is_some());
+        assert!(on_waves, "each check of order {formal_order} reads the runs on a wave");
     }
 }
 
 // Goal: the error of each run is the L1 distance of its averages to the exact ones. Method: errors
-// that are powers of two, put into the exact averages.
+// that are powers of two, put into the exact averages; and a run that broke off, whose message the
+// errors pass on.
 #[test]
 fn the_errors_are_the_distances_to_the_exact_averages() {
     let expected = [0.5, 0.125, 0.0];
     let errors = errors_of(SmoothWave::Entropy, &ended_with(expected)).expect("finite averages");
     assert_eq!(errors, [(64, 0.5), (128, 0.125), (256, 0.0)], "coarsest first");
+    let [coarse, _, fine] = ended_with(expected);
+    let broken = errors_of(SmoothWave::Entropy, &[coarse, Err("broke off".into()), fine]);
+    assert_eq!(broken, Err("broke off".into()), "the message of the run that failed");
 }
 
 // Goal: a pair of errors exactly at the least ratio passes, and one just below it fails, for each
