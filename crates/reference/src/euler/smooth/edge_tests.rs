@@ -225,7 +225,7 @@ fn an_error_exactly_at_the_ceiling_passes() {
 }
 
 // Goal: averages that are missing or not finite fail with the run and the cell, not with a panic
-// (`SmoothRun::error`, Errors). Method: the exact averages with the last density cut off, and with
+// (`SmoothRun::error`). Method: the exact averages with the last density cut off, and with
 // the energy of cell 3 infinite; the second also among the runs of the order and the ceiling.
 #[test]
 fn averages_that_are_missing_or_not_finite_are_failures() {
