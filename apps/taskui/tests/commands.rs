@@ -11,9 +11,9 @@ use std::{env, fs};
 use taskui::headless::is_one_colour;
 use taskui::model::{self, TaskState};
 
-/// A stand-in for git, written with the shell's builtins only, since the tests run with an empty
-/// `PATH` under Bazel. It adds its arguments to `calls` beside itself, and answers as a remote
-/// without claims, or for the remote `gone`, as one that is not there.
+/// A stand-in for git, written with the shell's builtins only, since the `PATH` that
+/// [`in_checkout`] gives it holds no other program. It adds its arguments to `calls` beside itself,
+/// and answers as a remote without claims, or for the remote `gone`, as one that is not there.
 const GIT: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "${0%/*}/calls"
 case "$1 $2" in "ls-remote gone") printf 'fatal: no such remote\n' >&2; exit 128 ;; esac
@@ -30,6 +30,19 @@ fn binary() -> PathBuf {
         .or_else(|| env::var_os("NEXTEST_BIN_EXE_taskui"))
         .expect("cargo, nextest and Bazel name the binary when they run a test");
     env::current_dir().expect("the test's directory").join(named)
+}
+
+/// Has `command` run in `directory`. Bazel names the pinned libraries in `LD_LIBRARY_PATH` relative
+/// to the test's own directory, and from another the loader would take the host's, so each entry is
+/// made absolute.
+fn run_in<'command>(command: &'command mut Command, directory: &Path) -> &'command mut Command {
+    if let Some(named) = env::var_os("LD_LIBRARY_PATH") {
+        let own = env::current_dir().expect("the test's directory");
+        let entries = env::split_paths(&named).map(|entry| own.join(entry));
+        let absolute = env::join_paths(entries).expect("no directory's name holds a colon");
+        let _: &mut Command = command.env("LD_LIBRARY_PATH", absolute);
+    }
+    command.current_dir(directory)
 }
 
 /// Keeps a program from being written while another thread starts one: the child would hold the
@@ -91,7 +104,7 @@ fn in_checkout(scratch: &Path, count: u16) -> Command {
     fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).expect("its owner may");
     let mut command = Command::new(binary());
     let _: &mut Command =
-        command.current_dir(inside).env("PATH", programs).env_remove("NAMI_TASK_REMOTE");
+        run_in(&mut command, &inside).env("PATH", programs).env_remove("NAMI_TASK_REMOTE");
     command
 }
 
@@ -143,15 +156,17 @@ fn a_path_that_does_not_work_is_named() {
     }
 }
 
-// Goal: a step's file that cannot be written ends the script there, and no later file of the step
-// is written. Method: a directory in the place of the first file, the state.
+// Goal: a step's file that cannot be written ends the script there: no later file of the step and
+// no later step is written. Method: two steps, and a directory in the place of the first file of
+// the first, its state.
 #[test]
 fn a_file_that_cannot_be_written_ends_its_step() {
     let scratch = directory("step");
     let (board, steps) = (scratch.join("board.json"), scratch.join("steps.json"));
     let (out, taken) = (scratch.join("out"), scratch.join("out/01.state.json"));
     fs::write(&board, EMPTY).expect("the board is written");
-    fs::write(&steps, r#"[{"action": "deselect"}]"#).expect("the script is written");
+    let two = r#"[{"action": "deselect"}, {"action": "deselect"}]"#;
+    fs::write(&steps, two).expect("the script is written");
     fs::create_dir_all(&taken).expect("writable");
     let mut command = Command::new(binary());
     let _: &mut Command =
@@ -161,7 +176,7 @@ fn a_file_that_cannot_be_written_ends_its_step() {
     fs::remove_dir_all(&scratch).expect("the test's directory is removed");
     let expected = format!("cannot write {}: ", taken.display());
     assert!(message.contains(&expected), "{message}");
-    assert_eq!(files, 1, "only the directory that was there");
+    assert_eq!(files, 1, "only the directory that was there, and no file of either step");
 }
 
 // Goal: `taskui state`, run anywhere in a checkout, prints the board of its plans, with the claims
@@ -205,10 +220,10 @@ fn a_checkout_that_cannot_be_shown_says_why() {
     let inside = above.any(|directory| directory.join("docs/exec-plans").is_dir());
     assert!(!inside, "TMPDIR lies in a checkout, whose plans the run outside one would find");
     let shot = |command: &mut Command| failure(command.arg("shot").arg("--out").arg(&out));
-    let nowhere = shot(Command::new(binary()).current_dir(&outside));
+    let nowhere = shot(run_in(&mut Command::new(binary()), &outside));
     let mut shell = Command::new("/bin/sh");
     let _: &mut Command = shell.args(["-c", r#"/bin/rmdir "$1" && exec "$0" state"#]);
-    let gone = failure(shell.arg(binary()).arg(&outside).current_dir(&outside));
+    let gone = failure(run_in(shell.arg(binary()).arg(&outside), &outside));
     let unlisted = shot(in_checkout(&scratch, 1).env("NAMI_TASK_REMOTE", "gone"));
     let large = shot(&mut in_checkout(&scratch, 257));
     let drawn = out.exists();
