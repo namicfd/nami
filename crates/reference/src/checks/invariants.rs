@@ -138,6 +138,7 @@ pub(crate) fn conservation<C: Contract>(
         let ends = rows::<C>(&ended.averages);
         for (((variable, start), (_, end)), total) in starts.zip(ends).zip(&ended.totals) {
             let Some(inflow) = total.inflow else { continue };
+            // #[gamma::skip(literal.int_increment, reason = "only whether it is 0 is read")]
             totals_held += 1;
             let allowed = constant * f64::EPSILON * total.scale * f64::from(ended.steps);
             let changed = Changed { variable, start, end };
@@ -217,7 +218,9 @@ pub(super) fn step_count<S: Scheme>(cases: &[Case], shared: &mut Shared) -> Resu
     each_run::<Advected<S>, _>(cases, shared, |case, problem, place| {
         let ended = finished::<Advected<S>>(place, &problem, case, Check::StepCount)?;
         let cells = f64::from(problem.cells().value());
-        let quotient = case.end_time() * problem.speed().abs() * cells / problem.courant();
+        // #[gamma::skip(arith.mul_to_div, reason = "every run has |a| = 1")]
+        let distance = case.end_time() * problem.speed().abs();
+        let quotient = distance * cells / problem.courant();
         let steps_least = (quotient * (1.0 - STEP_COUNT_ROUNDING)).ceil();
         let steps_most = (quotient * (1.0 + STEP_COUNT_ROUNDING)).ceil();
         assert!(steps_least >= 1.0, "a run to a positive time takes at least one step");
@@ -295,9 +298,6 @@ pub(super) fn range_preserved<C: Contract>(
 /// more covers the comparison's own roundings: each difference and the compensated sum err by
 /// at most 3u TV, and TV ≤ 2N M, so each total errs by at most 6u N M and the two by
 /// 12u N M = 6ε N M, at most 2N K ε M for K ≥ 6, which every overshoot constant is.
-///
-/// Known limit: every flawed scheme of the self-tests that fails this check fails it at the
-/// end too, so no self-test shows that the stops before the end are checked.
 pub(super) fn variation_bounded<C: Contract>(
     cases: &[Case<C::Initial>],
     method: Method,
@@ -396,12 +396,15 @@ impl Range {
         let mut range = Self { least: f64::INFINITY, greatest: f64::NEG_INFINITY, magnitude: 0.0 };
         for average in averages {
             assert!(average.is_finite(), "the initial averages are finite");
+            // #[gamma::skip(relational.lt_to_le, reason = "a tie is between equal averages")]
             if *average < range.least {
                 range.least = *average;
             }
+            // #[gamma::skip(relational.gt_to_ge, reason = "a tie is between equal averages")]
             if *average > range.greatest {
                 range.greatest = *average;
             }
+            // #[gamma::skip(relational.gt_to_ge, reason = "a tie is between equal magnitudes")]
             if average.abs() > range.magnitude {
                 range.magnitude = average.abs();
             }
@@ -450,3 +453,6 @@ mod tests {
         assert!(excess <= 3.0 * f64::EPSILON, "and not overcounted, excess {excess:e}");
     }
 }
+
+#[cfg(test)]
+mod edge_tests;
