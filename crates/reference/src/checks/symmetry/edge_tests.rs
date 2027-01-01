@@ -281,7 +281,8 @@ fn translation_invariance_without_a_periodic_case_is_refused() {
 
 // Goal: the verdict of translation invariance names the first cell that differs, in the order of
 // the moved run, with both values, and refuses a run of another length. Method: four distinct
-// averages moved by one cell, then one of them changed, then one left out.
+// averages moved by one cell, by none and by three, then with the last cell wrong, with two cells
+// wrong, and with one left out.
 #[test]
 fn the_translation_verdict_names_the_cell_that_differs() {
     let result = [1.0, 2.0, 3.0, 4.0];
