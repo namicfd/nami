@@ -128,9 +128,12 @@ impl Chart {
         // #[gamma::skip(literal.int_increment, reason = "0 and 1 are both below CELLS_MAX")]
         let slots = lanes.last().map_or(0, |lane| lane.start + lane.slots);
         ensure!(slots <= CELLS_MAX, "{slots} cards side by side are more than {CELLS_MAX}");
-        let deepest = places.values().map(|place| place.layer + 1).max();
-        // #[gamma::skip(literal.int_increment, reason = "0 and 1 are both below CELLS_MAX")]
-        let layers = deepest.unwrap_or(0);
+        let layers = places
+            .values()
+            .map(|place| place.layer + 1)
+            .max()
+            // #[gamma::skip(literal.int_increment, reason = "0 and 1 are both below CELLS_MAX")]
+            .unwrap_or(0);
         ensure!(layers <= CELLS_MAX, "{layers} layers of tasks are more than {CELLS_MAX}");
         let mut lane_cards: BTreeMap<u32, Vec<(Cell, Card)>> = BTreeMap::new();
         for card in drawn.lanes.into_iter().flat_map(|lane| lane.cards) {

@@ -468,12 +468,12 @@ mod tests {
         assert_eq!(found, [0, 1, 2, 3, 0, 1], "only the second layer changes");
     }
 
-    // Goal: a task goes to the mean slot of its neighbours, and one without neighbours keeps to
-    // its own. Method: of three tasks that start in slots 4, 5 and 6, the first has no dependent,
-    // and the others' dependents are fixed in slots 7 and 3, so that their edges cross. The order
-    // by 3, 4 and 7 is wanted. The empty plans only take up slots 0 to 2.
+    // Goal: a task without neighbours is ordered by its own slot, among tasks that are ordered by
+    // their neighbour's. Method: of three tasks that start in slots 4, 5 and 6, the first has no
+    // dependent, and the others have one each, fixed in slots 7 and 3, so that their edges cross.
+    // The order by 3, 4 and 7 is wanted. The empty plans only take up slots 0 to 2.
     #[test]
-    fn a_task_goes_to_the_mean_slot_of_its_neighbours() {
+    fn a_task_without_neighbours_is_ordered_by_its_own_slot() {
         let given = vec![
             plan("a", &[]),
             plan("b", &[]),
@@ -483,7 +483,7 @@ mod tests {
             plan("z", &[("high", &["m2"])]),
         ];
         let found = slots(given, &["low", "m3", "m1", "m2", "high"]);
-        assert_eq!(found, [3, 4, 5, 6, 7], "the free task stays between the others");
+        assert_eq!(found, [3, 4, 5, 6, 7], "the free task comes between the others");
     }
 
     // Goal: there are exactly eight sweeps. Method: two boards of paths, which can be drawn without
