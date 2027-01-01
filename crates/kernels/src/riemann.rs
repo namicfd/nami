@@ -112,6 +112,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
         parameters: &E::Parameters,
     ) -> CheckedFlux<E::Conserved> {
         let (speeds, bounded) = bounded_or_still(E::signal_speeds(left, right, parameters));
+        // #[gamma::skip(logical.and_remove_left, reason = "gamma runs a checked build")]
         if cfg!(debug_assertions) && !bounded {
             return CheckedFlux::REFUSED;
         }
@@ -129,6 +130,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
         );
         debug_assert_ranges_held::<E>(speeds, Sides { left, right }, parameters);
         let face = flux_flagged::<E>(speeds, speed, Sides { left, right }, parameters);
+        // #[gamma::skip(struct_field.omit, reason = "`bounded` is true in a checked build")]
         CheckedFlux { checks_pass: face.checks_pass & bounded, ..face }
     }
 }
@@ -271,6 +273,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for Hlle {
         parameters: &E::Parameters,
     ) -> CheckedFlux<E::Conserved> {
         let (speeds, bounded) = bounded_or_still(E::signal_speeds(left, right, parameters));
+        // #[gamma::skip(logical.and_remove_left, reason = "gamma runs a checked build")]
         if cfg!(debug_assertions) && !bounded {
             return CheckedFlux::REFUSED;
         }
@@ -288,6 +291,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for Hlle {
         );
         debug_assert_ranges_held::<E>(speeds, Sides { left, right }, parameters);
         let face = hlle_flagged::<E>(speeds, Sides { left, right }, parameters);
+        // #[gamma::skip(struct_field.omit, reason = "`bounded` is true in a checked build")]
         CheckedFlux { checks_pass: face.checks_pass & bounded, ..face }
     }
 }
@@ -334,7 +338,8 @@ fn hlle_flagged<E: WaveSpeedBounds>(
 #[cfg(test)]
 mod tests {
     use super::{
-        CheckedFlux, Hlle, LocalLaxFriedrichs, RiemannSolver, Sides, flux_flagged, hlle_flagged,
+        CheckedFlux, Hlle, LocalLaxFriedrichs, RiemannSolver, Sides, bounded_or_still,
+        flux_flagged, hlle_flagged,
     };
     use crate::advection::{Advection, AdvectionParameters, Scalar};
     use crate::math;
@@ -1219,5 +1224,19 @@ mod tests {
         let face = misreported_hlle(Face { left: 1.0, right: 1.0 }, 1.0, speeds);
         assert!(face.checks_pass, "the bounds exceed the signal speeds");
         assert_eq!(face.flux.value.to_bits(), 1.0_f64.to_bits(), "the physical flux");
+    }
+
+    // Goal: a fan without finite bounds is replaced by one that stands still, [0, 0], with a false
+    // flag, and finite bounds are kept bit for bit, with a true one. In a checked build the solvers
+    // return before they use the replacement, so the test calls `bounded_or_still` itself.
+    #[test]
+    fn a_fan_without_bounds_is_replaced_by_one_that_stands_still() {
+        let (still, still_bounded) = bounded_or_still(SignalSpeeds::UNBOUNDED);
+        assert!(!still_bounded, "the flag of the unbounded fan");
+        assert_eq!([still.lower, still.upper].map(f64::to_bits), [0; 2], "{still:?} stands still");
+        let (kept, kept_bounded) = bounded_or_still(SignalSpeeds { lower: -3.0, upper: 5.0 });
+        assert!(kept_bounded, "the flag of finite bounds");
+        let expected = [-3.0, 5.0].map(f64::to_bits);
+        assert_eq!([kept.lower, kept.upper].map(f64::to_bits), expected, "{kept:?} is kept");
     }
 }
