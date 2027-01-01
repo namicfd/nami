@@ -91,8 +91,8 @@ fn the_outflow_runs_are_the_dam_break_and_its_mirror_image() {
     assert_eq!(bits(depths), bits([[1.0, 0.7], [0.7, 1.0]]), "h on each side");
 }
 
-// Goal: a row's checks against the exact solution run in the order of their doc: moved correctly,
-// the shock position, outflow (`super::exact_checks`). Method: the list, typed out.
+// Goal: a row's checks against the exact solution run in the order of the module's doc: moved
+// correctly, the shock position, outflow (`super::exact_checks`). Method: the list, typed out.
 #[test]
 fn the_exact_checks_run_in_their_order() {
     let row = Properties {
