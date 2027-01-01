@@ -149,6 +149,9 @@ impl SourceTerm<ShallowWater> for BedSource {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(debug_assertions)]
+    use std::panic::catch_unwind;
+
     use super::{BedSource, Hydrostatic, reconstructed};
     use crate::riemann::{CheckedFlux, Hlle, LocalLaxFriedrichs, RiemannSolver};
     use crate::shallow_water::{
@@ -461,5 +464,40 @@ mod tests {
         }
         let own_side_is_higher = CellFaces { low: above, high: mirrored(above) };
         assert!(source(own_side_is_higher, GRAVITY).checks_pass, "the neighbours' h* only");
+    }
+
+    // Goal: the solver, and the source in the cell's own two states, stop a checked build at a
+    // state that is not admissible, and not at an admissible one. Method: a transverse velocity of
+    // 1e200, whose square is not finite, on one side at a time, where nothing else stops. The
+    // source does not read that velocity. At the solver's face the bed's step is above the surface
+    // of the water on the left, so the inner solver does not see the state, and admissible states
+    // give a false flag without a panic.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_state_that_is_not_admissible_stops_a_checked_build() {
+        let fast = 1.0e200;
+        let solver_stops = |left, right| {
+            let sides = face([[0.5, 0.25, left, 0.0], [0.5, 0.5, right, 0.75]]);
+            [
+                catch_unwind(|| flux::<Hydrostatic<LocalLaxFriedrichs>>(sides, GRAVITY)).is_err(),
+                catch_unwind(|| flux::<Hydrostatic<Hlle>>(sides, GRAVITY)).is_err(),
+            ]
+        };
+        assert_eq!(solver_stops(1.0, 1.0), [false; 2], "admissible states at a face");
+        assert_eq!(solver_stops(fast, 1.0), [true; 2], "the state on the left");
+        assert_eq!(solver_stops(1.0, fast), [true; 2], "the state on the right");
+
+        let source_stops = |low, high| {
+            let neighbour = [1.0, 0.0, 0.0, 0.0];
+            let faces = CellFaces {
+                low: face([neighbour, [1.0, 0.0, low, 0.0]]),
+                high: face([[1.0, 0.0, high, 0.0], neighbour]),
+            };
+            catch_unwind(|| source(faces, GRAVITY)).is_err()
+        };
+        assert!(!source_stops(1.0, 1.0), "admissible states in the cell");
+        assert!(source_stops(fast, 1.0), "the cell's state at its low face");
+        assert!(source_stops(1.0, fast), "the cell's state at its high face");
     }
 }
