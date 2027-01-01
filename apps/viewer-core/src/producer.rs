@@ -1356,11 +1356,12 @@ mod tests {
         }
     }
 
-    // Goal: right of the jump a cell's part of a rarefaction keeps its width when it is mirrored,
-    // however narrow it is, so no time is refused. Method: the even run with u = -1 and 1, whose
-    // right head moves at 1 + 1 = 2 and is at the edge 3/4 of 8 cells at t = 1/8. At the times
-    // from there on, the part of cell 6 grows from nothing through a width of one double, and its
-    // mirrored place, just below 1/4, is exact.
+    // Goal: with the jump at 1/2, a part of a rarefaction right of it keeps its width when it is
+    // mirrored, however narrow it is, so none of these times is refused. With another jump such a
+    // part can be lost to rounding too. Method: the even run with u = -1 and 1, whose right head
+    // moves at 1 + 1 = 2 and is at the edge 3/4 of 8 cells at t = 1/8. At the times from there
+    // on, the part of cell 6 grows from nothing through a width of one double, and its mirrored
+    // place, just below 1/4, is exact.
     #[test]
     fn a_sliver_right_of_the_jump_is_answered() {
         let speeds = [(LEFT.velocity[0], -1.0), (RIGHT.velocity[0], 1.0)];
