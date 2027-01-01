@@ -1,5 +1,5 @@
 //! The commands of the `taskui` binary from outside: what `taskui <png>` and `taskui state` give,
-//! and that each failure ends a run with its reason and exit code 1, and never with a panic.
+//! and failures of the commands, each of which ends its run with its reason and exit code 1.
 //! `tests/run_script.rs` has the runs of `taskui shot` and `taskui script` that succeed.
 
 use std::os::unix::fs::PermissionsExt as _;
@@ -201,6 +201,9 @@ fn a_checkout_that_cannot_be_shown_says_why() {
     let scratch = directory("unread");
     let (outside, out) = (scratch.join("outside"), scratch.join("out.png"));
     fs::create_dir(&outside).expect("writable");
+    let mut above = outside.ancestors();
+    let inside = above.any(|directory| directory.join("docs/exec-plans").is_dir());
+    assert!(!inside, "TMPDIR lies in a checkout, whose plans the run outside one would find");
     let shot = |command: &mut Command| failure(command.arg("shot").arg("--out").arg(&out));
     let nowhere = shot(Command::new(binary()).current_dir(&outside));
     let mut shell = Command::new("/bin/sh");
@@ -221,9 +224,9 @@ fn a_checkout_that_cannot_be_shown_says_why() {
     assert!(!drawn, "no board, no picture");
 }
 
-// Goal: without a graphics driver, each command that renders ends with the reason. Method: name
-// drivers for Vulkan and EGL that do not exist. Linux only: macOS renders with Metal, which no
-// variable takes away.
+// Goal: without a graphics driver, `taskui <png>`, `taskui shot` and `taskui script` end with the
+// reason. Method: name drivers for Vulkan and EGL that do not exist. Linux only: macOS renders with
+// Metal, which no variable takes away.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_render_without_a_driver_says_why() {

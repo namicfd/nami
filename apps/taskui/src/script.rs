@@ -295,8 +295,8 @@ mod tests {
         assert_eq!(format!("{soon:#}"), message);
     }
 
-    // Goal: an action whose key is missing is an error that names the key, and no panic, for each
-    // action that reads one and that the tests above leave out.
+    // Goal: a `zoom-at`, a `scroll-details` or a `search` without a key that it needs is an error
+    // that names the key, and no panic.
     #[test]
     fn a_missing_key_is_named() {
         for (step, wrong) in [
