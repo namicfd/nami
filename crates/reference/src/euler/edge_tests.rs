@@ -1,4 +1,4 @@
-//! The tests of `super` at its edges: the problems' data as the plan gives them, the window round
+//! The tests of `super` at its edges: the problems' data typed out again, the window round
 //! a shock and the L1 distance worked out by hand, averages exactly at a threshold and just past
 //! it, and runs that break off. `super::tests` runs the checks on whole schemes.
 
@@ -26,8 +26,9 @@ fn gas(density: f64, velocity: [f64; 3], pressure: f64) -> State {
 }
 
 // Goal: the problems are those of the M2 plan (The references), with the names that an `ERROR`
-// line gives them. Method: the plan's table, typed again: the label, the end time, the two states
-// and x₀.
+// line gives them. Method: ρ, u, p, x₀ and the end times are typed again from the plan's table. The
+// names, and v and w of sheared Sod, for which the plan gives no values, are as the module has
+// them.
 #[test]
 fn the_problems_are_those_of_the_plan() {
     let still = [0.0; 3];
@@ -67,7 +68,8 @@ fn the_problems_are_those_of_the_plan() {
 }
 
 // Goal: the cases of the generic checks are the problems and periodic Sod, each to its end time
-// (`super::cases`). Method: their labels and end times, in order, against the plan's.
+// (`super::cases`). Method: their labels and end times, in order: the plan's end times,
+// and t = ¼ for periodic Sod, as the doc of `super::cases` says.
 #[test]
 fn the_cases_are_the_problems_and_periodic_sod() {
     let found: Vec<(&str, u64)> =
