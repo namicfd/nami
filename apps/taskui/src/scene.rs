@@ -345,7 +345,8 @@ fn heading_text(lane: &ChartLane, folded: u32) -> String {
 /// `size`; `None` in a window too small for it.
 fn status_line(text: String, size: WindowSize) -> Option<Element> {
     assert!(!text.is_empty(), "a status line says something");
-    let top = i16::try_from(size.height.checked_sub(STATUS_HEIGHT)?).ok()?;
+    let above = size.height.checked_sub(STATUS_HEIGHT)?;
+    let top = i16::try_from(above).expect("the line begins in the window");
     let area = Area { left: 0, top, width: size.width, height: STATUS_HEIGHT };
     let shown = Element { identifier: STATUS.to_owned(), kind: Kind::Status, text, area };
     (size.width > 0).then_some(shown)
@@ -436,7 +437,7 @@ impl Viewport {
             let begin = first.max(0);
             let extent = end.min(side.into()) - begin;
             let length = u16::try_from(extent).ok().filter(|&pixels| pixels > 0)?;
-            Some((i16::try_from(begin).ok()?, length))
+            Some((i16::try_from(begin).expect("the part begins in the window"), length))
         };
         let (left, width) = part(across, self.size.width)?;
         let (top, height) = part(down, self.size.height)?;
@@ -460,10 +461,12 @@ impl Viewport {
 
 #[cfg(test)]
 mod tests {
-    use super::{Area, Kind, Scene, WINDOW_SIDE_MAX};
-    use crate::app::testing::state;
+    use super::{Area, Emphasis, Kind, Scene, Spot, Viewport, WINDOW_SIDE_MAX};
+    use crate::app::testing::{state, whole};
     use crate::app::{Action, PAN_MAX, Pan, Point, State, WINDOW};
+    use crate::chart::Corner;
     use crate::headless::WindowSize;
+    use crate::model::Board;
 
     /// The ID, text and area of each element of `scene`.
     fn placed(scene: &Scene) -> Vec<(&str, &str, Area)> {
@@ -584,5 +587,137 @@ mod tests {
                 assert!(card || !far, "a card at the far end of the largest window");
             }
         }
+    }
+
+    // Goal: an area holds its first pixel and its last one on each axis, and none beside them.
+    #[test]
+    fn an_area_contains_its_own_pixels() {
+        let area = Area { left: 10, top: 20, width: 30, height: 40 };
+        for (left, top, expected) in [
+            (10, 20, true),
+            (39, 59, true),
+            (9, 20, false),
+            (10, 19, false),
+            (40, 59, false),
+            (39, 60, false),
+        ] {
+            assert_eq!(area.contains(Point { left, top }), expected, "{left}, {top}");
+        }
+    }
+
+    // Goal: a window whose height alone is past the largest side is refused.
+    #[test]
+    #[should_panic(expected = "a window is not 32001 pixels long")]
+    fn a_window_too_long_is_refused() {
+        drop(state().scene(WindowSize { width: 700, height: WINDOW_SIDE_MAX + 1 }));
+    }
+
+    // Goal: in a window less than twice as wide as the details they take half of it, and they show
+    // in a window one pixel high but not in one of no height.
+    #[test]
+    fn the_details_take_half_of_a_narrow_window() {
+        let selected = state().after(&Action::Select("a-held".to_owned())).expect("a task");
+        let panel = |window: WindowSize| {
+            let mut elements = selected.scene(window).elements.into_iter();
+            elements.find(|one| matches!(one.kind, Kind::Details(_))).map(|one| one.area)
+        };
+        let low = WindowSize { width: 600, height: 1 };
+        let half = Area { left: 300, top: 0, width: 300, height: 1 };
+        assert_eq!(panel(low), Some(half), "half of 600 pixels");
+        assert_eq!(panel(WindowSize { height: 0, ..low }), None, "no height");
+    }
+
+    // Goal: the status line fills the lowest 28 pixels of the window, and a window that is lower
+    // than that, or has no width, has none.
+    #[test]
+    fn the_status_line_needs_its_height() {
+        let searching = state().after(&Action::Search(Some(String::new()))).expect("a search");
+        let line = |width: u16, height: u16| {
+            let mut elements = searching.scene(WindowSize { width, height }).elements.into_iter();
+            elements.find(|one| one.kind == Kind::Status).map(|one| one.area)
+        };
+        let lowest = Area { left: 0, top: 72, width: 200, height: 28 };
+        assert_eq!(line(200, 100), Some(lowest), "at the bottom");
+        assert_eq!(line(1, 28), Some(Area { top: 0, width: 1, ..lowest }), "it just fits");
+        assert_eq!(line(1, 27), None, "too low");
+        assert_eq!(line(0, 28), None, "no width");
+    }
+
+    // Goal: an edge stands out only if both of its tasks do. Method: a search that finds the task
+    // between the two edges, and one that finds all three.
+    #[test]
+    fn an_edge_is_bright_between_two_bright_tasks() {
+        let edges = |text: &str| {
+            let found = state().after(&Action::Search(Some(text.to_owned()))).expect("a search");
+            let kinds = found.scene(WINDOW).elements.into_iter().map(|element| element.kind);
+            kinds
+                .filter_map(|kind| match kind {
+                    Kind::Edge { emphasis, .. } => Some(emphasis),
+                    Kind::Lane | Kind::Card { .. } | Kind::Status | Kind::Details(_) => None,
+                })
+                .collect::<Vec<Emphasis>>()
+        };
+        assert_eq!(edges("a-held"), [Emphasis::Dimmed; 2], "one end of each");
+        assert_eq!(edges("a-"), [Emphasis::Chained; 2], "both ends of each");
+    }
+
+    // Goal: an edge between two lanes is hidden when either of them is folded, and the edges within
+    // the other one stay. Method: the board with an edge from `alpha` to `beta` added.
+    #[test]
+    fn an_edge_to_a_folded_lane_is_hidden() {
+        let mut plans = state().board().plans().to_vec();
+        plans[1].tasks[0].depends_on.push("a-done".to_owned());
+        let joined = State::new(Board::new(plans).expect("a board"), whole()).expect("a state");
+        let edges = |shown: &State| {
+            let elements = shown.scene(WINDOW).elements.into_iter();
+            let edges = elements.filter(|one| matches!(one.kind, Kind::Edge { .. }));
+            edges.map(|one| one.identifier).collect::<Vec<String>>()
+        };
+        let folded = |plan: &str| {
+            edges(&joined.after(&Action::ToggleLane(plan.to_owned())).expect("a plan"))
+        };
+        let within = ["a-done->a-held", "a-held->a-wait"];
+        assert_eq!(edges(&joined), [within[0], within[1], "a-done->b-ready"], "nothing is folded");
+        assert_eq!(folded("beta"), within, "its dependent is folded");
+        assert!(folded("alpha").is_empty(), "its dependency is folded");
+    }
+
+    /// A viewport of `size` at full size whose board is moved left by `left`.
+    fn moved_left(left: i32, size: WindowSize) -> Viewport {
+        Viewport { size, pan: Pan { left: -left, top: 0 }, zoom: 100 }
+    }
+
+    // Goal: the box around a line holds every pixel of it in the window, whichever way it runs.
+    // Method: a line that goes up, left and up again, from 80,60 over the level 30 to 40,10, with
+    // the box worked out by hand; then a window between its two upright stretches, where only the
+    // level one shows, run through from either end.
+    #[test]
+    fn an_edges_box_holds_its_visible_part() {
+        let corner = |left: u32, top: u32| Corner { left, top };
+        let mut route = [corner(80, 60), corner(80, 30), corner(40, 30), corner(40, 10)];
+        let size = WindowSize { width: 200, height: 100 };
+        let whole_box = Area { left: 40, top: 10, width: 41, height: 51 };
+        assert_eq!(moved_left(0, size).edge_area(&route), Some(whole_box), "all of it");
+        let between = moved_left(50, WindowSize { width: 20, height: 100 });
+        let level = Area { left: 0, top: 30, width: 20, height: 1 };
+        assert_eq!(between.edge_area(&route), Some(level), "the level stretch, to the left");
+        route.reverse();
+        assert_eq!(between.edge_area(&route), Some(level), "and to the right");
+    }
+
+    // Goal: a corner keeps its place up to 64 pixels outside the window, and one farther away is
+    // moved to that distance, on all four sides.
+    #[test]
+    fn a_far_corner_is_moved_closer() {
+        let size = WindowSize { width: 200, height: 100 };
+        let spot = |pan: Pan, left: u32, top: u32| {
+            Viewport { size, pan, zoom: 100 }.spot(Corner { left, top })
+        };
+        let still = Pan { left: 0, top: 0 };
+        assert_eq!(spot(still, 263, 163), Spot { left: 263, top: 163 }, "near the far corner");
+        assert_eq!(spot(still, 900, 900), Spot { left: 264, top: 164 }, "far beyond it");
+        let back = Pan { left: -500, top: -500 };
+        assert_eq!(spot(back, 437, 437), Spot { left: -63, top: -63 }, "near the first corner");
+        assert_eq!(spot(back, 0, 0), Spot { left: -64, top: -64 }, "far before it");
     }
 }
