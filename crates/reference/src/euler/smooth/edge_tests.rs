@@ -98,8 +98,8 @@ fn a_row_selects_the_checks_of_its_order() {
 }
 
 // Goal: the error of each run is the L1 distance of its averages to the exact ones. Method: errors
-// that are powers of two, put into the exact averages; and a run that broke off, whose message the
-// errors pass on.
+// that are 0 or a power of two, put into the exact averages; and a run that broke off, whose
+// message the errors pass on.
 #[test]
 fn the_errors_are_the_distances_to_the_exact_averages() {
     let expected = [0.5, 0.125, 0.0];
@@ -224,9 +224,10 @@ fn an_error_exactly_at_the_ceiling_passes() {
     }
 }
 
-// Goal: averages that are missing or not finite fail with the run and the cell, not with a panic
-// (`SmoothRun::error`). Method: the exact averages with the last density cut off, and with
-// the energy of cell 3 infinite; the second also among the runs of the order and the ceiling.
+// Goal: averages that are missing or not finite fail with the run, and with their count or the
+// cell, not with a panic (`SmoothRun::error`). Method: the exact averages with the last density cut
+// off, and with the energy of cell 3 infinite; the second also among the runs of the order and the
+// ceiling.
 #[test]
 fn averages_that_are_missing_or_not_finite_are_failures() {
     let run = SmoothRun::new(SmoothWave::Entropy, 64);
