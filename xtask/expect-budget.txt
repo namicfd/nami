@@ -1,4 +1,4 @@
-225
+235
 apps/viewer-core/src/axes.rs gamma 14
 apps/viewer-core/src/request.rs gamma 1
 apps/viewer-core/src/run.rs gamma 1
@@ -12,6 +12,8 @@ crates/alloc-guard/src/lib.rs gamma 2
 crates/alloc-guard/src/lib.rs unsafe_code 1
 crates/kernels/src/burgers.rs gamma 6
 crates/kernels/src/coordinates.rs gamma 1
+crates/kernels/src/euler/fan.rs gamma 5
+crates/kernels/src/euler/hllc.rs gamma 5
 crates/kernels/src/limiter.rs gamma 2
 crates/kernels/src/reconstruct.rs gamma 2
 crates/kernels/src/reduce.rs gamma 1
