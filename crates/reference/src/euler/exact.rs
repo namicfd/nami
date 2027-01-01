@@ -223,7 +223,6 @@ pub(crate) fn rarefaction_pressure_of(left: State, right: State, sounds: [f64; 2
     let [sound_left, sound_right] = sounds;
     let ([normal_left, ..], [normal_right, ..]) = (left.velocity, right.velocity);
     let remaining = sound_left + sound_right - 0.2 * (normal_right - normal_left);
-    // #[gamma::skip(relational.le_to_lt, reason = "the seventh power of 0 is 0")]
     if remaining <= 0.0 {
         return 0.0;
     }
@@ -541,7 +540,7 @@ impl Solution {
         let Piece { start, end, time } = piece;
         assert!(time > 0.0, "a fan opens after t = 0");
         assert!(start < end, "a piece of a fan is not empty");
-        // #[gamma::skip(collection.reverse_array, reason = "a mean has no direction")]
+        // #[gamma::skip(collection.reverse_array, reason = "only the rounding differs")]
         side.fan_mean([start, end].map(|place| side.depth(wave, (place - self.origin) / time)))
     }
 

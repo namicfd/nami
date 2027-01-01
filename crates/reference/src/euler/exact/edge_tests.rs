@@ -85,6 +85,18 @@ fn the_pressure_between_two_rarefactions_is_the_closed_form() {
     }
 }
 
+// Goal: states that part exactly as fast as a vacuum needs leave 0 between them, without a root of
+// their pressures, which may lie outside a root's range. Method: ρ = γ and p = 2⁴², above the
+// range, so that c = 2²¹ on both sides, and u = ∓5c: c_L + c_R − 10c/5 = 0.
+#[test]
+fn a_vacuum_that_just_opens_takes_no_root() {
+    let (pressure, sound) = (4_398_046_511_104.0, 2_097_152.0);
+    let (left, right) = (simple([-5.0 * sound, pressure]), simple([5.0 * sound, pressure]));
+    assert_eq!(left.sound().to_bits(), sound.to_bits(), "c = 2²¹");
+    let between = rarefaction_pressure(left, right);
+    assert_eq!(between.to_bits(), 0.0_f64.to_bits(), "a vacuum, not {between}");
+}
+
 // Goal: between two equal pressures a wave is a rarefaction of no strength: the velocity does not
 // change, and its slope is 1/(ρc). Method: ρ = γ and p = 9, so that c = 3; the shock's formula
 // rounds the same slope, √(5/(7ρp)), to other bits.
@@ -136,9 +148,9 @@ fn a_star_pressure_without_iterations_is_refused() {
     assert!(star.pressure > 0.0, "unreachable: the iteration must be refused");
 }
 
-// Goal: however slowly the states part, the guess is at most p*, and never the smaller pressure,
-// which lies above it. Method: ρ = γ and p = 1 on both sides, parting at 1/2: by symmetry u* = 0,
-// so 5 (1 − s) = 1/4, s = 0.95 and p* = 0.95⁷ = 0.698 337 296 093 75.
+// Goal: however slowly the states part, the guess is p* but for rounding, and never the smaller
+// pressure, which lies above it. Method: ρ = γ and p = 1 on both sides, parting at 1/2: by symmetry
+// u* = 0, so 5 (1 − s) = 1/4, s = 0.95 and p* = 0.95⁷ = 0.698 337 296 093 75.
 #[test]
 fn states_that_part_slowly_have_a_pressure_below_theirs() {
     let star = star_pressure(simple([-0.25, 1.0]), simple([0.25, 1.0]), 32);
@@ -146,8 +158,8 @@ fn states_that_part_slowly_have_a_pressure_below_theirs() {
     assert!(error <= 64.0 * f64::EPSILON, "p* = {}, off by {error:e}", star.pressure);
 }
 
-/// The solution between a light, hot gas at rest and a dense, cold one that moves away from it, the
-/// slowest to converge that a search over random states found.
+/// The solution between a light, hot gas at rest and a dense, cold one that moves away from it, for
+/// which Newton's method converges slowly.
 fn slow(left: State, right: State) -> Solution {
     assert!(left.sound() > 1.0e9 * right.sound(), "the left gas is the hotter");
     Solution::new(Riemann { left, right, origin: 0.5 })
