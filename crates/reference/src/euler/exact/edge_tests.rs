@@ -3,7 +3,7 @@
 //! `crate::euler::tests` holds the solution against Toro's table, a quadrature and the totals.
 
 use super::{
-    Contact, GAMMA, Riemann, Side, Solution, State, Wave, larger, rarefaction_pressure,
+    Contact, GAMMA, Piece, Riemann, Side, Solution, State, Wave, larger, rarefaction_pressure,
     seventh_root_within, smaller, star_pressure,
 };
 
@@ -185,4 +185,26 @@ fn a_solution_that_needs_one_iteration_more_is_refused() {
     assert_eq!(star_pressure(left, right, 64).iterations, 32, "the steps it needs");
     let [found, _] = slow(left, right).stars();
     assert!(found.pressure > 0.0, "unreachable: the solution must be refused");
+}
+
+// Goal: the means over a piece of a fan are taken from its start to its end, so that the exact
+// averages keep their bits (ADR-0005): the other order has the same value and rounds differently.
+// Method: pieces of 1/64 in the left rarefaction of Sod's problem at t = ¼, from 0.204 to 0.482.
+// Each has the bits of the means between the depths at its start and its end, and on at least one
+// the reversed depths give others.
+#[test]
+fn the_means_over_a_piece_of_a_fan_run_from_its_start() {
+    let (left, right) = (gas([1.0, 0.0, 1.0]), gas([0.125, 0.0, 0.1]));
+    let solution = Solution::new(Riemann { left, right, origin: 0.5 });
+    let ([side, _], [wave, _]) = (solution.sides, solution.waves);
+    let bits = |means: [f64; 5]| means.map(f64::to_bits);
+    let mut told_apart = 0;
+    for cell in 16_u32..30 {
+        let (start, end) = (f64::from(cell) / 64.0, f64::from(cell + 1) / 64.0);
+        let [first, last] = [start, end].map(|place| side.depth(wave, (place - 0.5) / 0.25));
+        let found = bits(solution.fan_mean(side, wave, Piece { start, end, time: 0.25 }));
+        assert_eq!(found, bits(side.fan_mean([first, last])), "the piece from {start} to {end}");
+        told_apart += u32::from(found != bits(side.fan_mean([last, first])));
+    }
+    assert!(told_apart > 0, "the order shows in the bits of a piece");
 }

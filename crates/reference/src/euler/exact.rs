@@ -540,7 +540,6 @@ impl Solution {
         let Piece { start, end, time } = piece;
         assert!(time > 0.0, "a fan opens after t = 0");
         assert!(start < end, "a piece of a fan is not empty");
-        // #[gamma::skip(collection.reverse_array, reason = "only the rounding differs")]
         side.fan_mean([start, end].map(|place| side.depth(wave, (place - self.origin) / time)))
     }
 
