@@ -166,6 +166,7 @@ impl Extent {
 
     /// The larger of each quantity of the two extents.
     pub(crate) fn joined(&self, other: &Self) -> Self {
+        // #[gamma::skip(relational.gt_to_ge, reason = "a tie is between equal values")]
         let larger = |own: f64, new: f64| if new > own { new } else { own };
         let joined = Self {
             depth: larger(self.depth, other.depth),
@@ -447,6 +448,7 @@ impl<S: ShallowWaterScheme> Contract for SteppedShallowWater<S> {
             unreachable!("only conservation accounts for the totals, not {check}")
         };
         assert_eq!(self.driven, 0, "{context}: the far states last from the start of a run");
+        // #[gamma::skip(iter.any_to_all, reason = "an outflow run knows all four or none")]
         let known = self.filling.iter().any(Option::is_some);
         match self.boundary {
             Boundary::Periodic => self.advance_to(time, check, context),
@@ -540,6 +542,9 @@ impl<S: ShallowWaterScheme> OneAxis for SteppedShallowWater<S> {
         problem.axis()
     }
 }
+
+#[cfg(test)]
+mod edge_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,4 +1,4 @@
-328
+332
 apps/taskui/src/app.rs gamma 5
 apps/taskui/src/chart.rs gamma 4
 apps/taskui/src/details.rs gamma 3
@@ -53,6 +53,8 @@ crates/reference/src/checks.rs gamma 2
 crates/reference/src/checks/contracts.rs gamma 3
 crates/reference/src/checks/euler.rs gamma 4
 crates/reference/src/checks/invariants.rs gamma 5
+crates/reference/src/checks/lake.rs gamma 2
+crates/reference/src/checks/shallow_water.rs gamma 2
 crates/reference/src/checks/steps.rs gamma 3
 crates/reference/src/checks/symmetry.rs gamma 2
 crates/reference/src/contract.rs gamma 4
