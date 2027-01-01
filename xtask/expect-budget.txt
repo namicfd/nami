@@ -1,4 +1,6 @@
-273
+283
+apps/taskui/src/model.rs gamma 8
+apps/taskui/src/scene.rs gamma 2
 apps/viewer-core/src/axes.rs gamma 14
 apps/viewer-core/src/compare.rs gamma 2
 apps/viewer-core/src/convergence.rs gamma 1

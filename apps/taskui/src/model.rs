@@ -189,6 +189,7 @@ impl Board {
         let mut chain: BTreeSet<&str> = start.into_iter().collect();
         for other in &tasks {
             if other.depends_on.iter().any(|dependency| chain.contains(dependency.as_str())) {
+                // #[gamma::skip(bool_expr.negate, reason = "the result is dropped")]
                 let _: bool = chain.insert(&other.identifier);
             }
         }
@@ -230,13 +231,16 @@ impl Board {
         let mut places: BTreeMap<&str, (u32, Option<&str>)> = BTreeMap::new();
         for task in &tasks {
             let before = longest(&places, task.depends_on.iter().map(String::as_str));
+            // #[gamma::skip(literal.int_increment, reason = "places are only compared")]
             let place = before.map_or(1, |(place, _)| place + 1);
             let _: Option<(u32, Option<&str>)> =
                 places.insert(&task.identifier, (place, before.map(|(_, name)| name)));
         }
         let mut last = longest(&places, places.keys().copied()).map(|(_, name)| name);
         let mut path = Vec::new();
+        // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "the path ended")]
         for _ in 0..places.len() {
+            // #[gamma::skip(loop.break_to_continue, reason = "no later round finds a task")]
             let Some(name) = last else { break };
             path.push(name);
             last = places.get(name).and_then(|&(_, before)| before);
@@ -320,6 +324,7 @@ fn depths_of(plans: &[Plan]) -> Result<BTreeMap<&str, u32>> {
     let mut depths: BTreeMap<&str, u32> = BTreeMap::new();
     // A round places the tasks whose dependencies are all placed, the deepest of them in the
     // round before, so the round is the depth. Without a cycle each round places a task.
+    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "it breaks by then")]
     for (depth, _) in (0_u32..).zip(0..count) {
         let (placed, rest): (Vec<&PlanTask>, Vec<&PlanTask>) =
             waiting.into_iter().partition(|task| {
@@ -327,6 +332,7 @@ fn depths_of(plans: &[Plan]) -> Result<BTreeMap<&str, u32>> {
             });
         depths.extend(placed.iter().map(|task| (task.identifier.as_str(), depth)));
         waiting = rest;
+        // #[gamma::skip(logical, cond.always_false, loop, reason = "more rounds change nothing")]
         if placed.is_empty() || waiting.is_empty() {
             break;
         }
@@ -348,6 +354,7 @@ impl Plan {
     /// When its `plan.md` cannot be read or lacks a task's section.
     fn load(root: &Path, tasks: &[Task], task_states: Vec<TaskState>) -> Result<Self> {
         assert_eq!(tasks.len(), task_states.len(), "one state per task");
+        // #[gamma::skip(iter.first_to_last, reason = "they share their file and stage")]
         let origin = tasks.first().expect("a group of tasks is never empty");
         let directory = origin.file.parent().and_then(Path::file_name);
         let name = directory.expect("a tasks.json lies in its plan's directory");
@@ -391,6 +398,7 @@ fn section_of(document: &str, task_id: &str) -> Option<String> {
         if line.trim_start().starts_with("```") {
             fenced = !fenced;
         }
+        // #[gamma::skip(collection.reverse_array, reason = "any mark will do")]
         let heading = !fenced && ["# ", "## ", "### "].iter().any(|mark| line.starts_with(mark));
         if heading && lines.is_some() {
             break;
@@ -970,5 +978,128 @@ mod tests {
             tasks.push(new);
         });
         assert_eq!(grown, ["a-new"], "a new task");
+    }
+
+    // Goal: a plan's file that exists but is not text is an error that says what could not be read,
+    // not a panic. Method: a byte that UTF-8 never has, first in `tasks.json`, then in `plan.md`.
+    #[test]
+    fn unreadable_plans_are_refused() {
+        let root = env::temp_dir().join(format!("nami-taskui-unreadable-{}", process::id()));
+        let directory = root.join("docs/exec-plans/active/p");
+        fs::create_dir_all(&directory).expect("the temporary directory is writable");
+        fs::write(directory.join("tasks.json"), [0xFF]).expect("writable");
+        fs::write(directory.join("plan.md"), [0xFF]).expect("writable");
+        let tasks = Board::load(&root, &[]).map_err(|error| error.to_string());
+        fs::write(directory.join("tasks.json"), ZETA).expect("writable");
+        let document = Board::load(&root, &[]).map_err(|error| error.to_string());
+        fs::remove_dir_all(&root).expect("cleanup");
+        assert_eq!(tasks, Err("cannot read the plans".to_owned()), "tasks.json");
+        let file = Path::new("docs/exec-plans/active/p/plan.md");
+        assert_eq!(document, Err(format!("cannot read {}", file.display())), "plan.md");
+    }
+
+    // Goal: a heading of level one, two or three ends a section, one of level four does not, and
+    // an indented fence hides a heading as one at the line's start does.
+    #[test]
+    fn a_section_ends_at_the_next_heading() {
+        for next in ["# Top", "## Notes", "### b"] {
+            let document = format!("### a\nOne.\n#### Part\nTwo.\n{next}\nNo.\n");
+            let expected = Some("One.\n#### Part\nTwo.".to_owned());
+            assert_eq!(section_of(&document, "a"), expected, "up to `{next}`");
+        }
+        let fenced = "### a\n  ```\n# no heading\n  ```\nEnd.\n";
+        let expected = Some("```\n# no heading\n  ```\nEnd.".to_owned());
+        assert_eq!(section_of(fenced, "a"), expected, "an indented fence");
+    }
+
+    // Goal: a search finds a task by its ID alone and by its title alone, in any case.
+    #[test]
+    fn a_search_reads_ids_and_titles() {
+        let mut plans = plan(&[("one-x", &[]), ("two", &[])]);
+        "Second".clone_into(&mut plans[0].tasks[0].title);
+        "Third".clone_into(&mut plans[0].tasks[1].title);
+        let board = Board::new(plans).expect("a board");
+        let found = |text: &str| board.matching(text).into_iter().collect::<Vec<&str>>();
+        assert_eq!(found("E-X"), ["one-x"], "by its ID");
+        assert_eq!(found("tHIRD"), ["two"], "by its title");
+        assert!(found("fourth").is_empty(), "neither");
+    }
+
+    // Goal: the critical path may hold every task of the board.
+    #[test]
+    fn the_critical_path_can_be_the_whole_board() {
+        let board = partly_done(&[("a", &[], false), ("b", &["a"], false), ("c", &["b"], false)]);
+        assert_eq!(board.critical_path(), ["a", "b", "c"], "one chain of all three");
+    }
+
+    // Goal: the time of a claim does not count as a change of its task.
+    #[test]
+    fn a_later_claim_time_is_no_change() {
+        let before = fixture("claim-time");
+        let mut plans = before.plans().to_vec();
+        "2026-12-22T11:00:00Z".clone_into(&mut holding_of(&mut plans[0].tasks[1]).claimed_at);
+        let after = Board::new(plans).expect("a board");
+        assert_ne!(after, before, "the time differs");
+        assert!(after.changed_since(&before).is_empty(), "but no task changed");
+    }
+
+    // Goal: the JSON of a board is this text, with the keys in this order. Method: a claimed task
+    // and one blocked on it, written out by hand.
+    #[test]
+    fn the_json_is_written_in_a_fixed_order() {
+        let mut plans = plan(&[("a", &[]), ("b", &["a"])]);
+        plans[0].tasks[0].state = TaskState::Claimed(Holding {
+            holder: "ada".to_owned(),
+            session: None,
+            claimed_at: "2026-12-22T10:00:00Z".to_owned(),
+            age: "2 hours ago".to_owned(),
+            tip: "f0".to_owned(),
+        });
+        plans[0].tasks[1].state =
+            TaskState::Blocked { waiting: owned(&["a"]), can_stack_on: owned(&["task/a"]) };
+        let expected = concat!(
+            r#"{"plans": [{"name": "p", "active": true, "tasks": ["#,
+            r#"{"id": "a", "title": "a", "depends_on": [], "state": {"kind": "claimed", "#,
+            r#""holder": "ada", "session": null, "claimed_at": "2026-12-22T10:00:00Z", "#,
+            r#""age": "2 hours ago", "tip": "f0"}, "#,
+            r#""owner_paths": [], "acceptance": [], "section": ""}, "#,
+            r#"{"id": "b", "title": "b", "depends_on": ["a"], "state": {"kind": "blocked", "#,
+            r#""waiting": ["a"], "can_stack_on": ["task/a"]}, "#,
+            r#""owner_paths": [], "acceptance": [], "section": ""}]}]}"#,
+            "\n"
+        );
+        assert_eq!(to_json(&Board::new(plans).expect("a board")), expected, "the whole text");
+    }
+
+    // Goal: JSON that lacks any one key of a plan, a task or a state is an error that names the
+    // key, not a panic. Method: rename the first use of each key in the fixture's JSON.
+    #[test]
+    fn each_missing_key_is_named() {
+        let text = to_json(&fixture("keys"));
+        let refused = |key: &str| {
+            let from = format!("\"{key}\": ");
+            assert!(text.contains(&from), "the fixture's JSON holds {from}");
+            let spoiled = text.replacen(&from, &format!("\"no-{key}\": "), 1);
+            from_json(&spoiled).expect_err("a key is missing").to_string()
+        };
+        for key in [
+            "name",
+            "id",
+            "title",
+            "section",
+            "kind",
+            "holder",
+            "session",
+            "claimed_at",
+            "age",
+            "tip",
+        ] {
+            assert_eq!(refused(key), format!("`{key}` is not a string"));
+        }
+        for key in ["tasks", "depends_on", "owner_paths", "acceptance", "waiting", "can_stack_on"] {
+            assert_eq!(refused(key), format!("`{key}` is not an array"));
+        }
+        assert_eq!(refused("active"), "`active` is not a boolean");
+        assert_eq!(refused("state"), "a task has no `state`");
     }
 }
