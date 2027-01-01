@@ -220,7 +220,9 @@ mod tests {
     use base::rows::RowPosition;
 
     use super::{FaceFluxes, SourceRow, Sweep, add_source_row, update_row};
-    use crate::coordinates::{Cartesian, CellFluxes, CellPosition, CheckedChange, Coordinates};
+    use crate::coordinates::{
+        Cartesian, CellFluxes, CellPosition, CellSource, CheckedChange, Coordinates,
+    };
     use crate::reduce::sum_compensated;
     use crate::system::Direction;
 
@@ -910,5 +912,68 @@ mod tests {
         let fluxes = FaceFluxes::across_rows(Direction::AlongZ, &[0.0], &[0.0]);
         update_row(&Given { area: 1.0, volume: 1.0 }, sweep, fluxes, &mut row);
         unreachable!("update_row must panic, not leave {row:?}");
+    }
+
+    /// As [`FailsAt`], for the change that a source makes.
+    struct SourceFailsAt {
+        cartesian: Cartesian,
+        failing: u32,
+    }
+
+    impl Coordinates for SourceFailsAt {
+        fn face_area(&self, direction: Direction, cell: CellPosition) -> f64 {
+            self.cartesian.face_area(direction, cell)
+        }
+
+        fn cell_volume(&self, direction: Direction, cell: CellPosition) -> f64 {
+            self.cartesian.cell_volume(direction, cell)
+        }
+
+        fn source_change(
+            &self,
+            direction: Direction,
+            cell: CellPosition,
+            source: CellSource,
+        ) -> CheckedChange {
+            let change = self.cartesian.source_change(direction, cell, source);
+            let here = cell.along_x.value() == self.failing;
+            CheckedChange { change: change.change, checks_pass: change.checks_pass && !here }
+        }
+    }
+
+    // Goal: as `a_cell_that_fails_its_checks_stops_the_row`, for a source: the assertion of the
+    // folded flag stops the row, wherever in the row of three the cell lies. Where no cell of the
+    // row fails, the source is added. Method: Δt/V = 0.5 and a source of 2 add 1 to each cell.
+    #[test]
+    fn a_cell_that_fails_its_checks_stops_the_source_row() {
+        let sourced = |failing| {
+            let coordinates = SourceFailsAt { cartesian: Cartesian::new([1.0; 3]), failing };
+            catch_unwind(|| {
+                let mut row = [1.0, 2.0, 3.0];
+                let source = SourceRow::new(Direction::AlongX, &[2.0; 3]);
+                add_source_row(&coordinates, from_origin(0.5), source, &mut row);
+                row
+            })
+        };
+        for failing in [0, 1, 2] {
+            let payload = sourced(failing).expect_err("a false flag must stop the row");
+            let message = payload.downcast_ref::<String>().map_or("", String::as_str);
+            let expected = "a cell failed the coordinates' checks on its volume";
+            assert!(message.contains(expected), "cell {failing}: {message}");
+        }
+        let row = sourced(3).expect("no cell of the row fails");
+        assert_eq!(bits(&row), bits(&[2.0, 3.0, 4.0]), "the source is added to each cell");
+    }
+
+    // Goal: as `a_row_that_ends_at_the_last_position_is_updated`, for a source: the row furthest
+    // along x whose end fits in u32 gets its source. Method: two cells, the last one at
+    // position u32::MAX − 1, with Δt/V = 0.5, so each gains half its source.
+    #[test]
+    fn a_source_row_that_ends_at_the_last_position_is_updated() {
+        let sweep = Sweep { time_step: 0.5, cell_first: position([u32::MAX - 2, 0, 0]) };
+        let mut row = [1.0, 3.0];
+        let source = SourceRow::new(Direction::AlongX, &[1.0, 2.0]);
+        add_source_row(&Cartesian::new([1.0; 3]), sweep, source, &mut row);
+        assert_eq!(bits(&row), bits(&[1.5, 4.0]), "both cells gain half their source");
     }
 }
