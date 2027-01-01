@@ -149,7 +149,6 @@ impl SourceTerm<ShallowWater> for BedSource {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(debug_assertions)]
     use std::panic::catch_unwind;
 
     use super::{BedSource, Hydrostatic, reconstructed};
@@ -472,10 +471,11 @@ mod tests {
     // source does not read that velocity. At the solver's face the bed's step is above the surface
     // of the water on the left, so the inner solver does not see the state, and admissible states
     // give a false flag without a panic.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // The check is a per-cell `debug_assert!` (ADR-0004), so a build without debug assertions goes
+    // on.
     #[test]
     fn a_state_that_is_not_admissible_stops_a_checked_build() {
+        let checked = cfg!(debug_assertions);
         let fast = 1.0e200;
         let solver_stops = |left, right| {
             let sides = face([[0.5, 0.25, left, 0.0], [0.5, 0.5, right, 0.75]]);
@@ -485,8 +485,8 @@ mod tests {
             ]
         };
         assert_eq!(solver_stops(1.0, 1.0), [false; 2], "admissible states at a face");
-        assert_eq!(solver_stops(fast, 1.0), [true; 2], "the state on the left");
-        assert_eq!(solver_stops(1.0, fast), [true; 2], "the state on the right");
+        assert_eq!(solver_stops(fast, 1.0), [checked; 2], "the state on the left");
+        assert_eq!(solver_stops(1.0, fast), [checked; 2], "the state on the right");
 
         let source_stops = |low, high| {
             let neighbour = [1.0, 0.0, 0.0, 0.0];
@@ -497,7 +497,7 @@ mod tests {
             catch_unwind(|| source(faces, GRAVITY)).is_err()
         };
         assert!(!source_stops(1.0, 1.0), "admissible states in the cell");
-        assert!(source_stops(fast, 1.0), "the cell's state at its low face");
-        assert!(source_stops(1.0, fast), "the cell's state at its high face");
+        assert_eq!(source_stops(fast, 1.0), checked, "the cell's state at its low face");
+        assert_eq!(source_stops(1.0, fast), checked, "the cell's state at its high face");
     }
 }
