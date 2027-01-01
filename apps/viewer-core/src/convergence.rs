@@ -18,7 +18,7 @@ use anyhow::{Context as _, bail, ensure};
 use base::index::CellCount;
 use kernels::math;
 use kernels::reduce::sum_compensated;
-use ndf::index::{Description, Mesh};
+use ndf::index::{Coordinates, Description, Mesh};
 use ndf::names::DirectoryName;
 use ndf::read::Output;
 use ndf::toml::echo;
@@ -146,7 +146,7 @@ pub fn convergence(request: &ConvergenceRequest) -> anyhow::Result<Convergence> 
     }
     let mut counts: Vec<u32> =
         found.iter().map(|run| cells_of(&run.description.mesh).value()).collect();
-    counts.sort_unstable();
+    // Only neighbours are merged, so one count is left exactly when all runs have the same.
     counts.dedup();
     ensure!(
         counts.len() >= RESOLUTIONS_FEWEST,
@@ -203,6 +203,7 @@ fn find<'request>(
         .number;
     let directory = DirectoryName { number, suffix: "" }.to_string();
     let path = run.join(&*request.output).join(directory);
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "`Run::open` has just opened it")]
     let description = Output::open(&path)?.index.description;
     assert!(description.mesh.cells.iter().all(|&cells| cells > 0), "a mesh has cells");
     Ok(Found { run, number, description })
@@ -223,6 +224,10 @@ fn cells_of(mesh: &Mesh) -> CellCount {
 fn refuse_other_problem(one: &Found<'_>, other: &Found<'_>) -> anyhow::Result<()> {
     let (problem, second) = (&one.description.problem, &other.description.problem);
     let (mesh, second_mesh) = (&one.description.mesh, &other.description.mesh);
+    // The only coordinate system, so the meshes have the same. With a second one these patterns
+    // no longer compile, and runs that differ in it must be refused here.
+    let Coordinates::Cartesian = mesh.coordinates;
+    let Coordinates::Cartesian = second_mesh.coordinates;
     let parameter = problem
         .parameters
         .iter()
@@ -235,8 +240,6 @@ fn refuse_other_problem(one: &Found<'_>, other: &Found<'_>) -> anyhow::Result<()
         "`problem.system`".to_owned()
     } else if let Some(held) = parameter {
         format!("`{}`", echo(&held.name))
-    } else if mesh.coordinates != second_mesh.coordinates {
-        "`mesh.coordinates`".to_owned()
     } else if (mesh.lower, mesh.upper) != (second_mesh.lower, second_mesh.upper) {
         "the domain".to_owned()
     } else if active(mesh.cells) != active(second_mesh.cells) {
@@ -361,7 +364,7 @@ mod tests {
     use ndf::write::Values;
 
     use super::*;
-    use crate::run::support::{Scratch, SodRun, Written, scratch, write, write_sod};
+    use crate::run::support::{Scratch, SodRun, Written, description, scratch, write, write_sod};
 
     /// The pulse [0.25, 0.5) of speed 1, as the solver's advection example defines a problem.
     const PARAMETERS: &str = "\n[problem.parameters]\nmesh.boundary = \"periodic\"\n\
@@ -502,6 +505,36 @@ mod tests {
                 let named_runs = format!("{} and {} differ", one.display(), other.display());
                 assert!(message.contains(&named_runs), "{message}");
             }
+        }
+    }
+
+    // Goal: an axis of two cells, the fewest that a run can lie along, is active. Method: two
+    // cells along x are of one problem with eight along x, and not with two along y.
+    #[test]
+    fn two_cells_make_an_axis_active() {
+        let found = |run: &'static str, cells: [u32; 3]| {
+            let values = Values::F64(&[0.0; 2]);
+            let written = Written { cells, block_cells: cells, ..Written::new(values) };
+            Found { run: Path::new(run), number: 0, description: description(&written) }
+        };
+        let coarse = found("coarse", [2, 1, 1]);
+        let compared = refuse_other_problem(&coarse, &found("fine", [8, 1, 1]));
+        assert!(compared.is_ok(), "both lie along x: {compared:?}");
+        let refused = refuse_other_problem(&coarse, &found("turned", [1, 2, 1]));
+        let message = refused.expect_err("one lies along y").to_string();
+        assert!(message.ends_with("differ in the axis that the cells lie along"), "{message}");
+    }
+
+    // Goal: a run that cannot be read is an error that names it, not a panic. Method: a run that
+    // is not there, as the first and as the second.
+    #[test]
+    fn a_run_that_cannot_be_read_is_an_error() {
+        let scratch = scratch("a_run_that_cannot");
+        write_run(&scratch, (8, 0), 0.5);
+        let name = |cells: &str| scratch.0.join(cells).display().to_string();
+        for runs in [[16, 8], [8, 16]] {
+            let message = refusal(&asked(&scratch, &runs));
+            assert!(message.contains(&name("16")), "{runs:?}: {message}");
         }
     }
 
