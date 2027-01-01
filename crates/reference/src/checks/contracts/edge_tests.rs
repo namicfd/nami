@@ -84,8 +84,8 @@ impl BurgersScheme for Swells {
 fn a_burgers_run_keeps_its_largest_average_and_its_last_bound() {
     let initial = Initial::new(vec![2.0; 32].into());
     let problem = BurgersProblem::new(Axis::AlongX, Courant(BURGERS_COURANT_NUMBER), &initial);
-    let ended = run::<Stepped<Swells>>(&problem, END_TIME, Check::Finite, "level");
-    let ended = ended.expect("every value is finite");
+    let outcome = run::<Stepped<Swells>>(&problem, END_TIME, Check::Finite, "level");
+    let ended = outcome.expect("every value is finite");
     assert_eq!(ended.steps, 2, "the row takes two steps");
     assert_eq!(ended.totals.len(), 1, "Burgers' equation has one variable");
     let scale = ended.totals[0].scale;
@@ -102,8 +102,8 @@ fn a_periodic_contract_accounts_to_the_time_asked_for() {
     let initial = Initial::new(averages.collect());
     let problem = Problem::new(Axis::AlongX, 1.0, Courant(COURANT_NUMBER), &initial);
     let check = Check::Conservation { method: Method::DonorCellForwardEuler };
-    let ended = run::<Advected<Upwind<Sound>>>(&problem, END_TIME, check, "step");
-    let ended = ended.expect("upwind stays finite");
+    let outcome = run::<Advected<Upwind<Sound>>>(&problem, END_TIME, check, "step");
+    let ended = outcome.expect("upwind stays finite");
     let mut scheme = <Advected<Upwind<Sound>> as Contract>::start(&problem);
     let strides = scheme.advance_accounted(END_TIME, check, "step").expect("upwind stays finite");
     assert!(strides.is_empty(), "the scheme advances in one call");
