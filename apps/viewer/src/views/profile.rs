@@ -206,6 +206,8 @@ impl Profiles {
             axes.push(answer.axis);
         }
         assert_eq!(series.len(), self.overlay.runs.len(), "a series for each run");
+        // #[gamma::skip(iter.first_to_last, reason = "the check below refuses axes that differ")]
+        // #[gamma::skip(try.propagate_to_unwrap, literal, reason = "`open` refuses no run")]
         let axis = axes.first().context("a profile needs a run")?;
         ensure!(
             axes.iter().all(|other| other == axis),
@@ -277,7 +279,8 @@ impl Track {
     }
 
     /// The position whose knob lies nearest to `left`, a distance from the window's left edge:
-    /// the first position left of the track, and the last right of it.
+    /// the first position left of the track, the last right of it, and the later of two that are
+    /// equally near.
     #[must_use]
     pub fn position_at(self, left: f64) -> u32 {
         assert!(left.is_finite(), "a place in the window is finite, not {left}");
@@ -478,7 +481,7 @@ mod tests {
     use viewer_core::scene::{Curve, Item, Scene, Series, Size};
 
     use super::testing::{Change, Scratch};
-    use super::{COLOURS, KNOB_WIDTH, Overlay, Profiles};
+    use super::{COLOURS, KNOB_WIDTH, Overlay, Profiles, legend_names, refuse_twice};
     use crate::app::testing::Monospace;
     use crate::app::{Action, State, ViewKind};
 
@@ -664,5 +667,43 @@ mod tests {
         let only = still.track(464).expect("there is room");
         assert_eq!(only.position_at(300.0), 0, "its one position");
         assert_eq!(only.knob(0).to_bits(), 0.0_f64.to_bits(), "at the left end");
+    }
+
+    // Goal: a place nearer to one knob than to the next by a fraction of a pixel gives the nearer
+    // one's position, and a place halfway between two gives the later; a window one pixel wider
+    // than the buttons and the knob has a track, of that pixel. Method: two positions 100 apart,
+    // whose knobs are equally near at 50.
+    #[test]
+    fn a_track_is_exact_to_a_fraction_of_a_pixel() {
+        let scratch = Scratch::new("fraction");
+        for (number, time) in [(0, 0.0), (1, 1.0)] {
+            scratch.write("run", (number, time), &[1.0, 2.0]);
+        }
+        let profiles = Profiles::open(scratch.overlay(&["run"])).expect("the run opens");
+        let track = profiles.track(164).expect("there is room");
+        let centre = 28.0 + f64::from(KNOB_WIDTH) / 2.0;
+        for (along, position) in [(49.75, 0), (50.0, 1), (50.25, 1)] {
+            assert_eq!(track.position_at(centre + along), position, "{along} along the track");
+        }
+        let least = profiles.track(65).expect("one pixel is room");
+        assert_eq!(least.knob(1).to_bits(), 1.0_f64.to_bits(), "the knob travels that pixel");
+    }
+
+    // Goal: two runs whose directories have the same name are found with another run between them,
+    // and then every run is named by its path.
+    #[test]
+    fn runs_of_one_name_need_not_be_neighbours() {
+        let paths = ["one/run", "two/other", "three/run"].map(Box::from);
+        assert_eq!(*legend_names(&paths), paths, "every path as it is written");
+    }
+
+    // Goal: a run whose directory is gone by the time the runs' places are compared, such as one
+    // deleted just after it was opened, is an error that names it, not a panic.
+    #[test]
+    fn a_run_that_is_gone_is_an_error() {
+        let scratch = Scratch::new("gone");
+        let gone = scratch.run("gone");
+        let error = refuse_twice(&[gone.clone()]).expect_err("no such directory");
+        assert_eq!(error.to_string(), format!("cannot find the run {gone}"), "named");
     }
 }

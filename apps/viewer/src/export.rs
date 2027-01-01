@@ -32,6 +32,7 @@ mod tests {
     use crate::app::{Action, State};
     use crate::headless::WindowSize;
     use crate::script;
+    use crate::views::profile::testing::Scratch;
 
     // Goal: the export action writes the SVG of the scene shown when it runs, not of the state
     // the script starts or ends in, to a path below the script's output directory, and leaves
@@ -63,5 +64,23 @@ mod tests {
         assert!(expected.contains(">steps</text>"), "the legend is in it: {expected}");
         let error = format!("{:#}", refused.expect_err("its directory does not exist"));
         assert!(error.contains("plot.svg"), "the error names the file: {error}");
+    }
+
+    // Goal: a state without a scene, and a scene whose text SVG cannot hold, are errors that give
+    // the reason, not panics, and write no file. Method: a window of no width; then a run whose
+    // directory has a control character in its name, which the legend shows.
+    #[test]
+    fn a_state_that_svg_cannot_show_is_refused() {
+        let scratch = Scratch::new("export-refused");
+        scratch.write("bell\u{7}", (0, 0.0), &[1.0, 2.0]);
+        let open = Action::Profile(scratch.overlay(&["bell\u{7}"]));
+        let belled = State::initial().after(&open).expect("the run opens");
+        let narrow = State { window: WindowSize { width: 0, height: 300 }, ..State::initial() };
+        let path = PathBuf::from(&*scratch.run("plot.svg"));
+        for (state, reason) in [(narrow, "no room for a scene"), (belled, "control character")] {
+            let error = super::write(&state, &path, &Monospace).expect_err(reason);
+            assert!(format!("{error:#}").contains(reason), "{reason}: {error:#}");
+            assert!(!path.exists(), "{reason}: no file is written");
+        }
     }
 }

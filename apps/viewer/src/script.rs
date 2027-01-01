@@ -131,6 +131,7 @@ fn action(words: &[&str]) -> Result<Action> {
                 number: output_number(number)?,
                 variable: (*variable).into(),
                 run: (*run).into(),
+                // #[gamma::skip(iter.first_to_last, reason = "there is at most one other run")]
                 other: other.first().map(|&directory| directory.into()),
             }))
         }
@@ -425,5 +426,15 @@ mod tests {
         let error = run(State::initial(), &actions, Path::new("unused"), &Monospace)
             .expect_err("no room for a scene");
         assert!(error.to_string().starts_with("after Resize"), "{error:#}");
+    }
+
+    // Goal: a line that starts with `#` is a comment, also without a space after the `#`, and one
+    // that only ends a word with `#` is not.
+    #[test]
+    fn a_comment_needs_no_space() {
+        let actions = parse("#view scalars\n#\nview test\n").expect("one action");
+        assert_eq!(actions, [Action::View(ViewKind::Test)], "the comments are skipped");
+        let error = parse("view# test").expect_err("no such action");
+        assert!(error.to_string().starts_with("line 1 of the script"), "{error:#}");
     }
 }
