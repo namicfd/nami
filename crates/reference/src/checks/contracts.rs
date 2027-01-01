@@ -264,6 +264,7 @@ fn reversed_rows(averages: &[f64], system: System, axis: Axis) -> Box<[f64]> {
 pub(crate) fn named<C: Contract>(variable: &Variable, phrase: &str) -> String {
     assert!(!phrase.is_empty(), "a phrase says what it saw");
     assert!(!variable.name.is_empty(), "a variable has a name");
+    // #[gamma::skip(literal.int_increment, reason = "no system has two variables")]
     if C::VARIABLES.len() > 1 {
         format!("in {}, {phrase}", variable.name)
     } else {
@@ -286,6 +287,7 @@ pub(super) fn far_cells_of(averages: &[f64], system: System) -> u32 {
             };
             let low = row.iter().take_while(|average| same(average, row.first())).count();
             let high = row.iter().rev().take_while(|average| same(average, row.last())).count();
+            // #[gamma::skip(relational.lt_to_le, reason = "a tie is between equal counts")]
             CellCount::from_usize(if low < high { low } else { high }).value()
         })
         .min()
@@ -494,6 +496,7 @@ impl<S: BurgersScheme> Stepwise for Stepped<S> {
             });
         }
         let reached = largest_magnitude(averages);
+        // #[gamma::skip(relational.gt_to_ge, reason = "a tie is between equal magnitudes")]
         if reached > self.largest {
             self.largest = reached;
         }
@@ -632,3 +635,6 @@ impl<S: BurgersScheme> OneAxis for Stepped<S> {
         problem.axis()
     }
 }
+
+#[cfg(test)]
+mod edge_tests;
