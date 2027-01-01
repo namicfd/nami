@@ -92,6 +92,7 @@ pub(super) fn slope_averages(cells: CellCount, time: f64) -> Box<[[f64; 4]]> {
     assert_eq!(averages.len(), cells.to_usize(), "one average per cell");
     averages.rotate_right(CellCount::new(moved).to_usize());
     let gained = FALL * time;
+    // #[gamma::skip(range.exclusive_to_inclusive, reason = "zip stops at the last average")]
     (0..cells.value())
         .zip(&averages)
         .map(|(cell, [depth, along, across, flat])| {
@@ -101,3 +102,6 @@ pub(super) fn slope_averages(cells: CellCount, time: f64) -> Box<[[f64; 4]]> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod edge_tests;
