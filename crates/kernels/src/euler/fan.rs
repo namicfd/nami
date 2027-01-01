@@ -578,15 +578,16 @@ mod tests {
     struct Distance {
         /// The bound on it that the module gives.
         bound: f64,
-        /// The square of the exact distance, by hand. It is exact where the root rounds.
+        /// The square of the exact distance, by hand, to rounding.
         square: f64,
     }
 
-    /// Asserts that the bound is at least the exact distance, and more by at most 2 · 10⁻¹⁴ of it.
+    /// Asserts that the bound is above the exact distance, by at most 2 · 10⁻¹⁴ of it. The squares
+    /// are compared strictly, as that of a bound just inside can round to the exact one.
     fn assert_bounds(distance: Distance, name: &str) {
         let Distance { bound, square } = distance;
         assert!(bound > 0.0, "{name}: {distance:?} is positive");
-        assert!(bound * bound >= square, "{name}: {distance:?} holds the wave");
+        assert!(bound * bound > square, "{name}: {distance:?} holds the wave");
         assert!(bound * bound <= square * (1.0 + 4.0e-14), "{name}: {distance:?} is tight");
     }
 
