@@ -238,6 +238,7 @@ impl State {
         }
         let (scroll, end) = (self.view.scroll, self.scroll_max());
         ensure!(scroll <= end, "the details scroll by at most {end} lines, not {scroll}");
+        // #[gamma::skip(literal.int_increment, reason = "0 and 1 are both below QUERY_MAX")]
         let letters = self.view.query.as_ref().map_or(0, |query| query.chars().count());
         let short = u32::try_from(letters).is_ok_and(|count| count <= QUERY_MAX);
         ensure!(short, "a search has at most {QUERY_MAX} characters, not {letters}");
@@ -276,6 +277,7 @@ impl State {
             Action::Select(task) => {
                 view.selected = Some(task.clone());
                 view.scroll = 0;
+                // #[gamma::skip(bool_expr.negate, reason = "the result is dropped")]
                 let _: bool = view.changed.remove(task);
             }
             Action::Deselect => {
@@ -312,6 +314,7 @@ impl State {
             Action::Refresh => bail!("a refresh reads the plans and claims, which a state cannot"),
         }
         let shown = shown(&next.board, &next.view);
+        // #[gamma::skip(cond.always_true, reason = "the same tasks give the same chart")]
         if shown != next.shown {
             next.chart = Chart::of_shown(&next.board, &shown)?;
             next.shown = shown;
@@ -334,6 +337,7 @@ impl State {
         view.changed.retain(|task| known.contains(task.as_str()));
         view.selected = view.selected.filter(|task| known.contains(task.as_str()));
         if let Some(task) = &view.selected {
+            // #[gamma::skip(bool_expr.negate, reason = "the result is dropped")]
             let _: bool = view.changed.remove(task);
         }
         view.folded.retain(|name| board.plans().iter().any(|plan| plan.name == *name));
@@ -490,6 +494,7 @@ fn pan_around(place: Point, view: &View, percent: u16) -> (Pan, Rest) {
         let whole = (left + PARTS.div_euclid(2)).div_euclid(PARTS);
         let part = i16::try_from(left - whole * PARTS).expect("at most half a pixel is cut off");
         // One out of an i32's range is out of the pan's range too, which refuses it.
+        // #[gamma::skip(relational.lt_to_le, literal, reason = "only a whole far from 0 uses it")]
         let near = i32::try_from(whole).unwrap_or(if whole < 0 { i32::MIN } else { i32::MAX });
         (near, part)
     };
@@ -555,7 +560,8 @@ mod tests {
     use super::{
         Action, PAN_MAX, Pan, Point, QUERY_MAX, Scope, State, Theme, View, ZOOM_MAX, ZOOM_MIN,
     };
-    use crate::model::{Board, TaskState};
+    use crate::board::CARDS_MAX;
+    use crate::model::{Board, PlanTask, TaskState};
     use crate::snapshot;
 
     /// The state after `actions`, which it accepts.
@@ -782,5 +788,102 @@ mod tests {
         assert!(search(QUERY_MAX).is_ok(), "as long as allowed");
         let error = search(QUERY_MAX + 1).expect_err("too long");
         assert_eq!(error.to_string(), "a search has at most 100 characters, not 101");
+    }
+
+    // Goal: a board too large to draw is an error and not a panic, in a new state and once an
+    // action shows all of it. Method: one done task more than a lane has cards, none of which the
+    // now view shows.
+    #[test]
+    fn a_board_too_large_to_draw_is_refused() {
+        let mut plans = state().board().plans().to_vec();
+        let done = plans[0].tasks[0].clone();
+        let named = |row: u16| PlanTask { identifier: format!("d-{row}"), ..done.clone() };
+        plans[0].tasks = (0..=CARDS_MAX).map(named).collect();
+        let board = Board::new(plans).expect("a valid board");
+        let expected = "the 257 tasks of `alpha` are more than 256";
+        let error = State::new(board.clone(), super::testing::whole()).expect_err("too large");
+        assert_eq!(error.to_string(), expected, "a new state");
+        let start = State::new(board, View::initial()).expect("one card");
+        let shown = start.after(&Action::Show(Scope::Everything)).expect_err("too large");
+        assert_eq!(shown.to_string(), expected, "the whole board");
+    }
+
+    // Goal: the farthest pan has the same length to each side, and of a pan that is too far both
+    // ways, the error names the distance to the right.
+    #[test]
+    fn a_pan_ends_as_far_on_each_side() {
+        for (left, top, named) in [
+            (-PAN_MAX - 1, 0, "-300001"),
+            (0, -PAN_MAX - 1, "-300001"),
+            (PAN_MAX + 1, PAN_MAX + 2, "300001"),
+        ] {
+            let error = state().after(&Action::Pan(Pan { left, top })).expect_err("too far");
+            let expected = format!("a pan ends at most 300000 pixels away, not {named}");
+            assert_eq!(error.to_string(), expected, "{left}, {top}");
+        }
+    }
+
+    // Goal: a zoom that would move the board by more than an i32 holds is refused with the end of
+    // the i32's range on that side. Method: four times as large, what lies at a far point moves
+    // away by three times its distance, so the board moves as far the other way.
+    #[test]
+    fn a_zoom_that_moves_the_board_too_far_says_which_way() {
+        for (left, end) in [(i32::MAX, i32::MIN), (i32::MIN, i32::MAX)] {
+            let far = Action::ZoomAt { percent: 400, place: Point { left, top: 0 } };
+            let error = state().after(&far).expect_err("too far");
+            let expected = format!("a pan ends at most 300000 pixels away, not {end}");
+            assert_eq!(error.to_string(), expected, "around {left}");
+        }
+    }
+
+    // Goal: details of more lines than a scroll can count scroll to the last line that it can.
+    #[test]
+    fn very_long_details_scroll_as_far_as_a_scroll_counts() {
+        let mut plans = state().board().plans().to_vec();
+        plans[1].tasks[0].section = "- a line\n".repeat(70_000);
+        let board = Board::new(plans).expect("a valid board");
+        let start = State::new(board, View::initial()).expect("a valid state");
+        let selected = start.after(&Action::Select("b-ready".to_owned())).expect("a task");
+        let end = selected.after(&Action::ScrollDetails(i32::MAX)).expect("a scroll");
+        assert_eq!(end.view().scroll, u16::MAX, "the farthest");
+    }
+
+    // Goal: a task that a refresh changed and the next one no longer has is not changed any more.
+    #[test]
+    fn a_changed_task_that_is_gone_is_dropped() {
+        let start = state();
+        let changed = start.refreshed(with_state(&start, "b-ready", &TaskState::Done));
+        let first = changed.expect("a small board");
+        assert!(first.view().changed.contains("b-ready"), "it changed");
+        let mut plans = start.board().plans().to_vec();
+        let _: Option<_> = plans.pop();
+        let second = first.refreshed(Board::new(plans).expect("valid")).expect("a small board");
+        assert!(second.view().changed.is_empty(), "it is gone");
+    }
+
+    // Goal: during a search for a text, the edges between the tasks that it finds stay bright, also
+    // those that are no step of the critical path, which is highlighted too. Method: the three
+    // tasks of alpha are found, and the path is the last two of them.
+    #[test]
+    fn a_search_goes_before_the_critical_path() {
+        let search = Action::Search(Some("a-".to_owned()));
+        let shown = after(&[Action::ToggleCriticalPath, search]);
+        let text = snapshot::text(&shown.scene(super::WINDOW));
+        let edges: Vec<&str> = text.lines().filter(|line| line.starts_with("edge ")).collect();
+        assert_eq!(edges.len(), 2, "both edges: {text}");
+        assert!(edges.iter().all(|line| !line.ends_with(" dimmed")), "both bright: {text}");
+    }
+
+    // Goal: the status line asks for a text when a search begins, keeps its parts apart, and
+    // counts a task that is found in a folded lane as not shown.
+    #[test]
+    fn the_status_line_says_each_thing_apart() {
+        let begun = after(&[Action::Search(Some(String::new())), Action::ToggleCriticalPath]);
+        let expected = "search: type an ID or a title | critical path: 2 unfinished";
+        assert_eq!(begun.status().as_deref(), Some(expected), "a search has just begun");
+        let fold = Action::ToggleLane("beta".to_owned());
+        let found = after(&[fold, Action::Search(Some("b-".to_owned()))]);
+        let counted = "search \"b-\": 1 of 4 tasks, 1 not shown";
+        assert_eq!(found.status().as_deref(), Some(counted), "its lane is folded");
     }
 }

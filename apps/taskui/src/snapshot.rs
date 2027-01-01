@@ -65,6 +65,7 @@ pub fn to_json(state: &State) -> String {
 /// holds another kind of value, or as [`State::new`].
 pub fn from_json(text: &str) -> Result<State> {
     let board = model::from_json(text)?;
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "model::from_json has just parsed it")]
     let document = json::parse(text)
         .map_err(|error| anyhow!("the state's line {}: {}", error.line, error.message))?;
     let view = document.get("view").map(view_from).transpose().context("the state's `view`")?;
@@ -216,7 +217,9 @@ fn describe(element: &Element) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_json, text, to_json};
+    use task_model::json;
+
+    use super::{from_json, point_from, text, to_json};
     use crate::app::testing::state;
     use crate::app::{Action, Pan, Point, Rest, Scope, State, Theme, View, WINDOW};
     use crate::model;
@@ -389,5 +392,36 @@ mod tests {
             let error = from_json(&json.replacen(from, into, 1)).expect_err("it is spoiled");
             assert!(format!("{error:#}").ends_with(expected), "{error:#}");
         }
+    }
+
+    // Goal: the state is a whole line, and its pan names the distance to the right first.
+    #[test]
+    fn the_state_is_one_whole_line() {
+        let json = to_json(&after(&[Action::Pan(Pan { left: 7, top: -40 })]));
+        assert!(json.contains("\"pan\": {\"left\": 7, \"top\": -40}, "), "{json}");
+        assert!(json.ends_with("}\n"), "{json}");
+    }
+
+    // Goal: a text that is no JSON is an error and not a panic, and so is a part of a view of
+    // another kind, whose error says that it is about the view.
+    #[test]
+    fn another_kind_of_value_is_an_error() {
+        let error = from_json("{").expect_err("no JSON").to_string();
+        assert!(error.starts_with("the board's line 1: "), "{error}");
+        let json = to_json(&state());
+        for (from, into, expected) in [
+            ("\"top\": 0}, \"zoom\"", "\"top\": []}, \"zoom\"", "`top` is not a number"),
+            ("\"query\": null", "\"query\": 1", "`query` is not a string"),
+            ("\"changed\": []", "\"changed\": [1]", "`changed` holds more than strings"),
+            ("\"scope\": \"everything\"", "\"scope\": 1", "`scope` is not a string"),
+            ("\"theme\": \"dark\"", "\"theme\": 1", "`theme` is not a string"),
+        ] {
+            assert!(json.contains(from), "the state's JSON holds {from}");
+            let spoiled = from_json(&json.replacen(from, into, 1)).expect_err("it is spoiled");
+            assert_eq!(format!("{spoiled:#}"), format!("the state's `view`: {expected}"), "{from}");
+        }
+        let point = json::parse("{\"left\": 1}").expect("valid JSON");
+        let missing = point_from(&point).expect_err("half a point").to_string();
+        assert_eq!(missing, "`top` is not a number", "a point");
     }
 }
