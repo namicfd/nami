@@ -44,7 +44,9 @@
 //!
 //! **The flag** is HLLE's, and that the flux of the transverse momentum is finite. HLLE's holds its
 //! checks on the fan and that its own flux is finite, its transverse part included. That part can
-//! be too large for an `f64` where this one is not, and then the flag is false too.
+//! be too large for an `f64` where this one is not, such as where only the downwind side's h u v
+//! overflows. Then the flag is false too, and the solver returns HLLE's transverse flux, so that
+//! the run's message gives the overflow as the cause.
 
 use crate::riemann::{CheckedFlux, Hlle, RiemannSolver};
 use crate::shallow_water::{
@@ -67,10 +69,10 @@ impl RiemannSolver<ShallowWater> for Hllc {
         let face = <Hlle as RiemannSolver<ShallowWater>>::flux(left, right, parameters);
         let mass = face.flux.depth;
         let ([_, transverse_left], [_, transverse_right]) = (left.velocity, right.velocity);
-        // A select between two values, not an exit from the face loop (ADR-20261215-1518).
+        // Selects between two values, not exits from the face loop (ADR-20261215-1518).
         let upwind = if mass >= 0.0 { transverse_left } else { transverse_right };
-        let transverse = mass * upwind;
-        let [normal, _] = face.flux.momentum;
+        let [normal, smeared] = face.flux.momentum;
+        let transverse = if smeared.is_finite() { mass * upwind } else { smeared };
         let flux = ShallowWaterConserved { momentum: [normal, transverse], ..face.flux };
         CheckedFlux { flux, checks_pass: face.checks_pass & transverse.is_finite() }
     }
@@ -193,9 +195,9 @@ mod tests {
     //   1e-160, so that c is at most 1;
     // - h = 1 and u = v = 1.2e154, whose squares are finite, 1.44e308, with a depth of 2 on the
     //   other side, where h u² and h u v overflow;
-    // - h = 1e200 and u = 1e120, whose h u overflows.
-    // Last, h v alone overflows, at 1.5e308 · 1.5, in water at rest: the flag is false, though
-    // HLLC's flux, which does not read h v, is finite.
+    // - h = 1e200 and u = 1e120, whose h u overflows;
+    // - two supersonic streams of h = 1e3 and u = 1e152, where only h u v of the downwind side
+    //   overflows, at v = 1.3e154. The upwind flux does not read it, so HLLC returns HLLE's.
     #[test]
     fn a_flux_too_large_for_an_f64_clears_the_flag() {
         let cases = [
@@ -203,6 +205,7 @@ mod tests {
             (1.0e-160, [[1.0e150, 0.0, 0.0], [1.0e160, 0.0, 0.0]]),
             (1.0, [[1.0, 1.2e154, 1.2e154], [2.0, 1.2e154, 1.2e154]]),
             (1.0e-200, [[1.0e200, 1.0e120, 0.0]; 2]),
+            (1.0, [[1.0e3, 1.0e152, 0.0], [1.0e3, 1.0e152, 1.3e154]]),
         ];
         let faces = cases.into_iter().flat_map(|(gravity, states)| {
             let direct = face(states);
@@ -217,10 +220,6 @@ mod tests {
                 assert!(!found.checks_pass, "{solver}, {sides:?}: the flag");
                 assert!(!found.flux.is_finite(), "{solver}, {sides:?}: {:?}", found.flux);
             }
-        }
-        let sheared = face([[1.5e308, 0.0, 1.5]; 2]);
-        for (solver, found) in of_every_solver(sheared, 1.0e-320) {
-            assert!(!found.checks_pass, "{solver}, {sheared:?}: the flag");
         }
     }
 

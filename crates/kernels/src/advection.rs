@@ -291,7 +291,7 @@ mod tests {
 
     // Goal: a flux that overflows from finite inputs is rejected by the flag of both solvers that
     // run advection, in every build and with no panic at the face, so that the row's assertion can
-    // name the cell, as `a_velocity_that_overflows_the_flux_names_the_cell_and_the_cause` of the
+    // name the cell, as `a_state_that_overflows_the_flux_names_the_cell_and_the_cause` of the
     // solver's time loop shows. Method: the product of 1e300 and 1e300 is ∞ in `f64`, on both sides
     // of the face and on one side only, whichever side the wave comes from.
     #[test]

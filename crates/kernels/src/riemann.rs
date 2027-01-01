@@ -32,8 +32,7 @@
 //! cell, names it and the cause. The flag is folded without a branch, as every check is
 //! (ADR-20261215-1518): `bounded_or_still` selects finite bounds to compute with, and the flux
 //! that comes of them means nothing. A checked build returns `CheckedFlux::REFUSED` first, since
-//! the solver's `debug_assert!`s on the fan, or a system's on its physical flux, which can overflow
-//! there, would stop the run without naming the cell.
+//! the solver's `debug_assert!`s on the fan would stop the run without naming the cell.
 //!
 //! # A flux that is not finite
 //!
@@ -41,8 +40,8 @@
 //! a speed near that of sound from a pressure of about 1e205, far below where its bounds do. The
 //! solver then returns a flux that is not finite with a false flag, in every build, so that the
 //! row's assertion names the cell and the cause, as for a fan without bounds. A `debug_assert!` at
-//! the face would stop the run before that. So no solver has one on its flux, and no system has one
-//! on the results of `flux_physical` and `conserved_from_primitive`.
+//! the face would stop the run before that. So no solver has one that its flux is finite, and no
+//! system has one that the results of `flux_physical` and `conserved_from_primitive` are.
 
 use crate::math;
 use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds, Zero};

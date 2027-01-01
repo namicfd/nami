@@ -998,7 +998,7 @@ fn an_active_z_axis_is_refused_naming_its_key() {
 /// The message of the panic at which the first step along `axis` of the combination `C` stops.
 ///
 /// Four periodic cells of water at rest have the depth 1e150, but for the third, which has the
-/// depth 1e160. The gravity is 1e-160, so that the waves are no faster than 1.
+/// depth 1e160. The gravity is 1e-160, so that the celerity √(gh) is at most 1.
 fn overflow_message<C: Combination<System = ShallowWater>>(axis: Axis) -> String {
     let (shallow, deep): (f64, f64) = (1.0e150, 1.0e160);
     assert!((shallow * shallow).is_finite(), "the flux ½gh² of the other cells is finite");

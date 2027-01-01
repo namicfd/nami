@@ -2390,7 +2390,7 @@ mod tests {
                     on its two sides is not finite: a state or a speed there is too large for the \
                     flux to fit in an f64"
     )]
-    fn a_velocity_that_overflows_the_flux_names_the_cell_and_the_cause() {
+    fn a_state_that_overflows_the_flux_names_the_cell_and_the_cause() {
         let averages = overflowing_step::<AdvectionDonorCellLlf>();
         unreachable!("the step must panic, not give {averages:?}");
     }
@@ -2403,7 +2403,7 @@ mod tests {
                     sides is not finite: a state or a speed there is too large for the flux to \
                     fit in an f64"
     )]
-    fn a_velocity_that_overflows_hlles_flux_names_the_cell_and_the_cause() {
+    fn a_state_that_overflows_hlles_flux_names_the_cell_and_the_cause() {
         let averages = overflowing_step::<AdvectionDonorCellHlle>();
         unreachable!("the step must panic, not give {averages:?}");
     }
