@@ -158,6 +158,7 @@ pub fn space_time(request: &SpaceTimeRequest) -> Result<SpaceTime> {
         .with_context(|| format!("no space-time diagram of {}", run.display()))?;
     let numbers = rows.iter().map(|row| row.request.number);
     assert!(numbers.eq(listed.times.iter().map(|time| time.number)), "a row for each output time");
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "the profiles read these outputs")]
     let lines = rows.iter().map(line_of).collect::<Result<Box<[Line]>>>()?;
     for ((row, line), next) in rows.iter().zip(&lines).zip(lines.iter().skip(1)) {
         ensure!(
@@ -229,6 +230,7 @@ impl SpaceTime {
 
     /// The first row.
     fn first(&self) -> &Profile {
+        // #[gamma::skip(iter.first_to_last, reason = "the rows have one mesh")]
         let first = self.rows.first().expect("a diagram has a row");
         assert!(!first.values.is_empty(), "a row has a sample");
         first
@@ -239,6 +241,7 @@ impl SpaceTime {
         let values = || self.rows.iter().flat_map(|row| row.values.iter().copied());
         let first = values().next().expect("a row has a sample");
         let extent = values().fold(Extent::single(first), Extent::including);
+        // #[gamma::skip(logical, reason = "the extent holds every value")]
         let holds = |value: f64| extent.low <= value && value <= extent.high;
         assert!(values().all(holds), "the extent {extent:?} holds every value");
         extent
@@ -247,6 +250,7 @@ impl SpaceTime {
     /// The raster of the diagram, its colours over `range`: a column for each sample and a row for
     /// each output time, the first time at the bottom.
     fn raster(&self, range: Extent) -> Result<RgbaImage> {
+        // #[gamma::skip(try, literal, reason = "a row has at most u32::MAX samples")]
         let columns = u32::try_from(self.first().values.len()).context("the samples fit in u32")?;
         let values = self.rows.iter().rev().flat_map(|row| row.values.iter().copied()).collect();
         let raster = rasterise(&Grid { columns, rows: self.count(), values }, range, COLORMAP)?;
@@ -266,8 +270,11 @@ impl SpaceTime {
     fn time_ticks(&self, area: Rect, intervals: u32) -> Box<[RowTick]> {
         assert!(intervals > 0, "an axis has an interval");
         let count = self.count();
-        let stride = (count - 1).div_ceil(intervals).max(1);
-        let ticks: Box<[RowTick]> = (0..count)
+        // A single row has the stride 0, of which its number, 0, is a multiple.
+        let stride = (count - 1).div_ceil(intervals);
+        // #[gamma::skip(range, expr.increment, reason = "the rows end the zip")]
+        let numbers = 0..count;
+        let ticks: Box<[RowTick]> = numbers
             .zip(&self.rows)
             .filter(|(row, _)| row.is_multiple_of(stride))
             .map(|(row, profile)| {
@@ -311,6 +318,7 @@ pub fn lay_out<M: MeasureText>(diagram: &SpaceTime, style: &Style, measure: &M) 
     let left = frame.left + horizontal.fraction(lower) * frame.width;
     let right = frame.left + horizontal.fraction(upper) * frame.width;
     let area = Rect { left, width: right - left, ..frame };
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "the axis covers every value")]
     let pixels = diagram.raster(Extent { low: colours.low, high: colours.high })?;
     let mut items = vec![
         Item::Raster(Raster { area, pixels: Arc::new(pixels) }),
@@ -318,6 +326,7 @@ pub fn lay_out<M: MeasureText>(diagram: &SpaceTime, style: &Style, measure: &M) 
         Item::Raster(Raster { area: bar, pixels: Arc::new(bar_pixels()) }),
         Item::Rectangle(Rectangle { area: bar, fill: None, stroke: Some(RULE) }),
     ];
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     push_horizontal_ticks(&mut items, frame, &horizontal, &style.font);
     for RowTick { top, label } in diagram.time_ticks(frame, style.intervals) {
         items.push(rule([
@@ -328,7 +337,9 @@ pub fn lay_out<M: MeasureText>(diagram: &SpaceTime, style: &Style, measure: &M) 
         let end = Point { left: frame.left - TICK_LENGTH - GAP, top: baseline };
         items.push(text(end, Anchor::End, &label, &style.font));
     }
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     push_bar_ticks(&mut items, bar, &colours, &style.font);
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     push_names(&mut items, diagram, style, frame);
     assert!(items.len() > 4, "a diagram has ticks and names");
     Ok(Scene { size: style.size, items: items.into() })
@@ -345,6 +356,7 @@ fn places<M: MeasureText>(
     measure: &M,
 ) -> Result<Places> {
     let Style { size, font, intervals } = style;
+    // #[gamma::skip(collection.reverse_array, reason = "every side is checked, in any order")]
     for side in [size.width, size.height, font.size] {
         assert!(side.is_finite(), "a scene and its font have finite sizes, got {style:?}");
         assert!(side > 0.0, "a scene and its font have positive sizes, got {style:?}");
@@ -367,6 +379,7 @@ fn places<M: MeasureText>(
     ensure!(height > 0.0, "a scene {} pixels high has no room for its frame", size.height);
 
     // The times' labels do not depend on where the frame lies.
+    // #[gamma::skip(literal.float_to_one, reason = "only the labels are read")]
     let whole = Rect { left: 0.0, top, width: size.width, height };
     let times = diagram.time_ticks(whole, *intervals);
     let widest_time = widest(times.iter().map(|tick| &*tick.label).collect());
@@ -484,6 +497,16 @@ mod tests {
         }
     }
 
+    /// A measurer that gives the texts of its table their widths, and every other text none.
+    #[derive(Debug)]
+    struct Table(&'static [(&'static str, f64)]);
+
+    impl MeasureText for Table {
+        fn width(&self, text: &str, _: &Font) -> f64 {
+            self.0.iter().find(|(known, _)| *known == text).map_or(0.0, |&(_, width)| width)
+        }
+    }
+
     /// The request for every cell of `density` in the output `field` of `run`.
     fn asked(run: &Scratch) -> SpaceTimeRequest {
         SpaceTimeRequest {
@@ -508,6 +531,34 @@ mod tests {
     fn style(width: f64) -> Style {
         let font = Font { family: "DejaVu Sans".to_owned(), size: 12.0 };
         Style { size: Size { width, height: 300.0 }, font, intervals: 4 }
+    }
+
+    /// A style with text of size 10 and at most five intervals: a scene of `width` by 308 pixels.
+    fn style_of_ten(width: f64) -> Style {
+        let font = Font { family: "DejaVu Sans".to_owned(), size: 10.0 };
+        Style { size: Size { width, height: 308.0 }, font, intervals: 5 }
+    }
+
+    /// Each item of `scene` in words, with its places to a thousandth of a pixel.
+    fn drawn(scene: &Scene) -> Vec<String> {
+        let spot = |point: Point| format!("{:.3} {:.3}", point.left, point.top);
+        let around = |area: Rect| {
+            let Rect { left, top, width, height } = area;
+            format!("{left:.3} {top:.3} {width:.3} {height:.3}")
+        };
+        let words = scene.items.iter().map(|item| match item {
+            Item::Raster(raster) => format!("raster {}", around(raster.area)),
+            Item::Rectangle(rectangle) => format!("outline {}", around(rectangle.area)),
+            Item::Polyline(line) => {
+                let ends: Vec<String> = line.points.iter().copied().map(spot).collect();
+                format!("line {}", ends.join(" to "))
+            }
+            Item::Text(text) => {
+                format!("{:?} {:?} {}", text.anchor, text.content, spot(text.position))
+            }
+            Item::Markers(_) => panic!("a diagram has no markers"),
+        });
+        words.collect()
     }
 
     /// The rasters of `scene`, in the order they are drawn.
@@ -565,6 +616,30 @@ mod tests {
         let coarse = space_time(&SpaceTimeRequest { samples: 1, ..asked(&run) }).expect("1D");
         let averages: Vec<f64> = coarse.rows.iter().map(|row| row.values[0]).collect();
         assert_eq!(averages, [0.5, 2.5, 2.0], "one sample of both cells a row");
+    }
+
+    // Goal: a value outside the range of the colours is an error, not clamped and not a panic.
+    #[test]
+    fn a_value_outside_the_colours_is_refused() {
+        let run = scratch("a_value_outside");
+        write_time(&run, (0, 0.0), &[1.0, 2.0]);
+        let diagram = space_time(&asked(&run)).expect("a 1D run");
+        let refused = diagram.raster(Extent { low: 0.0, high: 1.5 }).expect_err("2 is above 1.5");
+        assert!(refused.to_string().contains("the value 2 in column 1 of row 0"), "{refused}");
+    }
+
+    // Goal: a run that is not there is an error, not a panic, also when it goes after its profiles
+    // were read and before its mesh is.
+    #[test]
+    fn a_run_that_is_gone_is_an_error() {
+        let run = scratch("a_run_that_is_gone");
+        write_time(&run, (0, 0.0), &[1.0, 2.0]);
+        let diagram = space_time(&asked(&run)).expect("a 1D run");
+        let line = line_of(&diagram.rows[0]).expect("the run is there");
+        assert_eq!(line, Line { axis: index::Axis::AlongX, cells: 2, lower: 0.0, upper: 1.0 });
+        fs::remove_dir_all(&run.0).expect("the run can be removed");
+        assert!(line_of(&diagram.rows[0]).is_err(), "the mesh cannot be read");
+        assert!(space_time(&asked(&run)).is_err(), "the run cannot be listed");
     }
 
     // Goal: a run with two or three active axes, or none, is refused, and the message names the
@@ -709,6 +784,109 @@ mod tests {
         diagram.request.variable = "x".repeat(60).into();
         let long = lay_out(&diagram, &style(400.0), &Monospace).expect_err("a long name");
         assert!(long.to_string().contains("does not fit"), "{long}");
+    }
+
+    // Goal: every item of a scene lies where the layout says. Method: text of size 10, whose
+    // characters are 6 wide, and at most five intervals on each axis. By hand, from the margin 8,
+    // the gap 4, the tick 5 and the bar's width 16:
+    // - the frame's left is 8 + 18 + 4 + 5 = 35, beside the times' three characters, and its right
+    //   396 - (2 * 16 + 5 + 4 + 12 + 8) = 335, beside the two characters of the value 10;
+    // - its top is 8 + 10 + 4 + 5 = 27, and its bottom 308 - (5 + 4 + 10 + 4 + 10 + 8) = 267;
+    // - so the six ticks of the domain, 0 to 1, lie 300 / 5 = 60 apart, those of the values, 0 to
+    //   10, 240 / 5 = 48, and the middles of the six rows 240 / 6 = 40, the first 20 above the
+    //   bottom;
+    // - a label beside a tick has its baseline 0.35 * 10 = 3.5 below it.
+    #[test]
+    fn every_item_lies_at_its_place() {
+        let run = scratch("every_item_lies");
+        for number in 0..6_u32 {
+            write_time(&run, (number, f64::from(number)), &[2.0 * f64::from(number), 0.0]);
+        }
+        let diagram = space_time(&asked(&run)).expect("a 1D run");
+        let scene = lay_out(&diagram, &style_of_ten(396.0), &Monospace).expect("it fits");
+
+        let mut expected: Vec<String> = [
+            "raster 35.000 27.000 300.000 240.000",
+            "outline 35.000 27.000 300.000 240.000",
+            "raster 351.000 27.000 16.000 240.000",
+            "outline 351.000 27.000 16.000 240.000",
+        ]
+        .map(str::to_owned)
+        .into();
+        for (index, label) in (0..6_u32).zip(["0.0", "0.2", "0.4", "0.6", "0.8", "1.0"]) {
+            let left = 35 + 60 * index;
+            expected.push(format!("line {left}.000 267.000 to {left}.000 272.000"));
+            expected.push(format!("Middle {label:?} {left}.000 286.000"));
+        }
+        for (index, label) in (0..6_u32).zip(["0.0", "1.0", "2.0", "3.0", "4.0", "5.0"]) {
+            let top = 247 - 40 * index;
+            expected.push(format!("line 30.000 {top}.000 to 35.000 {top}.000"));
+            expected.push(format!("End {label:?} 26.000 {}.500", top + 3));
+        }
+        for (index, label) in (0..6_u32).zip(["0", "2", "4", "6", "8", "10"]) {
+            let top = 267 - 48 * index;
+            expected.push(format!("line 367.000 {top}.000 to 372.000 {top}.000"));
+            expected.push(format!("Start {label:?} 376.000 {}.500", top + 3));
+        }
+        expected.push("Middle \"x\" 185.000 300.000".to_owned());
+        expected.push(format!("Start {TIME_LABEL:?} 8.000 18.000"));
+        expected.push("End \"density\" 388.000 18.000".to_owned());
+        assert_eq!(drawn(&scene), expected, "each item at its place, in the order it is drawn");
+    }
+
+    // Goal: the frame leaves room for the wider of what lies on each side of it: on the left the
+    // times or half the axis's first label, and on the right the colourbar with its values or half
+    // the axis's last label. Method: widths from a table. By hand, with no width at all the left
+    // takes 8 + 4 + 5 = 17 and the right 2 * 16 + 5 + 4 + 8 = 49. A first label 40 wide takes
+    // 8 + 20 = 28, and a last one 100 wide 8 + 50 = 58.
+    #[test]
+    fn the_frame_leaves_room_for_the_wider_label() {
+        let run = scratch("the_frame_leaves_room");
+        write_time(&run, (0, 7.0), &[0.0, 10.0]);
+        let diagram = space_time(&asked(&run)).expect("a 1D run");
+        let wide = Table(&[("0.0", 40.0), ("1.0", 100.0)]);
+        for (table, left, right) in [(Table(&[]), 17.0, 49.0), (wide, 28.0, 58.0)] {
+            let scene = lay_out(&diagram, &style_of_ten(400.0), &table).expect("it fits");
+            let area = rasters(&scene)[0].area;
+            assert!((area.left - left).abs() <= 1.0e-9, "{area:?} starts at {left}");
+            let beside = 400.0 - area.right();
+            assert!((beside - right).abs() <= 1.0e-9, "{area:?} leaves {right} on its right");
+        }
+    }
+
+    // Goal: the names above the frame need their widths, the gap between them and the two margins,
+    // and no more. Method: widths of 100 and 80 from a table, so 100 + 4 + 80 + 2 * 8 = 200.
+    #[test]
+    fn the_names_need_a_gap_and_the_margins() {
+        let run = scratch("the_names_need");
+        write_time(&run, (0, 0.0), &[1.0, 2.0]);
+        let diagram = space_time(&asked(&run)).expect("a 1D run");
+        let table = Table(&[(TIME_LABEL, 100.0), ("density", 80.0)]);
+        assert!(lay_out(&diagram, &style_of_ten(200.0), &table).is_ok(), "the names just fit");
+        let tight = lay_out(&diagram, &style_of_ten(199.0), &table).expect_err("a pixel short");
+        assert!(tight.to_string().contains("\"density\" does not fit"), "{tight}");
+    }
+
+    // Goal: cells without a width, and a domain or values beyond what an axis covers, are errors
+    // and not panics.
+    #[test]
+    fn a_diagram_that_no_axis_covers_is_refused() {
+        let run = scratch("a_diagram_that_no_axis");
+        write_time(&run, (0, 0.0), &[1.0, 2.0]);
+        let diagram = space_time(&asked(&run)).expect("a 1D run");
+        let refused = |edges: [f64; 3], values: [f64; 2]| {
+            let mut changed = diagram.clone();
+            changed.rows[0].edges = Box::new(edges);
+            changed.rows[0].values = Box::new(values);
+            let error = lay_out(&changed, &style(400.0), &Monospace).expect_err("it is refused");
+            error.to_string()
+        };
+        let narrow = refused([0.0, 1.0, 1.0], [1.0, 2.0]);
+        assert!(narrow.contains("too narrow to draw"), "{narrow}");
+        let domain = refused([0.0, 1.0, 1.0e301], [1.0, 2.0]);
+        assert!(domain.contains("got 1e301"), "{domain}");
+        let values = refused([0.0, 0.5, 1.0], [1.0, 2.0e301]);
+        assert!(values.contains("got 2e301"), "{values}");
     }
 
     // Goal: the JSON holds each row's profile, in order, with its time and the hash of its data.
