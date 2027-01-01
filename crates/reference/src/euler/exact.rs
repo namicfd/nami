@@ -93,13 +93,18 @@ pub(crate) fn seventh_power(value: f64) -> f64 {
 pub(crate) fn seventh_root(value: f64) -> f64 {
     assert!(value >= SEVENTH_ROOT_ARGUMENT_MIN, "{value:e} is below the values a root is taken of");
     assert!(value <= SEVENTH_ROOT_ARGUMENT_MAX, "{value:e} is above the values a root is taken of");
-    seventh_root_within(value, SEVENTH_ROOT_ITERATIONS_MAX)
+    seventh_root_within(
+        value,
+        // #[gamma::skip(expr.increment, expr.decrement, reason = "32 iterations are enough")]
+        SEVENTH_ROOT_ITERATIONS_MAX,
+    )
 }
 
 /// [`seventh_root`] in at most `iterations_max` iterations, asserting that they converge.
 pub(crate) fn seventh_root_within(value: f64, iterations_max: u32) -> f64 {
     assert!(value.is_finite(), "a root is taken of a finite value, not {value}");
     assert!(value > 0.0, "a root is taken of a positive value, not {value}");
+    // #[gamma::skip(relational.gt_to_ge, reason = "1 is its own reciprocal")]
     let radicand = if value > 1.0 { value.recip() } else { value };
     let mut root = (6.0 + radicand) / 7.0;
     let mut converged = false;
@@ -108,12 +113,14 @@ pub(crate) fn seventh_root_within(value: f64, iterations_max: u32) -> f64 {
         let next = (6.0 * root + radicand / (cube * cube)) / 7.0;
         if next >= root {
             converged = true;
+            // #[gamma::skip(loop.break_to_continue, reason = "the root stays as it is")]
             break;
         }
         root = next;
     }
     assert!(converged, "the seventh root of {value} converges within {iterations_max} iterations");
     assert!(root > 0.0, "the root of a positive value is positive, not {root}");
+    // #[gamma::skip(relational.gt_to_ge, reason = "1 is its own reciprocal")]
     if value > 1.0 { root.recip() } else { root }
 }
 
@@ -216,6 +223,7 @@ pub(crate) fn rarefaction_pressure_of(left: State, right: State, sounds: [f64; 2
     let [sound_left, sound_right] = sounds;
     let ([normal_left, ..], [normal_right, ..]) = (left.velocity, right.velocity);
     let remaining = sound_left + sound_right - 0.2 * (normal_right - normal_left);
+    // #[gamma::skip(relational.le_to_lt, reason = "the seventh power of 0 is 0")]
     if remaining <= 0.0 {
         return 0.0;
     }
@@ -347,6 +355,7 @@ pub(crate) fn mean_of_product(factors: &[[f64; 2]]) -> f64 {
     assert!(!factors.is_empty(), "a product has a factor");
     let mut count = 1.0;
     for ([start, end], degree) in factors.iter().zip(1_u32..) {
+        // #[gamma::skip(literal.float_to_one, reason = "its first share is 0")]
         let mut before = 0.0;
         for (coefficient, place) in coefficients.iter_mut().zip(0_u32..) {
             let share = f64::from(place) / f64::from(degree);
@@ -391,6 +400,7 @@ pub(crate) struct StarPressure {
 /// The star pressure between `left` and `right` in at most `iterations_max` iterations, asserting
 /// that they converge and that the states open no vacuum.
 pub(crate) fn star_pressure(left: State, right: State, iterations_max: u32) -> StarPressure {
+    // #[gamma::skip(collection.reverse_array, reason = "the two sides are only added")]
     let sides = [Side::new(left), Side::new(right.mirrored())];
     let ([normal_left, ..], [normal_right, ..]) = (left.velocity, right.velocity);
     let step_from = |guess: f64| {
@@ -531,6 +541,7 @@ impl Solution {
         let Piece { start, end, time } = piece;
         assert!(time > 0.0, "a fan opens after t = 0");
         assert!(start < end, "a piece of a fan is not empty");
+        // #[gamma::skip(collection.reverse_array, reason = "a mean has no direction")]
         side.fan_mean([start, end].map(|place| side.depth(wave, (place - self.origin) / time)))
     }
 
@@ -691,3 +702,6 @@ pub(crate) fn component(values: [f64; 5], variable: EulerVariable) -> f64 {
         EulerVariable::Energy => energy,
     }
 }
+
+#[cfg(test)]
+mod edge_tests;
