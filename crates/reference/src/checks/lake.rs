@@ -78,11 +78,8 @@ impl LakeBed {
             // #[gamma::skip(literal.float_to_one, reason = "a shift by the period moves nothing")]
             Self::Bump => exact_cell_averages(smooth, CellCount::new(cells), 0.0),
             Self::Step => (0..cells)
-                .map(|cell| {
-                    // #[gamma::skip(expr.decrement, reason = "both ends are multiples of 4")]
-                    let raised = (cells..2 * cells).contains(&(4 * cell));
-                    if raised { 1.0 } else { 0.0 }
-                })
+                // #[gamma::skip(expr.decrement, reason = "both ends are multiples of 4")]
+                .map(|cell| if (cells..2 * cells).contains(&(4 * cell)) { 1.0 } else { 0.0 })
                 .collect(),
         };
         assert_eq!(CellCount::from_usize(shares.len()).value(), cells, "one average per cell");
