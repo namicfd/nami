@@ -345,6 +345,8 @@ impl AdmissibleStates for Euler {
         // #[gamma::skip(relational.gt_to_ge, reason = "at p = 0, γp/ρ is not positive")]
         let pressure_positive = pressure > 0.0;
         let sound_positive = sound_squared > 0.0;
+        // The reasons of the next two skips are about the first `&` of each line. The skips hold
+        // for the second one too, whose `|` the tests below tell from the code.
         // #[gamma::skip(bitwise.and_to_or, reason = "else γp/ρ is not positive and finite")]
         let positive = density_positive & pressure_positive & sound_positive;
         // #[gamma::skip(bitwise.and_to_or, reason = "else γp/ρ is not positive and finite")]
@@ -932,9 +934,10 @@ mod tests {
         }
     }
 
-    // Goal: each function that takes a primitive state stops a checked build at one that is not
-    // admissible. Method: γ = 3/2 and a state that nothing else stops. A pressure of 0 gives the
-    // sound speed 0 and finite results. `signal_speeds` reads the transverse velocity nowhere but
+    // Goal: `conserved_from_primitive`, `flux_physical`, `signal_speed_max`, `signal_range` and
+    // `signal_speeds` each stop a checked build at a primitive state that is not admissible.
+    // Method: γ = 3/2 and a state that nothing else stops. A pressure of 0 gives the sound speed 0
+    // and finite results. `signal_speeds` reads the transverse velocity nowhere but
     // in its two checks where the fan has no finite bounds, as at γ = 1.001 between two streams
     // that collide at ±1000, so there one side has an infinite one. The same calls with admissible
     // states return.
@@ -947,12 +950,13 @@ mod tests {
             let state = normal_state([1.0, 0.5, pressure]);
             [
                 catch_unwind(|| _ = Euler::conserved_from_primitive(state, &parameters)).is_err(),
+                catch_unwind(|| _ = Euler::flux_physical(state, &parameters)).is_err(),
                 catch_unwind(|| _ = Euler::signal_speed_max(state, &parameters)).is_err(),
                 catch_unwind(|| _ = Euler::signal_range(state, &parameters)).is_err(),
             ]
         };
-        assert_eq!(stops(1.0), [false; 3], "an admissible state");
-        assert_eq!(stops(0.0), [true; 3], "a pressure of 0");
+        assert_eq!(stops(1.0), [false; 4], "an admissible state");
+        assert_eq!(stops(0.0), [true; 4], "a pressure of 0");
 
         let heavy = EulerParameters::new(1.001);
         let stream = |normal, transverse| EulerPrimitive {
