@@ -702,8 +702,8 @@ mod tests {
     #[test]
     fn a_run_that_is_gone_is_an_error() {
         let scratch = Scratch::new("gone");
-        let gone = scratch.run("gone");
-        let error = refuse_twice(&[gone.clone()]).expect_err("no such directory");
-        assert_eq!(error.to_string(), format!("cannot find the run {gone}"), "named");
+        let gone = scratch.overlay(&["gone"]).runs;
+        let error = refuse_twice(&gone).expect_err("no such directory");
+        assert_eq!(error.to_string(), format!("cannot find the run {}", gone[0]), "named");
     }
 }
