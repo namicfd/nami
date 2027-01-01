@@ -294,9 +294,10 @@ fn the_variation_may_reach_its_margin_and_not_pass_it() {
     assert_fails(total_variation::<Raised<1, 1, 1922>>(), start);
 }
 
-// Goal: the total variation reads a run at 1/4, 2/4 and 3/4 of its end time and at the end, and at
-// no other time (`super::VARIATION_STOPS`). Method: a scheme whose variation is raised far past the
-// margin at one time alone fails there, and passes if that time is 0 or 5/4 of the end time.
+// Goal: the total variation reads a run at 1/4, 2/4 and 3/4 of its end time and at the end, and
+// neither at the start nor past the end (`super::VARIATION_STOPS`). Method: a scheme whose
+// variation is raised far past the margin at one time alone fails there, and passes if that time is
+// 0 or 5/4 of the end time.
 #[test]
 fn the_variation_is_read_at_every_fourth_of_the_run() {
     let start = |time: f64| format!("jump, N = 32, a = 1, along x: at t = {time} the total");
