@@ -681,6 +681,7 @@ impl EulerInitial {
                 reversed.copied().collect()
             }
         });
+        // #[gamma::skip(collection.reverse_array, reason = "the two assertions swap")]
         let ends = [self, &mirrored].map(|averages| {
             let density = averages.averages(EulerVariable::Density);
             (density.first().copied(), density.last().copied())
@@ -970,6 +971,7 @@ impl ShallowWaterInitial {
     /// axis.
     pub(crate) fn is_flat(&self) -> bool {
         let bed = self.averages(ShallowWaterVariable::Bed);
+        // #[gamma::skip(iter.first_to_last, reason = "a row that all equals one end equals both")]
         let first = bed.first().expect("the bed has at least one cell");
         assert!(first.is_finite(), "the bed's height {first} is finite");
         assert_eq!(CellCount::from_usize(bed.len()), self.cells(), "one height per cell");
@@ -998,6 +1000,7 @@ impl ShallowWaterInitial {
                 row.mirrored().averages
             }
         });
+        // #[gamma::skip(collection.reverse_array, reason = "the two assertions swap")]
         let ends = [self, &mirrored].map(|averages| {
             let bed = averages.averages(ShallowWaterVariable::Bed);
             (bed.first().copied(), bed.last().copied())
@@ -1165,6 +1168,7 @@ pub(crate) fn largest_magnitude(averages: &[f64]) -> f64 {
     assert!(!averages.is_empty(), "a maximum needs at least one average");
     let largest = averages.iter().fold(0.0, |largest: f64, average| {
         assert!(average.is_finite(), "the average {average} is finite");
+        // #[gamma::skip(relational.gt_to_ge, reason = "a tie is between equal magnitudes")]
         if average.abs() > largest { average.abs() } else { largest }
     });
     assert!(largest >= 0.0, "a magnitude is not negative");
@@ -1177,7 +1181,8 @@ mod tests {
 
     use super::{
         Axis, Boundary, BurgersProblem, Courant, EulerInitial, EulerProblem, EulerVariable,
-        Initial, Problem, ShallowWaterInitial, ShallowWaterProblem, ShallowWaterVariable,
+        Initial, Limiter, Method, Problem, ShallowWaterInitial, ShallowWaterProblem,
+        ShallowWaterVariable, SspRungeKutta, System, largest_magnitude, pressure,
     };
 
     /// The five variables of three cells, each average another value: ρ, the momenta along x, y
@@ -1415,6 +1420,84 @@ mod tests {
     fn a_dry_cell_is_refused() {
         let rows = [0.0, 0.0, 0.0, 1.0].map(|average| -> Box<[f64]> { Box::new([average]) });
         let _: ShallowWaterInitial = ShallowWaterInitial::new(9.5, Boundary::Outflow, rows);
+    }
+
+    // Goal: each system, method and variable prints as the name that an `ERROR` line calls it by.
+    // Method: compare each one's text with the name written out here.
+    #[test]
+    fn systems_methods_and_variables_print_as_their_names() {
+        let systems = [System::Advection, System::Burgers, System::Euler, System::ShallowWater];
+        let names = systems.map(|system| system.to_string());
+        assert_eq!(names, ["advection", "Burgers", "Euler", "Shallow"], "the systems");
+        let plm = |limiter, integrator| Method::Plm { limiter, integrator };
+        let methods = [
+            (Method::DonorCellForwardEuler, "donor cell with forward Euler"),
+            (plm(Limiter::Minmod, SspRungeKutta::Two), "PLM minmod with SSP-RK2"),
+            (plm(Limiter::VanLeer, SspRungeKutta::Three), "PLM van Leer with SSP-RK3"),
+            (plm(Limiter::MonotonizedCentral, SspRungeKutta::Two), "PLM MC with SSP-RK2"),
+        ];
+        for (method, name) in methods {
+            assert_eq!(method.to_string(), name, "the name of {method:?}");
+        }
+        let euler = EulerVariable::ALL.map(|variable| variable.to_string());
+        let euler_names = ["density", "x momentum", "y momentum", "z momentum", "energy"];
+        assert_eq!(euler, euler_names, "Euler's variables");
+        let shallow_water = ShallowWaterVariable::ALL.map(|variable| variable.to_string());
+        let water_names = ["depth", "x momentum", "y momentum", "bed"];
+        assert_eq!(shallow_water, water_names, "shallow water's variables");
+    }
+
+    // Goal: a face's ghost cells can be as many as the interior cells, the narrowest row that
+    // `fill_ghosts` takes. Method: two interior cells with two ghosts per face, both boundaries.
+    #[test]
+    fn a_row_as_wide_as_the_ghosts_of_one_face_is_filled() {
+        let start = [-9.0, -9.0, 1.0, 2.0, -9.0, -9.0];
+        let cases = [
+            (Boundary::Periodic, [1.0, 2.0, 1.0, 2.0, 1.0, 2.0]),
+            (Boundary::Outflow, [1.0, 1.0, 1.0, 2.0, 2.0, 2.0]),
+        ];
+        for (boundary, expected) in cases {
+            let mut row = start;
+            boundary.fill_ghosts(&mut row, CellCount::new(2));
+            assert_eq!(bits(&row), bits(&expected), "{boundary:?}");
+        }
+    }
+
+    // Goal: a row with fewer interior cells than ghosts per face is refused, also at an outflow
+    // face, which could fill it. Method: one interior cell with two ghosts per face.
+    #[test]
+    #[should_panic(expected = "the interior is at least as wide as the ghosts of one face")]
+    fn a_row_narrower_than_the_ghosts_of_one_face_is_refused() {
+        let mut row = [-9.0, -9.0, 1.0, -9.0, -9.0];
+        Boundary::Outflow.fill_ghosts(&mut row, CellCount::new(2));
+    }
+
+    // Goal: the pressure is (γ − 1)(E − ½|m|²/ρ). Method: a cell with three distinct momenta,
+    // worked by hand and exact: |m|² = 9 + 25 + 49 = 83, ½ · 83/2 = 20.75, and with γ = 1.5 and
+    // E = 30.75 the pressure is 0.5 · 10 = 5.
+    #[test]
+    fn the_pressure_is_that_of_the_gamma_law() {
+        let start = pressure(1.5, [2.0, 3.0, 5.0, 7.0, 30.75]);
+        assert_eq!(start.to_bits(), 5.0_f64.to_bits(), "p = {start}");
+    }
+
+    // Goal: initial data of negative pressure is refused, with the pressure of its own γ in the
+    // message. Method: a cell whose energy is ½ below its kinetic energy of 1, at γ = 1.5.
+    #[test]
+    #[should_panic(expected = "the initial pressure -0.25 is positive")]
+    fn a_negative_initial_pressure_is_refused_by_its_value() {
+        let rows = [2.0, 2.0, 0.0, 0.0, 0.5].map(|average| -> Box<[f64]> { Box::new([average]) });
+        let _: EulerInitial = EulerInitial::new(1.5, Boundary::Outflow, rows);
+    }
+
+    // Goal: the largest magnitude is that of the averages, also where all lie below 1 and where a
+    // negative one is the largest. Method: exact values, compared bitwise.
+    #[test]
+    fn the_largest_magnitude_is_one_of_the_averages() {
+        for (averages, largest) in [([0.25, -0.5, 0.125], 0.5), ([0.0, 0.0, 0.0], 0.0)] {
+            let found = largest_magnitude(&averages);
+            assert_eq!(found.to_bits(), f64::to_bits(largest), "max of {averages:?}: {found}");
+        }
     }
 
     // Goal: a run along z is refused, since z is the vertical (the M3 plan, Axes). Method: set one

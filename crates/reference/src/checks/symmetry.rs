@@ -143,6 +143,7 @@ pub(super) fn translation_invariance<C: OneAxis>(
         if C::boundary(&problem) != Boundary::Periodic {
             return Ok(());
         }
+        // #[gamma::skip(literal.int_increment, reason = "only whether it is 0 is read")]
         periodic_runs += 1;
         let initial = C::initial(&problem);
         let rotation = initial.cells().value().div_euclid(2);
@@ -184,7 +185,10 @@ pub(crate) fn translation_verdict(
         return Err(format!("{} averages after the rotation, not {}", moved.len(), result.len()));
     }
     let split = result.len() - CellCount::new(rotation).to_usize();
-    let expected = result.iter().skip(split).chain(result.iter().take(split));
+    let expected = result.iter().skip(split).chain(
+        // #[gamma::skip(expr.increment, reason = "zip reads no cell past the last")]
+        result.iter().take(split),
+    );
     let differing = (0_u32..)
         .zip(moved.iter().zip(expected))
         .find(|(_, (moved_average, average))| moved_average.to_bits() != average.to_bits());
@@ -341,3 +345,6 @@ fn same_steps(run: &Run, other: &Run, check: Check, context: &str) -> Result<(),
         })
     }
 }
+
+#[cfg(test)]
+mod edge_tests;
