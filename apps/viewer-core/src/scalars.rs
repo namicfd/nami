@@ -300,6 +300,7 @@ impl Scalars {
                 .collect(),
         };
         ensure!(!columns.is_empty(), "the run counts no activations: its system has no mechanism");
+        // #[gamma::skip(iter.all_to_any, reason = "each column is made from all the records")]
         let whole = columns.iter().all(|column| column.values.len() == self.records.len());
         assert!(whole, "a column has a number for each record");
         Ok(columns)
@@ -354,7 +355,13 @@ pub fn envelope(samples: &[Sample], columns: u32) -> Box<[Sample]> {
     let low = first.expect("more samples than the limit").abscissa;
     let span = last.expect("more samples than the limit").abscissa - low;
     let column = |sample: &Sample| {
-        if span > 0.0 { ((sample.abscissa - low) / span * f64::from(columns)).floor() } else { 0.0 }
+        // #[gamma::skip(cond.always_true, relational.gt_to_ge, reason = "0 / 0 is one column too")]
+        if span > 0.0 {
+            ((sample.abscissa - low) / span * f64::from(columns)).floor()
+        } else {
+            // #[gamma::skip(literal.float_to_one, reason = "any one number is one column")]
+            0.0
+        }
     };
     let kept: Box<[Sample]> = samples
         .chunk_by(|one, next| column(one).total_cmp(&column(next)).is_eq())
@@ -373,6 +380,7 @@ fn extremes(column: &[Sample]) -> impl Iterator<Item = Sample> {
     let (last, _) = numbered().last().expect("a column has a sample");
     let (lowest, _) = numbered().min_by(by_ordinate).expect("a column has a sample");
     let (highest, _) = numbered().max_by(by_ordinate).expect("a column has a sample");
+    // #[gamma::skip(collection.reverse_array, reason = "only asked what it contains")]
     let kept = [0, lowest, highest, last];
     numbered().filter(move |(place, _)| kept.contains(place)).map(|(_, sample)| *sample)
 }
@@ -394,7 +402,11 @@ fn nearest(count: u64) -> f64 {
 mod tests {
     use std::{env, fs, process};
 
-    use super::{Against, Column, Quantity, Record, Scalars, envelope, nearest, parse, read};
+    use task_model::json::Value;
+
+    use super::{
+        Against, Column, Quantity, Record, Scalars, envelope, finite, nearest, parse, read,
+    };
     use crate::scene::Sample;
 
     /// Three records as the solver's `StepWriter` writes them, with two totals and one mechanism.
@@ -532,6 +544,65 @@ mod tests {
         assert!(refusal(cut).starts_with("line 3 "), "{}", refusal(cut));
         assert!(refusal("[]\n").starts_with("line 1 "), "{}", refusal("[]\n"));
         assert!(refusal(&TEXT.replacen('\n', "\n\n", 1)).starts_with("line 2 "), "a blank line");
+    }
+
+    // Goal: a text without a line, a line that lacks a key and a name with a control character are
+    // errors that say so. Method: rename each key of the second of three lines in turn, but the
+    // step's, and put a line break in a total's name.
+    #[test]
+    fn what_a_file_lacks_is_named() {
+        assert_eq!(refusal(""), "it is empty: a run writes a line after a step", "no line");
+        for (right, wrong, reason) in [
+            (r#""time":3.5e-1"#, r#""when":3.5e-1"#, "it has no `time`"),
+            (r#""time_step":1e-1"#, r#""dt":1e-1"#, "it has no `time_step`"),
+            (r#""totals":{"u":-1e0"#, r#""sums":{"u":-1e0"#, "it has no `totals`"),
+            (r#""activations":{"floor":3}"#, r#""counts":{"floor":3}"#, "it has no `activations`"),
+            (r#""v":5e-1"#, r#""v\n":5e-1"#, r#"the name "v\n", which cannot be shown"#),
+        ] {
+            assert_eq!(TEXT.matches(right).count(), 1, "{right} is on the second line");
+            let message = refusal(&TEXT.replace(right, wrong));
+            assert!(message.starts_with("line 2 "), "{wrong}: {message}");
+            assert!(message.contains(reason), "{wrong}: {message}");
+        }
+    }
+
+    // Goal: a number whose digits are no number is an error that shows them, not a panic. Method:
+    // the value itself, because the JSON parser makes none such.
+    #[test]
+    fn digits_that_are_no_number_are_an_error() {
+        let refused = finite(&Value::Number("one".to_owned()));
+        let message = format!("{:#}", refused.expect_err("one is not written in digits"));
+        assert!(message.starts_with("is one, not a number"), "{message}");
+    }
+
+    // Goal: each mechanism's column holds its own counts. Method: two mechanisms whose counts
+    // differ in every record.
+    #[test]
+    fn every_mechanism_has_its_own_counts() {
+        let text = TEXT
+            .replace(r#"{"floor":0}"#, r#"{"floor":0,"limiter":5}"#)
+            .replace(r#"{"floor":3}"#, r#"{"floor":3,"limiter":6}"#)
+            .replace(r#"{"floor":18446744073709551615}"#, r#"{"floor":4,"limiter":7}"#);
+        let columns = parse(&text).expect("two mechanisms").columns(Quantity::Activations);
+        let column =
+            |name: &str, values: [f64; 3]| Column { name: name.into(), values: values.into() };
+        let expected = [column("floor", [0.0, 3.0, 4.0]), column("limiter", [5.0, 6.0, 7.0])];
+        assert_eq!(*columns.expect("counts"), expected, "a column for each mechanism");
+    }
+
+    // Goal: one sample more than the bound is thinned, and the columns divide the samples' own
+    // range, wherever it starts and however short it is. Method: 2 columns, so at most 12 points,
+    // for 13 samples of one ordinate, 1/16 apart from 49/16 on. By hand, the range of 12/16 is
+    // divided after 6/16: samples 0 to 5 are one column, 6 to 11 the next, and 12 is the upper
+    // end. Of equal ordinates a column keeps its first and its last.
+    #[test]
+    fn the_columns_divide_the_range_of_the_samples() {
+        let abscissa = |place: u32| f64::from(49 + place) / 16.0;
+        let samples: Vec<Sample> =
+            (0..13).map(|place| Sample { abscissa: abscissa(place), ordinate: 1.0 }).collect();
+        let thinned = envelope(&samples, 2);
+        let kept: Vec<f64> = thinned.iter().map(|sample| sample.abscissa).collect();
+        assert_eq!(kept, [0, 5, 6, 11, 12].map(abscissa), "the ends of each column");
     }
 
     // Goal: a long line is thinned to a bounded number of points that keep every column's extremes
