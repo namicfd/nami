@@ -1,4 +1,6 @@
-283
+293
+apps/taskui/src/chart.rs gamma 4
+apps/taskui/src/layout.rs gamma 6
 apps/taskui/src/model.rs gamma 8
 apps/taskui/src/scene.rs gamma 2
 apps/viewer-core/src/axes.rs gamma 14

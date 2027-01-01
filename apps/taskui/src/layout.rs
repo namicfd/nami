@@ -89,7 +89,7 @@ fn lanes_of(plans: &[&Plan], cells: &Cells<'_>) -> Vec<Lane> {
     for (plan, lane) in plans.iter().zip(0_u32..) {
         let counts =
             cells.iter().filter(|((_, other), _)| *other == lane).map(|(_, names)| names.len());
-        let fullest = counts.max().unwrap_or(0).max(1);
+        let fullest = counts.max().unwrap_or(1);
         let slots = u32::try_from(fullest).expect("a layer's tasks fit in a u32");
         lanes.push(Lane { plan: plan.name.clone(), start, slots });
         start += slots;
@@ -126,6 +126,7 @@ fn order<'board>(
     let back: Vec<Cell> = forth.iter().rev().copied().collect();
     let mut places = Places::new();
     for (&cell, names) in &cells {
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         place(&mut places, cell, names, lanes);
     }
     let mut best = places.clone();
@@ -135,6 +136,7 @@ fn order<'board>(
             for &cell in route {
                 let names = cells.get_mut(&cell).expect("the route goes through the cells");
                 names.sort_by_cached_key(|name| Mean::near(name, neighbours, &places));
+                // #[gamma::skip(call_result.default, reason = "the call stays, and returns ()")]
                 place(&mut places, cell, names, lanes);
             }
             let count = crossings(edges, &places);
@@ -177,6 +179,7 @@ impl Mean {
     /// The mean slot of the `neighbours` of `name` in `places`, or its own slot if it has none.
     fn near(name: &str, neighbours: &Neighbours<'_>, places: &Places<'_>) -> Self {
         let slot = |task: &str| {
+            // #[gamma::skip(expr.increment, reason = "it shifts every mean by one")]
             u64::from(places.get(task).expect("each task has a place from the start").slot)
         };
         let Some(others) = neighbours.get(name) else {
@@ -217,7 +220,9 @@ fn crossings(edges: &[(&str, &str)], places: &Places<'_>) -> usize {
         edges.iter().map(|&(dependency, dependent)| (end(dependency), end(dependent))).collect();
     let pairs = lines
         .iter()
+        // #[gamma::skip(literal.int_decrement, reason = "a line does not cross itself")]
         .zip(1_usize..)
+        // #[gamma::skip(iter.skip_to_take, reason = "the same pairs, the other way round")]
         .flat_map(|(&line, next)| lines.iter().skip(next).map(move |&other| (line, other)));
     pairs.filter(|&(line, other)| cross(line, other)).count()
 }
@@ -227,6 +232,7 @@ fn crossings(edges: &[(&str, &str)], places: &Places<'_>) -> usize {
 fn cross(line: (Place, Place), other: (Place, Place)) -> bool {
     let first = line.0.layer.max(other.0.layer);
     let last = line.1.layer.min(other.1.layer);
+    // #[gamma::skip(relational.ge_to_gt, reason = "within one layer no line changes sides")]
     if first >= last {
         return false;
     }
@@ -249,7 +255,7 @@ fn slot_at((from, into): (Place, Place), layer: u32) -> Mean {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use super::{Lane, Layout, Place, cross, crossings, edges_of, lay_out};
+    use super::{Lane, Layout, Mean, Place, cross, crossings, edges_of, lay_out, slot_at};
     use crate::model::{Board, Plan, PlanTask, TaskState};
 
     /// A task given by its ID and dependencies.
@@ -413,5 +419,119 @@ mod tests {
             assert_eq!(cross(long, other), expected, "{what}");
             assert_eq!(cross(other, long), expected, "{what}, the other way round");
         }
+    }
+
+    /// The slot of each of `names` in the layout of `plans`.
+    fn slots(plans: Vec<Plan>, names: &[&str]) -> Vec<u32> {
+        let laid = layout(plans);
+        names.iter().map(|&name| laid.places[name].slot).collect()
+    }
+
+    // Goal: each sweep orders tasks both by what they depend on and by what depends on them, and
+    // an order that is better than the best so far replaces it. Method: two crossings, worked out
+    // by hand. Only `b1` and `b2` can undo the first and only `c1` and `c2` the second, because
+    // the other tasks are alone in their lanes.
+    #[test]
+    fn the_sweeps_go_forth_and_back() {
+        let given = vec![
+            plan("p1", &[("a1", &[])]),
+            plan("p2", &[("a2", &[])]),
+            plan("q", &[("b1", &["a2"]), ("b2", &["a1"])]),
+            plan("r", &[("c1", &[]), ("c2", &[])]),
+            plan("s1", &[("d1", &["c2"])]),
+            plan("s2", &[("d2", &["c1"])]),
+        ];
+        let found = slots(given, &["a1", "a2", "b2", "b1", "c2", "c1", "d1", "d2"]);
+        assert_eq!(found, [0, 1, 2, 3, 4, 5, 6, 7], "both pairs change places");
+    }
+
+    // Goal: the way back starts at the last layer, so that one sweep carries an order from there
+    // to the first. Method: two chains that cross at their ends, which stand alone in their lanes,
+    // so that both layers before have to change.
+    #[test]
+    fn the_way_back_starts_at_the_last_layer() {
+        let chains: [Entry; 4] = [("a1", &[]), ("a2", &[]), ("b1", &["a1"]), ("b2", &["a2"])];
+        let given =
+            vec![plan("p", &chains), plan("q", &[("c1", &["b2"])]), plan("r", &[("c2", &["b1"])])];
+        let found = slots(given, &["a2", "a1", "b2", "b1", "c1", "c2"]);
+        assert_eq!(found, [0, 1, 0, 1, 2, 3], "both pairs change places");
+    }
+
+    // Goal: of several orders with the fewest crossings, the first one found stays. Method: a
+    // crossing that the first way forth undoes by exchanging `b1` and `b2`. The way back then
+    // exchanges `a3` and `a4`, as `a4` is drawn to slot 1, which changes no crossing.
+    #[test]
+    fn the_first_of_the_best_orders_stays() {
+        let entries: [Entry; 6] =
+            [("a1", &[]), ("a2", &[]), ("a3", &[]), ("a4", &[]), ("b1", &["a4"]), ("b2", &["a1"])];
+        let found = slots(vec![plan("p", &entries)], &["a1", "a2", "a3", "a4", "b2", "b1"]);
+        assert_eq!(found, [0, 1, 2, 3, 0, 1], "only the second layer changes");
+    }
+
+    // Goal: a task without neighbours is ordered by its own slot, among tasks that are ordered by
+    // their neighbour's. Method: of three tasks that start in slots 4, 5 and 6, the first has no
+    // dependent, and the others have one each, fixed in slots 7 and 3, so that their edges cross.
+    // The order by 3, 4 and 7 is wanted. The empty plans only take up slots 0 to 2.
+    #[test]
+    fn a_task_without_neighbours_is_ordered_by_its_own_slot() {
+        let given = vec![
+            plan("a", &[]),
+            plan("b", &[]),
+            plan("c", &[]),
+            plan("d", &[("low", &["m3"])]),
+            plan("m", &[("m1", &[]), ("m2", &[]), ("m3", &[])]),
+            plan("z", &[("high", &["m2"])]),
+        ];
+        let found = slots(given, &["low", "m3", "m1", "m2", "high"]);
+        assert_eq!(found, [3, 4, 5, 6, 7], "the free task comes between the others");
+    }
+
+    // Goal: there are exactly eight sweeps. Method: two boards of paths, which can be drawn without
+    // a crossing. In each path, neighbours in the list share a dependent, and the second path's
+    // last task has one more of its own. A separate model of the sweeps, written in Python with
+    // exact fractions, says that the first board loses its last crossing in the eighth sweep and
+    // the second one in the ninth, which does not come.
+    #[test]
+    fn eight_sweeps_are_made() {
+        type Path = &'static [&'static str];
+        let left = |one: Path, other: Path| {
+            let tops = ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"];
+            let last = other.len() - 1;
+            let needs = [&other[last..]].into_iter().chain(one.windows(2)).chain(other.windows(2));
+            let mut entries: Vec<Entry> = tops.into_iter().map(|name| (name, &[][..])).collect();
+            entries.extend(["b0", "b1", "b2", "b3", "b4", "b5"].into_iter().zip(needs));
+            assert_eq!(entries.len(), 14, "eight tasks and six that depend on them");
+            let board = Board::new(vec![plan("p", &entries)]).expect("a board");
+            let laid = lay_out(&board);
+            let places: BTreeMap<&str, Place> =
+                laid.places.iter().map(|(name, &place)| (name.as_str(), place)).collect();
+            crossings(&edges_of(&board), &places)
+        };
+        assert_eq!(left(&["a1", "a4", "a5"], &["a6", "a0", "a7", "a3"]), 0, "eight are enough");
+        assert_ne!(left(&["a0", "a4", "a5"], &["a7", "a1", "a6", "a3"]), 0, "nine are needed");
+    }
+
+    // Goal: means are compared as fractions, whatever their counts.
+    #[test]
+    fn means_compare_as_fractions() {
+        let half = Mean { sum: 1, count: 2 };
+        assert_eq!(half, Mean { sum: 2, count: 4 }, "1/2 is 2/4");
+        assert_ne!(half, Mean { sum: 2, count: 3 }, "1/2 is not 2/3");
+        assert!(half < Mean { sum: 2, count: 3 }, "1/2 is less than 2/3");
+    }
+
+    // Goal: a line that does not start in the first layer passes each layer where it should, and
+    // one that lies on another does not cross it. Method: a line from slot 1 to slot 9 over four
+    // layers, two slots a layer, and a line on its middle.
+    #[test]
+    fn a_line_passes_the_slots_between_its_ends() {
+        let end = |layer, slot| Place { lane: 0, layer, slot };
+        let line = (end(2, 1), end(6, 9));
+        for (layer, slot) in [(2, 1), (3, 3), (4, 5), (5, 7), (6, 9)] {
+            assert_eq!(slot_at(line, layer), Mean { sum: slot, count: 1 }, "at layer {layer}");
+        }
+        let middle = (end(3, 3), end(5, 7));
+        assert!(!cross(line, middle), "a line on another one");
+        assert!(!cross(middle, line), "a line under another one");
     }
 }

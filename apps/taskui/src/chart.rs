@@ -125,9 +125,15 @@ impl Chart {
     pub fn new(board: &model::Board) -> Result<Self> {
         let drawn = Board::from_model(board)?;
         let Layout { lanes, places } = layout::lay_out(board);
+        // #[gamma::skip(literal.int_increment, reason = "0 and 1 are both below CELLS_MAX")]
         let slots = lanes.last().map_or(0, |lane| lane.start + lane.slots);
         ensure!(slots <= CELLS_MAX, "{slots} cards side by side are more than {CELLS_MAX}");
-        let layers = places.values().map(|place| place.layer + 1).max().unwrap_or(0);
+        let layers = places
+            .values()
+            .map(|place| place.layer + 1)
+            .max()
+            // #[gamma::skip(literal.int_increment, reason = "0 and 1 are both below CELLS_MAX")]
+            .unwrap_or(0);
         ensure!(layers <= CELLS_MAX, "{layers} layers of tasks are more than {CELLS_MAX}");
         let mut lane_cards: BTreeMap<u32, Vec<(Cell, Card)>> = BTreeMap::new();
         for card in drawn.lanes.into_iter().flat_map(|lane| lane.cards) {
@@ -176,7 +182,9 @@ impl Chart {
         plans.sort_by_key(|plan| (is_bare(plan), !plan.active, plan.name.as_str()));
         let mut carded = board.only(shown).plans().to_vec();
         carded.retain(|plan| !plan.tasks.is_empty());
-        let mut chart = Self::new(&model::Board::new(carded)?)?;
+        // #[gamma::skip(try.propagate_to_unwrap, reason = "a part of a board is a board")]
+        let part = model::Board::new(carded)?;
+        let mut chart = Self::new(&part)?;
         let bare: Vec<&Plan> = plans.iter().copied().skip(chart.lanes.len()).collect();
         let column = u32::from(!bare.is_empty());
         let slots = chart.lanes.iter().map(|lane| lane.slots).sum::<u32>() + column;
@@ -192,6 +200,7 @@ impl Chart {
             let hidden = plan.tasks.iter().filter(|task| !shown.contains(&task.identifier));
             let (done, later): (Vec<_>, Vec<_>) =
                 hidden.partition(|task| task.state == TaskState::Done);
+            // #[gamma::skip(try.propagate_to_unwrap, reason = "a plan's tasks fit in a u32")]
             lane.hidden =
                 Hidden { done: u32::try_from(done.len())?, later: u32::try_from(later.len())? };
         }
@@ -488,6 +497,68 @@ mod tests {
             let hidden: Vec<Hidden> = lanes.iter().map(|lane| lane.hidden).collect();
             let expected = [Hidden { done: 0, later }, Hidden { done: 1, later: 0 }];
             assert_eq!(hidden, expected, "the active plan's and the completed one's");
+        }
+    }
+
+    // Goal: a lane of one slot is as wide as a card, and a chart of a whole board hides no task.
+    // Method: a plan with a card beside one without, and a board drawn as columns.
+    #[test]
+    fn a_lane_of_one_slot_is_as_wide_as_a_card() {
+        let one = |name: &str| plan(name, &[(format!("{name}-task"), Vec::new())]);
+        let board = model::Board::new(vec![one("bare"), one("carded")]).expect("a board");
+        let shown: BTreeSet<String> = ["carded-task".to_owned()].into();
+        let part = Chart::of_shown(&board, &shown).expect("it is small");
+        let whole = Chart::new(&board).expect("it is small");
+        for chart in [&part, &whole, &Chart::of_columns(board::fixed())] {
+            assert!(chart.lanes.len() >= 2, "there are lanes to check");
+            for lane in &chart.lanes {
+                assert_eq!((lane.slots, lane.width), (1, 260), "the lane of `{}`", lane.plan);
+            }
+        }
+        for lane in &whole.lanes {
+            assert_eq!(lane.hidden, Hidden { done: 0, later: 0 }, "the lane of `{}`", lane.plan);
+        }
+    }
+
+    // Goal: a board that breaks a limit of `Board` or `Chart` is an error that says which, not a
+    // panic, also where one chart is made by way of another. Method: one plan too many for the
+    // whole board's chart, and one slot too many among the tasks shown.
+    #[test]
+    fn a_limit_broken_further_down_is_an_error() {
+        let one = |name: &str| plan(name, &[(format!("{name}-task"), Vec::new())]);
+        let many = (0..=LANES_MAX).map(|index| one(&format!("p-{index}"))).collect();
+        let crowd = model::Board::new(many).expect("a board");
+        let error = Chart::new(&crowd).expect_err("a plan too many");
+        assert_eq!(error.to_string(), "65 plans are more than 64 lanes");
+        let entries: Vec<_> = (0..CELLS_MAX).map(|row| (format!("t-{row}"), Vec::new())).collect();
+        let full = model::Board::new(vec![plan("full", &entries), one("more")]).expect("a board");
+        let mut every: BTreeSet<String> = entries.into_iter().map(|(name, _)| name).collect();
+        assert!(every.insert("more-task".to_owned()), "the other plan's task is shown too");
+        let wide = Chart::of_shown(&full, &every).expect_err("a slot too many");
+        assert_eq!(wide.to_string(), "257 cards side by side are more than 256");
+    }
+
+    // Goal: an edge to the card right below is one straight line, and edges down a gutter keep to
+    // the track of the slot that they come from, of which there are four, 3 pixels apart.
+    // Method: the corners worked out by hand. The dependent in slot 1 has its left side at 292.
+    #[test]
+    fn an_edge_is_straight_or_keeps_to_its_track() {
+        let cell = |slot, layer| Cell { slot, layer };
+        let below = route(Joined { dependency: cell(1, 1), dependent: cell(1, 2) });
+        let corner = |left, top| Corner { left, top };
+        assert_eq!(below, [corner(320, 156), corner(320, 164)], "two corners and no turn");
+        for (slot, gutter) in [(0, 289), (1, 286), (2, 283), (3, 280), (4, 289), (5, 286)] {
+            let line = route(Joined { dependency: cell(slot, 0), dependent: cell(1, 2) });
+            let out = 44 + slot * 276;
+            let expected = [
+                corner(out, 100),
+                corner(out, 103),
+                corner(gutter, 103),
+                corner(gutter, 161),
+                corner(320, 161),
+                corner(320, 164),
+            ];
+            assert_eq!(line, expected, "from slot {slot}");
         }
     }
 }
