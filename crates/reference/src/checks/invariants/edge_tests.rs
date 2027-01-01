@@ -61,11 +61,13 @@ impl<const FOURTH: u32, const CELL: u32, const SPACINGS: u32> Scheme
     fn new(problem: &Problem<'_>) -> Self {
         let initial: Box<[f64]> = problem.initial().averages().into();
         assert!(CELL < problem.cells().value(), "the cell lies in the row");
+        assert!(FOURTH <= 5, "the time is at most one fourth past the end");
         Self { averages: initial.clone(), initial, axis: problem.axis(), steps: 0 }
     }
 
     fn advance_to(&mut self, time: f64) {
         assert!(time >= 0.0, "a run goes forward from time 0");
+        assert!(SPACINGS > 0, "the average is raised by at least one spacing");
         self.averages.copy_from_slice(&self.initial);
         if time.to_bits() == (END_TIME * f64::from(FOURTH) / 4.0).to_bits() {
             let factor = 1.0 + f64::from(SPACINGS) * f64::EPSILON;
@@ -107,6 +109,7 @@ impl<const MORE: u32> Scheme for Counted<MORE> {
     fn new(problem: &Problem<'_>) -> Self {
         let averages: Box<[f64]> = problem.initial().averages().into();
         assert!(!averages.is_empty(), "a row has at least one cell");
+        assert!(MORE <= 3, "the count is at most two past Q");
         Self { averages, axis: problem.axis(), steps: 0 }
     }
 
@@ -172,6 +175,7 @@ impl ShallowWaterScheme for HalvesTransverse {
         let mut held = ShallowWaterVariable::ALL.iter().zip(&self.rows);
         let (_, row) = held.find(|(own, _)| **own == variable).expect("a row per variable");
         assert!(!row.is_empty(), "a row has at least one cell");
+        assert_eq!(row.len(), self.rows[0].len(), "every variable has the same cells");
         row
     }
 
@@ -205,6 +209,7 @@ fn slope(boundary: Boundary) -> [Case<ShallowWaterInitial>; 1] {
         .collect();
     assert!(initials.iter().all(|initial| !initial.is_flat()), "a slope is not flat");
     assert_eq!(initials.len(), 2, "one start per resolution");
+    assert!(initials.iter().all(|start| start.boundary() == boundary), "the boundary asked for");
     [Case::new("slope", END_TIME, initials)]
 }
 
@@ -265,6 +270,9 @@ fn the_overshoot_constant_of_a_step_is_its_stages() {
 // at N = 32 cell 20 is −2, and passes at −2 − 48 ε and fails at −2 − 50 ε.
 #[test]
 fn an_average_may_reach_the_margin_of_the_range_and_not_pass_it() {
+    let [case] = cases(END_TIME);
+    let largest = case.initials()[0].largest();
+    assert_eq!(largest.to_bits(), 2.0_f64.to_bits(), "max |ū⁰| = {largest}");
     assert_eq!(maximum_principle::<Raised<4, 1, 48>>(), Ok(()), "at the upper bound");
     let run = "jump, N = 32, a = 1, along x: the average ";
     assert_fails(maximum_principle::<Raised<4, 1, 49>>(), &format!("{run}1.00000000000001"));
@@ -278,6 +286,9 @@ fn an_average_may_reach_the_margin_of_the_range_and_not_pass_it() {
 // twice that to the variation of 6, and passes; 1922 ε adds 4 ε more, one spacing of `f64` at 6.
 #[test]
 fn the_variation_may_reach_its_margin_and_not_pass_it() {
+    let [case] = cases(END_TIME);
+    let initial = variation_of(case.initials()[0].averages());
+    assert_eq!(initial.to_bits(), 6.0_f64.to_bits(), "TV(ū⁰) = {initial}");
     assert_eq!(total_variation::<Raised<1, 1, 1920>>(), Ok(()), "at the bound");
     let start = "jump, N = 32, a = 1, along x: at t = 0.0625 the total variation ";
     assert_fails(total_variation::<Raised<1, 1, 1922>>(), start);
@@ -303,6 +314,8 @@ fn the_variation_is_read_at_every_fourth_of_the_run() {
 #[test]
 fn a_whole_quotient_takes_its_steps_or_one_more() {
     let cases = cases(0.45 / 8.0);
+    let quotient = cases[0].end_time() * 32.0 / 0.45;
+    assert_eq!(quotient.to_bits(), 4.0_f64.to_bits(), "Q = {quotient} at N = 32");
     let check = Check::StepCount;
     assert_eq!(run_check::<Counted<1>>(check, &cases), Ok(()), "Q steps");
     assert_eq!(run_check::<Counted<2>>(check, &cases), Ok(()), "Q + 1 steps");

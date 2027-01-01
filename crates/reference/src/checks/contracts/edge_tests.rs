@@ -49,6 +49,7 @@ impl BurgersScheme for Swells {
     fn step_toward(&mut self, time: f64) {
         assert!(self.steps < 2, "the row takes two steps");
         assert!(time > self.time, "a step is taken toward a later time");
+        assert!(!self.averages.is_empty(), "a row has at least one cell");
         let (level, end) = if self.steps == 0 { (3.0, 0.5 * time) } else { (2.5, time) };
         self.wave_speed = self.averages[0];
         self.averages.fill(level);
@@ -109,6 +110,7 @@ fn a_periodic_contract_accounts_to_the_time_asked_for() {
     let mut scheme = <Advected<Upwind<Sound>> as Contract>::start(&problem);
     let strides = scheme.advance_accounted(END_TIME, check, "step").expect("upwind stays finite");
     assert!(strides.is_empty(), "the scheme advances in one call");
+    assert!(ended.steps > 1, "the run takes steps: {}", ended.steps);
     assert_eq!(scheme.steps(), ended.steps, "the steps to the same time");
     let bits = |row: &[f64]| row.iter().map(|average| average.to_bits()).collect::<Box<[u64]>>();
     assert_eq!(bits(scheme.averages()), bits(&ended.averages), "the averages at the same time");
