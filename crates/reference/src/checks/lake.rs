@@ -75,9 +75,14 @@ impl LakeBed {
         assert!(cells.is_multiple_of(4), "the step's ends are cell edges");
         let smooth = Profile { shape: Shape::Smooth, rotation: 0 };
         let shares: Box<[f64]> = match self {
+            // #[gamma::skip(literal.float_to_one, reason = "a shift by the period moves nothing")]
             Self::Bump => exact_cell_averages(smooth, CellCount::new(cells), 0.0),
             Self::Step => (0..cells)
-                .map(|cell| if (cells..2 * cells).contains(&(4 * cell)) { 1.0 } else { 0.0 })
+                .map(|cell| {
+                    // #[gamma::skip(expr.decrement, reason = "both ends are multiples of 4")]
+                    let raised = (cells..2 * cells).contains(&(4 * cell));
+                    if raised { 1.0 } else { 0.0 }
+                })
                 .collect(),
         };
         assert_eq!(CellCount::from_usize(shares.len()).value(), cells, "one average per cell");
@@ -204,3 +209,6 @@ pub(crate) fn stays_at_rest<C: Stepwise>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod edge_tests;

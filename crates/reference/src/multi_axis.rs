@@ -45,6 +45,8 @@ mod cases;
 #[cfg(test)]
 mod controls;
 pub mod exact;
+#[cfg(test)]
+mod lake_tests;
 pub(crate) mod oblique;
 #[cfg(test)]
 pub(crate) mod plm;
