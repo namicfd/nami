@@ -185,7 +185,10 @@ pub(crate) fn translation_verdict(
         return Err(format!("{} averages after the rotation, not {}", moved.len(), result.len()));
     }
     let split = result.len() - CellCount::new(rotation).to_usize();
-    let expected = result.iter().skip(split).chain(result.iter().take(split));
+    let expected = result.iter().skip(split).chain(
+        // #[gamma::skip(expr.increment, reason = "zip reads no cell past the last")]
+        result.iter().take(split),
+    );
     let differing = (0_u32..)
         .zip(moved.iter().zip(expected))
         .find(|(_, (moved_average, average))| moved_average.to_bits() != average.to_bits());

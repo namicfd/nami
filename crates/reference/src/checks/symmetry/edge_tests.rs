@@ -283,11 +283,25 @@ fn the_translation_verdict_names_the_cell_that_differs() {
     let result = [1.0, 2.0, 3.0, 4.0];
     assert_eq!(translation_verdict(&result, &[4.0, 1.0, 2.0, 3.0], 1), Ok(()), "moved by one");
     assert_eq!(translation_verdict(&result, &result, 0), Ok(()), "not moved");
+    assert_eq!(translation_verdict(&result, &[2.0, 3.0, 4.0, 1.0], 3), Ok(()), "moved by three");
+    let last = translation_verdict(&result, &[4.0, 1.0, 2.0, 5.0], 1);
+    let phrase_last = "rotated by 1 cells, cell 3 is 5e0, not 3e0";
+    assert_eq!(last, Err(phrase_last.to_owned()), "the last cell is compared too");
     let differs = translation_verdict(&result, &[4.0, 1.0, 5.0, 6.0], 1);
     let phrase = "rotated by 1 cells, cell 2 is 5e0, not 2e0";
     assert_eq!(differs, Err(phrase.to_owned()), "cell 2 is the first");
     let short = translation_verdict(&result, &[4.0, 1.0, 2.0], 1);
     assert_eq!(short, Err("3 averages after the rotation, not 4".to_owned()), "a cell is missing");
+}
+
+// Goal: a rotation by all the cells, which moves nothing, is refused (`translation_verdict`).
+// Method: four averages rotated by four; the assertion fires.
+#[test]
+#[should_panic(expected = "the rotation 4 must be below 4 cells")]
+fn a_rotation_by_every_cell_is_refused() {
+    let result = [1.0, 2.0, 3.0, 4.0];
+    let verdict = translation_verdict(&result, &result, 4);
+    assert!(verdict.is_err(), "unreachable: the rotation must be refused");
 }
 
 // Goal: a mirror image negates the momentum along its own axis alone (`Mirror::NegatedAlong`).
