@@ -230,8 +230,11 @@ impl SmoothWave {
         assert!(start < end, "the feet [{start}, {end}] keep the order of the edges");
         assert!(cells >= 1.0, "a grid has cells");
         let mut average = [0.0; 5];
-        for period in [-1.0, 0.0, 1.0] {
+        // #[gamma::skip(collection.reverse_array, reason = "at most two periods add a part")]
+        let periods = [-1.0, 0.0, 1.0];
+        for period in periods {
             let (from, until) = (larger(start, period), smaller(end, period + 1.0));
+            // #[gamma::skip(relational.ge_to_gt, reason = "an empty part adds 0")]
             if from >= until {
                 continue;
             }
@@ -294,3 +297,6 @@ pub(crate) fn exact_smooth_averages(
     EulerVariable::ALL
         .map(|variable| averages.iter().map(|average| component(*average, variable)).collect())
 }
+
+#[cfg(test)]
+mod edge_tests;
