@@ -1,6 +1,9 @@
-266
+273
 apps/viewer-core/src/axes.rs gamma 14
+apps/viewer-core/src/compare.rs gamma 2
 apps/viewer-core/src/convergence.rs gamma 1
+apps/viewer-core/src/producer.rs gamma 4
+apps/viewer-core/src/raster.rs gamma 1
 apps/viewer-core/src/request.rs gamma 1
 apps/viewer-core/src/run.rs gamma 1
 apps/viewer-core/src/scalars.rs gamma 4
