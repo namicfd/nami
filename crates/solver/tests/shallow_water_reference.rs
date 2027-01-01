@@ -1,7 +1,7 @@
 //! The solver's combinations for the shallow water equations against their reference suite
 //! (ADR-0007, ADR-0042), and what init and a step refuse of the system: a depth that is not
-//! positive, a step of the bed that reaches the water's surface, a flux too large for an `f64`, and
-//! an active z axis.
+//! positive, a step of the bed that reaches the water's surface, a flux that overflows an `f64` as
+//! computed, and an active z axis.
 //!
 //! [`Adapter`] runs a combination of the solver as a `reference::contract::ShallowWaterScheme`:
 //! each run of a check is a [`Solver`] of its own, set up from the check's problem through the
@@ -1013,10 +1013,11 @@ fn overflow_message<C: Combination<System = ShallowWater>>(axis: Axis) -> String
     message.clone()
 }
 
-// Goal: an admissible state with finite bounds on its waves, whose physical flux is too large for
-// an `f64`, stops the run in every build at the row's assertion, with a message that names the cell
-// and this cause, for hydrostatic LLF and HLLE along x and y. Method: the square of the third
-// cell's depth overflows. The first face that reads it is its low face.
+// Goal: an admissible state with finite bounds on its waves, whose physical flux overflows an
+// `f64` as computed, stops the run in every build at the row's assertion, with a message that names
+// the cell and that the flux is not finite, for hydrostatic LLF and HLLE along x and y. Method: the
+// square of the third cell's depth overflows, though ½gh² itself would fit, at 5e159. The first
+// face that reads it is its low face.
 #[test]
 fn a_flux_too_large_for_an_f64_names_the_cell_and_the_cause() {
     let sweeps = [

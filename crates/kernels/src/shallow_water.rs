@@ -337,8 +337,9 @@ impl EquationSystem for ShallowWater {
 
     /// F·n = (hu, hu² + ½gh², huv, 0). The bed has no flux, so that it is constant in time.
     ///
-    /// It is not finite where it is too large for an `f64`, as is h², from h of about 1.3e154. The
-    /// solvers fold that into their flag (`crate::riemann`, A flux that is not finite).
+    /// It is not finite where it is too large for an `f64`, and, whatever g is, where h² is, from h
+    /// of about 1.3e154, even if ½gh² would fit. The solvers fold that into their flag
+    /// (`crate::riemann`, A flux that is not finite).
     fn flux_physical(
         primitive: ShallowWaterPrimitive,
         parameters: &ShallowWaterParameters,

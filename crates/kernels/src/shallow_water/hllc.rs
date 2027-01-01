@@ -187,15 +187,15 @@ mod tests {
         ]
     }
 
-    // Goal: where the bounds are finite and the physical flux is too large for an `f64`, every
-    // solver that runs shallow water returns a flux that is not finite with a false flag, in every
-    // build, with no panic, so that the row's assertion can name the cell. Method, as (h, u, v) by
-    // the case, each with its mirror image:
-    // - h = 1e160, whose h² overflows, on both sides, and beside a depth of 1e150, over a g of
-    //   1e-160, so that c is at most 1;
+    // Goal: where the bounds are finite and the physical flux of a side overflows as computed,
+    // every solver that runs shallow water returns a flux that is not finite with a false flag, in
+    // every build, with no panic, so that the row's assertion can name the cell. Method, as (h, u,
+    // v) by the case, each with its mirror image:
+    // - h = 1e160, whose h² overflows, on both sides, and beside a depth of 1e150, at g = 1e-160,
+    //   so that c is at most 1. ½gh² itself would fit, at 5e159;
     // - h = 1 and u = v = 1.2e154, whose squares are finite, 1.44e308, with a depth of 2 on the
     //   other side, where h u² and h u v overflow;
-    // - h = 1e200 and u = 1e120, whose h u overflows;
+    // - h = 1e200 and u = 1e120, whose h u overflows, and h² too;
     // - two supersonic streams of h = 1e3 and u = 1e152, where only h u v of the downwind side
     //   overflows, at v = 1.3e154. The upwind flux does not read it, so HLLC returns HLLE's.
     #[test]

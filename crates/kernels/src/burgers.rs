@@ -271,10 +271,12 @@ fn debug_assert_godunov(sides: Sides, flux: f64) {
 /// fluxes, and at a shock, `u_L > u_R`, at least both; and both states are finite.
 ///
 /// A state that is not finite makes the flag false, and so does a flux that is NaN. In a build
-/// without debug checks that matters: the exact flux of such a state can be finite, as
-/// `state_on_the_face` can pick the other state or 0, and then the update's check that the
-/// fluxes are finite would not see it. Reconstruction also asserts that the face states are
-/// finite, in every build (`crate::reconstruct`).
+/// without debug checks that matters: Godunov's flux at such a state can be finite, as
+/// `state_on_the_face` can pick the other state or 0. [`ExactBurgers::flux`] returns one that is
+/// not finite in its place, since the physical flux of that side is not finite. So the row's
+/// assertion of the flag stops the run, naming the cell, and the update's check that the fluxes are
+/// finite would stop it after that. Reconstruction also asserts that the face states are finite, in
+/// every build (`crate::reconstruct`).
 fn godunov_checks(sides: Sides, flux: f64) -> bool {
     let rarefaction = sides.left <= sides.right;
     let shock = sides.left > sides.right;
@@ -524,11 +526,12 @@ mod tests {
     }
 
     // Goal: the flag that the row asserts in every build (ADR-20261215-1518) is false for a
-    // state that is NaN or infinite, on either side, though the flux is finite there, as the
-    // state on the face is the other state or 0, so that the update's check of the fluxes would
-    // not see it. The flag comes from `exact_flagged`, as in a build without debug checks: a
-    // checked build stops such a state first, in the physical flux. For finite states,
-    // `ExactBurgers::flux` returns the flux and the flag of `exact_flagged` bit for bit.
+    // state that is NaN or infinite, on either side, though Godunov's flux is finite there, as
+    // the state on the face is the other state or 0. Flux and flag come from `exact_flagged`, as in
+    // a build without debug checks: a checked build stops such a state first, in the physical flux.
+    // `ExactBurgers::flux` returns a flux that is not finite in place of that one. Where the
+    // physical fluxes of both sides are finite, it returns the flux and the flag of `exact_flagged`
+    // bit for bit.
     #[test]
     fn a_state_that_is_not_finite_trips_the_row_backstop() {
         let (nan, infinity) = (f64::NAN, f64::INFINITY);
