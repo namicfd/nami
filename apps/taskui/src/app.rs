@@ -494,7 +494,7 @@ fn pan_around(place: Point, view: &View, percent: u16) -> (Pan, Rest) {
         let whole = (left + PARTS.div_euclid(2)).div_euclid(PARTS);
         let part = i16::try_from(left - whole * PARTS).expect("at most half a pixel is cut off");
         // One out of an i32's range is out of the pan's range too, which refuses it.
-        // #[gamma::skip(relational.lt_to_le, literal, reason = "whole is then far from 0")]
+        // #[gamma::skip(relational.lt_to_le, literal, reason = "only a whole far from 0 uses it")]
         let near = i32::try_from(whole).unwrap_or(if whole < 0 { i32::MIN } else { i32::MAX });
         (near, part)
     };
