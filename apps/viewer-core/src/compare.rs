@@ -114,6 +114,7 @@ pub fn difference(request: &DifferenceRequest) -> anyhow::Result<Difference> {
     let cells = request::profile(&every_cell)?;
     let time = DirectoryName { number: asked.number, suffix: "" }.to_string();
     let directory = asked.run.join(&*asked.output).join(time);
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "the profile has just opened it")]
     let description = Output::open(&directory)?.index.description;
     let run = asked.run.display();
     let subtrahend = match against {
@@ -250,6 +251,7 @@ fn subtract(values: &[f64], subtrahend: &[f64]) -> anyhow::Result<Box<[f64]>> {
     assert_eq!(values.len(), subtrahend.len(), "both sides have a value per cell");
     let count = CellCount::from_usize(values.len());
     // Half of the largest finite value leaves room for the sums' rounding.
+    // #[gamma::skip(expr.increment, expr.decrement, reason = "1 is lost in rounding above 1e298")]
     let limit = math::sqrt(f64::MAX / 2.0 / f64::from(count.value()));
     let differences: Box<[f64]> =
         values.iter().zip(subtrahend).map(|(value, other)| value - other).collect();
@@ -300,6 +302,7 @@ fn sample(cells: &Profile, asked: &ProfileRequest, block_cells: CellCount) -> Pr
     let count = CellCount::from_usize(cells.values.len());
     let samples = asked.samples.min(count.value());
     assert!(samples > 0, "a profile has samples");
+    assert!(samples <= count.value(), "each sample holds a cell");
     let start = |sample: u32| {
         let scaled = u64::from(sample) * u64::from(count.value());
         let cell = u32::try_from(scaled.div_euclid(u64::from(samples)));
@@ -607,6 +610,52 @@ mod tests {
             assert!(overflow.contains("in cell 1 is "), "{large:e}: {overflow}");
             assert!(overflow.contains("too large to square"), "{large:e}: {overflow}");
         }
+    }
+
+    // Goal: an error in reading either run, or in choosing the producer, is an error of the
+    // comparison, not a panic. Method: an output time that the run lacks, a variable that only the
+    // other run lacks, and a shock tube of another gas than the exact solution's.
+    #[test]
+    fn what_cannot_be_read_or_produced_is_an_error() {
+        let scratch = scratch("what_cannot_be_read");
+        let edit = |run: &str, old: &str, new: &str| {
+            let index = scratch.0.join(run).join("field").join("000000.ndf").join(INDEX_FILE);
+            let text = fs::read_to_string(&index).expect("the index can be read");
+            assert_eq!(text.matches(old).count(), 1, "the index holds {old:?} once");
+            fs::write(&index, text.replace(old, new)).expect("the index can be written");
+        };
+        let sound = Written::new(Values::F64(&[1.0, 2.0]));
+        write_run(&scratch, "one", &sound);
+        write_run(&scratch, "two", &sound);
+        let mut absent = asked(&scratch);
+        absent.profile.number = 3;
+        let lacking = refusal(&absent);
+        assert!(lacking.contains("000003.ndf"), "the output time is named: {lacking}");
+        edit("two", "[variable.density]", "[variable.u]");
+        let message = refusal(&asked(&scratch));
+        assert!(message.contains("cannot compare"), "the other run: {message}");
+        assert!(message.contains("density"), "the variable is named: {message}");
+        write_sod(&scratch, "one", SodRun { cells: 16, time: 0.25, error: 0.0 });
+        edit("one", "\neuler.gamma = 1.4e0\n", "\neuler.gamma = 1.5e0\n");
+        let other_gas =
+            refusal(&DifferenceRequest { against: Against::Producer, ..asked(&scratch) });
+        assert!(other_gas.contains("`euler.gamma` is 1.5"), "the producer's reason: {other_gas}");
+    }
+
+    // Goal: the largest difference that is squared is the one whose square, summed over the cells,
+    // is half of the largest finite value. Method: on two cells that is M = √(f64::MAX / 4), where
+    // f64::MAX / 4 = 2¹⁰²²(1 − 2⁻⁵³), so M is just below 2⁵¹¹(1 − 2⁻⁵⁴) and rounds to the last
+    // double before 2⁵¹¹. That one is compared, and 2⁵¹¹ is refused.
+    #[test]
+    fn the_largest_difference_leaves_room_for_the_sum_of_squares() {
+        let scratch = scratch("the_largest_difference");
+        // An exponent is stored with 1023 added to it, above the 52 bits of the fraction.
+        let beyond = f64::from_bits((1023 + 511) << 52);
+        let largest = against_zeros(&scratch, &[0.0, beyond.next_down()], 2).norms.largest;
+        assert_eq!(largest.to_bits(), beyond.next_down().to_bits(), "it is compared");
+        write_run(&scratch, "one", &Written::new(Values::F64(&[0.0, beyond])));
+        let message = refusal(&asked(&scratch));
+        assert!(message.contains("the difference in cell 1 is "), "{message}");
     }
 
     // Goal: against its producer, a run is compared with the exact averages at the run's own time,

@@ -263,6 +263,7 @@ impl Producer for Advection {
             );
         }
         // In [0, 1], where the function takes every shift: a tiny negative distance rounds to 1.
+        // #[gamma::skip(literal.float_negate, reason = "the sign of a divisor plays no part")]
         let shift = distance.rem_euclid(1.0);
         assert!((0.0..=1.0).contains(&shift), "a reduced shift is in [0, 1], got {shift}");
         let profile = Profile { shape: self.shape, rotation: 0 };
@@ -321,6 +322,7 @@ impl Producer for ShockTube {
         // supersonic flow to the right.
         let to_lower = if first < 0.0 { origin / -first } else { f64::INFINITY };
         let to_upper = if last > 0.0 { (1.0 - origin) / last } else { f64::INFINITY };
+        // #[gamma::skip(relational.lt_to_le, reason = "equal times are one arrival")]
         let arrival = if to_lower < to_upper { to_lower } else { to_upper };
         assert!(arrival.is_finite(), "the first wave moves left or the last one right");
         let right_wave = [right_tail, last];
@@ -425,6 +427,7 @@ fn refuse_extremes(left: State, right: State) -> anyhow::Result<f64> {
             );
         }
     }
+    // #[gamma::skip(collection.reverse_array, reason = "their minimum and sum ignore the order")]
     let [sound_left, sound_right] =
         [left, right].map(|state| math::sqrt(GAMMA * state.pressure / state.density));
     let sound = math::min(sound_left, sound_right);
@@ -582,7 +585,7 @@ fn shape(problem: Problem<'_>) -> anyhow::Result<Shape> {
     if !(-1.0..1.0).contains(&start) {
         bail!("`{KEY_PULSE_START}` is {start:e}, and the exact averages need it in [-1, 1)");
     }
-    if !(-1.0..=1.0).contains(&end) || end <= start {
+    if !(..=1.0).contains(&end) || end <= start {
         bail!(
             "`{KEY_PULSE_END}` is {end:e}, and the exact averages need it above \
              `{KEY_PULSE_START}`, {start:e}, and at most 1"
@@ -626,7 +629,9 @@ fn active_cells(mesh: &Mesh, producer: &str, fewest: u32) -> anyhow::Result<(Axi
     if upper.to_bits() != 1.0_f64.to_bits() {
         bail!("`mesh.upper.{name}` is {upper:e}, and the exact averages need the domain [0, 1)");
     }
-    if !(fewest..=CELLS_MOST).contains(&cells) || !cells.is_power_of_two() {
+    // #[gamma::skip(expr.increment, reason = "one more than the most is no power of two")]
+    let few_enough = (..=CELLS_MOST).contains(&cells);
+    if cells < fewest || !few_enough || !cells.is_power_of_two() {
         bail!(
             "`mesh.cells.{name}` is {cells}, and the exact averages need a power of two from \
              {fewest} to {CELLS_MOST}"
@@ -1321,6 +1326,118 @@ mod tests {
         }
         assert!(refused > 0, "a time before 1/16 leaves a sliver");
         assert!(refused < 64, "only the nearest times are refused, not {refused}");
+    }
+
+    // Goal: where a right rarefaction starts less than the rounding of a mirrored place before a
+    // cell's edge, the time is refused, and the message names that cell and the width. Method: the
+    // even run with u = -5 and -3: the contact moves at -4, so the gas behind the right wave has
+    // the sound speed 1 - 1/5 and the wave's tail moves at -4 + 4/5 = -3.2. On 8 cells it is at the
+    // edge 1/4 at t = 5/64, and its head then at 1/2 - 2 · 5/64, inside cell 2. Just below 1/4 the
+    // tail is a multiple of 2⁻⁵⁴, as 1/2 minus a double above 1/4 is. Mirrored about 1/2 it lies
+    // above 3/4, where doubles are 2⁻⁵³ apart, so that only a width of 2⁻⁵⁴ is lost.
+    #[test]
+    fn a_sliver_at_the_tail_of_a_rarefaction_is_refused() {
+        let speeds = [(LEFT.velocity[0], -5.0), (RIGHT.velocity[0], -3.0)];
+        let mut defined = with_floats(even_run(), &speeds);
+        defined.mesh.cells = [8, 1, 1];
+        let producer = ShockTube::accepts(&defined).expect("it is covered");
+        let edge = 0.078_125_f64;
+        let step = edge.next_up() - edge;
+        let refusals: Vec<String> = (-512..512)
+            .map(|steps| producer.refuse_sliver(edge + f64::from(steps) * step))
+            .filter_map(|checked| checked.err().map(|error| error.to_string()))
+            .collect();
+        assert!(!refusals.is_empty(), "a time near 5/64 leaves a sliver");
+        let width = f64::EPSILON / 4.0;
+        let part = format!("the part of cell 1 that a rarefaction fills, {width:e} wide");
+        for message in refusals {
+            assert!(message.contains(&part), "the message says {part}: {message}");
+        }
+    }
+
+    // Goal: right of the jump a cell's part of a rarefaction keeps its width when it is mirrored,
+    // however narrow it is, so no time is refused. Method: the even run with u = -1 and 1, whose
+    // right head moves at 1 + 1 = 2 and is at the edge 3/4 of 8 cells at t = 1/8. At the times
+    // after it, the part of cell 6 is from one double wide on, and its mirrored place, just below
+    // 1/4, is exact.
+    #[test]
+    fn a_sliver_right_of_the_jump_is_answered() {
+        let speeds = [(LEFT.velocity[0], -1.0), (RIGHT.velocity[0], 1.0)];
+        let mut defined = with_floats(even_run(), &speeds);
+        defined.mesh.cells = [8, 1, 1];
+        let producer = ShockTube::accepts(&defined).expect("it is covered");
+        let step = 0.125_f64.next_up() - 0.125;
+        for time in (0..64).map(|steps| 0.125 + f64::from(steps) * step) {
+            let answer = producer.averages("density", CellCount::new(8), time);
+            assert!(answer.is_ok(), "t = {time:?} is answered: {answer:?}");
+        }
+    }
+
+    // Goal: a wave that stands never reaches a boundary. Method: the even run with u = -2 and -1:
+    // the head of the right rarefaction moves at -1 + 1 = 0, and that of the left one at
+    // -2 - 1 = -3, so the first arrival is at x = 0 at t = 0.5 / 3.
+    #[test]
+    fn a_standing_wave_never_arrives() {
+        let speeds = [(LEFT.velocity[0], -2.0), (RIGHT.velocity[0], -1.0)];
+        let producer = ShockTube::accepts(&with_floats(even_run(), &speeds)).expect("covered");
+        let [_, head] = producer.right_wave;
+        assert_eq!(head.abs().to_bits(), 0.0_f64.to_bits(), "the head stands");
+        assert_eq!(format!("{:.4}", producer.arrival), "0.1667", "0.5 / 3");
+    }
+
+    // Goal: the refusal of a time that is too short offers the shortest one, if there are times
+    // from it until the first arrival. Method: in Sod's problem it is 2⁻⁴⁰ over the sound speed
+    // √1.12 = 1.0583, which is 8.5939e-13. In the even run with u = 0 and 1/2 the sound speed is 1,
+    // so the shortest time is 2⁻⁴⁰, and with the jump at 2⁻⁴⁰ the left head, whose speed is -1,
+    // arrives at that very time, so no range of times is left to offer.
+    #[test]
+    fn a_too_short_time_is_refused_with_the_shortest() {
+        let refused = |defined: &Description| {
+            let producer = ShockTube::accepts(defined).expect("it is covered");
+            let answer = producer.averages("density", CellCount::new(32), 0.5 * SOUND_SHORTEST);
+            answer.expect_err("the time is too short").to_string()
+        };
+        let offered = refused(&sod_run());
+        assert!(offered.contains("so ask for t = 0, or for 8.5939"), "{offered}");
+        assert!(offered.ends_with("e-13 on"), "{offered}");
+        let changes = [(RIGHT.velocity[0], 0.5), (KEY_JUMP, SOUND_SHORTEST)];
+        let message = refused(&with_floats(even_run(), &changes));
+        assert!(message.ends_with("so ask for t = 0"), "no range is offered: {message}");
+    }
+
+    // Goal: of several things that are wrong, the first is named: the name before the system, the
+    // densities before the pressures, and the left state before the right. The right value may be
+    // the larger one.
+    #[test]
+    fn the_first_of_several_errors_is_named() {
+        let mut other = pulse_run();
+        other.problem.name = "step".into();
+        other.problem.system = "burgers".into();
+        assert!(refusal(&other).starts_with("`problem.name` is \"step\""), "the name is first");
+        let beyond = RATIO_LARGEST.next_up();
+        let ratios = [(RIGHT.density, beyond), (RIGHT.pressure, beyond)];
+        let equal = [LEFT, RIGHT].map(|keys| [(keys.density, 1.0), (keys.pressure, 1.0)]);
+        let gas = with_floats(sod_run(), equal.as_flattened());
+        let densities = euler_refusal(&with_floats(gas.clone(), &ratios));
+        assert!(densities.starts_with("`euler.left_density`, 1e0, and"), "{densities}");
+        let pressures = euler_refusal(&with_floats(gas, &ratios[1..]));
+        assert!(pressures.starts_with("`euler.left_pressure`, 1e0, and"), "{pressures}");
+        let fast = [(LEFT.velocity[0], 2048.0), (RIGHT.velocity[0], 2048.0)];
+        let velocities = euler_refusal(&with_floats(even_run(), &fast));
+        assert!(velocities.starts_with("`euler.left_u` is "), "{velocities}");
+    }
+
+    // Goal: the fewest cells are a limit of their own, beside the power of two. Method: a fewest
+    // that is one more than a power of two refuses that power, and accepts the next.
+    #[test]
+    fn the_fewest_cells_are_a_limit_of_their_own() {
+        let mut mesh = pulse_run().mesh;
+        mesh.cells = [4, 1, 1];
+        let message = active_cells(&mesh, "test", 5).expect_err("4 is below 5").to_string();
+        assert!(message.contains("`mesh.cells.x` is 4"), "{message}");
+        mesh.cells = [8, 1, 1];
+        let (axis, cells) = active_cells(&mesh, "test", 5).expect("8 is at least 5");
+        assert_eq!((axis, cells.value()), (Axis::AlongX, 8), "the axis and its cells");
     }
 
     /// Asks for the averages of `states` with velocities up to their limits, for a jump in the
