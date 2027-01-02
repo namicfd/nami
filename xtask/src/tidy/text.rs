@@ -488,7 +488,7 @@ fn names_tier(words: &[&str]) -> bool {
 /// empty.
 fn says_no_tier(words: &[&str]) -> bool {
     words.array_windows::<3>().any(|&[no, noun, why]| {
-        no == "(no" && noun == "tier:" && why.starts_with(char::is_alphanumeric)
+        no == "(no" && noun == "tier:" && why.contains(char::is_alphanumeric)
     })
 }
 
@@ -2241,6 +2241,7 @@ mod tests {
         assert_eq!(lines(solver, "x (symmetry tier)."), clean, "a tier");
         assert_eq!(lines(solver, "x (no tier: a refusal)."), clean, "said to have none");
         assert_eq!(lines(solver, "x (no\n// tier: a refusal)."), clean, "wrapped");
+        assert_eq!(lines(solver, "x (no tier: `init` refuses)."), clean, "a code span");
         for reasonless in ["x (no tier).", "x (no tier:).", "x (no tier: ). Method: y."] {
             assert_eq!(lines(solver, reasonless).len(), 1, "no reason: {reasonless}");
         }
