@@ -38,7 +38,8 @@
 //!
 //! A scheme reaches the checks through shallow water's contract, [`ShallowWaterScheme`], which they
 //! drive one step at a time as the generic checks do (`crate::checks`). The generic checks and the
-//! boundary checks, which [`checks`] lists, run on [`cases`].
+//! boundary checks, which [`checks`] lists, run on [`cases`], and rotation also on the steady flow
+//! over a bump of [`smooth`], since the beds of the cases are flat.
 
 pub(crate) mod bed;
 pub(crate) mod exact;

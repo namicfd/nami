@@ -40,6 +40,9 @@ pub(crate) enum Defect {
     CentredSource,
     /// Takes the momentum along x as the normal one along every axis.
     IgnoresFrame,
+    /// Gives the bed's source to the momentum along x along every axis, and is otherwise sound.
+    /// Over a flat bed the source is 0, so it is right there along y too.
+    SourceIgnoresFrame,
     /// Takes the flux (`U_L` − `U_R`)(½ s + (`u_L` + `u_R`)/8), and no source. Swapping the states
     /// negates it, so its run of the reflected data is its run reflected, bit for bit: it reflects
     /// without negating the normal velocity, which the mirror check must fail. Its update is a
@@ -106,6 +109,14 @@ pub(crate) struct IgnoresFrame;
 
 impl Flaw for IgnoresFrame {
     const DEFECT: Defect = Defect::IgnoresFrame;
+}
+
+/// Marks [`Defect::SourceIgnoresFrame`].
+#[derive(Debug)]
+pub(crate) struct SourceIgnoresFrame;
+
+impl Flaw for SourceIgnoresFrame {
+    const DEFECT: Defect = Defect::SourceIgnoresFrame;
 }
 
 /// Marks [`Defect::ReflectsWithoutNegating`].
@@ -457,6 +468,7 @@ impl<F: Flaw> HydrostaticRusanov<F> {
             | Defect::NoSource
             | Defect::CentredSource
             | Defect::IgnoresFrame
+            | Defect::SourceIgnoresFrame
             | Defect::SymmetricBed
             | Defect::SpeedWithoutCelerity
             | Defect::LargeStep
@@ -483,6 +495,7 @@ impl<F: Flaw> HydrostaticRusanov<F> {
             }
             Defect::Sound
             | Defect::IgnoresFrame
+            | Defect::SourceIgnoresFrame
             | Defect::SymmetricBed
             | Defect::SpeedWithoutCelerity
             | Defect::LargeStep
@@ -514,7 +527,11 @@ impl<F: Flaw> HydrostaticRusanov<F> {
             let (low, high) = (&fluxes[cell - 1], &fluxes[cell]);
             let mut change = [0, 1, 2, 3].map(|part| high[part] - low[part]);
             let rise = height(cell + 1) - height(cell - 1);
-            change[1] -= self.source(&faces[cell - 1], &faces[cell], rise);
+            // The row of the momentum that the source moves: the normal one's, or the transverse
+            // one's, which is that along x, for a run along y that ignores the frame.
+            let ignores = F::DEFECT == Defect::SourceIgnoresFrame && self.axis == Axis::AlongY;
+            change[if ignores { 2 } else { 1 }] -=
+                self.source(&faces[cell - 1], &faces[cell], rise);
             if F::DEFECT == Defect::VelocityUpdate {
                 let depth = states[cell].conserved[0] - ratio * change[0];
                 self.padded[1][cell] = depth * (states[cell].normal - ratio * change[1]);

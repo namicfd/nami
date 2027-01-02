@@ -31,7 +31,7 @@
 //!   bitwise (`symmetry`). Advection's mirror image reverses the speed; Burgers' negates the data,
 //!   since −u(1 − x, t) solves Burgers' equation when u(x, t) does; Euler's and shallow water's
 //!   negate the normal momentum alone. Shallow water rotates between x and y only, since z is its
-//!   vertical.
+//!   vertical, and also over a bed that is not flat (`shallow_water`).
 //!
 //! Each check that several systems share is written once for them, over the crate-private contract
 //! traits (`contracts`, `steps`), but for the wave-speed bound, of which advection has its own.
@@ -622,7 +622,8 @@ fn run_euler_check_sharing<S: EulerScheme>(
 /// Runs `check` on the shallow water scheme type `S` for every case and resolution, stopping at
 /// its first failure.
 ///
-/// [`Check::LakeAtRest`] sets up its own runs and does not read `cases`.
+/// [`Check::LakeAtRest`] sets up its own runs and does not read `cases`. [`Check::Rotation`] runs
+/// `cases` and a flow over a bump of its own.
 ///
 /// # Panics
 ///
@@ -652,12 +653,12 @@ fn run_shallow_water_check_sharing<S: ShallowWaterScheme>(
         Check::Admissible => shallow_water::admissible::<S>(cases, shared),
         Check::Conservation { method } => shallow_water::conservation::<S>(cases, method, shared),
         Check::LakeAtRest { method } => lake::at_rest::<S>(method),
+        Check::Rotation => shallow_water::rotation::<S>(cases, shared),
         Check::StepRule => steps::step_rule::<SteppedShallowWater<S>>(cases, shared),
         Check::WaveSpeedBound => steps::wave_speed_bound::<SteppedShallowWater<S>>(cases, shared),
         Check::Finite
         | Check::Determinism
         | Check::MirrorSymmetry
-        | Check::Rotation
         | Check::TranslationInvariance => {
             run_shared::<SteppedShallowWater<S>>(check, cases, shared)
         }
