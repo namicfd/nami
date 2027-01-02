@@ -114,6 +114,7 @@ pub(crate) fn rarefaction_depth(left: State, right: State) -> f64 {
     let ([normal_left, _], [normal_right, _]) = (left.velocity, right.velocity);
     let remaining = 2.0 * (left.celerity() + right.celerity()) - (normal_right - normal_left);
     assert!(remaining.is_finite(), "the velocities are finite");
+    // #[gamma::skip(relational.le_to_lt, reason = "0 squared is 0 too")]
     if remaining <= 0.0 {
         return 0.0;
     }
@@ -232,6 +233,7 @@ pub(crate) struct StarDepth {
 /// The star depth between `left` and `right` in at most `iterations_max` iterations, asserting
 /// that they converge and that the states open no dry bed.
 pub(crate) fn star_depth(left: State, right: State, iterations_max: u32) -> StarDepth {
+    // #[gamma::skip(collection.reverse_array, reason = "the two sides are only added")]
     let sides = [Side::new(left), Side::new(right.mirrored())];
     let ([normal_left, _], [normal_right, _]) = (left.velocity, right.velocity);
     let step_from = |guess: f64| {
@@ -292,6 +294,7 @@ impl Solution {
     pub(crate) fn new(problem: Riemann) -> Self {
         let Riemann { left, right, origin } = problem;
         assert!(origin.is_finite(), "the jump lies at a finite place");
+        // #[gamma::skip(expr.increment, expr.decrement, reason = "32 iterations are enough")]
         let StarDepth { depth, .. } = star_depth(left, right, STAR_ITERATIONS_MAX);
         let sides = [Side::new(left), Side::new(right.mirrored())];
         let [change_left, change_right] = sides.map(|side| side.jump(depth).change);
@@ -507,3 +510,6 @@ pub(crate) fn component(values: [f64; 4], variable: ShallowWaterVariable) -> f64
         ShallowWaterVariable::Bed => bed,
     }
 }
+
+#[cfg(test)]
+mod edge_tests;
