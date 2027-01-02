@@ -1,0 +1,20 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> crates/solver/tests/example_reference.rs <==
+//! A reference test of the solver.
+
+// Goal: small integers add exactly. Method: compare with the literal sum.
+#[test]
+fn addition_is_exact() {
+    assert_eq!(1 + 1, 2, "small integers add exactly");
+}
+==> crates/reference/tests/example.rs <==
+//! A reference test, which may not say that it has no tier.
+
+// Goal: small integers add exactly (no tier: an example). Method: compare with the literal sum.
+#[test]
+fn addition_is_exact() {
+    assert_eq!(1 + 1, 2, "small integers add exactly");
+}

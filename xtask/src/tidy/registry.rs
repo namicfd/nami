@@ -912,14 +912,18 @@ pub const RULES: &[Rule] = &[
     Rule {
         identifier: "tier-tag",
         kind: RuleKind::Workspace,
-        summary: "Every test below a `tests/` directory of `crates/reference` names its reference \
-                  tier in its goal comment.",
+        summary: "Every test below a `tests/` directory of `crates/reference`, and every test of a \
+                  `crates/solver/tests/*_reference.rs`, names its reference tier in its goal \
+                  comment.",
         detail: "The tier is one of `invariants tier`, `symmetry tier`, `determinism tier`, \
                  `convergence tier`, `exact-solution tier` and `regression tier`, anywhere in the \
-                 run of `//` lines above the test's attributes, across a line break too. A test \
-                 without a goal comment is reported by `test-goal` alone. Not seen: a test marked \
-                 by anything but a line `#[test]`, and a test elsewhere, such as in a `tests.rs` \
-                 or in `crates/solver/tests/`. Not checked: that the tier is the right one.",
+                 run of `//` lines above the test's attributes, across a line break too. In the \
+                 solver's files, a test that compares no result of a scheme with a reference says \
+                 `no tier` instead, with the reason. A test without a goal comment is reported by \
+                 `test-goal` alone. Not seen: a test marked by anything but a line `#[test]`, and \
+                 a test elsewhere, such as in `crates/reference/src/`, where most tests are of \
+                 the checks and the solutions themselves. Not checked: that the tier, or \
+                 `no tier`, is right.",
         reference: "ADR-0007",
     },
     Rule {

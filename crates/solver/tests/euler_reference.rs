@@ -603,16 +603,17 @@ fn combinations_listed() -> [Listed; 21] {
     entries
 }
 
-// Goal: every entry of `solver::problem::COMBINATIONS` is run against its row by exactly one of
-// the four reference test files, so that a new combination of the solver cannot go unverified
-// (ADR-0042, point 1): an entry that no file runs fails, and so do one that two run and a listed
-// type that is not an entry. This file's entries are the lines of `combinations_listed`, each with
-// a row in the table, and `every_euler_combination_passes_the_checks_of_its_row` runs every line
-// against its row, so this test does not run them again. A row may wait for its combination, since
-// a reference lands first. Method: give each entry its one test file of `RUNNERS`, by the system's
-// name that starts it; find each of this file's entries once among the type names of
-// `combinations_listed`, and the others' never; find each listed type among the entries; and look
-// each listed name up in `reference::combinations`.
+// Goal: every entry of `solver::problem::COMBINATIONS` is run against its row by exactly one of the
+// four reference test files, so that a new combination of the solver cannot go unverified
+// (ADR-0042, point 1) (no tier: it checks the lists, not a result of the scheme): an entry that no
+// file runs fails, and so do one that two run and a listed type that is not an entry. This file's
+// entries are the lines of `combinations_listed`, each with a row in the table, and
+// `every_euler_combination_passes_the_checks_of_its_row` runs every line against its row, so this
+// test does not run them again. A row may wait for its combination, since a reference lands first.
+// Method: give each entry its one test file of `RUNNERS`, by the system's name that starts it; find
+// each of this file's entries once among the type names of `combinations_listed`, and the others'
+// never; find each listed type among the entries; and look each listed name up in
+// `reference::combinations`.
 #[test]
 fn every_entry_of_combinations_is_run_against_its_row() {
     let system = type_name_of::<Euler>();
@@ -715,7 +716,8 @@ fn m2_names() -> Vec<CombinationName<'static>> {
 
 // Goal: every combination that M2 adds for the Euler equations is a combination of the solver,
 // declares the Courant limit of its row, and passes every check that its row in
-// `reference::combinations` selects, run on the real `Solver` (the M2 plan, `m2-combinations`).
+// `reference::combinations` selects, run on the real `Solver` (the M2 plan, `m2-combinations`)
+// (invariants tier, symmetry tier, determinism tier, convergence tier and exact-solution tier).
 // Unlike `every_entry_of_combinations_is_run_against_its_row`, which lets a row wait for its
 // combination, this fails if one of M2's is missing. No row claims monotone or TVD, which are
 // properties of scalar laws; every row has both boundaries, so its translation invariance runs on
@@ -845,12 +847,13 @@ fn gas_at_rest(energy: f64) -> Rows {
 }
 
 // Goal: a state with a negative pressure at the start of a step is refused with an error that names
-// its block, cell and variable, and the solver stays as it was: nothing raises the pressure.
-// Method: a gas at rest whose third cell is twice as dense as the others, under HLLE with an energy
-// flux of 16 added at that cell's upper face. The backstop accepts the first step's state. That
-// step has Δt/Δx = ν/c with c = √1.4 the largest sound speed, about 0.21, so it takes about 3.4 out
-// of the third cell's energy of 2.5, and leaves the other cells' pressures positive: the
-// forward-Euler step has one stage, so no stage converts what it leaves. The second step reads it.
+// its block, cell and variable, and the solver stays as it was: nothing raises the pressure (no
+// tier: a refusal, not a result of the scheme). Method: a gas at rest whose third cell is twice as
+// dense as the others, under HLLE with an energy flux of 16 added at that cell's upper face. The
+// backstop accepts the first step's state. That step has Δt/Δx = ν/c with c = √1.4 the largest
+// sound speed, about 0.21, so it takes about 3.4 out of the third cell's energy of 2.5, and leaves
+// the other cells' pressures positive: the forward-Euler step has one stage, so no stage converts
+// what it leaves. The second step reads it.
 #[test]
 fn a_negative_pressure_is_refused_naming_its_cell() {
     let initialised = AT_REST.init::<DonorCellDraining>(gas_at_rest(2.5));
@@ -895,9 +898,9 @@ fn overflow_message<C: Combination<System = Euler>>(axis: Axis) -> String {
 
 // Goal: an admissible state with finite bounds on its waves, whose physical flux is too large for
 // an `f64`, stops the run in every build at the row's assertion, with a message that names the cell
-// and this cause, for LLF, HLLE and HLLC along each axis. Method: the third cell's energy
-// flux is u (E + p) = −1e7 · 4e304, which overflows, and every other cell's flux is finite. So
-// the first face that overflows is the third cell's low face.
+// and this cause, for LLF, HLLE and HLLC along each axis (no tier: a stop, not a result of the
+// scheme). Method: the third cell's energy flux is u (E + p) = −1e7 · 4e304, which overflows, and
+// every other cell's flux is finite. So the first face that overflows is the third cell's low face.
 // - LLF and HLLE read the fluxes of both sides, so theirs overflows there.
 // - HLLC reads that of the side that holds the face, which is the third cell's. With 0 for the
 //   velocity on the left, S* = (p_R − p_L − m_R u_R) / (m_L − m_R), where p_R is above p_L, u_R is
@@ -926,9 +929,9 @@ fn a_flux_too_large_for_an_f64_names_the_cell_and_the_cause() {
 }
 
 // Goal: init refuses initial conditions with a negative pressure, naming the block, the cell and
-// the variable, before a kernel converts them. Method: the gas at rest with an energy of −2.5 in
-// its third cell, so its pressure is 0.4 · −2.5 = −1, up to round-off, under a combination of the
-// solver.
+// the variable, before a kernel converts them (no tier: a refusal, not a result of the scheme).
+// Method: the gas at rest with an energy of −2.5 in its third cell, so its pressure is
+// 0.4 · −2.5 = −1, up to round-off, under a combination of the solver.
 #[test]
 fn initial_conditions_with_a_negative_pressure_are_refused_naming_the_cell() {
     let refused = AT_REST.init::<EulerDonorCellHllc>(gas_at_rest(-2.5));

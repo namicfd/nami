@@ -664,16 +664,17 @@ fn combinations_listed() -> [Listed; 14] {
     entries
 }
 
-// Goal: every entry of `solver::problem::COMBINATIONS` is run against its row by exactly one of
-// the four reference test files, so that a new combination of the solver cannot go unverified
-// (ADR-0042, point 1): an entry that no file runs fails, and so do one that two run and a listed
-// type that is not an entry. This file's entries are the lines of `combinations_listed`, each with
-// a row in the table, and `every_shallow_water_combination_passes_the_checks_of_its_row` runs every
-// line against its row, so this test does not run them again. A row may wait for its combination,
-// since a reference lands first. Method: give each entry its one test file of `RUNNERS`, by the
-// system's name that starts it; find each of this file's entries once among the type names of
-// `combinations_listed`, and the others' never; find each listed type among the entries; and look
-// each listed name up in `reference::combinations`.
+// Goal: every entry of `solver::problem::COMBINATIONS` is run against its row by exactly one of the
+// four reference test files, so that a new combination of the solver cannot go unverified
+// (ADR-0042, point 1) (no tier: it checks the lists, not a result of the scheme): an entry that no
+// file runs fails, and so do one that two run and a listed type that is not an entry. This file's
+// entries are the lines of `combinations_listed`, each with a row in the table, and
+// `every_shallow_water_combination_passes_the_checks_of_its_row` runs every line against its row,
+// so this test does not run them again. A row may wait for its combination, since a reference lands
+// first. Method: give each entry its one test file of `RUNNERS`, by the system's name that starts
+// it; find each of this file's entries once among the type names of `combinations_listed`, and the
+// others' never; find each listed type among the entries; and look each listed name up in
+// `reference::combinations`.
 #[test]
 fn every_entry_of_combinations_is_run_against_its_row() {
     let system = type_name_of::<ShallowWater>();
@@ -785,7 +786,8 @@ fn m3_names() -> Vec<CombinationName<'static>> {
 
 // Goal: every combination that M3 adds for the shallow water equations is a combination of the
 // solver, declares the Courant limit of its row, and passes every check that its row in
-// `reference::combinations` selects, run on the real `Solver` (the M3 plan, `m3-combinations`).
+// `reference::combinations` selects, run on the real `Solver` (the M3 plan, `m3-combinations`)
+// (invariants tier, symmetry tier, determinism tier, convergence tier and exact-solution tier).
 // Unlike `every_entry_of_combinations_is_run_against_its_row`, which lets a row wait for its
 // combination, this fails if one of M3's is missing. No row claims monotone or TVD, which are
 // properties of scalar laws; every row is well balanced, so it runs the lakes at rest; every row
@@ -793,14 +795,14 @@ fn m3_names() -> Vec<CombinationName<'static>> {
 // the dam break and its mirror image; and every row runs the checks against the exact solutions:
 // moved correctly, the shock position, and the order on the smooth waves over a flat bed, the
 // steady flow over a bump and the wave on a slope. PLM's rows have an error ceiling on each of
-// those too, and donor cell's on the shear wave alone. The solutions over a bed
-// that is not flat run along x, so each line is also run over a bump along y, where it must give
-// the bits of the same run along x (`same_over_a_bump_along_y`). This is the test that runs
-// the lines of `combinations_listed`, which `every_entry_of_combinations_is_run_against_its_row`
-// counts on. Method: build the fourteen names from the plan's components, apart from
-// `combinations_listed` and the table; find each once among the listed lines, which hold no other;
-// and run the checks of every line's row through `run_against_its_row`, `LINES_PER_THREAD` lines to
-// a thread, at the ν = 0.45 of `reference::thresholds::COURANT_NUMBER`, below every row's limit.
+// those too, and donor cell's on the shear wave alone. The solutions over a bed that is not flat
+// run along x, so each line is also run over a bump along y, where it must give the bits of the
+// same run along x (`same_over_a_bump_along_y`). This is the test that runs the lines of
+// `combinations_listed`, which `every_entry_of_combinations_is_run_against_its_row` counts on.
+// Method: build the fourteen names from the plan's components, apart from `combinations_listed` and
+// the table; find each once among the listed lines, which hold no other; and run the checks of
+// every line's row through `run_against_its_row`, `LINES_PER_THREAD` lines to a thread, at the
+// ν = 0.45 of `reference::thresholds::COURANT_NUMBER`, below every row's limit.
 #[test]
 fn every_shallow_water_combination_passes_the_checks_of_its_row() {
     let entries = combinations_listed();
@@ -891,11 +893,12 @@ fn emptied(axis: Axis) -> Solver<Averages<ShallowWaterDonorCellLlf>> {
 
 // Goal: a depth that is not positive is refused with an error that names its block, cell and
 // variable, and nothing raises the depth: in the initial conditions, 0 and a negative one, and at
-// the start of a step, along x and y, which leaves the solver as it was. Method: still water with
-// that depth in its third cell; and a column of water of depth 1 between cells of depth 0.001 at
-// ν = 1. At each of its two faces the bound on the fan, about 5.3, is 1.7 times the largest c, from
-// which the step is taken, so LLF takes about 1.7 out of the column's depth of 1. The step has one
-// stage, so no stage converts what it leaves, and the second step reads it.
+// the start of a step, along x and y, which leaves the solver as it was (no tier: a refusal, not a
+// result of the scheme). Method: still water with that depth in its third cell; and a column of
+// water of depth 1 between cells of depth 0.001 at ν = 1. At each of its two faces the bound on the
+// fan, about 5.3, is 1.7 times the largest c, from which the step is taken, so LLF takes about 1.7
+// out of the column's depth of 1. The step has one stage, so no stage converts what it leaves, and
+// the second step reads it.
 #[test]
 fn a_depth_that_is_not_positive_is_refused_naming_its_cell() {
     for (depth, shown) in [(0.0, "0"), (-0.5, "-0.5")] {
@@ -936,10 +939,10 @@ fn step_over_a_raised_bed(axis: Axis, raised: f64) -> Solver<Averages<ShallowWat
 
 // Goal: a step of the bed that rises above the water's surface stops the run, in every build, at
 // the row's assertion of the Riemann solver's flag: no maximum with 0 dries the face silently (the
-// M3 plan, Numerics). Method: water of depth ½ next to a bed that is 0.75 higher, so that h* is −¼
-// on the lower side of the third cell's low face. The message is matched from the sweep to the
-// cause, so that an unrelated panic does not pass: the face's bounds and flux are finite, so it is
-// another check that failed.
+// M3 plan, Numerics) (no tier: a stop, not a result of the scheme). Method: water of depth ½ next
+// to a bed that is 0.75 higher, so that h* is −¼ on the lower side of the third cell's low face.
+// The message is matched from the sweep to the cause, so that an unrelated panic does not pass: the
+// face's bounds and flux are finite, so it is another check that failed.
 #[test]
 #[should_panic(
     expected = "a face failed the Riemann solver's checks in the AlongX sweep, row RowPosition { \
@@ -953,7 +956,7 @@ fn a_bed_step_that_reaches_the_surface_stops_the_run() {
 
 // Goal: the same where the bed rises exactly to the surface, h* = 0, whose root would pass, and in
 // a sweep along y, where the row of faces below the third cell gives the cell's place: it is at
-// j = 3, behind donor cell's one ghost row.
+// j = 3, behind donor cell's one ghost row (no tier: a stop, not a result of the scheme).
 #[test]
 #[should_panic(
     expected = "a face failed the Riemann solver's checks in the AlongY sweep, row RowPosition { \
@@ -965,7 +968,8 @@ fn a_bed_step_that_just_reaches_the_surface_stops_the_run_along_y() {
     unreachable!("the step must panic, not reach {solver:?}");
 }
 
-// Goal: the positive space of the two tests above: a bed step that stays under the surface runs.
+// Goal: the positive space of the two tests above: a bed step that stays under the surface runs (no
+// tier: a stop that must not come, not a result of the scheme).
 #[test]
 fn a_bed_step_under_the_surface_runs() {
     for axis in [Axis::AlongX, Axis::AlongY] {
@@ -977,7 +981,8 @@ fn a_bed_step_under_the_surface_runs() {
 
 // Goal: init refuses an active z axis for shallow water, whose z is the vertical, as a
 // configuration error that names the key, the system and the keys that may be active, before the
-// system's face frame panics on it. x and y are accepted. Method: still water along each axis.
+// system's face frame panics on it. x and y are accepted (no tier: a refusal, not a result of the
+// scheme). Method: still water along each axis.
 #[test]
 fn an_active_z_axis_is_refused_naming_its_key() {
     let water = || still_water([1.0; 4], [0.0; 4]);
@@ -1013,11 +1018,11 @@ fn overflow_message<C: Combination<System = ShallowWater>>(axis: Axis) -> String
     message.clone()
 }
 
-// Goal: an admissible state with finite bounds on its waves, whose physical flux overflows an
-// `f64` as computed, stops the run in every build at the row's assertion, with a message that names
-// the cell and that the flux is not finite, for hydrostatic LLF and HLLE along x and y. Method: the
-// square of the third cell's depth overflows, though ½gh² itself would fit, at 5e159. The first
-// face that reads it is its low face.
+// Goal: an admissible state with finite bounds on its waves, whose physical flux overflows an `f64`
+// as computed, stops the run in every build at the row's assertion, with a message that names the
+// cell and that the flux is not finite, for hydrostatic LLF and HLLE along x and y (no tier: a
+// stop, not a result of the scheme). Method: the square of the third cell's depth overflows, though
+// ½gh² itself would fit, at 5e159. The first face that reads it is its low face.
 #[test]
 fn a_flux_too_large_for_an_f64_names_the_cell_and_the_cause() {
     let sweeps = [

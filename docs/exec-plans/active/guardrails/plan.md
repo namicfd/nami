@@ -174,7 +174,7 @@ the mechanisms that `m0-advection` built, and change the rule on magic tolerance
 
 Every reference test names its tier (ADR-0007). Add a tidy rule that requires the tier in the
 goal comment of each test under a `tests/` directory of `crates/reference`, and fix the tests
-that exist by then.
+that exist by then. The rule also reads `crates/solver/tests/*_reference.rs` (#1305).
 
 ### test-tolerance
 

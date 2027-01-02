@@ -540,17 +540,17 @@ fn combinations_listed() -> [Listed; 21] {
     entries
 }
 
-// Goal: every entry of `solver::problem::COMBINATIONS` is run against its row by exactly one of
-// the four reference test files, so that a new combination of the solver cannot go unverified
-// (ADR-0042, point 1): an entry that no file runs fails, and so do one that two run and a
-// listed type that is not an entry. This file's entries are the lines of
-// `combinations_listed`, each with a row in the table, and
-// `every_burgers_combination_passes_the_checks_of_its_row` runs every line against its row, so
-// this test does not run them again (module doc). A row may wait for its combination, since a
-// reference lands first. Method: give each entry its one test file of `RUNNERS`, by the
-// system's name that starts it; find each of this file's entries once among the type names of
-// `combinations_listed`, and the others' never; find each listed type among the entries; and
-// look each listed name up in `reference::combinations`.
+// Goal: every entry of `solver::problem::COMBINATIONS` is run against its row by exactly one of the
+// four reference test files, so that a new combination of the solver cannot go unverified
+// (ADR-0042, point 1) (no tier: it checks the lists, not a result of the scheme): an entry that no
+// file runs fails, and so do one that two run and a listed type that is not an entry. This file's
+// entries are the lines of `combinations_listed`, each with a row in the table, and
+// `every_burgers_combination_passes_the_checks_of_its_row` runs every line against its row, so this
+// test does not run them again (module doc). A row may wait for its combination, since a reference
+// lands first. Method: give each entry its one test file of `RUNNERS`, by the system's name that
+// starts it; find each of this file's entries once among the type names of `combinations_listed`,
+// and the others' never; find each listed type among the entries; and look each listed name up in
+// `reference::combinations`.
 #[test]
 fn every_entry_of_combinations_is_run_against_its_row() {
     let system = type_name_of::<Burgers>();
@@ -653,19 +653,20 @@ fn m1_names() -> Vec<CombinationName<'static>> {
 
 // Goal: every combination that M1 adds for Burgers' equation is a combination of the solver,
 // declares the Courant limit of its row, and passes every check that its row in
-// `reference::combinations` selects, run on the real `Solver` (the M1 plan, `m1-combinations`).
+// `reference::combinations` selects, run on the real `Solver` (the M1 plan, `m1-combinations`)
+// (invariants tier, symmetry tier, determinism tier, convergence tier and exact-solution tier).
 // Unlike `every_entry_of_combinations_is_run_against_its_row`, which lets a row wait for its
-// combination, this fails if one of M1's is missing. Each donor-cell row claims order 1,
-// monotone and TVD, so the entropy check runs too; each PLM row claims order 2 and TVD, not
-// monotone; every row is periodic, so its translation invariance runs, on the negated smooth
-// data too; and every row runs the checks against the exact solution: moved correctly, the
-// shock position, the transonic rarefaction, and the order and error ceiling on the smooth
-// profile. This is the test that runs the lines of `combinations_listed`, which
+// combination, this fails if one of M1's is missing. Each donor-cell row claims order 1, monotone
+// and TVD, so the entropy check runs too; each PLM row claims order 2 and TVD, not monotone; every
+// row is periodic, so its translation invariance runs, on the negated smooth data too; and every
+// row runs the checks against the exact solution: moved correctly, the shock position, the
+// transonic rarefaction, and the order and error ceiling on the smooth profile. This is the test
+// that runs the lines of `combinations_listed`, which
 // `every_entry_of_combinations_is_run_against_its_row` counts on. Method: build the twenty-one
-// names from the plan's components, apart from `combinations_listed` and the table; find each
-// once among the listed lines, which hold no other; and run the checks of every line's row
-// through `run_against_its_row`, `LINES_PER_THREAD` lines to a thread, at the Burgers runs'
-// ν = 3/10 of `reference::thresholds::BURGERS_COURANT_NUMBER`, below every row's limit.
+// names from the plan's components, apart from `combinations_listed` and the table; find each once
+// among the listed lines, which hold no other; and run the checks of every line's row through
+// `run_against_its_row`, `LINES_PER_THREAD` lines to a thread, at the Burgers runs' ν = 3/10 of
+// `reference::thresholds::BURGERS_COURANT_NUMBER`, below every row's limit.
 #[test]
 fn every_burgers_combination_passes_the_checks_of_its_row() {
     let entries = combinations_listed();
@@ -750,9 +751,10 @@ fn overflow_message<C: Combination<System = Burgers>>(axis: Axis) -> String {
 
 // Goal: a state whose physical flux is too large for an `f64` stops the run in every build at the
 // row's assertion, with a message that names the cell and this cause, for LLF, HLLE and the exact
-// solver along each axis. Method: the third cell holds 1e200, whose square overflows. The first
-// face that reads it is its low face, a rarefaction from 1 to 1e200, where Godunov's flux is ½: the
-// exact solver stops there too, since it reads the fluxes of both sides.
+// solver along each axis (no tier: a stop, not a result of the scheme). Method: the third cell
+// holds 1e200, whose square overflows. The first face that reads it is its low face, a rarefaction
+// from 1 to 1e200, where Godunov's flux is ½: the exact solver stops there too, since it reads the
+// fluxes of both sides.
 #[test]
 fn a_flux_too_large_for_an_f64_names_the_cell_and_the_cause() {
     let sweeps = [

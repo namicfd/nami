@@ -1,0 +1,26 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> crates/solver/tests/example_reference.rs <==
+//! Reference tests of the solver.
+
+// Goal: small integers add exactly (exact-solution tier). Method: compare with the literal sum.
+#[test]
+fn addition_is_exact() {
+    assert_eq!(1 + 1, 2, "small integers add exactly");
+}
+
+// Goal: an empty list is refused (no tier: a refusal, not a result). Method: take its first.
+#[test]
+fn an_empty_list_has_no_first() {
+    assert_eq!([0_u32; 0].first(), None, "an empty list has no first entry");
+}
+==> crates/solver/tests/example.rs <==
+//! Another test of the solver, which needs no tier.
+
+// Goal: small integers add exactly. Method: compare with the literal sum.
+#[test]
+fn addition_is_exact() {
+    assert_eq!(1 + 1, 2, "small integers add exactly");
+}
