@@ -1,0 +1,262 @@
+{
+  "tasks": [
+    {
+      "id": "m5-mhd-system",
+      "title": "kernels::mhd: ideal MHD with the gamma law behind the frozen traits, the trait for the normal magnetic field, and the wave speeds of Bouchut, Klingenberg and Waagan",
+      "depends_on": [],
+      "owner_paths": [
+        "crates/kernels/src/mhd.rs",
+        "crates/kernels/src/mhd",
+        "crates/kernels/src/lib.rs",
+        "crates/kernels/tests/equation_systems.rs",
+        "docs/design/0036-numerics.md",
+        "docs/design/20261225-0807-equation-system-interface.md"
+      ],
+      "acceptance": [
+        "kernels::mhd::tests::the_conversions_round_trip_on_dyadic_states",
+        "kernels::mhd::tests::the_energies_are_the_same_for_every_permutation_of_the_axes",
+        "kernels::mhd::tests::the_flux_matches_hand_computed_values_along_every_normal",
+        "kernels::mhd::tests::the_fast_speed_matches_its_limits",
+        "kernels::mhd::tests::the_normal_field_is_the_faces_on_both_sides",
+        "kernels::mhd::tests::the_bounds_are_mirror_symmetric_bitwise",
+        "kernels::mhd::tests::the_bounds_hold_both_states_ranges",
+        "kernels::mhd::tests::the_bounds_hold_exact_fast_shocks",
+        "kernels::equation_systems::mhd_passes_the_checks_of_the_interface"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-hlld",
+      "title": "kernels::mhd::hlld: the HLLD Riemann solver, and the wrapper that gives the physical flux bit for bit between equal states",
+      "depends_on": ["m5-mhd-system"],
+      "owner_paths": [
+        "crates/kernels/src/mhd.rs",
+        "crates/kernels/src/mhd"
+      ],
+      "acceptance": [
+        "kernels::mhd::hlld::tests::the_flux_takes_each_region_of_the_fan",
+        "kernels::mhd::hlld::tests::an_isolated_contact_gets_the_exact_flux",
+        "kernels::mhd::hlld::tests::an_isolated_rotational_discontinuity_gets_the_exact_flux",
+        "kernels::mhd::hlld::tests::the_flux_is_mirror_symmetric_bitwise",
+        "kernels::mhd::hlld::tests::a_degenerate_star_state_keeps_its_transverse_values",
+        "kernels::mhd::hlld::tests::a_vanishing_normal_field_gives_a_finite_flux",
+        "kernels::mhd::hlld::tests::a_middle_speed_outside_the_fan_clears_the_flag",
+        "kernels::mhd::exact_at_rest::tests::equal_states_give_the_bits_of_the_physical_flux",
+        "kernels::mhd::exact_at_rest::tests::other_states_give_the_bits_of_the_inner_solver"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-corner-field",
+      "title": "kernels::constrained_transport: the row kernels of the upwind edge electric field, the face update and the mean of the faces, with the ADR that allows their data access",
+      "depends_on": ["m5-mhd-system"],
+      "owner_paths": [
+        "crates/kernels/src/constrained_transport.rs",
+        "crates/kernels/src/lib.rs",
+        "docs/design/0003-kernel-data-access.md",
+        "docs/design/0043-data-layout-and-kernel-shape.md",
+        "docs/design/YYYYMMDD-HHMM-constrained-transport.md"
+      ],
+      "acceptance": [
+        "kernels::constrained_transport::tests::the_edge_field_matches_gardiner_and_stones_formula_by_hand",
+        "kernels::constrained_transport::tests::data_uniform_along_either_axis_give_the_1d_flux_bitwise",
+        "kernels::constrained_transport::tests::the_edge_field_is_mirror_symmetric_bitwise",
+        "kernels::constrained_transport::tests::a_mass_flux_of_zero_takes_the_mean_of_both_sides",
+        "kernels::constrained_transport::tests::the_face_update_keeps_the_divergence_of_every_cell"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-face-ghosts",
+      "title": "mesh::ghost: layers of a face component, with the row of the block's upper face, for the exchange and both boundary fills",
+      "depends_on": [],
+      "owner_paths": [
+        "crates/mesh/src/ghost.rs",
+        "crates/mesh/src/ghost"
+      ],
+      "acceptance": [
+        "mesh::ghost::tests::a_face_component_in_blocks_has_the_ghosts_of_one_block",
+        "mesh::ghost::tests::a_face_layer_holds_the_row_of_the_upper_face",
+        "mesh::ghost::tests::a_face_layer_along_its_own_axis_is_refused",
+        "mesh::ghost::tests::the_fills_of_a_face_component_reach_the_upper_face",
+        "mesh::ghost::tests::outflow_leaves_the_upper_face_itself_alone"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-reference-exact",
+      "title": "reference::mhd: the Ryu-Jones test 2a held to its jump conditions and its published table, the Alfven wave of finite amplitude and the seven linear waves, with their cell averages",
+      "depends_on": [],
+      "owner_paths": [
+        "crates/reference/src/lib.rs",
+        "crates/reference/src/mhd.rs",
+        "crates/reference/src/mhd",
+        "crates/reference/src/thresholds.rs"
+      ],
+      "acceptance": [
+        "reference::mhd::tests::every_jump_of_test_2a_satisfies_the_jump_conditions",
+        "reference::mhd::tests::the_states_of_test_2a_round_to_the_published_table",
+        "reference::mhd::tests::the_averages_of_test_2a_conserve_every_total",
+        "reference::mhd::tests::the_finite_alfven_wave_satisfies_the_balance_laws",
+        "reference::mhd::tests::every_linear_wave_is_an_eigenvector_of_the_flux_jacobian",
+        "reference::mhd::tests::the_wave_averages_are_the_translated_profile"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-reference-contract",
+      "title": "MHD's 1D contract in reference and the checks on it, with test 2a moved correctly and its fast shocks in place",
+      "depends_on": ["m5-reference-exact", "m4-shallow-combinations"],
+      "owner_paths": [
+        "crates/reference/src/lib.rs",
+        "crates/reference/src/contract.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/combinations.rs",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/mhd.rs",
+        "crates/reference/src/mhd",
+        "crates/reference/src/multi_axis.rs",
+        "crates/reference/src/multi_axis",
+        "docs/design/0042-verification-strategy.md"
+      ],
+      "acceptance": [
+        "reference::mhd::tests::rusanov_mhd_passes_every_generic_check_of_its_properties",
+        "reference::mhd::tests::a_flux_without_magnetic_tension_fails_test_2a",
+        "reference::mhd::tests::a_wave_speed_without_the_field_fails_the_bound",
+        "reference::mhd::tests::a_mirror_that_leaves_the_normal_field_alone_fails",
+        "reference::mhd::tests::a_problem_with_a_varying_normal_field_is_refused",
+        "reference::mhd::tests::a_scheme_that_ignores_the_face_frame_fails_the_rotation_check",
+        "reference::mhd::tests::a_no_op_fails_every_moved_correctly_check"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-reference-rows",
+      "title": "The MHD rows of reference's table with their Courant limits, and the observed orders and error ceilings on the finite Alfven wave and the linear waves",
+      "depends_on": ["m5-reference-contract"],
+      "owner_paths": [
+        "crates/reference/src/lib.rs",
+        "crates/reference/src/contract.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/combinations.rs",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/mhd.rs",
+        "crates/reference/src/mhd",
+        "crates/reference/src/multi_axis.rs",
+        "crates/reference/src/multi_axis"
+      ],
+      "acceptance": [
+        "reference::combinations::tests::every_m5_component_has_a_row",
+        "reference::combinations::tests::the_mhd_courant_limits_match_their_derivations",
+        "reference::mhd::tests::every_mhd_row_holds_on_its_control",
+        "reference::mhd::tests::twice_the_dissipation_fails_each_order_one_ceiling",
+        "reference::thresholds::tests::the_mhd_measured_ceilings_match_their_controls"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-reference-box",
+      "title": "MHD in reference::multi_axis: the contract with face averages, the bound on the divergence, the bitwise checks, the magnetised vortex, the field loop and the Alfven wave in 3D",
+      "depends_on": ["m5-reference-rows"],
+      "owner_paths": [
+        "crates/reference/src/lib.rs",
+        "crates/reference/src/contract.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/combinations.rs",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/mhd.rs",
+        "crates/reference/src/mhd",
+        "crates/reference/src/multi_axis.rs",
+        "crates/reference/src/multi_axis",
+        "docs/design/0007-numerical-references.md",
+        "docs/design/0042-verification-strategy.md"
+      ],
+      "acceptance": [
+        "reference::multi_axis::tests::every_mhd_row_passes_every_check_of_a_box",
+        "reference::multi_axis::tests::the_magnetised_vortex_satisfies_the_balance_laws",
+        "reference::multi_axis::tests::the_mean_of_the_faces_as_edge_field_fails_the_embedding",
+        "reference::multi_axis::tests::a_flux_that_is_only_nearly_consistent_fails_the_embedding",
+        "reference::multi_axis::tests::faces_updated_by_the_cells_fluxes_fail_the_divergence",
+        "reference::multi_axis::tests::an_edge_field_of_the_wrong_sign_fails_the_magnetised_vortex",
+        "reference::multi_axis::tests::cells_that_are_not_the_mean_of_their_faces_fail",
+        "reference::thresholds::tests::the_divergence_bound_matches_its_derivation"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-mhd-1d",
+      "title": "MHD in the solver along one axis: every combination run against its row and stepped without allocating, and the refusal of a normal field that varies",
+      "depends_on": ["m4-example", "m5-hlld", "m5-reference-rows"],
+      "owner_paths": ["crates/solver"],
+      "acceptance": [
+        "solver::mhd_reference::every_mhd_combination_passes_the_checks_of_its_row",
+        "solver::mhd_reference::a_normal_field_that_varies_is_refused_naming_its_cell",
+        "solver::no_alloc_after_init::every_mhd_combination_steps_without_allocating"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-ct-one-block",
+      "title": "Constrained transport in the solver along two and three axes on one block: the face and edge pools, the stage, and the initial field with its divergence checked",
+      "depends_on": ["m5-mhd-1d", "m5-corner-field", "m5-face-ghosts", "m5-reference-box"],
+      "owner_paths": [
+        "crates/solver",
+        "docs/ARCHITECTURE.md"
+      ],
+      "acceptance": [
+        "solver::mhd_multi_axis_reference::every_mhd_combination_passes_the_checks_of_its_row",
+        "solver::mhd_multi_axis_reference::an_initial_field_with_a_divergence_is_refused_naming_its_cell",
+        "solver::mhd_multi_axis_reference::a_field_from_a_potential_is_accepted",
+        "solver::mhd_multi_axis_reference::several_blocks_and_checkpoints_are_refused",
+        "solver::no_alloc_after_init::constrained_transport_steps_without_allocating"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-ct-blocks",
+      "title": "Face fields on many blocks and threads, with the bits of one block",
+      "depends_on": ["m5-ct-one-block"],
+      "owner_paths": ["crates/solver"],
+      "acceptance": [
+        "solver::decomposition::mhd_on_any_blocks_gives_the_bits_of_one_block",
+        "solver::decomposition::mhd_on_one_two_and_three_threads_gives_the_same_outputs",
+        "solver::decomposition::a_face_that_two_blocks_share_has_the_same_bits_in_both",
+        "solver::no_alloc_after_init::no_thread_allocates_with_face_fields"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-ct-restart",
+      "title": "Face fields in checkpoints, restart and outputs, and the largest divergence in the scalars file",
+      "depends_on": ["m5-ct-blocks"],
+      "owner_paths": ["crates/solver"],
+      "acceptance": [
+        "solver::restart::an_mhd_restart_continues_bit_for_bit",
+        "solver::restart::a_checkpoint_without_its_faces_is_refused",
+        "solver::restart::a_cell_that_is_not_the_mean_of_its_faces_is_refused",
+        "solver::outputs::the_scalars_hold_the_largest_divergence"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m5-mhd-example",
+      "title": "The example mhd (shock tubes, the magnetised vortex, the field loop and the Alfven wave in 3D), and the determinism hash's canonical problems for MHD",
+      "depends_on": ["m5-ct-restart"],
+      "owner_paths": [
+        "crates/solver",
+        "xtask/src/determinism.rs",
+        "BUILD.bazel"
+      ],
+      "acceptance": [
+        "solver::mhd_example::the_vortex_meets_its_rows_error_ceiling_on_many_blocks",
+        "solver::mhd_example::the_wave_along_three_axes_moves_correctly_on_several_threads",
+        "xtask::determinism::tests::the_canonical_set_covers_mhd_in_one_two_and_three_dimensions",
+        "xtask::determinism::tests::the_canonical_set_covers_every_mhd_component"
+      ],
+      "passes": false
+    }
+  ]
+}
