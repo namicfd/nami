@@ -35,6 +35,7 @@ use super::{
 };
 use crate::burgers::exact::{FOOT_ITERATIONS, Point, Smooth, foot};
 use crate::checks::euler::square_root;
+use crate::checks::hydrostatic::{HydrostaticRusanov, SourceIgnoresFrame};
 use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
 use crate::checks::shallow_water::SteppedShallowWater;
@@ -395,6 +396,27 @@ fn the_exact_flux_over_a_dry_bed_is_that_of_the_side_that_reaches_the_face() {
             assert_eq!(sum.to_bits(), 0.0_f64.to_bits(), "the flux of variable {part} is negated");
         }
     }
+}
+
+// Goal: a scheme whose bed source is wrong along y alone fails rotation, and nothing else sees it
+// (symmetry tier; ADR-0042, point 4). Method: the control that gives the source to the momentum
+// along x on every axis, against every check of a donor-cell row, those against the exact solutions
+// included. The line names the flow over a bump, along y: every one of [`cases`] has a flat bed,
+// over which the source is 0, so the control passes rotation on them.
+#[test]
+fn a_bed_source_that_ignores_the_axis_fails_rotation_alone() {
+    type Control = HydrostaticRusanov<SourceIgnoresFrame>;
+    let report = run_shallow_water_checks::<Control>(&checks(&DONOR_CELL), &cases());
+    assert_eq!(&*report.failed_checks(), [Check::Rotation], "rotation alone:\n{report}");
+    let line = report.to_string();
+    let run = "ERROR rotation: steady flow over a bump, N = 64, along y: differs";
+    assert!(line.starts_with(run), "the line names the run: {line}");
+    let exact = check_shallow_water_exact::<Control>(&DONOR_CELL);
+    let smooth = check_shallow_water_smooth::<Control>(&DONOR_CELL, RiemannSolver::Llf);
+    let over_a_bed = check_shallow_water_bed::<Control>(&DONOR_CELL, RiemannSolver::Llf);
+    let others: Vec<String> =
+        exact.iter().chain(&smooth).chain(&over_a_bed).map(ToString::to_string).collect();
+    assert!(others.is_empty(), "the checks along x pass it:\n{}", others.join("\n"));
 }
 
 /// The averages at the end time of `run` of the control `S`, one row per variable.

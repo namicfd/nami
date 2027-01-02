@@ -31,7 +31,7 @@
 //!   bitwise (`symmetry`). Advection's mirror image reverses the speed; Burgers' negates the data,
 //!   since −u(1 − x, t) solves Burgers' equation when u(x, t) does; Euler's and shallow water's
 //!   negate the normal momentum alone. Shallow water rotates between x and y only, since z is its
-//!   vertical.
+//!   vertical, and also over a bed that is not flat (`shallow_water`).
 //!
 //! Each check that several systems share is written once for them, over the crate-private contract
 //! traits (`contracts`, `steps`), but for the wave-speed bound, of which advection has its own.
@@ -277,8 +277,11 @@ impl fmt::Display for Check {
 /// A failed check: which check, and what it saw. Its `Display` is the one `ERROR` line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
-    /// The check that failed. A value that is not finite fails [`Check::Finite`] whichever check
-    /// ran, and an Euler or shallow water state that is not admissible [`Check::Admissible`].
+    /// The check that failed. An average that is not finite fails [`Check::Finite`] whichever
+    /// check ran, and an Euler or shallow water state that is not admissible
+    /// [`Check::Admissible`]. A wave-speed bound that is not finite fails [`Check::Finite`]
+    /// too, in every check but the total variation of an advection scheme, which does not read
+    /// the bound.
     pub check: Check,
     /// The run and the values that failed it, on one line.
     pub message: String,
@@ -483,8 +486,9 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
 ///
 /// # Errors
 ///
-/// The [`Failure`] of the first run that fails the check, or [`Check::Finite`] if a run
-/// produced a value that is not finite.
+/// The [`Failure`] of the first run that fails the check, or [`Check::Finite`] if a run produced
+/// an average that is not finite, or a wave-speed bound that is not and that the check reads
+/// ([`Failure::check`]).
 pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure> {
     run_check_sharing::<S>(check, cases, &mut Shared::new(cases, 2))
 }
@@ -622,7 +626,8 @@ fn run_euler_check_sharing<S: EulerScheme>(
 /// Runs `check` on the shallow water scheme type `S` for every case and resolution, stopping at
 /// its first failure.
 ///
-/// [`Check::LakeAtRest`] sets up its own runs and does not read `cases`.
+/// [`Check::LakeAtRest`] sets up its own runs and does not read `cases`. [`Check::Rotation`] runs
+/// `cases` and a flow over a bump of its own.
 ///
 /// # Panics
 ///
@@ -652,12 +657,12 @@ fn run_shallow_water_check_sharing<S: ShallowWaterScheme>(
         Check::Admissible => shallow_water::admissible::<S>(cases, shared),
         Check::Conservation { method } => shallow_water::conservation::<S>(cases, method, shared),
         Check::LakeAtRest { method } => lake::at_rest::<S>(method),
+        Check::Rotation => shallow_water::rotation::<S>(cases, shared),
         Check::StepRule => steps::step_rule::<SteppedShallowWater<S>>(cases, shared),
         Check::WaveSpeedBound => steps::wave_speed_bound::<SteppedShallowWater<S>>(cases, shared),
         Check::Finite
         | Check::Determinism
         | Check::MirrorSymmetry
-        | Check::Rotation
         | Check::TranslationInvariance => {
             run_shared::<SteppedShallowWater<S>>(check, cases, shared)
         }

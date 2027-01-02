@@ -9,7 +9,8 @@
 //!
 //! The rows of a run are kept in the global frame, as the scheme reports them, and the states are
 //! read in the face frame of the problem's axis ([`ShallowWaterVariable::in_frame`]). The lake at
-//! rest, which the property `well_balanced` selects, is in `super::lake`.
+//! rest, which the property `well_balanced` selects, is in `super::lake`. Rotation is the check
+//! that every system shares, on one more case, over a bed that is not flat ([`rotation`]).
 
 use base::index::CellCount;
 
@@ -17,12 +18,17 @@ use super::contracts::{Contract, OneAxis, Reading, Total, Variable, far_cells_of
 use super::euler::square_root;
 use super::steps::{Course, STEP_LIMIT, Stepwise, Stride, drive_through};
 use super::symmetry::Mirror;
-use super::{Case, Check, Failure, Shared, each_run, finished, invariants};
+use super::{Case, Check, Failure, Shared, each_run, finished, invariants, symmetry};
 use crate::contract::{
     Axis, Boundary, Courant, InitialAverages, Method, ShallowWaterInitial, ShallowWaterProblem,
     ShallowWaterScheme, ShallowWaterVariable, System, largest_magnitude, shallow_water_row,
 };
+use crate::shallow_water::smooth::{SmoothRun, SmoothWave};
 use crate::thresholds::{COURANT_NUMBER, SHALLOW_WATER_BED_ROUNDING, SHALLOW_WATER_SPEED_ROUNDING};
+
+/// The resolutions at which [`rotation`] runs the flow over a bump, the coarser two that it is
+/// published at. A case needs two, and a comparison of bits needs no finer grid.
+const BUMP_RESOLUTIONS: [u32; 2] = [64, 128];
 
 /// Every average that a run of the case produces, at its start and after each step, has h > 0.
 ///
@@ -95,6 +101,25 @@ pub(crate) fn bed_kept<C: Contract>(
             ),
         })
     })
+}
+
+/// The problem along y gives the averages and steps of the problem along x, bitwise, as
+/// `symmetry::rotation` holds every system, on `cases` and on the steady flow over a bump.
+///
+/// The check sets up the flow itself, as the lake at rest does its lakes: the published cases
+/// (`crate::shallow_water::cases`) have a flat bed, over which a source that is wrong along y alone
+/// may be 0, and no other check of a scheme with one axis runs it along y.
+pub(super) fn rotation<S: ShallowWaterScheme>(
+    cases: &[Case<ShallowWaterInitial>],
+    shared: &mut Shared,
+) -> Result<(), Failure> {
+    assert!(!cases.is_empty(), "the rotation check runs at least one case");
+    symmetry::rotation::<SteppedShallowWater<S>>(cases, shared)?;
+    let wave = SmoothWave::Steady;
+    let initials = BUMP_RESOLUTIONS.map(|cells| SmoothRun::new(wave, cells).initial());
+    assert!(!initials.iter().any(ShallowWaterInitial::is_flat), "the bump is not flat");
+    let over_a_bump = [Case::new(wave.label(), wave.end_time(), initials.into())];
+    symmetry::rotation::<SteppedShallowWater<S>>(&over_a_bump, &mut Shared::new(&over_a_bump, 1))
 }
 
 /// One cell's state in the face frame, admissible.
