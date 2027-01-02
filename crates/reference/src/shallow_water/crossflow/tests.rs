@@ -1,13 +1,14 @@
-//! The tests of `super`: the verdict at its bound, a sound control's errors, and the controls whose
+//! The tests of `super`: the verdict at its bound, a sound control, and the controls whose
 //! transverse momentum is wrong over a bed that is not flat, each against every check of a
 //! donor-cell row. `crate::shallow_water::tests` holds the flow's averages to a quadrature, and
 //! runs the check on the sound control of every row.
 
 use base::index::CellCount;
 
-use super::{Errors, LABEL, TRANSVERSE, errors, verdict};
+use super::{Distances, LABEL, TRANSVERSE, distances, verdict};
 use crate::checks::hydrostatic::{
     Flaw, HydrostaticRusanov, KeepsTransverse, KeepsTransverseAlongY, Sound, SourceAcrossAlongY,
+    StillAcross,
 };
 use crate::checks::run_shallow_water_checks;
 use crate::contract::{Boundary, Method, Properties, System};
@@ -53,34 +54,47 @@ fn fails_alone<F: Flaw>(start: &str) {
     assert!(line.starts_with(start), "the line names the check and the run: {line}");
 }
 
-// Goal: the error of hv may be 1.5 v times that of h, and no more. Method: errors that are exact,
-// 1 of h with ¾ of hv, and with the next number above; and no error at all, which a scheme that
+// Goal: hv may be ½ of v times the error of h from v h, and no more. Method: distances that are
+// exact, 1 of h with ¼ of hv, and with the next number above; and none at all, which a scheme that
 // changes nothing has.
 #[test]
-fn the_error_across_may_reach_its_bound() {
+fn the_momentum_across_may_reach_its_bound() {
     assert_eq!(TRANSVERSE.to_bits(), 0.5_f64.to_bits(), "v");
-    assert_eq!(verdict(64, Errors { depth: 1.0, transverse: 0.75 }), Ok(()), "at the bound");
-    assert_eq!(verdict(64, Errors { depth: 0.0, transverse: 0.0 }), Ok(()), "no error");
-    let above = Errors { depth: 1.0, transverse: 0.75_f64.next_up() };
+    assert_eq!(verdict(64, Distances { depth: 1.0, transverse: 0.25 }), Ok(()), "at the bound");
+    assert_eq!(verdict(64, Distances { depth: 0.0, transverse: 0.0 }), Ok(()), "no error");
+    let above = Distances { depth: 1.0, transverse: 0.25_f64.next_up() };
     let message = verdict(64, above).expect_err("above the bound");
     assert!(message.starts_with("crossflow over a bump, N = 64, t = 0.25, along x"), "{message}");
-    assert!(message.contains("above 7.500e-1"), "it says the bound: {message}");
+    assert!(message.contains("above 2.500e-1"), "it says the bound: {message}");
 }
 
-// Goal: a sound scheme keeps the transverse velocity uniform, as the module's doc derives, so the
-// bound of the check is that of the scheme's own error of h. Method: the control without a flaw.
-// Its hv is ½ of its h bit for bit, since a product with ½ is exact, and so is its error. It passes
-// every check of a donor-cell row, which the controls below fail.
+// Goal: a sound scheme keeps the transverse velocity uniform, as the module's doc derives. Method:
+// the control without a flaw. Its hv is ½ of its h bit for bit, since a product with ½ is exact,
+// while its h errs. It passes every check of a donor-cell row, which the controls below fail.
 #[test]
-fn a_sound_scheme_errs_across_by_v_times_its_error_of_the_depth() {
+fn a_sound_scheme_keeps_the_transverse_velocity_uniform() {
     for count in RESOLUTIONS {
-        let Errors { depth, transverse } =
-            errors::<HydrostaticRusanov<Sound>>(CellCount::new(count))
+        let Distances { depth, transverse } =
+            distances::<HydrostaticRusanov<Sound>>(CellCount::new(count))
                 .expect("the control runs to the end");
         assert!(depth > 0.0, "N = {count}: donor cell smears the flow");
-        assert_eq!(transverse.to_bits(), (TRANSVERSE * depth).to_bits(), "N = {count}");
+        assert_eq!(transverse.to_bits(), 0.0_f64.to_bits(), "N = {count}: hv is v h");
     }
     assert!(lines_of::<Sound>().is_empty(), "the sound control passes every check");
+}
+
+/// Asserts that the control with the flaw `F` fails the transverse momentum alone, and that at
+/// every N its hv is at least `least` times v times its error of h from v h.
+fn fails_across_alone<F: Flaw>(least: f64) {
+    assert!(least > 0.5, "the check allows half of v times the error of h, not {least}");
+    fails_alone::<F>(&format!("ERROR transverse-momentum: {LABEL}, N = 64"));
+    for count in RESOLUTIONS {
+        let Distances { depth, transverse } =
+            distances::<HydrostaticRusanov<F>>(CellCount::new(count))
+                .expect("the control runs to the end");
+        let share = transverse / (TRANSVERSE * depth);
+        assert!(share >= least, "N = {count}: {share} of v times the error of h");
+    }
 }
 
 // Goal: a transverse momentum that gains the bed's source times v along y alone is caught. Method:
@@ -93,18 +107,20 @@ fn a_source_across_the_bed_along_y_fails_rotation_on_the_crossflow() {
 
 // Goal: a hydrostatic reconstruction that lowers h at a face and keeps hv is caught, although it is
 // the same along x and y and converges at order 1. Method: that control against every check of a
-// donor-cell row. The transverse momentum alone fails it, and its error there is between 4 and 4.2
-// times v times that of h at every N, where the check allows 1.5.
+// donor-cell row. The transverse momentum alone fails it: at every N its hv is more than 3 times v
+// times its error of h from v h, where the check allows half of that error.
 #[test]
 fn a_reconstruction_that_keeps_the_transverse_momentum_fails_the_crossflow_alone() {
-    fails_alone::<KeepsTransverse>(&format!("ERROR transverse-momentum: {LABEL}, N = 64"));
-    for count in RESOLUTIONS {
-        let Errors { depth, transverse } =
-            errors::<HydrostaticRusanov<KeepsTransverse>>(CellCount::new(count))
-                .expect("the control runs to the end");
-        let ratio = transverse / (TRANSVERSE * depth);
-        assert!((4.0..4.2).contains(&ratio), "N = {count}: {ratio} times v times that of h");
-    }
+    fails_across_alone::<KeepsTransverse>(3.0);
+}
+
+// Goal: a scheme that leaves hv as it is where the bed is not flat is caught, although hv then has
+// no error at all on this steady flow. Method: that control against every check of a donor-cell
+// row. The transverse momentum alone fails it: h moves and hv does not, so hv is as far from v h
+// as v times the error of h, where the check allows half of that.
+#[test]
+fn a_transverse_momentum_that_stands_still_over_the_bed_fails_the_crossflow_alone() {
+    fails_across_alone::<StillAcross>(0.999);
 }
 
 // Goal: the same reconstruction along y alone is caught too. Method: that control against every

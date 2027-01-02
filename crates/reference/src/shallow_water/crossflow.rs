@@ -10,17 +10,19 @@
 //!
 //! **The bound of the check is derived.** Where v is the same on both sides of a face, the flux of
 //! hv of LLF, HLLE and HLLC is v times their flux of h. So a scheme that takes v to its faces keeps
-//! a uniform v uniform in exact arithmetic: hv stays v times the scheme's own h, and the L1 error
-//! of hv is v times that of h. The check allows `crate::thresholds::ERROR_CEILING_FACTOR` times as
-//! much, at every N of [`RESOLUTIONS`].
+//! a uniform v uniform in exact arithmetic: hv stays v times the scheme's own h, whatever the error
+//! of that h. The check allows the L1 distance between the two
+//! `crate::thresholds::ERROR_CEILING_FACTOR` − 1 = ½ of v times the L1 error of h, at every N of
+//! [`RESOLUTIONS`]. So the L1 error of hv is at most that factor times v times that of h, to which
+//! it is equal for a sound scheme.
 //!
-//! The order does not see every such error. Donor cell whose hydrostatic reconstruction lowers h at
-//! a face, but not hv with it, still converges at order 1, and its L1 error of hv is four times v
-//! times that of h. A scheme of order 1 has no ceiling on the steady flow.
+//! The order does not see every such error. Donor cell with LLF whose hydrostatic reconstruction
+//! lowers h at a face, but not hv with it, still converges at order 1, and so does one that leaves
+//! hv as it is where the bed is not flat. A scheme of order 1 has no ceiling on the steady flow.
 //!
-//! Two limits. An error that adds less than half of v times the error of h to that of hv passes,
-//! and so does one along y alone, which rotation catches on this same flow (`crate::checks`). And a
-//! scheme that kept h to round-off would need a bound on the round-off of hv. None here does.
+//! Two limits. An error that moves hv less than the bound from v h passes, and so does one along y
+//! alone, which rotation catches on this same flow (`crate::checks`). And a scheme that kept h to
+//! round-off would need a bound on the round-off of hv. None here does.
 
 use base::index::CellCount;
 
@@ -60,45 +62,45 @@ pub(crate) fn initial(cells: CellCount) -> ShallowWaterInitial {
     initial
 }
 
-/// The L1 errors of a run at its end.
+/// The two L1 distances of a run at its end that the check compares.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Errors {
-    /// That of h.
+pub(crate) struct Distances {
+    /// That of h from the exact one, its error.
     pub(crate) depth: f64,
-    /// That of hv.
+    /// That of hv from v times the run's own h.
     pub(crate) transverse: f64,
 }
 
 /// The L1 distance of two rows of averages on the same cells.
-fn distance(found: &[f64], exact: &[f64]) -> f64 {
-    assert_eq!(found.len(), exact.len(), "the averages are on the same cells");
+fn distance(found: &[f64], expected: &[f64]) -> f64 {
+    assert_eq!(found.len(), expected.len(), "the averages are on the same cells");
     assert!(!found.is_empty(), "an L1 distance needs at least one cell");
-    let apart = found.iter().zip(exact).map(|(average, truth)| (average - truth).abs());
+    let apart = found.iter().zip(expected).map(|(average, other)| (average - other).abs());
     sum_compensated(apart) / f64::from(CellCount::from_usize(found.len()).value())
 }
 
-/// The [`Errors`] of a new scheme `S` at the end of its run on `cells` cells.
+/// The [`Distances`] of a new scheme `S` at the end of its run on `cells` cells.
 ///
 /// # Errors
 ///
 /// The message of the `ERROR` line if a step leaves a value that is not finite or a depth that is
 /// not positive.
-pub(crate) fn errors<S: ShallowWaterScheme>(cells: CellCount) -> Result<Errors, String> {
+pub(crate) fn distances<S: ShallowWaterScheme>(cells: CellCount) -> Result<Distances, String> {
     let start = initial(cells);
     let problem = ShallowWaterProblem::new(Axis::AlongX, Courant(COURANT_NUMBER), &start);
     let finished = run_to_end::<SteppedShallowWater<S>>(&problem, END_TIME, Check::Finite, LABEL)
         .map_err(|failure| failure.message)?;
     assert!(finished.steps > 0, "a run takes at least one step");
-    let error = |variable: ShallowWaterVariable| {
-        distance(shallow_water_row(&finished.averages, variable), start.averages(variable))
+    let depth = shallow_water_row(&finished.averages, ShallowWaterVariable::Depth);
+    let transverse = shallow_water_row(&finished.averages, ShallowWaterVariable::MomentumY);
+    let carried: Box<[f64]> = depth.iter().map(|height| TRANSVERSE * height).collect();
+    let found = Distances {
+        depth: distance(depth, start.averages(ShallowWaterVariable::Depth)),
+        transverse: distance(transverse, &carried),
     };
-    let errors = Errors {
-        depth: error(ShallowWaterVariable::Depth),
-        transverse: error(ShallowWaterVariable::MomentumY),
-    };
-    assert!(errors.depth.is_finite(), "finite averages have a finite error of h");
-    assert!(errors.transverse.is_finite(), "and of hv");
-    Ok(errors)
+    assert!(found.depth.is_finite(), "finite averages have a finite error of h");
+    assert!(found.transverse.is_finite(), "and a finite distance of hv from v h");
+    Ok(found)
 }
 
 /// The check [`ShallowWaterCheck::TransverseMomentum`] of the scheme `S` at every resolution,
@@ -106,30 +108,31 @@ pub(crate) fn errors<S: ShallowWaterScheme>(cells: CellCount) -> Result<Errors, 
 ///
 /// # Errors
 ///
-/// The [`ShallowWaterFailure`] of the first run whose error of hv is above the bound, or that
-/// leaves a value that is not finite or a depth that is not positive.
+/// The [`ShallowWaterFailure`] of the first run whose hv is further from v h than the bound, or
+/// that leaves a value that is not finite or a depth that is not positive.
 pub(super) fn transverse_momentum<S: ShallowWaterScheme>() -> Result<(), ShallowWaterFailure> {
     let check = ShallowWaterCheck::TransverseMomentum;
     assert!(RESOLUTIONS.is_sorted(), "the resolutions increase");
     for count in RESOLUTIONS {
-        errors::<S>(CellCount::new(count))
+        distances::<S>(CellCount::new(count))
             .and_then(|found| verdict(count, found))
             .map_err(|message| ShallowWaterFailure { check, message })?;
     }
     Ok(())
 }
 
-/// The verdict on the errors of a run on `count` cells.
-fn verdict(count: u32, Errors { depth, transverse }: Errors) -> Result<(), String> {
-    assert!(depth >= 0.0, "an L1 error is never negative, got {depth}");
-    assert!(transverse >= 0.0, "an L1 error is never negative, got {transverse}");
-    let allowed = ERROR_CEILING_FACTOR * TRANSVERSE * depth;
+/// The verdict on the distances of a run on `count` cells.
+fn verdict(count: u32, Distances { depth, transverse }: Distances) -> Result<(), String> {
+    assert!(depth >= 0.0, "an L1 distance is never negative, got {depth}");
+    assert!(transverse >= 0.0, "an L1 distance is never negative, got {transverse}");
+    let share = ERROR_CEILING_FACTOR - 1.0;
+    let allowed = share * TRANSVERSE * depth;
     if transverse <= allowed {
         return Ok(());
     }
     Err(format!(
-        "{LABEL}, N = {count}, t = {END_TIME}, along x: L1 error {transverse:.3e} of hv, above \
-         {allowed:.3e}, which is {ERROR_CEILING_FACTOR} v times the error {depth:.3e} of h",
+        "{LABEL}, N = {count}, t = {END_TIME}, along x: the L1 distance {transverse:.3e} of hv \
+         from v h is above {allowed:.3e}, which is {share} v times the error {depth:.3e} of h",
     ))
 }
 

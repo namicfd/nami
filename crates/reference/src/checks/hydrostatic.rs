@@ -51,6 +51,8 @@ pub(crate) enum Defect {
     KeepsTransverse,
     /// [`Self::KeepsTransverse`] along y, and sound along x.
     KeepsTransverseAlongY,
+    /// Leaves hv as it is in a cell whose two neighbours' beds differ in height.
+    StillAcross,
     /// Takes the flux (`U_L` − `U_R`)(½ s + (`u_L` + `u_R`)/8), and no source. Swapping the states
     /// negates it, so its run of the reflected data is its run reflected, bit for bit: it reflects
     /// without negating the normal velocity, which the mirror check must fail. Its update is a
@@ -149,6 +151,14 @@ pub(crate) struct KeepsTransverseAlongY;
 
 impl Flaw for KeepsTransverseAlongY {
     const DEFECT: Defect = Defect::KeepsTransverseAlongY;
+}
+
+/// Marks [`Defect::StillAcross`].
+#[derive(Debug)]
+pub(crate) struct StillAcross;
+
+impl Flaw for StillAcross {
+    const DEFECT: Defect = Defect::StillAcross;
 }
 
 /// Marks [`Defect::ReflectsWithoutNegating`].
@@ -511,6 +521,7 @@ impl<F: Flaw> HydrostaticRusanov<F> {
             | Defect::SourceAcrossAlongY
             | Defect::KeepsTransverse
             | Defect::KeepsTransverseAlongY
+            | Defect::StillAcross
             | Defect::SymmetricBed
             | Defect::SpeedWithoutCelerity
             | Defect::LargeStep
@@ -541,6 +552,7 @@ impl<F: Flaw> HydrostaticRusanov<F> {
             | Defect::SourceAcrossAlongY
             | Defect::KeepsTransverse
             | Defect::KeepsTransverseAlongY
+            | Defect::StillAcross
             | Defect::SymmetricBed
             | Defect::SpeedWithoutCelerity
             | Defect::LargeStep
@@ -580,6 +592,9 @@ impl<F: Flaw> HydrostaticRusanov<F> {
             if F::DEFECT == Defect::SourceAcrossAlongY && self.axis == Axis::AlongY {
                 let [depth, _, transverse, _] = states[cell].conserved;
                 change[2] -= source * (transverse / depth);
+            }
+            if F::DEFECT == Defect::StillAcross && rise != 0.0 {
+                change[2] = 0.0;
             }
             if F::DEFECT == Defect::VelocityUpdate {
                 let depth = states[cell].conserved[0] - ratio * change[0];

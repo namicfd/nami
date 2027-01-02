@@ -405,8 +405,8 @@ pub enum ShallowWaterCheck {
         /// The Riemann solver, which with the method picks the ceiling.
         solver: RiemannSolver,
     },
-    /// On the steady flow over a bump with a uniform transverse velocity v, the error of hv is at
-    /// most `crate::thresholds::ERROR_CEILING_FACTOR` times v times that of h (`crossflow`).
+    /// On the steady flow over a bump with a uniform transverse velocity v, hv stays v times the
+    /// scheme's own h, up to a share of the error of h (`crossflow`).
     TransverseMomentum,
 }
 
