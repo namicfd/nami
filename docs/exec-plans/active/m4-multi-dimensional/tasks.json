@@ -126,7 +126,7 @@
         "mesh::team::tests::a_member_that_looks_late_at_a_failure_still_makes_the_next_wait",
         "mesh::team_allocations::no_member_allocates_after_the_first_round"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m4-shallow-hllc",

@@ -10,5 +10,8 @@ license.workspace = true
 [dependencies]
 base = { path = "../base", version = "=0.0.0" }
 
+[dev-dependencies]
+alloc-guard = { path = "../alloc-guard", version = "=0.0.0" }
+
 [lints]
 workspace = true

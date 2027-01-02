@@ -27,7 +27,17 @@ process. ADR-0038 fixes blocks, a Morton-ordered tree and bulk-synchronous phase
    stealing. Phases are synchronised with `std::sync::Barrier`. Each thread first-touches its own
    blocks at init. This is the ADR on threads that ADR-0033 point 5 asks for. It keeps that
    point's bans: no `std::thread::spawn`, and no `Arc` or `Mutex`, since scoped threads borrow
-   disjoint ranges of blocks and the barrier orders the phases.
+   what they share.
+   - **Each thread borrows its own blocks mutably, and no other thread reads them.** Safe Rust
+     refuses to let one thread read cells that another holds through `&mut`: the compiler does
+     not know that the barrier orders the phases.
+   - **Ghost cells pass between threads through shared buffers of `AtomicU64`.** For each axis,
+     every thread copies the layers that other threads need into the buffers, all wait at the
+     barrier, and every thread copies out what it needs. The barrier orders the phases, so the
+     atomics use `Relaxed` ordering. Blocks of the same thread copy directly.
+   - **The buffers are shared mutable state,** which ADR-0033 point 5 avoids because it hides the
+     flow of data. Atomics are not among the types that it bans. They stay in one module, `mesh::team`,
+     behind functions that say in which phase a value is written and read.
 3. **Between nodes, a `Transport` trait** with in-process, TCP (`std::net`) and InfiniBand
    (ADR-0040) implementations. Channels between neighbouring ranks are persistent. Their buffers
    are sized at init from the memory budget, as the block pools are (ADR-0038): enough for the
@@ -55,7 +65,7 @@ process. ADR-0038 fixes blocks, a Morton-ordered tree and bulk-synchronous phase
   threads, and from M7 the same with in-process ranks, must give identical output hashes. It
   blocks merging, like the same-seed rerun of ADR-0005.
 - `alloc-guard`: the communication layer allocates only at init. The planned `alloc-after-init`
-  test covers every step after it, rebalancing included, and counts allocations on every thread
+  test covers every step after it, rebalancing included, and each thread checks its own steps
   (ADR-0038).
 - Scaling targets: none yet; scaling runs start with M7.
 
@@ -68,6 +78,9 @@ process. ADR-0038 fixes blocks, a Morton-ordered tree and bulk-synchronous phase
 - nami writes and maintains its own communication layer, rendezvous and collectives. That is
   the design freedom ADR-0034 asked for, and also a body of code with no outside users to find
   its bugs. The in-process transport exists so that it can be tested deterministically.
+- A layer of ghost cells between two threads is copied into a buffer and out of it. If that cost
+  matters, `unsafe` code that reads the cells in place stays possible behind the same functions,
+  by a new decision (ADR-0014).
 - The exact accumulator is slower than `sum_compensated`. It is only used for diagnostics, never
   in the hot path.
 
@@ -76,6 +89,12 @@ process. ADR-0038 fixes blocks, a Morton-ordered tree and bulk-synchronous phase
 - **One process per core, as Athena++ usually runs.** Rejected as the default. Ghost cells within
   a node would be copied through messages. The design still allows it: it is a configuration
   with one thread per process.
+- **Ghost cells between threads in another way than through atomics.** An `RwLock` around each
+  block or buffer was rejected: it needs an exception to the ban on shared mutable state
+  (`TIGER_STYLE.md`, Control flow), and a wrong phase shows as a lock that waits, perhaps for
+  ever. A small `unsafe` module that hands out the cells of a phase was rejected: it would be a
+  second place with `unsafe` (ADR-0014), on which every result depends. New threads for each
+  phase were rejected: they allocate each time (ADR-0003).
 - **Work stealing.** Rejected. It makes the schedule depend on timing, and equal-sized blocks do
   not need it.
 - **Decomposition-dependent sums with tolerances, as most codes do.** Rejected. ADR-0005's
@@ -90,3 +109,6 @@ process. ADR-0038 fixes blocks, a Morton-ordered tree and bulk-synchronous phase
   Neal 2015, "Fast exact summation using small and large superaccumulators", arXiv:1505.05571.
 - Slurm's `srun` sets `SLURM_PROCID` and `SLURM_NTASKS` for every task.
 - The maintainer's answers in the architecture discussion of 2026-11-26.
+- How ghost cells pass between threads: the maintainer's decision of 2026-12-25 on question 1 of
+  the plan `m4-multi-dimensional`,
+  <https://github.com/namicfd/nami/pull/1296#issuecomment-8061523605>.
