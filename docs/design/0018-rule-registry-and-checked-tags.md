@@ -75,7 +75,7 @@ Tidy does not check the tags: review holds most of them (ADR-20261223-0701). Two
 
 ### 5. Planned mechanisms are listed, and each is a task
 
-The registry has a second table for mechanisms that a document promises and nobody has built. Each entry has a task with the same id in `docs/exec-plans/active/guardrails/tasks.json` (ADR-0011). When a mechanism is built, its entry moves to the rule table and its tags change from `planned:` to the real mechanism. Review holds all of this; no check does (ADR-20261223-0701).
+The registry has a second table for mechanisms that a document promises and nobody has built. Each entry has a task with the same id in `docs/exec-plans/active/guardrails/tasks.json` (ADR-0011). When a mechanism is built, its entry moves to the rule table and its tags change from `planned:` to the real mechanism. Review holds the task and the tags (ADR-20261223-0701). The test `planned_rows_are_complete`, in the registry, fails when a tidy rule is both planned and built.
 
 ### 6. The rules document is generated
 
@@ -106,7 +106,7 @@ A new rule checks the documents themselves: `rules-doc` (point 6).
 
 ### 8. Tidy can check another tree
 
-`cargo xtask tidy --root <dir> [--policy <dir>]` runs this binary's rules on another checkout. With `--policy`, the `#[expect]` budget is read from that directory, and every other rule runs as usual. ADR-0020 uses this for the base gate.
+`cargo xtask tidy --root <dir> [--policy <dir>]` runs this binary's rules on another checkout. With `--policy`, the `#[expect]` budget is read from that directory, and a `gamma` row of it may rise only by exactly the reasoned directives that its file gains against that directory's tree (ADR-20261217-1032). Every other rule runs as usual. No workflow runs this mode since ADR-20261222-1448: it is run by hand.
 
 ### 9. `just dylint` lints every crate again after a lint changed
 
