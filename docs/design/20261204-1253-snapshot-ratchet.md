@@ -12,7 +12,7 @@
   random placement of ADR-0022 stays, so no safeguard loosens.
 - Changed: 2026-12-23, #1123, ruled by the maintainer: the alternative of one snapshot file, no
   evidence is carried into the merge queue (ADR-20261205-1116)
-- Changed: 2027-01-02, #1412, ruled by the maintainer: points 3, 6 and 8, a deliberate loosening
+- Changed: 2027-01-02, #1414, ruled by the maintainer: points 3, 6 and 8, a deliberate loosening
   merges with a list of its cuts and a code owner's approval (ADR-20261222-1448)
 
 ## Context
@@ -118,9 +118,9 @@ That is why this ADR thins no placement: the spot check is all of them.
    reads the base's snapshot files from its own checkout and the head's from the head as data,
    and records each loosening of point 3 as a finding, so a snapshot written with `--loosen`
    fails in CI unless its cuts are listed. It runs no head code. That the head's committed
-   snapshot is what the head's tidy reports is shown by the head's own test of point 2 in its `ci` run, as tidy's fixture tests
-   show their fixtures: enough against honest mistakes (ADR-20261204-1959, point 6), so the
-   observer regenerates nothing. The step adds to the checks of ADR-0022 and replaces none.
+   snapshot is what the head's tidy reports is shown by the head's own test of point 2
+   in its `ci` run, as tidy's fixture tests show their fixtures: enough against honest mistakes
+   (ADR-20261204-1959, point 6), so the observer regenerates nothing. The step adds to the checks of ADR-0022 and replaces none.
    The fault-injection test covers it as any step of `STEPS`.
 
 7. **The class is unchanged.** A new snapshot file is a new file in a rule path, additive; a

@@ -21,7 +21,7 @@
   check asks for, since a test asks for those of seven existing checks
 - Changed: 2027-01-02, #1413, ruled by the maintainer: point 5 and the
   alternatives, the base gate is gone (ADR-20261222-1448)
-- Changed: 2027-01-02, #1412, ruled by the maintainer: points 2, 3, 5, 6 and 8, Enforcement and
+- Changed: 2027-01-02, #1414, ruled by the maintainer: points 2, 3, 5, 6 and 8, Enforcement and
   Consequences, an open review is pending on a pull request, a listed cut passes with a code
   owner's approval, and no review starts a run (ADR-20261222-1448); points 2 and 6, a code owner
   may resolve the reviewer app's threads (ADR-20261129-2029)
