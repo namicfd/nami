@@ -9,6 +9,8 @@
   (ADR-20261222-1352); point 2, the rules document is not committed (ADR-20261201-1517)
 - Changed: 2026-12-23, #1178, ruled by the maintainer: point 5 and Consequences, who approves a
   guardrail PR (ADR-20261222-1353)
+- Changed: 2027-01-02, #1404, ruled by the maintainer: Consequences, two tests hold some of
+  the style guide's lint tags, since the doc-tag check is gone (ADR-20261223-0701)
 
 ## Context
 
@@ -109,7 +111,7 @@ A guardrail PR that touches a protected path waits for the code owner (ADR-0015)
 
 - A guardrail gap costs an agent one file, and a ban costs one row. The backlog of gaps is in the repo, where the planner and the janitors can read it.
 - The approver sees at a glance whether a guardrail PR loosens anything, and what a new rule would have caught.
-- **The base gate replays tidy only.** A loosened clippy level, `clippy.toml` entry, `deny.toml` list, dylint lint or `justfile` recipe shows only in the diff. The doc-tag check (ADR-0018) covers part of this: a lint that the style guide names cannot be removed without tidy failing.
+- **The base gate replays tidy only.** A loosened clippy level, `clippy.toml` entry, `deny.toml` list, dylint lint or `justfile` recipe shows only in the diff. Two tests cover part of this (ADR-0018, point 4). While the style guide tags a clippy or rustc lint by name, `xtask/tests/clippy_fixtures.rs` fails when the workspace lint table no longer switches that lint on. `strict_rust_rules_are_tagged`, in `xtask/src/tidy/registry.rs`, fails when the dylint lint `nami_same_type_params` is removed.
 - **`pr-body` reads `.github/CODEOWNERS` from the PR's own tree.** A PR that deletes a pattern shortens the list it has to write. GitHub applies the base branch's file, so the review itself is not bypassed.
 - **The first PR after this ADR has no base gate,** because the base branch's tidy cannot check another tree yet. The job skips itself in that case.
 - More small PRs touch the guardrails. That is intended: they are quick to review, and the alternative is that the gap stays open.
