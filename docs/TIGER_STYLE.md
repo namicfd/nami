@@ -441,7 +441,8 @@ finite-volume codes, and especially in agent-written ones.
     features (ADR-20261206-0045). `[tidy:target-cfg]`
   - `mul_add` is allowed where written explicitly. Never rewrite an expression into `mul_add`
     without a reason, because doing so changes results. `[review]`
-  - **Sums use `sum_fixed`** (or `sum_compensated` for conservation totals), never a naive fold.
+  - **Sums use `sum_fixed`** (or `sum_compensated` where small terms matter), and conservation
+    totals use `kernels::exact_sum` (ADR-0039). Never a naive fold.
     `[dylint:nami_float_reduction]` `[review]`
   - No iteration over `HashMap` or `HashSet`. `[clippy:iter_over_hash_type]`
     `[clippy:disallowed_types]`
