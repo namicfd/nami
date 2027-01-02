@@ -486,7 +486,7 @@ fn check_parts(
 /// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget and
 /// its rows (`expect-listed`), read from `policy_root` if given, each crate's assertion density,
 /// `MODULE.bazel.lock`'s digests, `crate-header` on the roots of the nami crates, and `tier-tag` on
-/// the tests of `crates/reference`.
+/// the reference tests.
 fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
     let paths = files_below(root, Path::new(""))?;
     let mut tally = workspace::Tally::new();
@@ -510,11 +510,13 @@ fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Viol
     Ok(violations)
 }
 
-/// `tier-tag` on each Rust source of `paths` below `root` that lies in `crates/reference`.
+/// `tier-tag` on each Rust source of `paths` below `root` that lies in `crates/reference` or in
+/// `crates/solver/tests`.
 fn tier_tag_violations(root: &Path, paths: &[PathBuf]) -> io::Result<Vec<Violation>> {
     let mut violations = Vec::new();
     let is_source = |path: &&PathBuf| FileKind::of_path(path) == FileKind::RustSource;
-    let below = paths.iter().filter(|path| path.starts_with("crates/reference"));
+    let directories = ["crates/reference", "crates/solver/tests"];
+    let below = paths.iter().filter(|path| directories.iter().any(|start| path.starts_with(start)));
     for relative in below.filter(is_source) {
         let text = fs::read_to_string(root.join(relative))?;
         violations.extend(text::tier_tag(relative, &text));

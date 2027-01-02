@@ -409,18 +409,18 @@ where
     check_advection::<Adapter<C>>(&properties).assert_passed();
 }
 
-// Goal: M0's combination (linear advection, donor cell, LLF, forward Euler, Cartesian,
-// periodic) passes every check that its row in `reference::combinations` selects, run on the
-// real `Solver`. Its row claims formal order 1 and a monotone scheme: donor cell with the LLF
-// flux is upwind, whose modified equation has the O(Δx) leading term D u_xx with
-// D = |a| Δx (1 − ν)/2 (LeVeque, FVM §8.6), and which is a convex combination of old averages
-// for ν ≤ 1 (FVM §4.4). Method: look the name up, then run `check_advection` with the row's
-// properties through `Adapter`, at N = 32, 64 and 128 with a = ±1, ν = 0.45. The checks cover
-// the tiers of ADR-0007: invariants (finite values, conservation, step count, maximum
-// principle, wave-speed bound); symmetry and determinism (rerun, mirror, rotation to y and z,
-// translation invariance), bitwise; exact solutions (the square pulse moved correctly, and
-// across x = 0 for the periodic check); and convergence order (on the smooth profile, the
-// observed order at least 1 − δ and the error under its ceiling).
+// Goal: M0's combination (linear advection, donor cell, LLF, forward Euler, Cartesian, periodic)
+// passes every check that its row in `reference::combinations` selects, run on the real `Solver`.
+// Its row claims formal order 1 and a monotone scheme: donor cell with the LLF flux is upwind,
+// whose modified equation has the O(Δx) leading term D u_xx with D = |a| Δx (1 − ν)/2 (LeVeque, FVM
+// §8.6), and which is a convex combination of old averages for ν ≤ 1 (FVM §4.4). Method: look the
+// name up, then run `check_advection` with the row's properties through `Adapter`, at N = 32, 64
+// and 128 with a = ±1, ν = 0.45. The checks cover the tiers of ADR-0007: invariants tier (finite
+// values, conservation, step count, maximum principle, wave-speed bound); symmetry tier (mirror,
+// rotation to y and z, translation invariance) and determinism tier (rerun), bitwise;
+// exact-solution tier (the square pulse moved correctly, and across x = 0 for the periodic check);
+// and convergence tier (on the smooth profile, the observed order at least 1 − δ and the error
+// under its ceiling).
 #[test]
 fn donor_cell_llf_forward_euler_passes_the_checks_of_its_row() {
     let name = CombinationName {
@@ -537,16 +537,17 @@ fn combinations_listed() -> [Listed; 14] {
     entries
 }
 
-// Goal: every combination of the solver is run against its row by exactly one of the four
-// reference test files, so that a new combination of the solver cannot go unverified (ADR-0042,
-// point 1): an entry that no file runs fails. Every advection combination of the solver is
-// listed here, has a row in the table, and is run against it by this test, whatever attributes
-// the other tests carry. A row may wait for its combination, since a reference lands first.
-// Method: give each entry of `solver::problem::COMBINATIONS` its one test file of `RUNNERS`, by
-// the system's name that starts it; find each of this file's entries once among the type names
+// Goal: every combination of the solver is run against its row by exactly one of the four reference
+// test files, so that a new combination of the solver cannot go unverified (ADR-0042, point 1): an
+// entry that no file runs fails. The checks that the rows select hold (invariants tier, symmetry
+// tier, determinism tier, convergence tier and exact-solution tier). Every advection combination of
+// the solver is listed here, has a row in the table, and is run against it by this test, whatever
+// attributes the other tests carry. A row may wait for its combination, since a reference lands
+// first. Method: give each entry of `solver::problem::COMBINATIONS` its one test file of `RUNNERS`,
+// by the system's name that starts it; find each of this file's entries once among the type names
 // of `combinations_listed`, and each of those among the entries; look each listed name up in
-// `reference::combinations`; and run the checks of each listed combination through the arm of
-// its type's name in `run_against_its_row`, which fails a name that no arm has.
+// `reference::combinations`; and run the checks of each listed combination through the arm of its
+// type's name in `run_against_its_row`, which fails a name that no arm has.
 #[test]
 fn every_combination_of_the_solver_is_run_against_its_row() {
     let system = type_name_of::<Advection>();
@@ -655,16 +656,17 @@ fn m0b_names() -> Vec<CombinationName<'static>> {
     names
 }
 
-// Goal: every combination that M0b adds is a combination of the solver and passes every check
-// that its row in `reference::combinations` selects, run on the real `Solver` (the M0b plan,
-// `m0b-combinations`). Unlike `every_combination_of_the_solver_is_run_against_its_row`, which
-// lets a row wait for its combination, this fails if one of M0b's is missing. Donor cell with
-// HLLE claims M0's row: order 1, monotone and TVD, since HLLE is the upwind flux for linear
-// advection. Each PLM row claims order 2 (δ = 0.2 for minmod, 0.1 for van Leer and MC, on
-// N = 64, 128 and 256), TVD and not monotone, with the error ceiling of its limiter and
-// integrator. Method: build the thirteen names from the plan's components, apart from
-// `combinations_listed` and the table; find each once among the listed entries; and run the
-// checks of its row through `run_against_its_row`, at ν = 0.45 and a = ±1, as M0's test does.
+// Goal: every combination that M0b adds is a combination of the solver and passes every check that
+// its row in `reference::combinations` selects, run on the real `Solver` (the M0b plan,
+// `m0b-combinations`) (invariants tier, symmetry tier, determinism tier, convergence tier and
+// exact-solution tier). Unlike `every_combination_of_the_solver_is_run_against_its_row`, which lets
+// a row wait for its combination, this fails if one of M0b's is missing. Donor cell with HLLE
+// claims M0's row: order 1, monotone and TVD, since HLLE is the upwind flux for linear advection.
+// Each PLM row claims order 2 (δ = 0.2 for minmod, 0.1 for van Leer and MC, on N = 64, 128 and
+// 256), TVD and not monotone, with the error ceiling of its limiter and integrator. Method: build
+// the thirteen names from the plan's components, apart from `combinations_listed` and the table;
+// find each once among the listed entries; and run the checks of its row through
+// `run_against_its_row`, at ν = 0.45 and a = ±1, as M0's test does.
 #[test]
 fn every_m0b_combination_passes_the_checks_of_its_row() {
     let entries = combinations_listed();
