@@ -539,7 +539,9 @@ impl Solution {
     fn fan_mean(&self, side: Side, wave: Wave, piece: Piece) -> [f64; 5] {
         let Piece { start, end, time } = piece;
         assert!(time > 0.0, "a fan opens after t = 0");
-        assert!(start < end, "a piece of a fan is not empty");
+        // `Self::mean` asserts that the piece is not empty. Reflected about x₀, the two ends of a
+        // narrow one can round to one place, and the mean is then the fan's value there.
+        assert!(start <= end, "a piece of a fan does not end before it starts");
         side.fan_mean([start, end].map(|place| side.depth(wave, (place - self.origin) / time)))
     }
 
@@ -662,11 +664,7 @@ impl Solution {
 ///   γp/ρ; and Newton's method finds the star pressure within 32 iterations;
 /// - the waves part from each other in `f64`, and after t = 0 the places in a fan tell its speeds
 ///   apart: velocities far above the sound speed, or a time so short that the waves have moved by
-///   no more than the rounding of their places, can break this;
-/// - no cell holds a piece of the right rarefaction so narrow that its two ends round to one place
-///   when they are mirrored about the jump. A piece can be that narrow up to a few times the
-///   spacing of `f64` at the jump and at the mirrored places, so the width grows with the jump's
-///   distance from 0 and from the cell.
+///   no more than the rounding of their places, can break this.
 #[must_use]
 pub fn exact_cell_averages(problem: Riemann, cells: CellCount, time: f64) -> [Box<[f64]>; 5] {
     let count = cells.value();
