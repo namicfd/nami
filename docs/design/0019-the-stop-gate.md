@@ -6,6 +6,8 @@
 - Summary: The stop hook runs `just check dylint` unless the tree equals `main` or the last green run, and blocks three times. A session-start hook fixes `PATH`, exports the session's ID and checks tool versions.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the gate's deadline and toolchain, the
   session's ID, and the edit hook in a worktree say what the hooks do
+- Changed: 2027-01-02, #1413, ruled by the maintainer: point 5, there are no
+  learnings files (ADR-0021)
 
 ## Context
 
@@ -62,7 +64,7 @@ What a claim does with the ID is ADR-20261129-1827, point 3.
 
 ### 5. The edit hook covers more than Rust
 
-After an edit, the hook runs every tidy rule that can be decided from the one file. Besides `.rs` files that now includes crate manifests, ADRs, learnings and `TIGER_STYLE.md`. An agent learns about a banned dependency or a malformed ADR when it writes it, not when it stops.
+After an edit, the hook runs every tidy rule that can be decided from the one file. Besides `.rs` files that now includes crate manifests, ADRs and `TIGER_STYLE.md`. An agent learns about a banned dependency or a malformed ADR when it writes it, not when it stops.
 
 A Rust file is also formatted, always by the rustfmt of the nightly that the edited file's checkout pins. In another worktree of this repository, one whose git toplevel is the checkout, whose git common directory is this repository's and whose `HEAD` is a local branch, that formatting runs as a bounded command, and the file is checked by the worktree's own `cargo xtask tidy --file`, so that a branch's new rules apply to its own files. Both share one budget of 80 seconds, under the edit hook's timeout of 120 seconds. If either cannot run, the project's xtask formats the file itself or checks it with the project's rules, and says so. In a detached `HEAD`, and in any other checkout, the file is checked with the project's rules.
 

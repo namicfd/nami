@@ -13,12 +13,14 @@
   ADR-20261203-2250)
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Consequences, which guardrail PRs wait for
   the code owner (ADR-20261222-1353)
+- Changed: 2027-01-02, #1413, ruled by the maintainer: Context and point 5,
+  ADR-0020 itself now says that a finding is an issue
 
 ## Context
 
-ADR-0020 has agents record what a check missed as a file in `docs/learnings/`. A day later, that has three problems.
+ADR-0020 first had agents record what a check missed as a file in `docs/learnings/`. A day later, that had three problems.
 
-- **Nothing picks the files up.** ADR-0020 says the planner turns open learnings into tasks and a janitor session may take one directly. Neither exists, and `cargo xtask task ready` does not list learnings. Ten learnings were written on 2026-11-25. The two that are codified were codified by the PR that found them; the other eight have had no taker.
+- **Nothing picks the files up.** ADR-0020 said that the planner turns open learnings into tasks and that a janitor session may take one directly. Neither existed, and `cargo xtask task ready` did not list learnings. Ten learnings were written on 2026-11-25. The two that are codified were codified by the PR that found them; the other eight have had no taker.
 - **Only guardrail gaps have a place.** A bug outside the task's `owner_paths`, a flaky test or a wrong document has nowhere to go. The learnings README excludes them, and a plan task needs a planner.
 - **A file is invisible until its PR merges.** Two sessions that hit the same gap both write it down, and nothing stops two sessions from working on the same learning at once.
 
@@ -80,7 +82,7 @@ In `.github/pull_request_template.md`, `## Guardrail gaps` becomes `## Follow-up
 - The eight open learnings become issues of kind `guardrail-gap`. Three also get `needs-decision`: the ADR-number clash across PRs, the mutation job's time budget, and the choice for rules that skip macro arguments.
 - The two codified learnings are deleted. Their checks exist, and git history keeps the files.
 - The tidy rule `learning-format`, the `docs/learnings/` exemption in `cargo xtask task check-pr` and the directory's README go with it.
-- This ADR replaces point 2 of ADR-0020. Its other points stand; where they say "learning", read "issue".
+- Point 2 of ADR-0020 says that a finding is an issue, and points here for the rest.
 - ADR-0011, point 5, changes. GitHub Issues carry human input and findings from agents. Plans stay the source of planned work. A trusted issue that one small PR closes is work without a plan.
 
 ### 6. Amendment (Accepted, 2026-11-26, deciders: maintainer; proposed 2026-11-26): a merge-queue failure is fixed on the failing PR's own branch
