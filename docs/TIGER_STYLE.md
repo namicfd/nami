@@ -452,6 +452,7 @@ finite-volume codes, and especially in agent-written ones.
   from (for example "relative change below round-off for 64-bit pressure"). Test tolerances live in
   `crates/reference/src/thresholds.rs` (ADR-0042). `f64::EPSILON` is not a tolerance: it is the
   spacing at 1.0, not at your value. `[tidy:magic-tolerance]` `[review]`
+  `[planned:test-tolerance]`
 - **Do not compare floats with `==`** except against exact sentinels or in bitwise determinism
   tests, and say which one it is. `[clippy:float_cmp]` `[review]`
 - **Guard every division by a quantity that can vanish** (density, pressure, wave-speed

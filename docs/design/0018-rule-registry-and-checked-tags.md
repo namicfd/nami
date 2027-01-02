@@ -1,4 +1,4 @@
-# ADR-0018: One rule registry, enforcement tags that tidy checks, and the gaps they exposed
+# ADR-0018: One rule registry, enforcement tags that name what exists, and the gaps they exposed
 
 - Date: 2026-11-25
 - Deciders: maintainer
@@ -15,6 +15,9 @@
   recursion lint sees of a call back from another crate
 - Changed: 2026-12-25, #1297, ruled by the maintainer: point 4, the tag `[reference:<check>]`,
   since the reference suite now exists
+- Changed: 2027-01-02, #1402, ruled by the maintainer: the title, points 4, 5, 7 and 8, Enforcement
+  and Consequences, tidy no longer checks the tags or the tasks of planned mechanisms
+  (ADR-20261223-0701)
 
 ## Context
 
@@ -53,23 +56,26 @@ Adding a ban is one row and two fixtures. Bans are matched on tokens, so they al
 
 ### 4. Tags in `TIGER_STYLE.md` name a mechanism that exists
 
-| Tag | Tidy checks that |
+| Tag | It claims that |
 |---|---|
 | `[tidy:<rule-id>]` | the rule is in the registry |
 | `[clippy:<lint>]` | the lint is `warn` or `deny` in the workspace lint table (`clippy:pedantic` for lints of that group) |
 | `[rustc:<lint>]` | likewise, in the rustc table |
 | `[dylint:<lint>]` | the lint is declared in `lints/src/` at `Deny`, because `just dylint` does not deny warnings |
-| `[reference:<check>]` | nothing: that the reference suite, `crates/reference`, has a check of this name is left to review (ADR-20261223-0701) |
+| `[reference:<check>]` | the reference suite, `crates/reference`, has a check of this name |
 | `[planned:<id>]` | the id is in the registry's table of planned mechanisms |
-| `[compiler]`, `[fmt]`, `[deny]`, `[review]` | the form is valid |
+| `[compiler]`, `[fmt]`, `[deny]`, `[review]` | the compiler, the formatter, `cargo deny` or review holds the rule |
 
 A tag may claim only what the tooling does today. There is no tag `[hook]`, since hooks give feedback and enforce nothing. `[reference:<check>]` names one check of the reference suite, by the name that its `ERROR` line prints, so that a rule claims that check and not the suite as a whole.
 
-This also stands in for the lint-table snapshot of ADR-0006: a lint that the style guide names cannot be removed or set to `allow` without tidy failing.
+Tidy does not check the tags: review holds most of them (ADR-20261223-0701). Two tests hold the rest:
+
+- `xtask/tests/clippy_fixtures.rs` holds each `[clippy:<lint>]` and `[rustc:<lint>]` tag to the workspace lint table. This also stands in for the lint-table snapshot of ADR-0006: a lint that the style guide names cannot be switched off without that test failing.
+- `strict_rust_rules_are_tagged`, in `xtask/src/tidy/registry.rs`, lists six tidy rules and one dylint lint, and requires that each exists and that the style guide tags a rule with it.
 
 ### 5. Planned mechanisms are listed, and each is a task
 
-The registry has a second table for mechanisms that a document promises and nobody has built. Each entry has a task with the same id in `docs/exec-plans/active/guardrails/tasks.json` (ADR-0011). When a mechanism is built, its entry moves to the rule table and its tags change from `planned:` to the real mechanism. Tidy fails until both are done.
+The registry has a second table for mechanisms that a document promises and nobody has built. Each entry has a task with the same id in `docs/exec-plans/active/guardrails/tasks.json` (ADR-0011). When a mechanism is built, its entry moves to the rule table and its tags change from `planned:` to the real mechanism. Review holds all of this; no check does (ADR-20261223-0701).
 
 ### 6. The rules document is generated
 
@@ -94,13 +100,13 @@ The registry has a second table for mechanisms that a document promises and nobo
 
 **The recursion lint.** For each function, the lint searches breadth-first from that function with its own generic parameters. At each call it substitutes the current type arguments and resolves the callee. A call that stays too generic to name an impl continues in the trait's declaration, so a default method is followed and a required method ends the path. The function is reported when the search reaches it again, with any type arguments. A generic decorator, `impl<T: Flux> Flux for Limited<T>` calling `self.inner.flux()`, is therefore not reported, however deeply it is nested. The search is bounded at 100,000 instances and 500 nested calls per function; a function whose search hits a bound is reported as one that cannot be shown to be free of recursion.
 
-New rules that check the documents themselves: `doc-tag` (point 4), `rules-doc` (point 6), `planned-task` (point 5) and `learning-format` (ADR-0020).
+A new rule checks the documents themselves: `rules-doc` (point 6).
 
 `adr-number` rejects two ADR files with the same number, and a title whose number differs from the file name. Two branches that each add the next ADR merge without a conflict, because the file names differ. This ADR was renumbered twice on 2026-11-25 for that reason, and the second clash was found by reading the directory listing, not by a check.
 
 ### 8. Tidy can check another tree
 
-`cargo xtask tidy --root <dir> [--policy <dir>]` runs this binary's rules on another checkout. With `--policy`, the `#[expect]` budget is read from that directory, and what compares documents with the binary's own registry is skipped: the rule `planned-task`, and the `[tidy:<name>]` and `[planned:<name>]` tags of `doc-tag`, which still checks the other tags. ADR-0020 uses this for the base gate.
+`cargo xtask tidy --root <dir> [--policy <dir>]` runs this binary's rules on another checkout. With `--policy`, the `#[expect]` budget is read from that directory, and every other rule runs as usual. ADR-0020 uses this for the base gate.
 
 ### 9. `just dylint` lints every crate again after a lint changed
 
@@ -109,13 +115,13 @@ cargo decides whether to check a crate again from that crate's own inputs, and t
 ## Enforcement
 
 - The registry test and the fixture files in `xtask/`, which run in `just check`.
-- The tidy rules `doc-tag`, `rules-doc` and `planned-task`.
+- The tidy rule `rules-doc`, and for the tags the two tests of point 4. Review holds the other tags and the tasks of the planned mechanisms.
 - `Violation::new` asserts that its rule id is registered.
 - CODEOWNERS on `Cargo.toml`, `clippy.toml` and `docs/TIGER_STYLE.md` (ADR-0008). The registry, the fixtures and the lints' sources, in `xtask/` and `lints/`, have no owner: a change to them needs the reviewer app's review (ADR-20261222-1353).
 
 ## Consequences
 
-- A document can no longer claim a mechanism that does not exist, and a rule cannot exist without a test that it fires.
+- A tag in the style guide that claims a mechanism that does not exist is wrong, and review has to see it, but for the tags that the tests of point 4 hold. A tidy rule cannot exist without a test that it fires.
 - The planned mechanisms and the review-only rules are visible in one generated file. They are the backlog of guardrail work.
 - Most new guardrails are a row in a table.
 
