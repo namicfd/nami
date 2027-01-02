@@ -406,6 +406,7 @@ pub(crate) fn smooth_errors<S: ShallowWaterScheme>(
 /// The L1 errors of the runs `evolved` on `wave`, coarsest first, or the message of the first that
 /// failed.
 fn errors_of(wave: SmoothWave, evolved: &Evolved) -> Result<[(u32, f64); 3], String> {
+    // #[gamma::skip(literal.float_to_one, reason = "each error is set before it is read")]
     let mut errors = RESOLUTIONS.map(|cells| (cells, 0.0));
     for ((cells, error), ended) in errors.iter_mut().zip(evolved) {
         let run = SmoothRun::new(wave, *cells);
@@ -470,6 +471,7 @@ fn error_ceiling(
             ERROR_CEILING_FACTOR * coefficient * spacing
         }
         (2, Method::Plm { limiter, integrator }, wave) => {
+            // #[gamma::skip(try.propagate_to_unwrap, reason = "the table has a row for each")]
             let row = ERROR_CEILINGS_SHALLOW_WATER_PLM.iter().find(|row| {
                 row.limiter == limiter && row.solver == solver && row.integrator == integrator
             })?;
@@ -563,3 +565,6 @@ pub fn error_ceiling_on_averages(
     }
     outcome
 }
+
+#[cfg(test)]
+mod edge_tests;
