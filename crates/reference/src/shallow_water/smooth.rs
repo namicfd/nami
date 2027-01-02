@@ -45,7 +45,10 @@ use base::index::CellCount;
 
 use super::exact::GRAVITY;
 use super::waves::exact_smooth_averages;
-use super::{RiemannSolver, ShallowWaterCheck, ShallowWaterFailure, finite_and_sized, l1_distance};
+use super::{
+    RiemannSolver, ShallowWaterCheck, ShallowWaterFailure, finite_and_sized, l1_distance,
+    run_exact_check,
+};
 use crate::checks::shallow_water::SteppedShallowWater;
 use crate::checks::{Check, run as run_to_end};
 use crate::contract::{
@@ -266,7 +269,8 @@ pub fn smooth_checks(properties: &Properties, solver: RiemannSolver) -> Box<[Sha
 ///
 /// They are the observed order on both, and the error ceiling on both for order 2. They come
 /// beside those of [`smooth_checks`], and are what a row's source term is held to beside the lake
-/// at rest.
+/// at rest. [`check_shallow_water_bed`] also runs [`ShallowWaterCheck::TransverseMomentum`], on a
+/// flow of its own, for every row.
 ///
 /// # Panics
 ///
@@ -324,17 +328,23 @@ pub fn check_shallow_water_smooth<S: ShallowWaterScheme>(
     failures
 }
 
-/// Runs every check of [`bed_checks`] on the scheme `S`, and returns the failures, at most one per
-/// check, in the order they ran.
+/// Runs every check of [`bed_checks`] and then [`ShallowWaterCheck::TransverseMomentum`] on the
+/// scheme `S`, and returns the failures, at most one per check, in the order they ran.
 #[must_use]
 pub fn check_shallow_water_bed<S: ShallowWaterScheme>(
     properties: &Properties,
     solver: RiemannSolver,
 ) -> Box<[ShallowWaterFailure]> {
-    let failures = failures_of::<S>(&bed_checks(properties, solver));
+    let on_the_waves = failures_of::<S>(&bed_checks(properties, solver));
     let over_a_bed = |wave| SmoothWave::OVER_A_BED.contains(&wave);
-    let own = failures.iter().all(|failure| failure.check.wave().is_some_and(over_a_bed));
-    assert!(own, "each failure is on a solution over a bed: {failures:?}");
+    let own = on_the_waves.iter().all(|failure| failure.check.wave().is_some_and(over_a_bed));
+    assert!(own, "each failure is on a solution over a bed: {on_the_waves:?}");
+    let across = run_exact_check::<S>(ShallowWaterCheck::TransverseMomentum).err();
+    let failures: Box<[ShallowWaterFailure]> = on_the_waves.into_iter().chain(across).collect();
+    assert!(
+        failures.iter().all(|failure| !failure.message.contains('\n')),
+        "a failure is one line: {failures:?}",
+    );
     failures
 }
 
@@ -392,7 +402,8 @@ pub(super) fn run_smooth_check<S: ShallowWaterScheme>(
         }
         ShallowWaterCheck::MovedCorrectly
         | ShallowWaterCheck::ShockPosition
-        | ShallowWaterCheck::Outflow => {
+        | ShallowWaterCheck::Outflow
+        | ShallowWaterCheck::TransverseMomentum => {
             unreachable!("{check} is not a check on a smooth wave")
         }
     }

@@ -29,8 +29,9 @@
 //!
 //! The observed order and the error ceiling are checked on smooth solutions of their own
 //! ([`smooth`]), two of them over a bed that is not flat. So the checks of a row against exact
-//! solutions are those of [`exact_checks`], [`smooth::smooth_checks`] and [`smooth::bed_checks`].
-//! The Riemann problems have no measured L1 ceiling and no rate bound
+//! solutions are those of [`exact_checks`], [`smooth::smooth_checks`] and [`smooth::bed_checks`],
+//! and [`ShallowWaterCheck::TransverseMomentum`], which every row runs beside the last
+//! (`crossflow`). The Riemann problems have no measured L1 ceiling and no rate bound
 //! (the plan's open question 7).
 //!
 //! Moved correctly is also public on averages, [`moved_correctly_on_averages`], so that a test can
@@ -39,10 +40,11 @@
 //! A scheme reaches the checks through shallow water's contract, [`ShallowWaterScheme`], which they
 //! drive one step at a time as the generic checks do (`crate::checks`). The generic checks and the
 //! boundary checks, which [`checks`] lists, run on [`cases`], but for the lake at rest, which has
-//! lakes of its own. Rotation runs also on the steady flow over a bump of [`smooth`], since the
-//! beds of the cases are flat.
+//! lakes of its own. Rotation runs also on the steady flow over a bump of [`smooth`], without and
+//! with a transverse velocity (`crossflow`), since the beds of the cases are flat.
 
 pub(crate) mod bed;
+pub(crate) mod crossflow;
 pub(crate) mod exact;
 pub mod smooth;
 pub(crate) mod waves;
@@ -403,6 +405,9 @@ pub enum ShallowWaterCheck {
         /// The Riemann solver, which with the method picks the ceiling.
         solver: RiemannSolver,
     },
+    /// On the steady flow over a bump with a uniform transverse velocity v, hv stays v times the
+    /// scheme's own h, up to a share of the error of h (`crossflow`).
+    TransverseMomentum,
 }
 
 impl ShallowWaterCheck {
@@ -415,6 +420,7 @@ impl ShallowWaterCheck {
             Self::Outflow => "outflow",
             Self::Order { .. } => "order",
             Self::ErrorCeiling { .. } => "error-ceiling",
+            Self::TransverseMomentum => "transverse-momentum",
         };
         assert!(
             name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-'),
@@ -423,22 +429,29 @@ impl ShallowWaterCheck {
         name
     }
 
-    /// The smooth solution whose runs the check reads, if it reads any.
+    /// The smooth solution whose runs the check reads, if it reads any. The transverse momentum's
+    /// has runs of its own (`crossflow`).
     fn wave(self) -> Option<SmoothWave> {
         match self {
             Self::Order { wave, .. } | Self::ErrorCeiling { wave, .. } => Some(wave),
-            Self::MovedCorrectly | Self::ShockPosition | Self::Outflow => None,
+            Self::MovedCorrectly
+            | Self::ShockPosition
+            | Self::Outflow
+            | Self::TransverseMomentum => None,
         }
     }
 
     /// The problems whose runs, each a [`Run`], the check reads. Outflow has runs of its own
     /// ([`Flow::past_the_ends`]), and so have the checks on the smooth waves
-    /// ([`smooth::SmoothRun`]).
+    /// ([`smooth::SmoothRun`]) and the transverse momentum's (`crossflow`).
     fn problems(self) -> &'static [RiemannProblem] {
         let problems: &[RiemannProblem] = match self {
             Self::MovedCorrectly => &RiemannProblem::ALL,
             Self::ShockPosition => &ISOLATED_SHOCKS,
-            Self::Outflow | Self::Order { .. } | Self::ErrorCeiling { .. } => {
+            Self::Outflow
+            | Self::Order { .. }
+            | Self::ErrorCeiling { .. }
+            | Self::TransverseMomentum => {
                 unreachable!("{self} reads runs of its own")
             }
         };
@@ -527,6 +540,7 @@ pub fn run_exact_check<S: ShallowWaterScheme>(
         ShallowWaterCheck::Order { .. } | ShallowWaterCheck::ErrorCeiling { .. } => {
             smooth::run_smooth_check::<S>(check, &mut None)
         }
+        ShallowWaterCheck::TransverseMomentum => crossflow::transverse_momentum::<S>(),
     }
 }
 
@@ -566,7 +580,8 @@ pub(crate) fn verdict(
         ShallowWaterCheck::ShockPosition => shock_position(run.problem, averages),
         ShallowWaterCheck::Outflow
         | ShallowWaterCheck::Order { .. }
-        | ShallowWaterCheck::ErrorCeiling { .. } => {
+        | ShallowWaterCheck::ErrorCeiling { .. }
+        | ShallowWaterCheck::TransverseMomentum => {
             unreachable!("{check} reads runs of its own")
         }
     });

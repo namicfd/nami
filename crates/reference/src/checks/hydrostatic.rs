@@ -43,6 +43,16 @@ pub(crate) enum Defect {
     /// Gives the bed's source to the momentum along x along every axis, and is otherwise sound.
     /// Over a flat bed the source is 0, so it is right there along y too.
     SourceIgnoresFrame,
+    /// Gives the transverse momentum the bed's source times the transverse velocity along y, and is
+    /// sound along x. Over a flat bed the source is 0, so it is right there along y too.
+    SourceAcrossAlongY,
+    /// Keeps the cell's hv at a face where the hydrostatic reconstruction lowers h, and so raises
+    /// the transverse velocity there. Over a flat bed h* = h, so it is right there.
+    KeepsTransverse,
+    /// [`Self::KeepsTransverse`] along y, and sound along x.
+    KeepsTransverseAlongY,
+    /// Leaves hv as it is in a cell whose two neighbours' beds differ in height.
+    StillAcross,
     /// Takes the flux (`U_L` − `U_R`)(½ s + (`u_L` + `u_R`)/8), and no source. Swapping the states
     /// negates it, so its run of the reflected data is its run reflected, bit for bit: it reflects
     /// without negating the normal velocity, which the mirror check must fail. Its update is a
@@ -117,6 +127,38 @@ pub(crate) struct SourceIgnoresFrame;
 
 impl Flaw for SourceIgnoresFrame {
     const DEFECT: Defect = Defect::SourceIgnoresFrame;
+}
+
+/// Marks [`Defect::SourceAcrossAlongY`].
+#[derive(Debug)]
+pub(crate) struct SourceAcrossAlongY;
+
+impl Flaw for SourceAcrossAlongY {
+    const DEFECT: Defect = Defect::SourceAcrossAlongY;
+}
+
+/// Marks [`Defect::KeepsTransverse`].
+#[derive(Debug)]
+pub(crate) struct KeepsTransverse;
+
+impl Flaw for KeepsTransverse {
+    const DEFECT: Defect = Defect::KeepsTransverse;
+}
+
+/// Marks [`Defect::KeepsTransverseAlongY`].
+#[derive(Debug)]
+pub(crate) struct KeepsTransverseAlongY;
+
+impl Flaw for KeepsTransverseAlongY {
+    const DEFECT: Defect = Defect::KeepsTransverseAlongY;
+}
+
+/// Marks [`Defect::StillAcross`].
+#[derive(Debug)]
+pub(crate) struct StillAcross;
+
+impl Flaw for StillAcross {
+    const DEFECT: Defect = Defect::StillAcross;
 }
 
 /// Marks [`Defect::ReflectsWithoutNegating`].
@@ -450,10 +492,17 @@ impl<F: Flaw> HydrostaticRusanov<F> {
         let bed = if left_bed > right_bed { left_bed } else { right_bed };
         assert!(bed >= left_bed, "b* is not below the bed on the left");
         assert!(bed >= right_bed, "b* is not below the bed on the right");
+        let keeps = F::DEFECT == Defect::KeepsTransverse
+            || (F::DEFECT == Defect::KeepsTransverseAlongY && self.axis == Axis::AlongY);
         let [before, after] = [left, right].map(|cell| {
             let [depth, _, transverse, own] = cell.conserved;
             let velocity = transverse / depth;
-            State::moving([depth - (bed - own), cell.normal, velocity, bed], self.gravity)
+            let lowered = depth - (bed - own);
+            let mut side = State::moving([lowered, cell.normal, velocity, bed], self.gravity);
+            if keeps {
+                side.conserved[2] = transverse;
+            }
+            side
         });
         Face { left: before, right: after }
     }
@@ -469,6 +518,10 @@ impl<F: Flaw> HydrostaticRusanov<F> {
             | Defect::CentredSource
             | Defect::IgnoresFrame
             | Defect::SourceIgnoresFrame
+            | Defect::SourceAcrossAlongY
+            | Defect::KeepsTransverse
+            | Defect::KeepsTransverseAlongY
+            | Defect::StillAcross
             | Defect::SymmetricBed
             | Defect::SpeedWithoutCelerity
             | Defect::LargeStep
@@ -496,6 +549,10 @@ impl<F: Flaw> HydrostaticRusanov<F> {
             Defect::Sound
             | Defect::IgnoresFrame
             | Defect::SourceIgnoresFrame
+            | Defect::SourceAcrossAlongY
+            | Defect::KeepsTransverse
+            | Defect::KeepsTransverseAlongY
+            | Defect::StillAcross
             | Defect::SymmetricBed
             | Defect::SpeedWithoutCelerity
             | Defect::LargeStep
@@ -530,8 +587,15 @@ impl<F: Flaw> HydrostaticRusanov<F> {
             // The row of the momentum that the source moves: the normal one's, or the transverse
             // one's, which is that along x, for a run along y that ignores the frame.
             let ignores = F::DEFECT == Defect::SourceIgnoresFrame && self.axis == Axis::AlongY;
-            change[if ignores { 2 } else { 1 }] -=
-                self.source(&faces[cell - 1], &faces[cell], rise);
+            let source = self.source(&faces[cell - 1], &faces[cell], rise);
+            change[if ignores { 2 } else { 1 }] -= source;
+            if F::DEFECT == Defect::SourceAcrossAlongY && self.axis == Axis::AlongY {
+                let [depth, _, transverse, _] = states[cell].conserved;
+                change[2] -= source * (transverse / depth);
+            }
+            if F::DEFECT == Defect::StillAcross && rise != 0.0 {
+                change[2] = 0.0;
+            }
             if F::DEFECT == Defect::VelocityUpdate {
                 let depth = states[cell].conserved[0] - ratio * change[0];
                 self.padded[1][cell] = depth * (states[cell].normal - ratio * change[1]);

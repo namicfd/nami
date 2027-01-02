@@ -39,6 +39,7 @@
 //!   waves over a flat bed and of two solutions over a bed that is not flat, and the checks against
 //!   them of milestone M3: moved correctly, the shock position and the outflow boundary on Riemann
 //!   problems, and the observed order and, where one is recorded, the error ceiling on the others;
+//!   and the transverse momentum of one of the last two with a uniform transverse velocity;
 //! - [`multi_axis`]: the contract of a run in a box, with several active axes, for the Euler and
 //!   the shallow water equations ([`multi_axis::BoxScheme`]), and the generic checks on it: those
 //!   that a run along one axis has too, the embedding of a problem of fewer axes, the rotation of a

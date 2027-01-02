@@ -116,7 +116,9 @@ pub const ERROR_RATIO_RESIDUAL_TOLERANCE: f64 = 1280.0 * f64::EPSILON;
 /// [`ERROR_CEILINGS_EULER_PLM`] and [`ERROR_CEILINGS_SHALLOW_WATER_PLM`]) over its control's
 /// largest error, and the tolerance on either side within which the self-tests hold the
 /// controls to the derived errors of donor cell and of Fromm's scheme.
-/// [`MOVED_CORRECTLY_CEILING_COEFFICIENT`] holds its square.
+/// [`MOVED_CORRECTLY_CEILING_COEFFICIENT`] holds its square. Shallow water's transverse momentum
+/// over a bump may leave its derived value by this less 1 of the error of the depth
+/// (`crate::shallow_water::crossflow`).
 ///
 /// The modified equation of upwind is `u_t + a u_x = D u_xx + O(Δx²)`, with the numerical
 /// diffusion D = |a| Δx (1 − ν) / 2 (FVM §8.6). So the leading error at time t is t D u₀″
