@@ -94,8 +94,9 @@ reviewers' instructions, in a comment on pull request #1001.
 
 - **Keep a code owner's confirmation per pull request.** Rejected: the ruling is the same each
   time, and the wait is the cost the maintainer asked to remove.
-- **Accept any `gamma` rise.** Rejected: a directive without a reason, or a
-  row raised beyond the directives, would pass unseen.
+- **Accept any `gamma` rise.** Rejected: the ruling is the same each time only for a rise by new
+  reasoned directives that answer survivors. Any other rise still needs the code owner's approval
+  (point 3).
 - **Mark survivor fixes with a label that the check reads.** Rejected: one more thing to set
   and to trust, while the count in the tree already says what the rise may be.
 
