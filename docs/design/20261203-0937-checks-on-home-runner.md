@@ -16,6 +16,8 @@
   minutes; no workflow enqueues a pull request
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, the test of the runners has no
   code owner (ADR-20261222-1353)
+- Changed: 2026-12-31, #1344, ruled by the maintainer: Enforcement, the labels of
+  GitHub's runners that the test allows (ADR-20261231-1643)
 
 ## Context
 
@@ -127,7 +129,7 @@ approved it (point 4). The maintainer decided to run the checks at home on these
 - **The test `xtask/tests/workflow_runners.rs`**, which `just check` runs, pins points 1 and 2:
   each listed job's `runs-on` is exactly the line above, fork guard included; the nightly
   shards' is theirs; every other job of every workflow asks for `ubuntu-latest` or
-  `macos-latest`. A job that moves home, or a guard that is dropped, fails it. It stops such a
+  `ubuntu-24.04-arm`. A job that moves home, or a guard that is dropped, fails it. It stops such a
   change from merging, not from running: a same-repository pull request runs its own workflow
   files once, so the gatekeeper's list of workflows and events is the control at run time.
 - **CODEOWNERS on `.github/`** (ADR-0015): every change to a workflow or the setup action waits

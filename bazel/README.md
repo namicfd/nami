@@ -11,8 +11,8 @@ result by its declared inputs, so it reruns only what an edit can change.
 - **bazelisk** on `PATH`, or `tools-local/bazelisk` (gitignored): v1.31.0,
   `bazelisk-linux-amd64`, sha256
   `37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1`. `bazel/bazel.sh` and the
-  stop hook check that sha256 before use and refuse any other file. For the macOS jobs,
-  `bazel/bazel.sh` also pins `bazelisk-darwin-arm64`, sha256
+  stop hook check that sha256 before use and refuse any other file. For Apple Silicon
+  Macs (Platforms, below), `bazel/bazel.sh` also pins `bazelisk-darwin-arm64`, sha256
   `c3e737c6728970d967a9b0a06d1314fe1b829224f13ffc2360b9b97dae8db0d8`; no other platform is
   pinned. It runs the Bazel of `.bazelversion` and checks it against the sha256 in
   `.bazeliskrc`, or on macOS the one `bazel/bazel.sh` exports.
@@ -57,6 +57,18 @@ The configs are in `.bazelrc`.
 
 CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 
+## Platforms
+
+nami is built, tested and linted on Linux x86_64. It also builds and runs on Apple Silicon Macs, for
+which `bazel/bazel.sh` and `MODULE.bazel` keep the pins that a build needs. **Nothing is tested
+there** (ADR-20261231-1643): no job builds on a Mac, so nobody notices when a change or an update
+breaks the build, an app or a test there, until someone runs it. The tests, the lints and cargo deny
+run on Linux only: on a Mac the tests and cargo deny refuse to build or to start, and the lints are
+unsupported, with nothing that refuses them. A Mac runs programs with
+`bazel/bazel.sh run --config=release <target>`, as the root `README.md` shows. No other platform is
+supported. That output bits are the same on ARM is checked nightly on Linux aarch64, through cargo
+(The determinism hash, below).
+
 ## Layout
 
 | File | What it holds |
@@ -71,7 +83,7 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/cargo_package.bzl` | The macro that makes a package's targets as cargo finds them |
 | `bazel/hermetic.sh` | The hermetic environment every test wrapper sources: the base, the pinned tools, the scratch directory and the copy (ADR-20261206-1406) |
 | `bazel/crate_test.sh` | The wrapper of a crate's unit, integration and doc tests |
-| `bazel/debs.bzl` | `deb_tree`: pinned Ubuntu packages, fetched and extracted into one tree; `conda_tree`: the same from pinned conda packages, for macOS's git; `deb_c_toolchain`: the C toolchain of such packages, whose `toolchain` target `bazel/BUILD.bazel` defines and `MODULE.bazel` registers |
+| `bazel/debs.bzl` | `deb_tree`: pinned Ubuntu packages, fetched and extracted into one tree; `deb_c_toolchain`: the C toolchain of such packages, whose `toolchain` target `bazel/BUILD.bazel` defines and `MODULE.bazel` registers |
 | `bazel/c_tool.sh` | Each tool of that C toolchain, as `bin/<tool>`: the pinned gcc and binutils over the packages' own libraries and sysroot |
 | `bazel/rust_tools.bzl` | `rustup_toolchains`: rules_rust's toolchains laid out for a rustup home |
 | `bazel/xtask.bzl`, `bazel/xtask_test.sh` | xtask's tests, each run over its declared files with the pinned tools |
@@ -123,7 +135,7 @@ compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 rustfmt aspects check the test code, and the dylint aspect that of the packages it is run on
 (dylint, below).
 
-taskui's and viewer's tests render with wgpu, which on Linux needs a Vulkan driver and fonts;
+taskui's and viewer's tests render with wgpu, which needs a Vulkan driver and fonts;
 both apps' tests get Mesa's software driver, lavapipe, the
 Vulkan loader, libglvnd's libEGL, libxkbcommon and the DejaVu fonts from the Ubuntu packages of
 `@taskui_tools`, and an environment that points at them and away from the host's
@@ -139,9 +151,7 @@ driver whose manifest lies in `/etc/vulkan/icd.d`; with the manifest missing, it
 at all. Under strace, a taskui test process opens nothing from the host but glibc (`libc.so.6`,
 `libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits below. This does not
 cover the programs that a test starts: the one that refreshes from a bare repository runs the
-base's `/bin/sh` and the pinned git. On macOS the
-GUI apps' tests get none of it: the tests that render are compiled only off macOS, where they
-would render with Metal. On both systems, taskui's tests also get the pinned git of xtask's
+base's `/bin/sh` and the pinned git. taskui's tests also get the pinned git of xtask's
 tests, by the path in `NAMI_TEST_GIT` and not on their `PATH`, for the test that refreshes from
 a bare repository. The apps' doc tests get none of it. A doc test's runner, which
 rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs` writes, starts rustdoc's
@@ -295,9 +305,9 @@ flag or feature differs, so compare `cargo build -vv` with `bazel aquery
 `//:determinism` (`determinism_hash` in `bazel/checks.bzl`) runs `xtask determinism` over the
 examples that `cargo_package` builds: the canonical problem set twice, compared with
 `crates/solver/determinism.txt` (ADR-0005). It lies in `//...`, so `bazel/check.sh` and
-`bazel/check-full.sh` run it, in the dev profile, and the post-merge job `gate (macOS arm64)`
-names it, in the dev and the release profile. When a change moves the bits on
-purpose, `bazel run //:determinism_write` runs the same program and writes the file.
+`bazel/check-full.sh` run it, in the dev profile. The nightly job `determinism (aarch64)` compares
+the same hashes on Linux ARM, in the dev and the release profile, through cargo. When a change moves
+the bits on purpose, `bazel run //:determinism_write` runs the same program and writes the file.
 
 ## The ratchet
 
@@ -372,13 +382,8 @@ real tree and runs each test in a process of its own. It and `checkout_test.sh` 
 target, so they need no `cpio`. A declared file whose link points nowhere fails the copy, naming
 the file, rather than going missing from it.
 
-The wrappers and `bazel/hermetic.sh` work on Linux and on the macOS jobs' aarch64 macOS, where CI
-runs `crate_test.sh` and `checkout_test.sh` but not `xtask_test.sh` or `deny_test.sh`. macOS's
-bash is 3.2 and its tools are BSD's. So they keep to what both have: no `mapfile`, `${x^^}`,
-`sed -z`, `xargs -r` or `cp --parents`, every step that can fail a simple command (bash 3.2
-applies `set -e` to nothing else), and an array that may be empty expanded as
-`${a[@]+"${a[@]}"}`. BSD `xargs -I` replaces at most 255 bytes, so a test name longer than that
-would not run on macOS, and `xtask_test.sh` fails it as one that left no log.
+The wrappers and `bazel/hermetic.sh` run on Linux only (ADR-20261231-1643). Every step in them that
+can fail is a simple command, so that `set -e` stops the wrapper there.
 
 Every xtask test and checkout test (tidy, `fmt_check`) runs in the hermetic environment of
 `bazel/hermetic.sh` (ADR-20261206-1406), and so is cached and rerun only when a declared input
@@ -395,20 +400,18 @@ or a pin changes:
   variables each pinned tool needs to find its own files.
 - **A `PATH` of one directory** below `TEST_TMPDIR`, with links to the base and the pinned tools
   and nothing else:
-  - the base, from the machine (`HERMETIC_BASE`): the coreutils programs that GNU and BSD both
-    ship, find, xargs, grep, sed, bash and `sh` (the fake programs of xtask's tests start with
-    `#!/bin/sh`, and the hook runs `sh`), and a sha256 tool for the hook: `sha256sum` on Linux,
-    `shasum` on macOS.
-    On Linux the machine must have glibc 2.39 or later (Ubuntu 24.04's), which the wrapper
-    checks; on macOS the base is the image's BSD programs and bash 3.2;
-  - git: on Linux from the Ubuntu packages of `@test_tools` (`bazel/debs.bzl`, `deb_tree`),
-    with the libraries it needs beyond glibc; on macOS from the conda-forge packages of
-    `@test_tools_macos` (`conda_tree`), with the libraries it needs beyond macOS's own. Its
+  - the base, from the machine (`HERMETIC_BASE`): coreutils programs,
+    find, xargs, grep, sed, bash and `sh` (the fake programs of xtask's tests start with
+    `#!/bin/sh`, and the hook runs `sh`), and `sha256sum` for the hook.
+    The machine must have glibc 2.39 or later (Ubuntu 24.04's), which the wrapper
+    checks;
+  - git: from the Ubuntu packages of `@test_tools` (`bazel/debs.bzl`, `deb_tree`),
+    with the libraries it needs beyond glibc. Its
     http, ftp and imap helpers, which load libcurl, are left out, so git over those fails;
-  - rustup 1.29.3 (`@rustup`, `@rustup_macos`) and its proxies (`cargo`, `rustc`, `rustfmt`,
+  - rustup 1.29.3 (`@rustup`) and its proxies (`cargo`, `rustc`, `rustfmt`,
     `cargo-clippy` and the rest), over a rustup home whose only toolchains are the two that
     rules_rust pins for the host, 1.100.0 (the default) and nightly-2026-10-15
-    (`@rustup_toolchains`, `@rustup_toolchains_macos`, `bazel/rust_tools.bzl`). rustup cannot
+    (`@rustup_toolchains`, `bazel/rust_tools.bzl`). rustup cannot
     install another: `RUSTUP_AUTO_INSTALL=0`, and its download addresses do not resolve.
 
   There is no `cc` among them: no test's cargo links a binary (ADR-20261206-1406, point 4).
@@ -416,9 +419,8 @@ or a pin changes:
 `unit_test` runs most unit tests over the tooling files, never crate code or a document;
 `unit_test_tree` runs those that read the whole checkout, and `unit_test_documents` the others
 that read `docs/`, `AGENTS.md` or `.claude/`. `xtask/tests/bazel_hermetic.rs`
-tests the wrappers themselves, on Linux, with fake trees and links to only base programs on
-`PATH`. On both systems, though CI runs it on Linux only, it also holds the guard of
-ADR-20261207-0215,
+tests the wrappers themselves, with fake trees and links to only base programs on
+`PATH`. It also holds the guard of ADR-20261207-0215,
 `no_test_reads_the_host_environment`: no rule, flag or tag lets a test read the host's
 environment or leave the sandbox, `.bazelrc`'s `--test_tag_filters=-run_by_wrapper` stays, and
 every test runs through one of the wrappers. Its data is the whole checkout (`//:checkout`),
@@ -457,11 +459,10 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | Rust toolchains | `MODULE.bazel` (`versions`, `RUST_SHA256S`) | the version, and `static.rust-lang.org/dist/<archive>.sha256` for each archive rules_rust's table lacks; a wrong sha256 fails the fetch |
 | Crates | `Cargo.lock`, then `MODULE.bazel.lock` | `cargo update`; the next build updates the lock |
 | dylint driver | `MODULE.bazel` (`crate.spec`), `bazel/dylint/Cargo.lock`, `bazel/dylint/out_dir/extra_symbols.rs` | the versions; the lock pins the driver's transitive crates, and `bazel/bazel.sh build --nobuild //...` rewrites it to the new specs, moving only the crates they need: commit it with `MODULE.bazel.lock`, which records its SHA-256 (`bazel-lockfile-fresh` fails otherwise). To move other transitive crates, write the lock from a scratch directory: a `[workspace]` package `direct-cargo-bazel-deps` 0.0.1 whose dependencies are the specs, `cargo generate-lockfile` (or `cargo update -p <crate> --precise <version>` from the old lock), and copy its `Cargo.lock`. Then regenerate the file: build once with the annotation's `gen_build_script = "off"` removed and copy `OUT_DIR/extra_symbols.rs` |
-| cargo-deny | `MODULE.bazel` (`cargo_deny`, `cargo_deny_macos`) | each release URL and its `.sha256` |
-| rustup | `MODULE.bazel` (`rustup`, `rustup_macos`) | the version in each URL, and the `rustup-init.sha256` beside it |
-| The tests' rustup toolchains | `MODULE.bazel` (`rustup_toolchains`, `rustup_toolchains_macos`) | follow the Rust toolchains above; a component archive that replaces rules_rust's programs (today 1.100.0's rustfmt) needs its version and its sha256 in `RUST_SHA256S` |
+| cargo-deny | `MODULE.bazel` (`cargo_deny`) | the release URL and its `.sha256` |
+| rustup | `MODULE.bazel` (`rustup`) | the version in the URL, and the `rustup-init.sha256` beside it |
+| The tests' rustup toolchains | `MODULE.bazel` (`rustup_toolchains`) | follow the Rust toolchains above; a component archive that replaces rules_rust's programs (today 1.100.0's rustfmt) needs its version and its sha256 in `RUST_SHA256S` |
 | git and its libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `test_tools`) | a newer snapshot, then each package's `Filename` and `SHA256` from that snapshot's `dists/noble-updates/main/binary-amd64/Packages.xz` (or `noble`'s, `noble-security`'s); a library git newly loads (`readelf -d`, `NEEDED`) gets a package of its own |
-| git and its libraries on macOS | `MODULE.bazel` (`test_tools_macos`) | git's newest `osx-arm64` `.conda` file and its `sha256` from `https://api.anaconda.org/package/conda-forge/<name>/files`, then for each library a file whose version lies within the range that git's `depends` gives; a library that a program of the tree newly loads (an `@rpath/` name in the load commands, `otool -L`, of `bin/git*`, of `libexec/git-core`'s programs and of the dylibs) gets a package of its own, or the program goes into `exclude` |
 | taskui's and viewer's driver, fonts and their libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `taskui_tools`) | as for git; the packages are the Depends closure of `mesa-vulkan-drivers`, `libvulkan1`, `libegl1`, `libglvnd0` and `fonts-dejavu-core` but `libc6`, each at its highest version in the snapshot, `libegl-dev` alone for its link `libEGL.so`, and `libxkbcommon0`, which both apps link, without the `xkb-data` it depends on, as no test reads that; the tree's own `lvp_icd.json` (`files`) copies `api_version` from the new package's `usr/share/vulkan/icd.d/lvp_icd.json`; a driver or layer that a new `mesa-vulkan-drivers` adds is excluded by name |
 | The C toolchain: gcc, binutils and the C library | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `c_toolchain`) | as for git; `packages` are the Depends closure of `gcc-13` and `binutils` but `libc6`, `sysroot_packages` that of `libc6-dev` less those, and `libxkbcommon0` and `libxkbcommon-dev`, which the link of both apps reads, without `xkb-data`, which no link or test reads, each at its highest version in the snapshot; a new gcc major version changes the `-13` in `bazel/c_tool.sh` |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
@@ -476,7 +477,8 @@ and, until the stop hook pins darwin-arm64, macOS where Bazel is not there yet. 
 the checks that still run on cargo until their Bazel forms exist, and the order in which their
 cargo forms go. Today these are the lints' UI tests (`cargo test --locked` in `lints/`), which
 check-pr runs through cargo too when they are a task's acceptance tests, the post-merge job
-`determinism (x86-64)`, whose builds differ from the gate's on purpose, CI's test-integrity
+`determinism (x86-64)`, whose builds differ from the gate's on purpose, the nightly
+`determinism (aarch64)`, for whose platform Bazel has no pins, CI's test-integrity
 job, and the ratchet with the canonical diffs (locally, `bazel run //:ratchet`
 supplies only the xtask binaries). The gate itself, a fork's included, runs on Bazel alone
 (ADR-20261222-2121).

@@ -40,11 +40,10 @@ environment="$TEST_TMPDIR/environment"
 printf '%s\0' "${HERMETIC_ENV[@]}" > "$environment"
 cd "$checkout"
 
-# Two simple commands, not a pipeline, so that a failed listing stops the script on bash 3.2.
+# Two simple commands, not a pipeline, so that a failed listing stops the script.
 env -i "${HERMETIC_ENV[@]}" "$test_binary" --list --format terse "$@" > "$TEST_TMPDIR/list.txt"
 sed -n 's/: test$//p' "$TEST_TMPDIR/list.txt" > "$TEST_TMPDIR/tests.txt"
-# BSD wc pads the count with spaces.
-count="$(wc -l < "$TEST_TMPDIR/tests.txt" | tr -d ' ')"
+count="$(wc -l < "$TEST_TMPDIR/tests.txt")"
 # A filter that matches nothing, such as a renamed test, would pass with "0 passed": refuse it,
 # and with --exact, refuse fewer tests than the names given. A binary run without arguments may
 # hold no test (xtask's binary has none yet).
@@ -93,8 +92,6 @@ run_one() {
 }
 export -f run_one
 export test_binary outputs environment
-# BSD xargs replaces at most 255 bytes per argument (its -S): a longer test name would not be
-# run, and fails below as one that left no log.
 xargs -P "${NAMI_TEST_PROCESSES:-4}" -I{} bash -c 'run_one "$1"' _ {} < "$TEST_TMPDIR/tests.txt"
 
 failed=0

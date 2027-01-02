@@ -3,6 +3,8 @@
 - Date: 2026-11-24
 - Deciders: maintainer
 - Summary: Output is bitwise identical across platforms: `libm` only, no `algebraic_*`, `mul_add` only where written explicitly, fixed-order reductions.
+- Changed: 2026-12-31, #1344, ruled by the maintainer: Decision and
+  Enforcement, the two platforms are Linux on x86_64 and on aarch64 (ADR-20261231-1643)
 
 ## Context
 
@@ -18,7 +20,7 @@ Checks on Rust 1.100:
 
 ## Decision
 
-nami's output is **bitwise identical across platforms** (at minimum Linux x86_64 and macOS arm64) for a fixed toolchain and a fixed `Cargo.lock`.
+nami's output is **bitwise identical across platforms** (Linux on x86_64 and on aarch64) for a fixed toolchain and a fixed `Cargo.lock`.
 
 1. **Transcendental functions** come only from the `libm` crate (ADR-0001). The std methods (`f64::sin`, `exp`, `ln`, `powf`, `powi`, `cbrt`, `hypot`, …) are banned. `sqrt` comes from `libm::sqrt`, which uses the hardware instruction and is correctly rounded.
 2. **`algebraic_*` operations are banned.** No fast-math of any kind.
@@ -43,9 +45,9 @@ nami's output is **bitwise identical across platforms** (at minimum Linux x86_64
 - Dylint (ADR-0006) flags naive float reductions (`.sum::<f64>()`, or a `fold` with `+` over `f64`) with the message "use `sum_fixed`".
 - CI determinism test:
   - Run a canonical problem set and hash the raw output bits.
-  - Compare the hashes from the Linux x86_64 and macOS arm64 jobs.
+  - Compare the hashes from the Linux x86_64 and Linux aarch64 jobs.
   - Rerun the same seed and compare again.
-  - The macOS comparison runs post-merge (ADR-0009). The same-platform rerun blocks merging.
+  - The aarch64 comparison runs nightly, after the merge (ADR-0009, ADR-20261231-1643). The same-platform rerun blocks merging.
 - `.cargo/config.toml` sets `-C target-cpu=x86-64-v3` for x86_64.
 
 ## Consequences

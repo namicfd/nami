@@ -12,6 +12,8 @@
   bare-metal build
 - Changed: 2026-12-25, #1283, ruled by the maintainer: point 3, Context and Consequences: no CI
   check builds `//bazel:bare_metal` on a push to `main` (ADR-20261222-1807)
+- Changed: 2026-12-31, #1344, ruled by the maintainer: point 3, `gate (macOS
+  arm64)` is gone (ADR-20261231-1643)
 
 ## Context
 
@@ -49,7 +51,6 @@ owner's decision on that loss, and for this ADR to record it.
    cargo or on Bazel, keeps `std` out there. On a push to `main` while the variable is set,
    `bazel/check-full.sh`, with tidy's `extern-crate-std` rule and the build of
    `//bazel:bare_metal`, runs only in the host's cache builder, which is no CI check.
-   `post-merge.yml`'s `gate (macOS arm64)` does not build it (ADR-20261222-1807, point 4).
 
 ## Enforcement
 

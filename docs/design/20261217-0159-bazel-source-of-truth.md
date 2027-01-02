@@ -41,6 +41,8 @@
   cargo forms go.
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement of points 2 and 4, the
   `justfile`, `bazel/` and most of `xtask/` have no code owner (ADR-20261222-1353)
+- Changed: 2026-12-31, #1344, ruled by the maintainer: point 3, no CI job runs on
+  macOS (ADR-20261231-1643)
 
 ## Context
 
@@ -138,8 +140,7 @@ pull request.
    - **macOS where Bazel is not there yet.** The stop hook holds only linux-amd64's bazelisk
      pin, so on a Mac its gate fails (ADR-20261205-1211, Consequences). On a Mac, such as the
      one that runs taskui (ADR-20261201-2115, Evidence), building by hand may use cargo until
-     the hook pins darwin-arm64. In CI the macOS jobs run Bazel (ADR-20261205-1214, point 11.1),
-     except for the determinism hash (#945).
+     the hook pins darwin-arm64. No CI job runs on macOS (ADR-20261231-1643).
    - **Forks are not an exception.** ADR-20261205-1214, point 2, moves a fork's gate to
      `gate (bazel)` on `ubuntu-latest`, without a cache (point 3 there). Until that is built,
      a fork's pull request runs the cargo gate.

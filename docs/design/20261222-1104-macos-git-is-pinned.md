@@ -1,5 +1,6 @@
 # ADR-20261222-1104: On macOS the Bazel tests' git is pinned too
 
+- Status: Superseded by ADR-20261231-1643
 - Date: 2026-12-22
 - Deciders: maintainer
 - Amends: ADR-20261206-1406 (Summary, last sentence; point 5 and its heading; Enforcement, Rule 5,

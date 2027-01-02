@@ -4,8 +4,7 @@
 - Deciders: maintainer (the code owner, through their proxy, on 2026-12-06)
 - Summary: Bazel's test runner keeps its own PATH. Every test program runs through a hermetic
   wrapper in `bazel/` that sets the program's PATH, with no C compiler on it. On Linux the build
-  links with a pinned C toolchain. On the macOS jobs' host, the Rust tools and git are pinned as
-  on Linux, and the base is the image's.
+  links with a pinned C toolchain. The tests run on Linux only.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: points 4 and 5, Enforcement and Consequences:
   Linux's pinned gcc and macOS's pinned git
 - Changed: 2026-12-24, #1251, ruled by the maintainer: the Summary, Context, points 4 and 5,
@@ -15,6 +14,8 @@
   a doc example links on Linux, as `bazel/c_tool.sh` names its `bash` by path and runs no `env`
 - Changed: 2026-12-25, #1283, ruled by the maintainer: Enforcement, rule 5, which wrappers the
   macOS gate runs (ADR-20261222-1807)
+- Changed: 2026-12-31, #1344, ruled by the maintainer: the Summary, the Context,
+  point 5, Enforcement, Consequences and Alternatives: the wrappers run on Linux only (ADR-20261231-1643)
 
 ## Context
 
@@ -38,7 +39,8 @@ Bazel instead, and no test's cargo links a binary.
 Nor did the plan know the macOS jobs. #523 moved `gate (macOS arm64)` and `taskui (macos)` to
 Bazel on aarch64 macOS while this task was open. GitHub's macOS image has bash 3.2 and BSD tools,
 no glibc, and no Ubuntu packages, and the hermetic environment as first built needed bash 4,
-GNU coreutils, glibc and the Ubuntu git.
+GNU coreutils, glibc and the Ubuntu git. The wrappers then ran on both systems, until the macOS
+jobs went (ADR-20261231-1643).
 
 ## Decision
 
@@ -66,14 +68,8 @@ GNU coreutils, glibc and the Ubuntu git.
    compiler of the build's C toolchain, as a declared input. rules_rust names that compiler to a
    doc test's rustdoc by its path. A doc example links with it, as `CellSlice`'s
    in `crates/base` does.
-5. **macOS: the Rust tools and git pinned, the base the image's.** On the macOS jobs' aarch64
-   macOS, the wrappers give a test the same pinned Rust tools as on Linux: rules_rust's
-   aarch64-apple-darwin toolchains through rustup 1.29.3, each by sha256. git comes from the pinned
-   conda-forge packages of `test_tools_macos` (ADR-20261222-1104); `sh` and the rest of the base
-   come from the runner image, as base programs. The glibc check applies on Linux only. The
-   wrappers and `bazel/hermetic.sh` run on bash 3.2 and BSD tools as well as on GNU ones, and the
-   base list is written per system: what both have, plus `sha256sum` on Linux and `shasum` on
-   macOS.
+5. **The tests run on Linux only** (ADR-20261231-1643). The wrappers and `bazel/hermetic.sh` refuse
+   any other system.
 
 The code owner confirmed point 2's `run_by_wrapper` in place of the `manual` first approved
 for compiled tests (2026-12-06, on #588).
@@ -93,15 +89,11 @@ for compiled tests (2026-12-06, on #588).
   `@c_toolchain`'s toolchain and no other C toolchain, that `.bazelrc` adds none and turns
   rules_cc's detection off on Linux, and that no line of `bazel/xtask.bzl` but a comment line
   holds `$(CC)`. Review holds that a compiler given to a test later is the build's.
-- Rule 5: `bazel/xtask.bzl` and `bazel/checks.bzl` pick the host's pinned tools with a `select`
-  that fails the build on any system but Linux and macOS, and `bazel/hermetic.sh` fails on any
-  system but Linux and Darwin, on a missing base program, and without `--tools`. The macOS Bazel
-  gate (`post-merge.yml`) runs `bazel/crate_test.sh` and `bazel/checkout_test.sh` on bash 3.2, but
-  not `bazel/xtask_test.sh` or `bazel/deny/deny_test.sh`, as it runs only the product's tests and
-  the determinism hash (ADR-20261222-1807). The `gpui apps` jobs (`gpui-apps.yml`) run
-  `bazel/crate_test.sh` there too, with the apps' tests. On Linux,
-  `xtask/tests/bazel_hermetic.rs` tests the first three, and `deny_test.sh` runs only as the
-  gate's own cargo deny tests (`//:deny_workspace` and the others in `BUILD.bazel`).
+- Rule 5: `on_linux` (`bazel/cargo_package.bzl`), with which the macros pick the pinned tools, fails
+  the build on any system but Linux, and `bazel/hermetic.sh` fails there too, on a missing base
+  program, and without `--tools`. `xtask/tests/bazel_hermetic.rs` tests `crate_test.sh`,
+  `checkout_test.sh` and `xtask_test.sh`; `deny_test.sh` runs only as the gate's own cargo deny
+  tests (`//:deny_workspace` and the others in `BUILD.bazel`).
 
 ## Consequences
 
@@ -112,9 +104,6 @@ for compiled tests (2026-12-06, on #588).
 - On Linux, every Rust link action of the build uses the pinned gcc, binutils and C library files;
   their programs load the host's glibc, and their wrapper, `bazel/c_tool.sh`, runs the base's
   `bash` (`bazel/README.md`, Known limits).
-- On macOS, a new runner image can change the base programs that the tests run and the clang that
-  the build links with. The macOS Bazel cache is keyed by the image (ADR-20261205-1214, point 6),
-  so a new image starts a new cache, but within one image those programs are pinned by nothing.
 
 ## Alternatives considered
 
@@ -127,11 +116,6 @@ for compiled tests (2026-12-06, on #588).
 - **Pinning gcc for `task_passes` alone, now:** the build links with the host's compiler
   anyway, so pinning it for one test would make the test and the build link differently.
   Pinning it for both is a switch of its own.
-- **On macOS, pinning GNU bash, coreutils, findutils, sed and grep** as Homebrew bottles with
-  their libraries, so that the wrappers could stay GNU-only: a new kind of pin, several times
-  the size of keeping the wrappers to what both systems have.
-- **Switching the macOS jobs back to cargo:** the switch `NAMI_BAZEL_RUNNER` also moves Linux
-  CI, so this would need a second switch for macOS alone.
 
 ## Evidence
 

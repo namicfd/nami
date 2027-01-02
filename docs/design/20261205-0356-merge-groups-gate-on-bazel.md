@@ -20,6 +20,8 @@
 - Changed: 2026-12-25, #1283, ruled by the maintainer: Consequences, what `gate (macOS arm64)`
   runs (ADR-20261222-1807), where a failure that only cargo would show appears, and the `gpui
   apps` jobs on a push
+- Changed: 2026-12-31, #1344, ruled by the maintainer: Consequences, no job runs
+  the product's tests or the apps' on macOS (ADR-20261231-1643)
 
 ## Context
 
@@ -149,8 +151,7 @@ pull request, not on ADR-20261204-1959, whose point 8 does not justify a skipped
   shows before the merge only where a pull request's job still builds that code with cargo, such
   as `lints/` in `lints (UI tests)` and the tools in `ratchet (head)`. Otherwise it shows only
   after the merge, in the post-merge and nightly jobs that build with cargo (`bazel/README.md`,
-  What stays on cargo). `post-merge.yml`'s `gate (macOS arm64)` is not one of them: it runs the
-  product's tests with Bazel (ADR-20261222-1807, point 4).
+  What stays on cargo).
 - **Forks' pull requests build colder.** They are the only runs left on the cargo path, and they
   restore the caches that `main`'s pushes saved (ADR-20261204-1236, point 2). While the variable is
   set no push saves `gate-checks`, `gate-tests` or `gate-checked`, so a fork's jobs restore an older
@@ -170,9 +171,7 @@ pull request, not on ADR-20261204-1959, whose point 8 does not justify a skipped
   directly; the maintainer can merge a pull request past the rules with the bypass
   (`docs/operations/github-setup.md`, the Bypass row), so its commit skips the merge queue.
   While the variable is set, its push then runs no gate job on Linux: it is checked by its
-  pull request's own checks, if they ran, by `lints (UI tests)` on the push, by the macOS gate's
-  tests of the product, late and only if no newer push replaces its job, by the `gpui apps` jobs'
-  tests of the apps on macOS, if the push changes one of their paths, and by the host's cache
+  pull request's own checks, if they ran, by `lints (UI tests)` on the push and by the host's cache
   builder's Bazel run of `main`, which fills the cache and is no CI check. Nothing is built for
   this.
 - **Unset, everything returns to cargo:** pull requests, merge groups and pushes to `main`

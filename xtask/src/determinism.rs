@@ -5,7 +5,7 @@
 //! whole set a second time, and hashes the outputs of each run. nami has no random numbers: a
 //! problem's configuration is its seed, so the second run is the same-seed rerun, and it must give
 //! the same bits. It then compares the hashes with [`HASHES_FILE`], which the gate on Linux
-//! (`x86_64`) checked when the commit merged; on macOS (`aarch64`) the same comparison is the
+//! (`x86_64`) checked when the commit merged; on Linux `aarch64` the same comparison is the
 //! cross-platform one (ADR-0005, Enforcement). With `--write`, after the rerun, it writes the
 //! hashes to that file instead.
 //!
@@ -49,8 +49,8 @@
 //! `release`. `--miri` runs [`MIRI_PROBLEM`] alone under Miri, on the dylint library's pinned
 //! nightly and for [`MIRI_TARGET`]; Miri's seed randomises the rounding of the float
 //! operations that have no guaranteed precision and the payloads of NaNs, and the rerun takes
-//! another seed. The post-merge workflow runs each of them on Linux `x86_64`, through cargo, and
-//! its macOS gate runs `//:determinism` on `aarch64`, with the `dev` and the `release` profile
+//! another seed. The post-merge workflow runs each of them on Linux `x86_64`, and nightly
+//! `--profile dev` and `--profile release` on Linux `aarch64`, all through cargo
 //! (ADR-0005, ADR-0009). A difference fails the run, and its message names the build: against the
 //! gate's when it differs from the file, or for a rerun that gives other bits, with Miri's two
 //! seeds.
@@ -65,7 +65,7 @@
 //! the hashes, which ADR-0008 asks for: the pull request's author gives them. A difference that
 //! only another build than the gate's shows does not fail the pull request. It fails the post-merge
 //! workflow if that runs the build: `target-cpu=x86-64`, the `release` profile, or Miri with
-//! [`MIRI_PROBLEM`] alone, on Linux `x86_64`; the `dev` or the `release` profile on macOS
+//! [`MIRI_PROBLEM`] alone, on Linux `x86_64`; the `dev` or the `release` profile on Linux
 //! `aarch64`. Nothing compares the hashes of any other build, such as one with the
 //! `release-checked` profile or for another target CPU.
 //!
@@ -680,7 +680,7 @@ impl Build<'_> {
             Self::Gate => return None,
             Self::Profile(profile) => (
                 format!("the `{profile}` profile on {platform}"),
-                "the optimisations of the profile",
+                "the optimisations of the profile, or on the platform where that is not the gate's",
             ),
             Self::TargetCpu(cpu) => (
                 format!("`target-cpu={cpu}` on {platform}"),

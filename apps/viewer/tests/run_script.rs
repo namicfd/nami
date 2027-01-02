@@ -1,6 +1,4 @@
-//! `viewer run` from outside: the binary runs a script and leaves each step's files. The binary
-//! renders on its main thread, so these tests run on macOS too, but for the one of a state that
-//! does not render, which is Linux only.
+//! `viewer run` from outside: the binary runs a script and leaves each step's files.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -134,9 +132,7 @@ fn a_run_that_cannot_go_on_says_why() {
 }
 
 // Goal: a state that does not render ends the run with exit code 1 and the reason. Method: a
-// window wider than the largest texture of Linux's renderer. Linux only: elsewhere another renderer
-// draws, whose limits this does not check.
-#[cfg(target_os = "linux")]
+// window wider than the largest texture of Linux's renderer.
 #[test]
 fn a_state_that_does_not_render_fails_the_run() {
     let scratch = directory("unrendered");

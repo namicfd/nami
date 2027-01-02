@@ -3,8 +3,8 @@
 //! On Linux the renderer is gpui's wgpu renderer, which in CI runs on Mesa's software Vulkan.
 //! The generic headless platform there lays text out but draws no glyphs, so the text system
 //! is gpui's cosmic-text system, with the system's fonts. On macOS the renderer is Metal, which
-//! renders headlessly only on the main thread: a test runs on a worker thread there, so the
-//! tests that render are compiled only off macOS, and the binary renders instead.
+//! renders headlessly only on the main thread, as the binary does: a test runs on a worker thread
+//! there, so the tests that render run on Linux only.
 
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
@@ -149,7 +149,7 @@ fn app() -> HeadlessAppContext {
 }
 
 /// The app of [`app`], for the other modules' tests that render.
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 pub(crate) fn headless_app() -> HeadlessAppContext {
     app()
 }
@@ -243,10 +243,8 @@ fn text_system() -> Arc<dyn PlatformTextSystem> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(not(target_os = "macos"))]
     use std::sync::Arc;
 
-    #[cfg(not(target_os = "macos"))]
     use gpui::{
         AppContext as _, Bounds, HeadlessAppContext, InputEvent as _, MouseButton, MouseDownEvent,
         MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, ScrollDelta, ScrollEvent,
@@ -254,19 +252,15 @@ mod tests {
     };
     use image::{Rgba, RgbaImage};
 
-    use super::{Shot, WINDOW, is_one_colour, refuse_blank};
-    #[cfg(not(target_os = "macos"))]
-    use super::{app, capture, draw, open, render, text_system};
-    use crate::board;
-    #[cfg(not(target_os = "macos"))]
+    use super::{
+        SceneWindow, Shot, WINDOW, app, capture, draw, is_one_colour, open, refuse_blank, render,
+        text_system,
+    };
     use crate::board::{Board, Rect};
-    #[cfg(not(target_os = "macos"))]
     use crate::view::BoardView;
-    #[cfg(not(target_os = "macos"))]
-    use crate::{app as state, headless::SceneWindow};
+    use crate::{app as state, board};
 
     /// What a render needs on Linux, for the message when it fails.
-    #[cfg(not(target_os = "macos"))]
     const RENDERS: &str = "the board renders; on Linux that needs a Vulkan driver (Mesa's \
                            lavapipe: mesa-vulkan-drivers and libvulkan1) and DejaVu Sans \
                            (fonts-dejavu-core)";
@@ -284,7 +278,7 @@ mod tests {
 
     // Goal: where a card should be seen, the binary writes only a shot in which something was
     // drawn: a shot of two colours passes unchanged, and one of one colour is refused with the
-    // reason that the binary prints. It renders nothing, so it runs on macOS too.
+    // reason that the binary prints.
     #[test]
     fn a_shot_of_one_colour_is_refused() {
         let mut image = RgbaImage::from_pixel(3, 2, Rgba([13, 16, 23, 255]));
@@ -298,8 +292,7 @@ mod tests {
     }
 
     // Goal: the board that `taskui <png>` draws has three lanes, each with a heading and a card,
-    // cards in all four states, and every label inside that command's window. It renders nothing,
-    // so it runs on macOS too, where the tests that render are not compiled.
+    // cards in all four states, and every label inside that command's window.
     #[test]
     fn the_fixed_board_has_three_lanes() {
         let fixed = board::fixed();
@@ -332,7 +325,6 @@ mod tests {
     // Goal: every label is drawn. The same board with empty labels must differ inside every
     // heading's and card's area, so a text system that lays text out but draws no glyphs
     // fails here.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_shot_draws_every_label() {
         let fixed = board::fixed();
@@ -349,7 +341,6 @@ mod tests {
 
     // Goal: the image is the window's size in device pixels: its logical size times its
     // scale factor, as gpui rounds it.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_shot_has_the_window_size() {
         let shot = render(&Board { lanes: Vec::new() }, WINDOW).expect(RENDERS);
@@ -363,7 +354,6 @@ mod tests {
 
     // Goal: a capture fails when its window is gone, and its error names the step. Method: open
     // a window, close it, then capture it.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_capture_of_a_closed_window_names_the_step() {
         let mut headless = app();
@@ -377,10 +367,7 @@ mod tests {
     }
 
     // Goal: a window that gpui cannot open, as when it has no renderer, fails the draw, and its
-    // error names the step. Method: an app whose renderer cannot be made. It draws nothing, but
-    // its app makes the platform's text system, which on macOS no run of this test has tried
-    // off the main thread, so it stays off macOS like the tests that render.
-    #[cfg(not(target_os = "macos"))]
+    // error names the step. Method: an app whose renderer cannot be made.
     #[test]
     fn a_window_without_a_renderer_names_the_step() {
         let mut headless = HeadlessAppContext::with_platform(text_system(), Arc::new(()), || {
@@ -393,7 +380,6 @@ mod tests {
     // Goal: a window that shows one scene after another draws each as a new window would, so that
     // a script's render after a step shows that step's state. Method: select a card, which
     // changes the picture, zoom, and go back, and compare each frame with a new window's.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_window_shows_each_scene_in_turn() {
         let small = super::WindowSize { width: 600, height: 240 };
@@ -419,7 +405,6 @@ mod tests {
     // a lost picture is an error and a view moved off the board is none. Method: a scene moved off
     // the board draws no card, which is a real frame of one colour; then the window is told that a
     // card lies in it, as if the renderer had lost that card.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_blank_frame_is_refused_only_with_a_whole_card() {
         let start = state::testing::state();
@@ -441,14 +426,12 @@ mod tests {
     }
 
     /// How many pixels differ between two images of one size.
-    #[cfg(not(target_os = "macos"))]
     fn differing(first: &RgbaImage, second: &RgbaImage) -> usize {
         assert_eq!(first.dimensions(), second.dimensions(), "the same window");
         first.pixels().zip(second.pixels()).filter(|(one, other)| one != other).count()
     }
 
     /// How many pixels inside `area` differ between two shots of the same window.
-    #[cfg(not(target_os = "macos"))]
     fn changed_pixels(first: &Shot, second: &Shot, area: Rect) -> usize {
         assert!(first.scale.total_cmp(&second.scale).is_eq(), "the same scale factor");
         let logical = Bounds::new(
@@ -471,7 +454,6 @@ mod tests {
     }
 
     /// Hands `event` to `window`, as the desktop does.
-    #[cfg(not(target_os = "macos"))]
     fn send(
         headless: &mut HeadlessAppContext,
         window: WindowHandle<BoardView>,
@@ -486,7 +468,6 @@ mod tests {
     // wheel turn and a pinch zoom around the cursor, and a click on the background deselects.
     // Method: hand gpui the events that a desktop sends, with a frame drawn between them, and read
     // the view's state after each.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_mouse_drives_the_window() {
         let mut headless = app();
@@ -544,7 +525,6 @@ mod tests {
     }
 
     // Goal: the two themes draw one board in other colours.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_themes_have_their_backgrounds() {
         let dark = state::testing::state();

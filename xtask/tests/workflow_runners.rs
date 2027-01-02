@@ -54,7 +54,7 @@ const CHECKS_JOBS: [(&str, &str); 1] = [("ci.yml", "lints")];
 const NIGHTLY_JOBS: [(&str, &str); 1] = [("post-merge.yml", "mutants-full")];
 
 /// The labels of GitHub's hosted runners that every other job may ask for.
-const GITHUB_HOSTED: [&str; 2] = ["ubuntu-latest", "macos-latest"];
+const GITHUB_HOSTED: [&str; 2] = ["ubuntu-latest", "ubuntu-24.04-arm"];
 
 /// A job of a workflow, and the values of its `runs-on:` lines.
 struct Job {

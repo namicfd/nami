@@ -4,45 +4,21 @@ the hermetic environment of bazel/hermetic.sh."""
 load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")
 load("@rules_rust//rust:defs.bzl", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load(":cargo_package.bzl", "HERMETIC", "RUN_BY_WRAPPER", "by_host")
+load(":cargo_package.bzl", "HERMETIC", "RUN_BY_WRAPPER", "on_linux")
 
 # Every xtask test finds the root by these two manifests.
 ROOT_MARKERS = ["//:Cargo.toml", "//xtask:Cargo.toml"]
 
-# The pinned tools of bazel/hermetic.sh, which every xtask test and checkout test gets, by host:
-# rustup over the toolchains that rules_rust pins, and git: on Linux Ubuntu's packages, on the
-# macOS jobs' host conda-forge's.
-_LINUX = struct(
-    rustup = "@rustup//file",
-    toolchains = "@rustup_toolchains",
-    git = "@test_tools",
-)
-_MACOS = struct(
-    rustup = "@rustup_macos//file",
-    toolchains = "@rustup_toolchains_macos",
-    git = "@test_tools_macos",
-)
-
-def _pinned(host):
-    """The pinned tools' targets: the markers, whose runfiles paths name the trees, and trees."""
-    tools = [host.rustup]
-    tools += [host.toolchains + "//:ROOT", host.toolchains + "//:toolchains"]
-    tools += [host.git + "//:MARKER", host.git + "//:tree"]
-    return tools
-
-def _options(host):
-    """bazel/hermetic.sh's options that name the host's pinned tools."""
-    options = [
-        "--toolchains",
-        "$(rootpath {}//:ROOT)".format(host.toolchains),
-        "--rustup",
-        "$(rootpath {})".format(host.rustup),
-        "--tools",
-        "$(rootpath {}//:MARKER)".format(host.git),
-    ]
-    return options
-
-PINNED_TOOLS = by_host(_pinned(_LINUX), _pinned(_MACOS))
+# The pinned tools of bazel/hermetic.sh, which every xtask test and checkout test gets: rustup over
+# the toolchains that rules_rust pins, and git from Ubuntu's packages. The markers' runfiles paths
+# name the trees.
+PINNED_TOOLS = on_linux([
+    "@rustup//file",
+    "@rustup_toolchains//:ROOT",
+    "@rustup_toolchains//:toolchains",
+    "@test_tools//:MARKER",
+    "@test_tools//:tree",
+])
 
 def hermetic_options():
     """The options of bazel/hermetic.sh that give a test the pinned tools.
@@ -53,8 +29,17 @@ def hermetic_options():
     # The scratch directory, with the copy of the checkout and cargo's and rustup's homes: below
     # /tmp, never below the output base, which may lie below a home or a checkout whose cargo
     # configuration cargo would read.
-    options = ["--scratch-parent", "/tmp"] + by_host(_options(_LINUX), _options(_MACOS))
-    return options + ["--"]
+    return [
+        "--scratch-parent",
+        "/tmp",
+        "--toolchains",
+        "$(rootpath @rustup_toolchains//:ROOT)",
+        "--rustup",
+        "$(rootpath @rustup//file)",
+        "--tools",
+        "$(rootpath @test_tools//:MARKER)",
+        "--",
+    ]
 
 def xtask_test_binary(name, srcs = None, crate = None, deps = []):
     """Compiles an xtask test binary: an integration test (`srcs`) or unit tests (`crate`).

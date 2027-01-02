@@ -13,6 +13,8 @@
 - Changed: 2026-12-22, #1103, ruled by the maintainer: the Context, point 7 and Consequences: every
   mutant runs every night, and what a shard takes is as measured since; Evidence holds the first
   estimates itself
+- Changed: 2026-12-31, #1344, ruled by the maintainer: point 1, the macOS gate is
+  gone and `determinism (aarch64)` runs on GitHub's runners
 
 ## Context
 
@@ -34,7 +36,7 @@ for which jobs may run there, and what such a job can reach, are policy.
    `.github/workflows/post-merge.yml` (`mutants (full) <k>/<n>`) takes its `runs-on` from the
    repository variable `NAMI_NIGHTLY_RUNNER`: set to `["self-hosted","nami-home"]`, it runs on
    the home runner; unset, on `ubuntu-latest`. Every other job, including the job that counts
-   the shards, `ratchet (canonical diffs)` and `gate (macOS arm64)`, stays on GitHub's runners.
+   the shards, `ratchet (canonical diffs)` and `determinism (aarch64)`, stays on GitHub's runners.
    Sending another job there changes this ADR.
 2. **The gatekeeper admits only `post-merge.yml` on `main`.** It runs as the runner's
    job-started hook, before the job's first step, and admits a job only from the workflow

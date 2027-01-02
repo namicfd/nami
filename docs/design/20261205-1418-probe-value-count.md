@@ -12,6 +12,8 @@
   release profile too
 - Changed: 2026-12-25, #1283, ruled by the maintainer: Enforcement, the gate runs the probe in the
   dev and release profiles (ADR-20261222-1807)
+- Changed: 2026-12-31, #1344, ruled by the maintainer: Enforcement, no macOS job
+  runs the probe (ADR-20261231-1643)
 
 ## Context
 
@@ -43,7 +45,7 @@ probe's number of values, and later checks need no amendment.
 
 ## Enforcement
 
-The gate and the macOS job run the probe under Bazel in the dev and release profiles. No gate
+The gate runs the probe under Bazel in the dev and release profiles. No gate
 runs it with cargo or in release-checked. The probe with cargo at `-Ctarget-cpu=x86-64` runs in no
 gate: it is checked by hand. No mechanism counts the probe's checks; there is nothing to count
 against.

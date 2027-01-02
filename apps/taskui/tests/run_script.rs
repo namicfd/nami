@@ -1,6 +1,5 @@
 //! `taskui shot` and `taskui script` from outside: the binary renders a state from a file and runs
-//! a script on it, with no window on a screen. The binary renders on its main thread, so these
-//! tests run on macOS too.
+//! a script on it, with no window on a screen.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

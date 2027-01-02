@@ -24,6 +24,8 @@
   (ADR-20261222-1353)
 - Changed: 2026-12-31, #1338, ruled by the maintainer: Amends and Consequences, tidy and
   Bazel's packages leave out the root's `runs/`
+- Changed: 2026-12-31, #1344, ruled by the maintainer: point 6.3, no job on
+  GitHub's runners is a macOS one
 
 ## Context
 
@@ -117,7 +119,7 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
       caches in one directory on the host that every job shares. `--config=ci` refuses a stale
       `MODULE.bazel.lock`. The `just` jobs stay as a shadow until phase 2 has a week of
       agreeing runs, then are removed.
-   3. **GitHub-hosted runners.** The jobs that run on GitHub's runners (macOS, the
+   3. **GitHub-hosted runners.** The jobs that run on GitHub's runners (such as the
       merge-queue checks) move to Bazel with a remote cache or a cache action, once its cost and
       trust are measured; a cache that a fork's PR can write to is never read by the gate.
 

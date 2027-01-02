@@ -1,6 +1,4 @@
-//! `viewer open` from outside, where no Wayland display is: the binary refuses to start. Linux
-//! only: macOS has a display of its own, on which the command would open a window.
-#![cfg(target_os = "linux")]
+//! `viewer open` from outside, where no Wayland display is: the binary refuses to start.
 
 use std::path::PathBuf;
 use std::process::Command;

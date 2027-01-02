@@ -123,7 +123,7 @@ runs:
         fi
 
     # Straight after the install, not at the job's end, so that a job that fails or runs out of
-    # time later still keeps the tools, which take 6 to 18 minutes to build on macOS.
+    # time later still keeps the tools, which take minutes to build.
     - name: Save the tool binaries
       if: >-
         runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&

@@ -5,6 +5,8 @@
 - Summary: Public repo in a GitHub org with a merge queue. Strict ~5-minute gate with no test retries. Slow checks run after merge, with automatic revert.
 - Changed: 2026-12-25, #1283, ruled by the maintainer: Blocking gate, what it builds and tests in
   `release` (ADR-20261222-1807)
+- Changed: 2026-12-31, #1344, ruled by the maintainer: Post-merge checks, the hash
+  is compared between Linux on aarch64 and on x86_64 (ADR-20261231-1643)
 
 ## Context
 
@@ -50,7 +52,7 @@ The merge queue tests PRs in groups and bisects only when a group fails. The ini
 
 These run on `main` or nightly:
 
-- the macOS arm64 vs. Linux x86_64 determinism hash comparison;
+- the Linux aarch64 vs. Linux x86_64 determinism hash comparison;
 - full high-resolution convergence studies;
 - full mutation testing;
 - `bolero` fuzzing and the seeded PDE simulation;

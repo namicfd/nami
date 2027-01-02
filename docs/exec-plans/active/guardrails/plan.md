@@ -222,7 +222,8 @@ of time steps in `assert_no_allocations` (ADR-0003).
 
 ### determinism-hash
 
-ADR-0005 promises bitwise identical output across platforms. Add a command that runs a
-canonical problem set and hashes the raw output bits, a blocking CI step that runs it twice
-with the same seed and compares, and a post-merge step that compares Linux x86_64 with macOS
-arm64. A changed hash labels the PR `changes-results` (ADR-0008).
+ADR-0005 promises bitwise identical output across platforms. Add a command that runs a canonical
+problem set and hashes the raw output bits, a blocking CI step that runs it twice with the same seed
+and compares, and a post-merge step that compares Linux x86_64 with macOS arm64 (since
+ADR-20261231-1643, a nightly job on Linux aarch64). A changed hash labels the PR `changes-results`
+(ADR-0008).

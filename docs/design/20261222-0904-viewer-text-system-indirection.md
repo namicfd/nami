@@ -13,6 +13,8 @@
 - Changed: 2026-12-22, #1113, ruled by the maintainer: the Summary and the Consequences speak of
   what the viewer's source writes, not of every `dyn` that it holds; the Context drops the
   freeze of ADRs; point 2 leaves its text to ADR-20261204-1111
+- Changed: 2026-12-31, #1344, ruled by the maintainer: Consequences, no job
+  renders the viewer on macOS (ADR-20261231-1643)
 
 ## Context
 
@@ -70,8 +72,7 @@ The rest of ADR-20261204-1111, ADR-20261217-0625 and ADR-20261217-0631 stands.
 ## Consequences
 
 - The viewer renders headlessly as taskui does: on Linux in its tests, through Mesa's software
-  Vulkan, and on macOS through its binary in `.github/workflows/gpui-apps.yml`'s `viewer (macos)`
-  job.
+  Vulkan, and on macOS through its binary, which no job runs (ADR-20261231-1643).
 - Two rows hold one reason. When gpui's headless API stops asking for a trait object and the
   apps' `text_system`s drop their `dyn`, each row that no longer matches its file is reported,
   so the rows go with the code.

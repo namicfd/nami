@@ -1,5 +1,6 @@
 # ADR-20261204-1032: The macOS post-merge gate checks the newest main
 
+- Status: Superseded by ADR-20261231-1643
 - Date: 2026-12-04
 - Deciders: maintainer
 - Amends: ADR-0009 (Post-merge checks: they "run on `main` or nightly"; the macOS gate now runs

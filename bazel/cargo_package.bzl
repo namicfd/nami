@@ -86,8 +86,8 @@ RUSTDOC = "rustdoc"
 
 # The long tests of the references, which keep several threads busy: libtest's, one per test up to
 # the number of cores, and those that some of the tests spawn. Bazel books one core for a test, so
-# on the three cores of the hosted macOS runner it would run three of these at once, each on a share
-# of the cores, against a limit of 300 s. Booking three cores (wrapped_test) runs each alone there.
+# it would run as many of these at once as the machine has cores, each on a share of them, against a
+# limit of 300 s. Booking three cores (wrapped_test) runs fewer at once.
 THREADED_TESTS = [
     "//crates/reference:reference_unit_test",
     "//crates/solver:advection_reference_test",
@@ -104,30 +104,26 @@ UNMODELLED = [
     "tests/*/main.rs",
 ]
 
-# The wrappers run on these two systems only; on any other, the build fails here.
-_HOSTS = "the hermetic test wrappers run on Linux and macOS only (ADR-20261206-1406)"
+# The tests run on Linux only. On any other system, such as macOS, the build of a test with pinned
+# data fails here, and bazel/hermetic.sh refuses to start the others.
+_HOSTS = "nami's tests run on Linux only (ADR-20261231-1643); on a Mac, build and run its programs"
 
-def by_host(linux, macos):
-    """A select between the Linux and the macOS value, failing on any other system.
+def on_linux(value):
+    """A select that gives the value on Linux and fails on any other system.
 
     Args:
-        linux: the value on Linux.
-        macos: the value on macOS.
+        value: the value on Linux.
 
     Returns:
         the select.
     """
-    return select(
-        {"@platforms//os:linux": linux, "@platforms//os:macos": macos},
-        no_match_error = _HOSTS,
-    )
+    return select({"@platforms//os:linux": value}, no_match_error = _HOSTS)
 
-# taskui's and viewer's tests render with wgpu, which on Linux needs a Vulkan driver and
+# taskui's and viewer's tests render with wgpu, which needs a Vulkan driver and
 # fonts: Mesa's software driver, lavapipe, with the Vulkan loader, and the DejaVu fonts, all from
 # the pinned packages of @taskui_tools (MODULE.bazel), so that the test process loads nothing of
 # the host's but glibc. Each path is a runfiles path, relative to the directory the test runs in,
-# or one that does not exist. On macOS the tests get none of it: the tests that render are
-# compiled only off macOS. The values are literal, for xtask's test of them (bazel_hermetic.rs);
+# or one that does not exist. The values are literal, for xtask's test of them (bazel_hermetic.rs);
 # Bazel fails the analysis when a label of $(rootpath) is not among the tests' data.
 TASKUI_TREE = "@taskui_tools//:tree"
 TASKUI_LVP_ICD = "@taskui_tools//:root/lvp_icd.json"
@@ -167,8 +163,7 @@ TASKUI_NEEDS = ["--needs", "FONTCONFIG_FILE", "--needs", "VK_DRIVER_FILES"]
 # tests get (bazel/xtask.bzl). The variable names the MARKER file beside the tree, and the test
 # runs git by its path: its PATH stays empty.
 TEST_GIT = "NAMI_TEST_GIT"
-TEST_GIT_LINUX = "@test_tools"
-TEST_GIT_MACOS = "@test_tools_macos"
+TEST_GIT_TREE = "@test_tools"
 
 def _runfiles_dir_impl(ctx):
     if not ctx.file.file:
@@ -425,7 +420,7 @@ def _pinned_test_tools(name):
     """What the unit and integration tests of package `name` load beyond their own files.
 
     Only the GUI apps' tests, taskui's and viewer's, load something: on Linux, the pinned
-    driver and fonts of their env. taskui's get the pinned git too, on both systems.
+    driver and fonts of their env. taskui's get the pinned git too.
 
     Args:
         name: the package's name.
@@ -440,14 +435,14 @@ def _pinned_test_tools(name):
         return struct(env = None, needs = [], data = [], toolchains = [])
     _runfiles_dir(
         name = name + "_library_dir",
-        file = by_host(TASKUI_LIBRARY, None),
+        file = on_linux(TASKUI_LIBRARY),
         variable = "TASKUI_LIBRARY_DIR",
     )
     tools = struct(
-        env = by_host(TASKUI_TEST_ENV, {}),
-        needs = by_host(TASKUI_NEEDS, []),
+        env = on_linux(TASKUI_TEST_ENV),
+        needs = TASKUI_NEEDS,
         # The files that env names, as $(rootpath) needs them, beside the whole tree.
-        data = by_host([TASKUI_TREE, TASKUI_LVP_ICD, TASKUI_FONTS_CONF], []),
+        data = on_linux([TASKUI_TREE, TASKUI_LVP_ICD, TASKUI_FONTS_CONF]),
         toolchains = [":" + name + "_library_dir"],
     )
     return _with_git(tools) if name == "taskui" else tools
@@ -461,17 +456,10 @@ def _with_git(tools):
     Returns:
         the struct with `TEST_GIT` in its `env` and git's tree in its `data`.
     """
-    marker = "$(rootpath {}//:MARKER)"
     return struct(
-        env = tools.env | by_host(
-            {TEST_GIT: marker.format(TEST_GIT_LINUX)},
-            {TEST_GIT: marker.format(TEST_GIT_MACOS)},
-        ),
+        env = tools.env | {TEST_GIT: "$(rootpath {}//:MARKER)".format(TEST_GIT_TREE)},
         needs = tools.needs,
-        data = tools.data + by_host(
-            [TEST_GIT_LINUX + "//:MARKER", TEST_GIT_LINUX + "//:tree"],
-            [TEST_GIT_MACOS + "//:MARKER", TEST_GIT_MACOS + "//:tree"],
-        ),
+        data = tools.data + [TEST_GIT_TREE + "//:MARKER", TEST_GIT_TREE + "//:tree"],
         toolchains = tools.toolchains,
     )
 

@@ -175,7 +175,8 @@ build gpui (`str::trim_prefix` is unstable there), so dylint skips `taskui` unti
   off macOS: on macOS, headless rendering panics off the main thread, and every test runs on a
   worker thread (zed#67713). Then it builds the app and runs the binary, which renders on the main
   thread (zed#67713), and checks that the PNG exists and is not one colour. The maintainer's MacBook
-  rendered the spike's board this way, labels included.
+  rendered the spike's board this way, labels included. The job, its test and the `cfg`s are gone
+  since (ADR-20261231-1643): the tests run on Linux only.
 - **The acceptance tests read the workflows the scaffold changes,** in
   `xtask/tests/workflows.rs`, as strict-rust's rule asks of a CI task. The scaffold comes before
   every other open owner of that file in the line, so it creates the file, and strict-rust's

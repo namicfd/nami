@@ -575,7 +575,7 @@ fn state_colour(state: &State) -> u32 {
     }
 }
 
-/// The tests that do not render, so that they run on macOS too.
+/// The tests that do not render.
 #[cfg(test)]
 mod colours {
     use task_model::State;
@@ -606,8 +606,8 @@ mod colours {
     }
 }
 
-/// The tests that render; on macOS only the main thread renders, so they are not compiled there.
-#[cfg(all(test, not(target_os = "macos")))]
+/// The tests that render.
+#[cfg(test)]
 mod tests {
     use std::path::PathBuf;
     use std::{env, fs, process};
