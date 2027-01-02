@@ -370,6 +370,8 @@ impl<F: Flaw> ShallowWaterScheme for HydrostaticRusanov<F> {
         let speed = largest_magnitude(&speeds);
         assert!(speed > 0.0, "water has a celerity, so its step is finite");
         if F::DEFECT == Defect::Stalls && self.steps >= 5 {
+            // Driven on, it would stand still for `super::steps::STEP_LIMIT` steps.
+            assert_eq!(self.steps, 5, "a drive ends at the first step that stands still");
             self.steps += 1;
             self.wave_speed = speed;
             return;

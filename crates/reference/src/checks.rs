@@ -323,7 +323,12 @@ impl<I: InitialAverages> Case<I> {
             assert!(cells.is_power_of_two(), "{label} runs at N = {cells}, not a power of two");
             cells_previous = cells;
         }
-        Self { label, end_time, initials }
+        let case = Self { label, end_time, initials };
+        // Every run on a case goes to the time that it gives back, and a later one takes more
+        // steps.
+        let kept = case.end_time().to_bits() == end_time.to_bits();
+        assert!(kept, "{label} keeps its end time {end_time}");
+        case
     }
 
     /// The profile's name in an `ERROR` line.

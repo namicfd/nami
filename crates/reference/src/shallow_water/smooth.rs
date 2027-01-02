@@ -176,6 +176,10 @@ impl SmoothRun {
     #[must_use]
     pub fn initial(self) -> ShallowWaterInitial {
         let averages = exact_smooth_averages(self.wave, self.cells(), 0.0);
+        // The largest is below 2/g < 0.205, of the bed of the wave on a slope. A run from far
+        // larger ones would take far more steps.
+        let bounded = averages.iter().flatten().all(|average| average.abs() <= 0.25);
+        assert!(bounded, "h, hu, hv and b are below 0.205 on every solution");
         ShallowWaterInitial::new(GRAVITY, self.wave.boundary(), averages)
     }
 

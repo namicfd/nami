@@ -134,7 +134,9 @@ impl SmoothWave {
         assert!(start < end, "the feet [{start}, {end}] keep the order of the edges");
         assert!(cells >= 1.0, "a grid has cells");
         let mut average = [0.0; 4];
-        for period in [-1.0, 0.0, 1.0] {
+        // #[gamma::skip(collection.reverse_array, reason = "at most two periods add a part")]
+        let periods = [-1.0, 0.0, 1.0];
+        for period in periods {
             let (from, until) = (larger(start, period), smaller(end, period + 1.0));
             if from >= until {
                 continue;
@@ -196,3 +198,6 @@ pub(super) fn flat_averages(wave: SmoothWave, count: u32, time: f64) -> Box<[[f6
         })
         .collect()
 }
+
+#[cfg(test)]
+mod edge_tests;
