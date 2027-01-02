@@ -83,7 +83,7 @@ Rungs 7 and 8 are requests, not guarantees (ADR-0006). They are for what cannot 
 
 ### 4. The ratchet shows what a PR loosens
 
-The required check `ratchet` compares a PR's tidy rules and dylint lints with those of `main` (ADR-0022). A PR that loosens one on purpose lists every cut that the ratchet finds in its policy ADR, and merges only with a code owner's approval of its head commit (ADR-20261222-1448, point 2).
+The required check `ratchet` compares a PR's tidy rules and dylint lints with those of `main` (ADR-0022). A PR that loosens one on purpose lists every cut that the ratchet finds in its policy ADR, and merges only with a code owner's approval of its head commit (ADR-20261222-1448, point 2). The ratchet does not vouch for the trusted core (ADR-0022, point 1), such as tidy's file walk and the allow-lists in `xtask/src/tidy.rs`: look for a loosening there in the diff and under `Rule changes`.
 
 ### 5. How review uses this
 
