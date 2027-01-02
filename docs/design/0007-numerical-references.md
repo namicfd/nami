@@ -5,7 +5,7 @@
 - Summary: References live in a code-owned crate, land before the feature, and are anchored to Toro, SymPy and PyClaw. Thresholds are human-owned.
 - Changed: 2026-12-24, #1271, ruled by the maintainer: the row on invariants compares the lake at rest to a few ULP a step, since its round-off builds up over a run ([question 2 of the M3 plan](https://github.com/namicfd/nami/pull/1235#issuecomment-8025869016))
 - Changed: 2026-12-31, #1327, ruled by the maintainer: the row on the convergence order names the polynomial vortex, where it named the isentropic one, whose usual form needs an exponential, which `reference` does not have ([question 2 of the M4 plan](https://github.com/namicfd/nami/pull/1296#issuecomment-8061523605))
-- Changed: 2027-01-02, #1403, ruled by the maintainer: Enforcement names the tidy rule, and ADR-0042 for the files it reads
+- Changed: 2027-01-02, #1403, ruled by the maintainer: Reference tiers, which tests have a tier; Enforcement names the tidy rule, and ADR-0042 for the files it reads
 
 ## Context
 
@@ -35,7 +35,7 @@ A swarm is only as good as its reference. If the same model writes both the solv
 
 ### Reference tiers
 
-Every test is tagged with its tier.
+Every test that compares a result with a reference is tagged with its tier.
 
 | Tier | Examples | Comparison | Who may change it |
 |---|---|---|---|

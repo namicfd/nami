@@ -108,7 +108,7 @@ ADR-0001 rules out a crate. The closed PR #4 proposed Rust constants instead (it
 - Tidy's `tier-tag`: each test below a `tests/` directory of `crates/reference`, and each test of a
   `crates/solver/tests/*_reference.rs`, names its tier in its goal comment. A test in the solver's
   files that compares no result of a scheme with a reference, such as one that a bad state is
-  refused, belongs to none of ADR-0007's tiers and says `no tier` with the reason. The rule does
+  refused, belongs to none of ADR-0007's tiers and says `(no tier: <why>)`. The rule does
   not read the tests in `crates/reference/src/`, most of which test the checks and the solutions
   themselves.
 - The planned tidy rule `test-tolerance` will reject a float literal used as a tolerance in a test
