@@ -35,7 +35,7 @@ A swarm is only as good as its reference. If the same model writes both the solv
 
 ### Reference tiers
 
-Every test that compares a result with a reference is tagged with its tier.
+Every test that compares a result with a reference belongs to a tier. ADR-0042, Enforcement, says which tests name theirs.
 
 | Tier | Examples | Comparison | Who may change it |
 |---|---|---|---|
