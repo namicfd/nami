@@ -8,14 +8,16 @@
 - Summary: A pull request that fixes mutants that survived the nightly cargo-gamma run may raise a
   file's `gamma` row of `xtask/expect-budget.txt`, and the total, by exactly the reasoned
   cargo-gamma directives, such as `gamma::skip`, it adds to that file, each listed under Rule
-  changes with its reason; the base gate accepts that rise and no other, and needs no ruling per
-  pull request.
+  changes with its reason; that rise needs no ruling per pull request, and any other still
+  needs the code owner's approval.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: Amends and the Context say which raise point
   4 of ADR-20261215-1734 gave
 - Changed: 2026-12-23, #1178, ruled by the maintainer: Enforcement, the expect budget has a line of
   its own in CODEOWNERS (ADR-20261222-1353)
 - Changed: 2026-12-25, #1310, ruled by the maintainer: point 3, any other rise needs the code
   owner's approval, which their approver may give (ADR-0033, point 7)
+- Changed: 2027-01-02, #1413, ruled by the maintainer: the Summary, the Context,
+  Enforcement, Consequences and an alternative, the base gate is gone (ADR-20261222-1448)
 
 ## Context
 
@@ -27,9 +29,10 @@ lets #812 and the pull requests that fix the issues #817,
 same raise, and so a code owner's confirmation on each pull request, though the
 ruling is the same each time.
 
-`base gate` runs `main`'s tidy on the pull request's tree with `main`'s budget file
-(ADR-0020), so it fails on any raise, also on one that point 4 allows. The code owner, or the
-approver that acts for them, then has to read the log and tell an allowed raise from another.
+When this was decided, the job `base gate` ran `main`'s tidy on the pull request's tree with
+`main`'s budget file, so it failed on any raise, also on one that point 4 allows. The code owner, or
+the approver that acts for them, then had to read the log and tell an allowed raise from another.
+ADR-20261222-1448, point 3, has since removed that job.
 
 By the Chief of Staff's relay, the maintainer asked for this change on 2026-12-17 (red-tape item
 B): let a survivor fix raise the `gamma` row by exactly its new reasoned skips, keep every other
@@ -52,21 +55,23 @@ reviewers' instructions, in a comment on pull request #1001.
 
 ## Enforcement
 
-- Points 1 to 3, the count: `base gate` runs `main`'s tidy on the pull request's tree with `main`'s
-  budget file (`tidy --root <tree> --policy <base>`). That foreign gate now accepts a file's `gamma`
+- Points 1 to 3, the count: the pull request's own tidy holds the total and the rows equal to the
+  tree's suppressions (`expect-budget`, `expect-listed`), and asks each cargo-gamma directive for a
+  reason (`gamma-reason`). For a rise of another row, the code owner's approval of
+  `xtask/expect-budget.txt` and the AI review (ADR-20261222-1448).
+- The count against `main`: tidy's policy mode, `tidy --root <tree> --policy <base>`, which no
+  workflow runs (ADR-0018, point 8). It accepts a file's `gamma`
   row beyond `main`'s row only if the rise equals the reasoned directives that the file holds beyond
   those of the same file on `main`, and the pull request's own budget file lists the file's `gamma`
   row at its new count (`workspace::accepted_gamma_rises` in `xtask/src/tidy/workspace.rs`). A file
   with no `gamma` row on `main`, or none at all, rises from none. A refused rise is reported with
   the reasoned directives the file gained. The total may rise by the sum of the accepted rises.
-  Every other rise, and every rise of another kind, fails `expect-listed` and `expect-budget` there
-  as before. The pull request's own tidy still holds the total and the rows equal to the tree's
-  suppressions. Tests, in `xtask/src/tidy.rs`:
+  Every other rise, and every rise of another kind, fails `expect-listed` and `expect-budget` there.
+  Tests, in `xtask/src/tidy.rs`:
   `foreign_gate_accepts_a_gamma_rise_of_the_new_reasoned_directives` and
-  `foreign_gate_counts_a_gamma_rise_from_no_row_and_per_file`. The rule applies to every `base gate`
-  run after it is on `main`, since the gate runs `main`'s tidy.
-- Point 1, what the pull request is: review. The check accepts an exact rise in any pull
-  request, and cannot tell a survivor fix from another; the AI review checks that the skips
+  `foreign_gate_counts_a_gamma_rise_from_no_row_and_per_file`.
+- Point 1, what the pull request is: review. Tidy cannot tell a survivor fix from another pull
+  request; the AI review checks that the skips
   answer survivors, are listed with their reasons, and keep live code's form
   (ADR-20261215-1734, points 2 and 3; `.claude/skills/review-pr/ci.md` and `SKILL.md`, and
   `.claude/agents/tigerstyle-reviewer.md`).
@@ -76,11 +81,11 @@ reviewers' instructions, in a comment on pull request #1001.
 
 ## Consequences
 
-- A survivor fix with equivalent mutants merges on the usual approvals, with `base gate`
-  green, and no per-pull-request decision by the maintainer.
+- A survivor fix with equivalent mutants merges on the usual approvals, with no
+  per-pull-request decision by the maintainer.
 - The budget grows by one place per equivalent mutant, each with its reason in the code and
   in the pull request.
-- A pull request that is not a survivor fix and adds reasoned skips passes `base gate` too.
+- A pull request that is not a survivor fix and adds reasoned skips passes tidy too.
   Review is what holds it to point 1.
 - The rise is counted per file as a net change: a pull request that removes a reasoned
   directive from a file and adds one elsewhere in it gains none there, and needs no rise.
@@ -89,8 +94,9 @@ reviewers' instructions, in a comment on pull request #1001.
 
 - **Keep a code owner's confirmation per pull request.** Rejected: the ruling is the same each
   time, and the wait is the cost the maintainer asked to remove.
-- **Accept any `gamma` rise in the base gate.** Rejected: a directive without a reason, or a
-  row raised beyond the directives, would pass unseen.
+- **Accept any `gamma` rise.** Rejected: the ruling is the same each time only for a rise by new
+  reasoned directives that answer survivors. Any other rise still needs the code owner's approval
+  (point 3).
 - **Mark survivor fixes with a label that the check reads.** Rejected: one more thing to set
   and to trust, while the count in the tree already says what the rise may be.
 

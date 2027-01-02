@@ -19,6 +19,8 @@
   are core (ADR-20261204-0428, ADR-20261207-0532)
 - Changed: 2026-12-24, #1231, ruled by the maintainer: Consequences, it is a new rule's tag that no
   check asks for, since a test asks for those of seven existing checks
+- Changed: 2027-01-02, #1413, ruled by the maintainer: point 5 and the
+  alternatives, the base gate is gone (ADR-20261222-1448)
 
 **The number.** #45 also uses 0022, for `0022-purpose-users-and-success-criteria.md`, and 0023 to 0031 after it. The maintainer decided that this ADR keeps 0022 and #45 renumbers. `main` already holds ADR-0023 and ADR-0032, so #45's new numbers must avoid those as well. The ratchet's code, CODEOWNERS, the workflows, `AGENTS.md`, the playbook and the runbook refer to this ADR as ADR-0022.
 
@@ -242,7 +244,7 @@ The judge draws the placements again from the recorded seed, after checking that
   - It runs `cargo xtask ratchet judge` with the PR number, the PR's head commit, the commits judged and the reviewer app's login.
   - It reads the base's corpus from its own checkout, so the head job cannot change it. The judge compares the corpus fingerprint with the one in the record. A mismatch or an empty corpus is no verdict.
 
-Both jobs run on `pull_request` and `merge_group`. `ratchet` runs `if: always()` and is never skipped by a condition, because a skipped job counts as passed. A base without a ratchet skips with a note, as `base gate` does.
+Both jobs run on `pull_request` and `merge_group`. `ratchet` runs `if: always()` and is never skipped by a condition, because a skipped job counts as passed. A base without a ratchet skips with a note.
 
 **After a review.** A review arrives after the push, so `.github/workflows/ratchet-review.yml` runs only the judge, on `pull_request_review` and on `pull_request_review_thread`. The record names the commit observed (GitHub's test merge) and the PR head. The review run takes the record of the latest `guardrails` run for the PR head, waiting for it if needed, fetches that commit by SHA, checks that its second parent is the PR head and its first parent an ancestor of the base branch, and judges exactly that commit against that parent; the judge refuses a record of another commit or head. If the record cannot be fetched, or the commit is gone or does not check out, the job gives no verdict (exit 2) and says to re-run the `guardrails` workflow for the head, or to push. It never reuses an earlier conclusion: a green one would hide a request for changes or a dismissed approval that came after it. Only a base branch without a ratchet skips, as in `guardrails.yml`. The record is kept for 90 days, the longest GitHub keeps an artifact of a public repository. Only events that can change the gate run under the name `ratchet`: the reviewer app's reviews and thread resolutions, reviews by accounts with write access, dismissals, and threads unresolved, which only the PR's author and writers can do. Any other account's review runs under another name and changes nothing, so an outsider can neither turn `ratchet` red nor cancel a run that counts. No review can start or cancel `ratchet (head)`.
 
@@ -342,7 +344,7 @@ The ratchet lands in shadow mode first: the core moves, then `ratchet observe` a
 - **Ban tables in core.** Rejected. A new ban is the cheapest guardrail (ADR-0018), and the base can read the tables as data.
 - **Generate cases from each ban row's scope and allowed boundary.** Not built. Reading the rows with `syn` and requiring them only to narrow covers the same changes more directly.
 - **The authoring bot as reviewer.** Rejected (PR #55's review): the author could approve itself.
-- **Compare the head's output on the whole tree with the base's (the base gate).** Kept as advisory. It sees only the code that exists, not the cases written for rules.
+- **Compare the head's output on the whole tree with the base's.** Rejected, also as advice beside the ratchet (ADR-20261222-1448, point 3). It sees only the code that exists, not the cases written for rules.
 - **A label such as `tightens`.** Rejected. The bot can set labels, and workflow tokens are read-only (ADR-0020).
 - **Parse the lint names out of the `.stderr` files.** Rejected. rustc names a lint only at its first diagnostic in a file, so the base's library is run instead and checked against the `.stderr` files.
 

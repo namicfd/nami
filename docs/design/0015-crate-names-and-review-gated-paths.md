@@ -11,6 +11,8 @@
 - Changed: 2026-12-25, #1310, ruled by the maintainer: point 4, Enforcement and
   Consequences, the approval is
   the code owner's, which their approver may give (ADR-0033, point 7)
+- Changed: 2027-01-02, #1413, ruled by the maintainer: point 4 and
+  Enforcement, the PR description does not list the protected files (ADR-20261222-2013)
 
 ## Context
 
@@ -41,7 +43,7 @@
 4. **Protected paths are gated at review, not at edit time.**
    - An agent may edit any protected path when its task needs it. Nothing local blocks or prompts.
    - A PR that touches a protected path needs code-owner approval before it can merge (ADR-0008, unchanged).
-   - The agent keeps such changes to what the task needs and puts them in their own commit. The PR description lists every protected file changed and says why.
+   - The agent keeps such changes to what the task needs and puts them in their own commit. `cargo xtask protected` lists them.
    - When a rule is wrong for a task, the agent changes the rule openly, edits the policy ADR that holds the decision or adds one if none does (ADR-20261129-1613, point 7), and leaves the PR for the code owner, or their approver (ADR-0033, point 7). It never works around the rule.
 
 ## Enforcement
@@ -49,7 +51,7 @@
 - `crates/*` directory names equal package names. The tidy rule `runtime-dependency` allows `libm` plus exactly the crate names found under `crates/`, so it no longer depends on a prefix.
 - `.claude/settings.json` has no `permissions.ask` rules. The hooks stay: post-edit format plus single-file tidy, and `just check` at stop.
 - `.github/CODEOWNERS` lists the protected paths, including `/crates/reference/`. The `main` ruleset requires code-owner review, so a PR touching any of them cannot enter the merge queue without the code owner's approval.
-- `AGENTS.md` says what to do when touching a protected path: keep the change minimal, use its own commit, and list it in the PR.
+- `AGENTS.md` says what to do when touching a protected path: keep the change minimal, and use its own commit.
 - This replaces the client-side bullets in the Enforcement sections of:
   - ADR-0007, the PreToolUse hook on reference data;
   - ADR-0008, the PreToolUse hooks on protected paths;
