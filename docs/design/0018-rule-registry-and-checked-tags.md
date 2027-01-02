@@ -17,7 +17,8 @@
   since the reference suite now exists
 - Changed: 2027-01-02, #1402, ruled by the maintainer: the title, points 4, 5, 7 and 8, Enforcement
   and Consequences, tidy no longer checks the tags or the tasks of planned mechanisms
-  (ADR-20261223-0701)
+  (ADR-20261223-0701); point 8, what the policy mode accepts and that it is run by hand
+  (ADR-20261217-1032, ADR-20261222-1448)
 
 ## Context
 
