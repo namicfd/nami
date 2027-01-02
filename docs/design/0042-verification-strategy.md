@@ -21,6 +21,8 @@
   ([question 3 of the M4 plan](https://github.com/namicfd/nami/pull/1296#issuecomment-8061523605))
 - Changed: 2027-01-02, #1402, ruled by the maintainer: point 5, the polynomial vortex; Enforcement,
   the checks that exist now, and the tolerance rule's row in `PLANNED`
+- Changed: 2027-01-02, #1403, ruled by the maintainer: Enforcement, `tier-tag` reads the solver's
+  reference tests, where a test that belongs to no tier says so
 
 ## Context
 
@@ -103,9 +105,12 @@ ADR-0001 rules out a crate. The closed PR #4 proposed Rust constants instead (it
   The solver's reference tests, `crates/solver/tests/<system>_reference.rs`, fail for a combination
   of the solver that has no row, and tidy's `combination-listed` keeps each combination on the list
   that they run (ADR-0037).
-- Tidy's `tier-tag`: each test below a `tests/` directory of `crates/reference` names its tier in
-  its goal comment. It does not read the reference tests in `crates/solver/tests/`, nor the tests in
-  `crates/reference/src/` (#1305).
+- Tidy's `tier-tag`: each test below a `tests/` directory of `crates/reference`, and each test of a
+  `crates/solver/tests/*_reference.rs`, names its tier in its goal comment. A test in the solver's
+  files that compares no result of a scheme with a reference, such as one that a bad state is
+  refused, belongs to none of ADR-0007's tiers and says `no tier` with the reason. The rule does
+  not read the tests in `crates/reference/src/`, most of which test the checks and the solutions
+  themselves.
 - The planned tidy rule `test-tolerance` will reject a float literal used as a tolerance in a test
   outside `thresholds.rs`. It is a row of `PLANNED` in `xtask/src/tidy/registry.rs` and a task of the
   guardrails plan. Until it is built, review holds the rule, which `TIGER_STYLE.md` states under
