@@ -665,9 +665,10 @@ impl Solution {
 ///   γp/ρ; and Newton's method finds the star pressure within 32 iterations;
 /// - the waves part from each other in `f64`, which velocities far above the sound speed can break;
 /// - after t = 0, no place in a fan has a speed (x − x₀)/t at or beyond that of the vacuum, which a
-///   time so short that sound has moved by no more than about the rounding of the waves' places can
-///   break. Such a time may also get an answer: the mean over a piece of a fan is then at a speed
-///   that may lie outside the fan, and the piece is about as narrow as that rounding.
+///   time so short that sound has moved by no more than about ten times the rounding of the waves'
+///   places can break, the longest ones where the star state is near the vacuum. Such a time may
+///   also get an answer: the mean over a piece of a fan is then at a speed that may lie outside the
+///   fan, and the piece is about as narrow as that rounding.
 #[must_use]
 pub fn exact_cell_averages(problem: Riemann, cells: CellCount, time: f64) -> [Box<[f64]>; 5] {
     let count = cells.value();
