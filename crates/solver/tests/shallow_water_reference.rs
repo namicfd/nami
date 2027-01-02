@@ -484,8 +484,10 @@ where
 }
 
 /// Fails unless the combination `C` gives the same bits along y as along x over a bed that is not
-/// flat, with the two momenta exchanged. The reference's solutions over such a bed all run along
-/// x, and its rotation check has a flat one, so neither sees a source that is wrong along y alone.
+/// flat, with the two momenta exchanged. The reference's rotation check also runs a flow over a
+/// bump along x and along y, but one without a transverse velocity. The water here has one, so this
+/// sees an error over the bed along y that grows with it. Donor cell passes the reference's checks
+/// with such an error: a transverse momentum that gains the bed's source times that velocity.
 fn same_over_a_bump_along_y<C>()
 where
     C: Combination<System = ShallowWater>,
@@ -508,12 +510,13 @@ where
 /// Runs every check that the row of `name` declares on the solver's combination `C`, after
 /// checking that `C` declares the row's Courant limit, and fails with one `ERROR` line per
 /// failed check, or with the lookup's if `name` has no row. The checks are the row's generic and
-/// boundary checks (`reference::shallow_water::checks`), on `reference::shallow_water::cases()`
-/// and, for the lake at rest, on lakes of its own; its checks against the exact Riemann solutions,
-/// outflow among them (`check_shallow_water_exact`); those on the smooth waves over a flat bed
-/// (`check_shallow_water_smooth`); and those on the steady flow over a bump and the wave on a slope
-/// (`check_shallow_water_bed`). Those over a bed that is not flat run along x, so before them
-/// [`same_over_a_bump_along_y`] holds the runs along y to those along x.
+/// boundary checks (`reference::shallow_water::checks`), on `reference::shallow_water::cases()`,
+/// for rotation also on a flow over a bump, and for the lake at rest on lakes of its own; its
+/// checks against the exact Riemann solutions, outflow among them (`check_shallow_water_exact`);
+/// those on the smooth waves over a flat bed (`check_shallow_water_smooth`); and those on the
+/// steady flow over a bump and the wave on a slope (`check_shallow_water_bed`). None over a bed
+/// that is not flat has a transverse velocity, so before them [`same_over_a_bump_along_y`] holds a
+/// run along y with one to that along x.
 fn holds_on_its_row<C>(name: &CombinationName<'_>)
 where
     C: Combination<System = ShallowWater>,
@@ -794,8 +797,9 @@ fn m3_names() -> Vec<CombinationName<'static>> {
 // moved correctly, the shock position, and the order on the smooth waves over a flat bed, the
 // steady flow over a bump and the wave on a slope. PLM's rows have an error ceiling on each of
 // those too, and donor cell's on the shear wave alone. The solutions over a bed
-// that is not flat run along x, so each line is also run over a bump along y, where it must give
-// the bits of the same run along x (`same_over_a_bump_along_y`). This is the test that runs
+// that is not flat have no transverse velocity, so each line is also run with one, over a bump
+// along y, where it must give the bits of the same run along x (`same_over_a_bump_along_y`).
+// This is the test that runs
 // the lines of `combinations_listed`, which `every_entry_of_combinations_is_run_against_its_row`
 // counts on. Method: build the fourteen names from the plan's components, apart from
 // `combinations_listed` and the table; find each once among the listed lines, which hold no other;
