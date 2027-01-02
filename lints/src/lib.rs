@@ -65,8 +65,9 @@ dylint_linting::declare_lint! {
     ///
     /// A naive sum adds in sequence. That is deterministic but slow, and the usual way to make
     /// it fast, letting the compiler reorder the additions, changes the result bits. nami's
-    /// sums go through `kernels::reduce::sum_fixed`, which fixes a fast order in code, or
-    /// through `sum_compensated` for conservation totals (ADR-0005).
+    /// sums go through `kernels::reduce::sum_fixed`, which fixes a fast order in code,
+    /// through `sum_compensated` where small terms matter, or through `kernels::exact_sum` for
+    /// conservation totals (ADR-0005, ADR-0039).
     pub NAMI_FLOAT_REDUCTION,
     Deny,
     "naive float sum (ADR-0005)"

@@ -11,8 +11,9 @@ const SUM_LANES: usize = 8;
 /// Sums `values` with 8 accumulator lanes combined in a fixed tree.
 ///
 /// The result depends only on the input values and their order, never on the platform or the
-/// optimiser. Use this for every sum over cells. For conservation totals, where round-off
-/// matters, use [`sum_compensated`].
+/// optimiser. Use this for a sum over cells, with two exceptions: conservation totals use
+/// [`exact_sum`](crate::exact_sum) (ADR-0039), and sums whose small terms matter use
+/// [`sum_compensated`].
 #[must_use]
 pub fn sum_fixed(values: &[f64]) -> f64 {
     let (chunks, remainder) = values.as_chunks::<SUM_LANES>();
@@ -35,10 +36,11 @@ pub fn sum_fixed(values: &[f64]) -> f64 {
     total
 }
 
-/// Sums `values` with Neumaier compensation, for conservation totals.
+/// Sums `values` with Neumaier compensation, for sums whose small terms matter.
 ///
-/// Slower than [`sum_fixed`], but the error does not grow with the number of values, so totals
-/// can be compared to round-off between time steps.
+/// Slower than [`sum_fixed`], but it keeps small terms that a plain sum loses. The result can
+/// still depend on the order of the values and on how they are split into parts. Conservation
+/// totals must not, so they use [`exact_sum`](crate::exact_sum) (ADR-0039).
 #[must_use]
 pub fn sum_compensated(values: &[f64]) -> f64 {
     // Compensation turns a non-finite summand into NaN (`inf - inf`), which the check on

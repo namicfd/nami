@@ -102,8 +102,9 @@ const PACKAGE_ROOT_VARIABLE: &str = "CARGO_MANIFEST_DIR";
 /// predefined symbol for it.
 const DOUBLE_ENDED_ITERATOR: &str = "DoubleEndedIterator";
 
-const SUM_MESSAGE: &str = "naive float sum; use `kernels::reduce::sum_fixed`, or \
-                           `sum_compensated` for conservation totals (ADR-0005)";
+const SUM_MESSAGE: &str = "naive float sum; use `kernels::reduce::sum_fixed`, \
+                           `sum_compensated` where small terms matter, or \
+                           `kernels::exact_sum` for conservation totals (ADR-0005, ADR-0039)";
 
 const PRODUCT_MESSAGE: &str = "naive float product; `kernels::reduce` has no deterministic \
                                product yet; say in the PR description that you need one, and \
