@@ -1,9 +1,9 @@
-# ADR-0020: Guardrails that grow: learnings, the pull-request record and the base gate
+# ADR-0020: Guardrails that grow: learnings and the pull-request record
 
 - Date: 2026-11-25
 - Deciders: maintainer
 - Amends: ADR-0008, ADR-0015
-- Summary: Agents add guardrails at the lowest rung that works, or record a learning. The PR description lists protected files and guardrail gaps. The base branch's tidy runs on every PR's tree.
+- Summary: Agents add guardrails at the lowest rung that works, or record a learning. The PR description lists protected files and guardrail gaps. The `ratchet` check compares the tidy rules and dylint lints of every PR with those of `main` (ADR-0022).
 - Changed: 2026-12-23, #1122, ruled by the maintainer: "When an ADR is needed" and the tables of
   points 3 and 5, the policy ADR has no status (ADR-20261129-1613) and may be an edit in place
   (ADR-20261222-1352); point 2, the rules document is not committed (ADR-20261201-1517)
@@ -12,6 +12,9 @@
 - Changed: 2027-01-02, #1404, ruled by the maintainer: Consequences, two tests hold some of
   the style guide's lint tags, since the doc-tag check is gone (ADR-20261223-0701), and the ratchet
   stands where the base gate did (ADR-20261222-1448)
+- Changed: 2027-01-02, #1411, ruled by the maintainer: the title, the Summary, points 4 and 5,
+  Enforcement, Consequences and the first alternative, the base gate is gone and the ratchet's
+  cuts are the signal (ADR-20261222-1448)
 
 ## Context
 
@@ -78,17 +81,9 @@ Rungs 7 and 8 are requests, not guarantees (ADR-0006). They are for what cannot 
 
 `cargo xtask protected` prints the changed protected paths, so the agent does not have to work them out.
 
-### 4. The base gate
+### 4. The ratchet shows what a PR loosens
 
-A CI job replays tidy across the two revisions of a guardrail PR.
-
-| Run | Fails when | Reading |
-|---|---|---|
-| The **base branch's** tidy on the **PR's** tree | the PR's code breaks a rule that `main` enforces | **Loosening.** The PR is green only because it changed the rule. |
-| The **PR's** tidy on the **base** tree | `main`'s code breaks a rule that the PR enforces | **Tightening.** The job summary lists what the new rule found. |
-
-- Both runs use tidy's policy mode (`--policy`, ADR-0018): the `#[expect]` budget comes from the base branch, and the rules that compare the docs with the binary's own rule registry are skipped, because two revisions with different registries fail those by construction.
-- The job is **not a required check.** A legitimate loosening, approved through an ADR, must still be able to merge.
+The required check `ratchet` compares a PR's tidy rules and dylint lints with those of `main` (ADR-0022). A PR that loosens one on purpose lists every cut that the ratchet finds in its policy ADR, and merges only with a code owner's approval of its head commit (ADR-20261222-1448, point 2).
 
 ### 5. How review uses this
 
@@ -96,30 +91,29 @@ A guardrail PR that touches a protected path waits for the code owner (ADR-0015)
 
 | Signal | The approver checks |
 |---|---|
-| Base gate red, or `Rule changes` says "loosens" | The policy ADR that the PR edits or adds, first. This is the case ADR-0008 exists for. |
-| Base gate green and only additions | That the rule has a firing and a non-firing fixture, that its message names the fix, and that it does not fire on correct code. This should take a minute. |
+| The policy ADR lists cuts, or `Rule changes` says "loosens" | The policy ADR that the PR edits or adds, first. This is the case ADR-0008 exists for. |
+| No cuts, and only additions | That the rule has a firing and a non-firing fixture, that its message names the fix, and that it does not fire on correct code. This should take a minute. |
 
 ## Enforcement
 
 - `AGENTS.md`, section "Leave the guardrails stricter than you found them": the triggers, the ladder and the pointer to `docs/playbooks/add-a-guardrail.md`.
 - Tidy rule `learning-format`: file name, status line and headings of every learning.
 - `.github/pull_request_template.md`, and the `pr body` job in `.github/workflows/guardrails.yml`, which runs `cargo xtask pr-body`.
-- The `base gate` job in the same workflow.
+- The required check `ratchet` (point 4), in `.github/workflows/guardrails.yml`. ADR-0022 and ADR-20261222-1448 say what enforces it.
 - `.github/CODEOWNERS` deliberately does not list `docs/learnings/` or `docs/playbooks/`.
 - **No mechanism:** whether an agent writes a learning when it should. The PR-body check forces an explicit `None`, nothing more. The sampled audits (ADR-0008) are the place to notice a PR that says `None` and should not.
 
 ## Consequences
 
 - A guardrail gap costs an agent one file, and a ban costs one row. The backlog of gaps is in the repo, where the planner and the janitors can read it.
-- The approver sees at a glance whether a guardrail PR loosens anything, and what a new rule would have caught.
+- The approver sees at a glance which cuts the ratchet found in a guardrail PR, and what `Rule changes` says of the rest.
 - **The ratchet judges tidy rules and dylint lints only** (ADR-0022). No check compares a loosened clippy level, `clippy.toml` entry or `deny.toml` list with `main`, so it shows in the diff. Tests cover part of this. Two hold some of the style guide's lint tags (ADR-0018, point 4): while the style guide tags a clippy or rustc lint by name, `xtask/tests/clippy_fixtures.rs` fails when the workspace lint table no longer switches that lint on, and `strict_rust_rules_are_tagged`, in `xtask/src/tidy/registry.rs`, fails when the dylint lint `nami_same_type_params` is removed. Others hold some lints and `clippy.toml` bans by name.
 - **`pr-body` reads `.github/CODEOWNERS` from the PR's own tree.** A PR that deletes a pattern shortens the list it has to write. GitHub applies the base branch's file, so the review itself is not bypassed.
-- **The first PR after this ADR has no base gate,** because the base branch's tidy cannot check another tree yet. The job skips itself in that case.
 - More small PRs touch the guardrails. That is intended: they are quick to review, and the alternative is that the gap stays open.
 
 ## Alternatives considered
 
-- **Merge tightening-only PRs without review.** Rejected for now. Whether a change to `xtask/` only tightens cannot be decided mechanically, and a rule that fires on correct code stalls every agent at once. To revisit for the declarative rungs (2 and 3) once the base gate has a track record.
+- **Merge tightening-only PRs without review.** Rejected here. Whether a change to `xtask/` only tightens cannot be decided mechanically, and a rule that fires on correct code stalls every agent at once. ADR-0022 has since let additive changes to tidy rules and dylint lints merge without a code owner's approval, on the ratchet's proof.
 - **One shared `LEARNINGS.md`.** Rejected. Parallel agents appending to one file conflict, and a long file is read by nobody.
 - **A stop hook that asks for learnings at every stop.** Rejected. It costs every session a turn, including sessions that changed nothing. The PR description asks once, at the point where the work is summarised anyway.
 - **Labels (`tightens`, `loosens`) set by CI.** Rejected. Workflow tokens are read-only (ADR-0009, `docs/operations/github-setup.md`). The check status and the job summary carry the same information.
