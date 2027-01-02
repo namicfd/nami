@@ -1,10 +1,10 @@
 //! The tests of `super` at its edges: ties, the iterations of a root and of the star pressure,
-//! waves of no strength, and states that open a vacuum or nearly do.
+//! waves of no strength, slivers of a fan, and states that open a vacuum or nearly do.
 //! `crate::euler::tests` holds the solution against Toro's table, a quadrature and the totals.
 
 use super::{
-    Contact, GAMMA, Piece, Riemann, Side, Solution, State, Wave, larger, rarefaction_pressure,
-    seventh_root_within, smaller, star_pressure,
+    Contact, GAMMA, Part, Piece, Riemann, Side, Solution, State, Wave, larger,
+    rarefaction_pressure, seventh_root_within, smaller, star_pressure,
 };
 
 /// A gas with the density, the normal velocity and the pressure given, in that order.
@@ -207,4 +207,44 @@ fn the_means_over_a_piece_of_a_fan_run_from_its_start() {
         told_apart += u32::from(found != bits(side.fan_mean([last, first])));
     }
     assert!(told_apart > 0, "the order shows in the bits of a piece");
+}
+
+// Goal: the mean over a piece of the right rarefaction whose two ends round to one place, when they
+// are reflected about the jump, is the solution at that place. Method: ρ = γ and p = 1, so c = 1,
+// with u = −5 and −3: u* = −4 and s* = 1 − 1/5, so the fan runs from the speed −4 + 0.8 = −3.2 to
+// −3 + 1 = −2. Near t = 1/16 its head is at the cell edge 3/8, where the solution is the right
+// state; near t = 5/64 its tail is at 1/4, where it is the star state ρ = 1.4 · 0.8⁵ and
+// p = 0.8⁷. Each conserved variable is that state's, by hand.
+#[test]
+fn a_sliver_of_the_right_fan_has_the_solution_at_its_place() {
+    let (left, right) = (simple([-5.0, 1.0]), simple([-3.0, 1.0]));
+    let solution = Solution::new(Riemann { left, right, origin: 0.5 });
+    let [_, _, _, tail_speed, head_speed] = solution.speeds();
+    assert!((tail_speed + 3.2).abs() <= 64.0 * f64::EPSILON, "the tail moves at {tail_speed}");
+    assert!((head_speed + 2.0).abs() <= 64.0 * f64::EPSILON, "the head moves at {head_speed}");
+    let reflected = |place: f64| 0.5 - (place - 0.5);
+    let ahead = [1.4, -4.2, 0.0, 0.0, 8.8];
+    let behind = [0.458_752, -1.835_008, 0.0, 0.0, 4.194_304];
+    for (moment, edge, expected) in [(0.0625_f64, 0.375, ahead), (0.078_125, 0.25, behind)] {
+        // The spacing of `f64` below the moment, the finer one at 1/16.
+        let step = moment - moment.next_down();
+        let mut slivers = 0;
+        for time in (-512..512).map(|steps| moment + f64::from(steps) * step) {
+            let [_, _, _, tail, head] = solution.places(time);
+            // The part of the fan in the cell above 3/8, or in the one below 1/4.
+            let (start, end) = if edge > 0.3 { (edge, head) } else { (tail, edge) };
+            if start >= end || reflected(start) > reflected(end) {
+                continue;
+            }
+            let found = solution.mean(Part::RightFan, Piece { start, end, time });
+            for (value, by_hand) in found.into_iter().zip(expected) {
+                let error = (value - by_hand).abs();
+                // The rounding of the places over t, and of a product of seven factors.
+                let allowed = 64.0 * f64::EPSILON * by_hand.abs();
+                assert!(error <= allowed, "{value} at t = {time:?} is {by_hand}, off by {error:e}");
+            }
+            slivers += 1;
+        }
+        assert!(slivers > 0, "a time near {moment} leaves a piece that reflects to one place");
+    }
 }

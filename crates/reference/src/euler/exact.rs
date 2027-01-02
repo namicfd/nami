@@ -539,7 +539,10 @@ impl Solution {
     fn fan_mean(&self, side: Side, wave: Wave, piece: Piece) -> [f64; 5] {
         let Piece { start, end, time } = piece;
         assert!(time > 0.0, "a fan opens after t = 0");
-        assert!(start < end, "a piece of a fan is not empty");
+        // `Self::mean` asserts that the piece is not empty. Reflected about x₀, the two ends of a
+        // narrow one can round to one place, and the mean is then the fan's formula at the speed
+        // of that place.
+        assert!(start <= end, "a piece of a fan does not end before it starts");
         side.fan_mean([start, end].map(|place| side.depth(wave, (place - self.origin) / time)))
     }
 
@@ -660,13 +663,12 @@ impl Solution {
 /// - every root that the solution takes is of a value in its range, 2⁻⁴⁰ to 2⁴⁰ for a seventh root,
 ///   of a pressure or of the ratio of two, and 10⁻³⁰ to 10³⁰ for a square root, such as that of
 ///   γp/ρ; and Newton's method finds the star pressure within 32 iterations;
-/// - the waves part from each other in `f64`, and after t = 0 the places in a fan tell its speeds
-///   apart: velocities far above the sound speed, or a time so short that the waves have moved by
-///   no more than the rounding of their places, can break this;
-/// - no cell holds a piece of the right rarefaction so narrow that its two ends round to one place
-///   when they are mirrored about the jump. A piece can be that narrow up to a few times the
-///   spacing of `f64` at the jump and at the mirrored places, so the width grows with the jump's
-///   distance from 0 and from the cell.
+/// - the waves part from each other in `f64`, which velocities far above the sound speed can break;
+/// - after t = 0, no place in a fan has a speed (x − x₀)/t at or beyond that of the vacuum, which a
+///   time so short that sound has moved by no more than about ten times the rounding of the waves'
+///   places can break, the longest ones where the star state is near the vacuum. Such a time may
+///   also get an answer: the mean over a piece of a fan is then at a speed that may lie outside the
+///   fan, and the piece is about as narrow as that rounding.
 #[must_use]
 pub fn exact_cell_averages(problem: Riemann, cells: CellCount, time: f64) -> [Box<[f64]>; 5] {
     let count = cells.value();

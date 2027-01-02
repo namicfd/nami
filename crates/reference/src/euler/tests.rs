@@ -298,6 +298,44 @@ fn conserves_every_total(riemann: Riemann, cells: CellCount, time: f64) {
     }
 }
 
+// Goal: the averages exist, and are right, at the times when the right rarefaction fills a sliver
+// of a cell about one rounding step wide, whose two ends round to one place when it is reflected.
+// Method: ρ = 1.4 and p = 1 with u = −5 and −3 and the jump at 1/2, on 8 cells, near t = 1/16, when
+// the head of the right rarefaction is at 3/8, and near 5/64, when its tail is at 1/4. The mirrored
+// problem has the same rarefaction on its left, which is not reflected: its averages, in the
+// opposite order and with the opposite momentum, are the same within the bounds of both, each
+// (112 N + 79) ε of the scale (`EULER_EXACT_AVERAGE_ROUNDING`), which is below 128 N ε at N = 8.
+#[test]
+fn a_sliver_of_the_right_fan_leaves_the_averages_of_the_mirrored_problem() {
+    let gas = |normal: f64| State { density: 1.4, velocity: [normal, 0.0, 0.0], pressure: 1.0 };
+    let riemann = Riemann { left: gas(-5.0), right: gas(-3.0), origin: 0.5 };
+    let mirrored = Riemann { left: gas(3.0), right: gas(5.0), origin: 0.5 };
+    for moment in [0.0625_f64, 0.078_125] {
+        // The spacing of `f64` below the moment, the finer one at 1/16.
+        let step = moment - moment.next_down();
+        for time in (-512..512).map(|steps| moment + f64::from(steps) * step) {
+            mirrors_the_averages(riemann, mirrored, time);
+        }
+    }
+}
+
+/// Asserts that the exact averages of `riemann` on 8 cells at `time` are those of `mirrored`, in
+/// the opposite order and with the opposite normal momentum.
+fn mirrors_the_averages(riemann: Riemann, mirrored: Riemann, time: f64) {
+    let [left, right] = [riemann.left, riemann.right].map(State::mirrored);
+    assert_eq!([mirrored.left, mirrored.right], [right, left], "the problems mirror each other");
+    let (cells, sizes) = (CellCount::new(8), scales(riemann));
+    let found = exact_cell_averages(riemann, cells, time);
+    let other = exact_cell_averages(mirrored, cells, time);
+    for (part, sign) in [1.0, -1.0, 1.0, 1.0, 1.0].into_iter().enumerate() {
+        let allowed = EULER_EXACT_AVERAGE_ROUNDING * f64::EPSILON * 8.0 * sizes[part];
+        for (value, expected) in found[part].iter().zip(other[part].iter().rev()) {
+            let error = (value - sign * expected).abs();
+            assert!(error <= allowed, "variable {part} at t = {time:?}: off by {error:e}");
+        }
+    }
+}
+
 /// Asserts that the control with the flux `F` passes every check that the properties of its row
 /// select: the generic and the boundary ones on [`cases`] ([`checks`]), and those against the
 /// exact solution.

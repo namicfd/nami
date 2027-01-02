@@ -295,8 +295,6 @@ pub struct ShockTube {
     sound: f64,
     /// The time at which the first wave reaches a boundary.
     arrival: f64,
-    /// The speeds of the tail and the head of the wave on the right, equal for a shock.
-    right_wave: [f64; 2],
 }
 
 impl Producer for ShockTube {
@@ -317,7 +315,7 @@ impl Producer for ShockTube {
         let (axis, cells) = active_cells(&definition.mesh, EULER, SHOCK_TUBE_CELLS_FEWEST)?;
         assert!(cells.value().is_power_of_two(), "the mesh was checked");
         let riemann = Riemann { left, right, origin };
-        let [first, _, _, right_tail, last] = Solution::new(riemann).speeds();
+        let [first, .., last] = Solution::new(riemann).speeds();
         // A wave that moves away from a boundary never reaches it, as the first one does not in a
         // supersonic flow to the right.
         let to_lower = if first < 0.0 { origin / -first } else { f64::INFINITY };
@@ -325,8 +323,7 @@ impl Producer for ShockTube {
         // #[gamma::skip(relational.lt_to_le, reason = "equal times are one arrival")]
         let arrival = if to_lower < to_upper { to_lower } else { to_upper };
         assert!(arrival.is_finite(), "the first wave moves left or the last one right");
-        let right_wave = [right_tail, last];
-        Ok(Self { problem: riemann, axis, cells, sound, arrival, right_wave })
+        Ok(Self { problem: riemann, axis, cells, sound, arrival })
     }
 
     fn times(&self) -> Times {
@@ -376,38 +373,10 @@ impl Producer for ShockTube {
                  their places, so ask for t = 0{other}"
             );
         }
-        self.refuse_sliver(time)?;
         let rows = exact::exact_cell_averages(self.problem, cells, time);
         let values = rows.into_iter().nth(row).expect("the function gives a row a variable");
         assert_eq!(values.len(), cells.to_usize(), "one average per cell");
         Ok(Averages { values, accuracy: Accuracy::Exact })
-    }
-}
-
-impl ShockTube {
-    /// Checks that at `time` the right rarefaction fills no piece of a cell whose two ends round to
-    /// one place when they are mirrored about the jump. `reference::euler::exact` mirrors them so,
-    /// by the same operations, and asserts that the mirrored piece is not empty.
-    fn refuse_sliver(&self, time: f64) -> anyhow::Result<()> {
-        assert!(time >= 0.0, "the time was checked, got {time}");
-        let origin = self.problem.origin;
-        let [tail, head] = self.right_wave.map(|speed| origin + time * speed);
-        assert!(tail <= head, "the head of a wave runs ahead of its tail: {tail}, {head}");
-        let mirrored = |place: f64| origin - (place - origin);
-        let count = f64::from(self.cells.value());
-        for cell in self.cells.indices() {
-            let start = math::max(f64::from(cell.value()) / count, tail);
-            let end = math::min(f64::from(cell.value() + 1) / count, head);
-            if start < end && mirrored(end) >= mirrored(start) {
-                bail!(
-                    "at t = {time:?} the part of cell {} that a rarefaction fills, {:e} wide, is \
-                     lost to rounding in the exact solution: another time may do",
-                    cell.value(),
-                    end - start
-                );
-            }
-        }
-        Ok(())
     }
 }
 
@@ -1304,75 +1273,49 @@ mod tests {
         assert!(answered >= 100 * 9 * 3, "only {answered} requests were answered");
     }
 
-    // Goal: a rarefaction that reaches into a cell by no more than rounding is refused, where
-    // `reference` would assert, and the times round it are answered. Method: the even run with
-    // u = -5 and -3, whose right rarefaction has its head at the speed -3 + 1 = -2, on 8 cells: at
-    // t = 1/16 the head lies on the edge 3/8, and a few steps of `f64` before, just inside cell 3.
+    // Goal: a rarefaction that reaches into a cell by no more than rounding is no reason to refuse
+    // a time: each time near that moment is answered, with the right averages. Method: the even
+    // run on 8 cells, by hand. With u = -5 and -3 the head of the right rarefaction moves at -2,
+    // which is -3 + 1, and is at the edge 3/8 at t = 1/16, when cell 3 holds the right state. The
+    // contact moves at -4, so the gas beside it has the sound speed 4/5, ρ = 1.4 · 0.8⁵ and
+    // p = 0.8⁷, and the tails of the rarefactions move at -4 ± 4/5: at t = 5/64 they are at the
+    // edges 1/4 and 1/8 of cell 1, which holds that gas. With u = -1 and 1 the right head moves
+    // at 2 and is at the edge 3/4 at t = 1/8, when cell 6 holds the right state. Until a wave
+    // arrives the mean density changes by t times the difference of the end states' mass fluxes,
+    // 1.4 · (-2) in both runs.
     #[test]
-    fn a_sliver_of_a_rarefaction_in_a_cell_is_refused() {
-        let speeds = [(LEFT.velocity[0], -5.0), (RIGHT.velocity[0], -3.0)];
-        let mut defined = with_floats(even_run(), &speeds);
-        defined.mesh.cells = [8, 1, 1];
-        let producer = ShockTube::accepts(&defined).expect("it is covered");
-        let cells = CellCount::new(8);
-        let step = 0.0625 - 0.0625_f64.next_down();
-        let mut refused = 0;
-        for time in (-512..512).map(|steps| 0.0625 + f64::from(steps) * step) {
-            if let Err(error) = producer.averages("density", cells, time) {
-                let message = error.to_string();
-                assert!(message.contains("the part of cell 3 that a rarefaction"), "{message}");
-                assert!(time < 0.0625, "the head has passed the edge at {time:?}");
-                refused += 1;
+    fn a_sliver_of_a_rarefaction_in_a_cell_is_answered() {
+        for (speeds, moment, cell, expected) in [
+            ([-5.0, -3.0], 0.0625_f64, 3, [1.4, -4.2, 8.8]),
+            ([-5.0, -3.0], 0.078_125, 1, [0.458_752, -1.835_008, 4.194_304]),
+            ([-1.0, 1.0], 0.125, 6, [1.4, 1.4, 3.2]),
+        ] {
+            let changes = [(LEFT.velocity[0], speeds[0]), (RIGHT.velocity[0], speeds[1])];
+            let mut defined = with_floats(even_run(), &changes);
+            defined.mesh.cells = [8, 1, 1];
+            let producer = ShockTube::accepts(&defined).expect("it is covered");
+            // The spacing of `f64` below the moment, the finer one at a power of two.
+            let step = moment - moment.next_down();
+            for time in (-512..512).map(|steps| moment + f64::from(steps) * step) {
+                answers_by_hand(&producer, time, cell, expected);
             }
         }
-        assert!(refused > 0, "a time before 1/16 leaves a sliver");
-        assert!(refused < 64, "only the nearest times are refused, not {refused}");
     }
 
-    // Goal: where a right rarefaction starts less than the rounding of a mirrored place before a
-    // cell's edge, the time is refused, and the message names that cell and the width. Method: the
-    // even run with u = -5 and -3: the contact moves at -4, so the gas behind the right wave has
-    // the sound speed 1 - 1/5 and the wave's tail moves at -4 + 4/5 = -3.2. On 8 cells it is at the
-    // edge 1/4 at t = 5/64, and its head then at 1/2 - 2 · 5/64, inside cell 2. Just below 1/4 the
-    // tail is a multiple of 2⁻⁵⁴, as 1/2 minus a double above 1/4 is. Mirrored about 1/2 it lies
-    // above 3/4, where doubles are 2⁻⁵³ apart, so that only a width of 2⁻⁵⁴ is lost.
-    #[test]
-    fn a_sliver_at_the_tail_of_a_rarefaction_is_refused() {
-        let speeds = [(LEFT.velocity[0], -5.0), (RIGHT.velocity[0], -3.0)];
-        let mut defined = with_floats(even_run(), &speeds);
-        defined.mesh.cells = [8, 1, 1];
-        let producer = ShockTube::accepts(&defined).expect("it is covered");
-        let edge = 0.078_125_f64;
-        let step = edge.next_up() - edge;
-        let refusals: Vec<String> = (-512..512)
-            .map(|steps| producer.refuse_sliver(edge + f64::from(steps) * step))
-            .filter_map(|checked| checked.err().map(|error| error.to_string()))
-            .collect();
-        assert!(!refusals.is_empty(), "a time near 5/64 leaves a sliver");
-        let width = f64::EPSILON / 4.0;
-        let part = format!("the part of cell 1 that a rarefaction fills, {width:e} wide");
-        for message in refusals {
-            assert!(message.contains(&part), "the message says {part}: {message}");
+    /// Asserts that `producer`, of a run on 8 cells whose mean density is 1.4 - 2.8 t, answers at
+    /// `time` with that mean, and in `cell` with the density, momentum and energy `expected`.
+    fn answers_by_hand(producer: &ShockTube, time: f64, cell: usize, expected: [f64; 3]) {
+        let rows = ["density", "momentum_x", "energy"].map(|variable| {
+            let answer = producer.averages(variable, CellCount::new(8), time);
+            answer.expect("the time is answered").values
+        });
+        for (row, by_hand) in rows.iter().zip(expected) {
+            let error = (row[cell] / by_hand - 1.0).abs();
+            assert!(error < 1.0e-12, "cell {cell} at {time:?}: {row:?}, not {by_hand}");
         }
-    }
-
-    // Goal: with the jump at 1/2, a part of a rarefaction right of it keeps its width when it is
-    // mirrored, however narrow it is, so none of these times is refused. With another jump such a
-    // part can be lost to rounding too. Method: the even run with u = -1 and 1, whose right head
-    // moves at 1 + 1 = 2 and is at the edge 3/4 of 8 cells at t = 1/8. At the times from there
-    // on, the part of cell 6 grows from nothing through a width of one double, and its mirrored
-    // place, just below 1/4, is exact.
-    #[test]
-    fn a_sliver_right_of_the_jump_is_answered() {
-        let speeds = [(LEFT.velocity[0], -1.0), (RIGHT.velocity[0], 1.0)];
-        let mut defined = with_floats(even_run(), &speeds);
-        defined.mesh.cells = [8, 1, 1];
-        let producer = ShockTube::accepts(&defined).expect("it is covered");
-        let step = 0.125_f64.next_up() - 0.125;
-        for time in (0..64).map(|steps| 0.125 + f64::from(steps) * step) {
-            let answer = producer.averages("density", CellCount::new(8), time);
-            assert!(answer.is_ok(), "t = {time:?} is answered: {answer:?}");
-        }
+        let mean = rows[0].iter().sum::<f64>() / 8.0;
+        let error = (mean - (1.4 - 2.8 * time)).abs();
+        assert!(error < 1.0e-12, "the mean density at {time:?}: {mean}, off by {error:e}");
     }
 
     // Goal: a wave that stands never reaches a boundary. Method: the even run with u = -2 and -1:
@@ -1382,7 +1325,7 @@ mod tests {
     fn a_standing_wave_never_arrives() {
         let speeds = [(LEFT.velocity[0], -2.0), (RIGHT.velocity[0], -1.0)];
         let producer = ShockTube::accepts(&with_floats(even_run(), &speeds)).expect("covered");
-        let [_, head] = producer.right_wave;
+        let [.., head] = Solution::new(producer.problem).speeds();
         assert_eq!(head.abs().to_bits(), 0.0_f64.to_bits(), "the head stands");
         assert_eq!(format!("{:.4}", producer.arrival), "0.1667", "0.5 / 3");
     }
