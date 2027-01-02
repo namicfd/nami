@@ -179,11 +179,36 @@
       "passes": true
     },
     {
+      "id": "test-tolerance",
+      "title": "Tidy rule: a float literal used as a tolerance in a test appears only in thresholds.rs (ADR-0042)",
+      "depends_on": [
+        "tier-tag",
+        "ghost-nan-fill",
+        "m4-example"
+      ],
+      "owner_paths": [
+        "xtask/src/tidy.rs",
+        "xtask/src/tidy/rust_source.rs",
+        "xtask/src/tidy/registry.rs",
+        "xtask/fixtures/tidy",
+        "xtask/fixtures/workspace",
+        "crates/reference/src/thresholds.rs",
+        "crates/solver/tests/commands.rs",
+        "crates/solver/tests/integrator_order.rs",
+        "docs/TIGER_STYLE.md"
+      ],
+      "acceptance": [
+        "xtask::tidy::rust_source::tests::test_tolerance_rule_fires"
+      ],
+      "passes": false
+    },
+    {
       "id": "floor-activation-count",
       "title": "A floor or limiter that is part of a scheme counts its activations, and a reference test fails on an unexpected count (TIGER_STYLE.md, Physical admissibility)",
       "depends_on": [
         "tier-tag",
-        "ghost-nan-fill"
+        "ghost-nan-fill",
+        "test-tolerance"
       ],
       "owner_paths": [
         "crates/reference/src/invariants/floor_activations.rs",
