@@ -12,6 +12,8 @@
   random placement of ADR-0022 stays, so no safeguard loosens.
 - Changed: 2026-12-23, #1123, ruled by the maintainer: the alternative of one snapshot file, no
   evidence is carried into the merge queue (ADR-20261205-1116)
+- Changed: 2027-01-02, #1412, ruled by the maintainer: points 3, 6 and 8, a deliberate loosening
+  merges with a list of its cuts and a code owner's approval (ADR-20261222-1448)
 
 ## Context
 
@@ -88,9 +90,10 @@ That is why this ADR thins no placement: the spot check is all of them.
      own path but where it does not report its own rule, or a snapshot file that is gone.
 
    What only adds is no loosening: new ids, rows, paths and pairs on a firing case. `--loosen`
-   only lets the files say what the code does: a deliberate loosening still needs an ADR and the
-   admin bypass (ADR-0022, point 8). The ratchet in CI fails it wherever its placements meet it,
-   and from stage 3 in every case.
+   only lets the files say what the code does: a deliberate loosening still needs an ADR that
+   lists its cuts, and a code owner's approval of the head commit (ADR-0022, point 8). Without
+   the list, the ratchet in CI fails it wherever its placements meet it, and from stage 3 in
+   every case.
 
 4. **Every random placement stays.** The ratchet draws the placements of ADR-0022, point 3,
    unchanged at every stage of this ADR: for each case, a file of the tree overwritten and a new
@@ -114,8 +117,8 @@ That is why this ADR thins no placement: the spot check is all of them.
 6. **Stage 3: the CI judge reads the snapshots.** A new step of `ratchet::STEPS`, `Snapshot`,
    reads the base's snapshot files from its own checkout and the head's from the head as data,
    and records each loosening of point 3 as a finding, so a snapshot written with `--loosen`
-   fails in CI. It runs no head code. That the head's committed snapshot is what the head's tidy
-   reports is shown by the head's own test of point 2 in its `ci` run, as tidy's fixture tests
+   fails in CI unless its cuts are listed. It runs no head code. That the head's committed
+   snapshot is what the head's tidy reports is shown by the head's own test of point 2 in its `ci` run, as tidy's fixture tests
    show their fixtures: enough against honest mistakes (ADR-20261204-1959, point 6), so the
    observer regenerates nothing. The step adds to the checks of ADR-0022 and replaces none.
    The fault-injection test covers it as any step of `STEPS`.
@@ -136,7 +139,7 @@ That is why this ADR thins no placement: the spot check is all of them.
      which the placements only harden against.
    - **`--loosen`:** the one plain switch of the update. Until stage 3, CI does not read the
      snapshots and the ratchet judges the head's real output as before; from stage 3, the judge
-     compares the head's snapshot with the base's and fails the loosening.
+     compares the head's snapshot with the base's and fails a loosening that is not listed.
    - **The snapshot is the head's own output, checked by the head's own test,** like tidy's
      fixture tests, at every stage. A head whose tidy and snapshot both loosen, written to
      agree, passes the snapshot checks; the placements still judge its real output.
