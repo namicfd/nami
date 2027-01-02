@@ -183,10 +183,12 @@ ADR-0042 promises a rule that rejects a float literal used as a tolerance in a t
 tidy rule `test-tolerance`, for the tests of `crates/` at least, and say in its row whether it reads
 `apps/` too.
 
-- **What counts as a tolerance.** Tidy has no types, and the tests hold small literals that are
-  inputs or expected values, such as an end time of 1.0e-200. Start narrow: a float literal, or a
-  constant set to one in the same file, that an assertion compares with by `<`, `<=`, `>` or `>=`.
-  Say in the rule's summary what it does not see.
+- **What counts as a tolerance.** What `magic-tolerance` counts: a float literal in (0, 1e-6]. Here it
+  counts where a comparison by `<`, `<=`, `>` or `>=` in test code uses it, directly or through a
+  constant of the same file. So a sign check such as `speed > 0.0`, a range check such as
+  `shift.abs() <= 1.0`, and a small input or expected value, such as an end time of 1.0e-200, are not
+  tolerances. The rule's row says what it does not see, such as a tolerance above 1e-6 or a multiple
+  of `f64::EPSILON`. Review holds those.
 - **What it finds today.** Among others, `MASS_TOLERANCE` in `crates/solver/tests/commands.rs`,
   `ROUND_OFF_THRESHOLD` in `crates/solver/tests/integrator_order.rs`, and literals in the unit tests of
   `crates/solver/src/euler.rs`, `crates/solver/src/shallow.rs` and `crates/kernels/src/euler/hllc.rs`.
