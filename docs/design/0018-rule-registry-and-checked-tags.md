@@ -123,7 +123,7 @@ cargo decides whether to check a crate again from that crate's own inputs, and t
 ## Consequences
 
 - A tag in the style guide that claims a mechanism that does not exist is wrong, and review has to see it, but for the tags that the tests of point 4 hold. A tidy rule cannot exist without a test that it fires.
-- The planned mechanisms and the review-only rules are visible in one generated file. They are the backlog of guardrail work.
+- `cargo xtask rules` prints the planned mechanisms and counts the rules left to review. They are the backlog of guardrail work.
 - Most new guardrails are a row in a table.
 
 ### Known gaps
