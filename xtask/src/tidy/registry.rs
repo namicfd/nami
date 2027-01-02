@@ -919,7 +919,7 @@ pub const RULES: &[Rule] = &[
                  `convergence tier`, `exact-solution tier` and `regression tier`, anywhere in the \
                  run of `//` lines above the test's attributes, across a line break too. In the \
                  solver's files, a test that compares no result of a scheme with a reference says \
-                 `no tier` instead, with the reason. A test without a goal comment is reported by \
+                 `(no tier: <why>)` instead. A test without a goal comment is reported by \
                  `test-goal` alone. Not seen: a test marked by anything but a line `#[test]`, and \
                  a test elsewhere, such as in `crates/reference/src/`, where most tests are of \
                  the checks and the solutions themselves. Not checked: that the tier, or \

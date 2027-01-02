@@ -10,6 +10,12 @@
 fn addition_is_exact() {
     assert_eq!(1 + 1, 2, "small integers add exactly");
 }
+
+// Goal: an empty list is refused (no tier). Method: take its first.
+#[test]
+fn an_empty_list_has_no_first() {
+    assert_eq!([0_u32; 0].first(), None, "an empty list has no first entry");
+}
 ==> crates/reference/tests/example.rs <==
 //! A reference test, which may not say that it has no tier.
 

@@ -398,8 +398,8 @@ fn has_goal_comment(lines: &[&str], test_line_index: usize) -> bool {
 /// (ADR-0007, Reference tiers).
 ///
 /// The solver's files also hold tests that compare no result of a scheme with a reference, such as
-/// that a bad state is refused. Such a test has no tier, and its goal comment says so with the
-/// words `no tier`. Below `crates/reference` those words are not accepted.
+/// that a bad state is refused. Such a test has no tier, and its goal comment says so as
+/// `(no tier: <why>)`, which is not accepted below `crates/reference`.
 ///
 /// The goal comment is the run of `//` lines above the test's attributes. A test without one is
 /// left to `test-goal`, so that it is reported once.
@@ -425,8 +425,9 @@ pub(crate) fn tier_tag(path: &Path, text: &str) -> Vec<Violation> {
         if line.trim() != TEST_ATTRIBUTE || !has_goal_comment(&lines, line_index) {
             continue;
         }
-        let words = goal_words(&lines, line_index);
-        let is_tagged = names_tier(&words) || (is_in_solver && says_no_tier(&words));
+        let words = comment_words(&lines, line_index);
+        let is_tagged =
+            names_tier(&without_punctuation(&words)) || (is_in_solver && says_no_tier(&words));
         if !is_tagged {
             let message = "reference test without its tier; name it in the goal comment as \
                            `(<name> tier)`, where <name> is `invariants`, `symmetry`, \
@@ -447,18 +448,23 @@ fn is_solver_reference_test(path: &Path) -> bool {
     name.is_some_and(|name| !name.contains('/') && name.ends_with("_reference.rs"))
 }
 
-/// The words of the comment above the attributes of the test at `test_line_index`, in order,
-/// without the punctuation around them.
-fn goal_words<'text>(lines: &[&'text str], test_line_index: usize) -> Vec<&'text str> {
+/// The words of the comment above the attributes of the test at `test_line_index`, in order, with
+/// their punctuation but without each line's `//`.
+fn comment_words<'text>(lines: &[&'text str], test_line_index: usize) -> Vec<&'text str> {
     assert!(test_line_index < lines.len(), "the test is in the file");
     let above = lines.iter().take(test_line_index).rev().map(|line| line.trim_start());
     let comment =
         above.skip_while(|line| line.starts_with("#[")).take_while(|line| line.starts_with("//"));
     let mut block: Vec<&str> = comment.collect();
     block.reverse();
-    let words = block.iter().flat_map(|line| line.split_whitespace());
-    let trimmed = words.map(|word| word.trim_matches(|end: char| !end.is_alphanumeric()));
-    // A line's `//` trims to nothing, and must not part a tier's name that wraps.
+    // A line's `//` must not part a tier's name that wraps.
+    let texts = block.iter().map(|line| line.trim_start_matches('/'));
+    texts.flat_map(str::split_whitespace).collect()
+}
+
+/// The `words` without the punctuation around them, and without those that are only punctuation.
+fn without_punctuation<'text>(words: &[&'text str]) -> Vec<&'text str> {
+    let trimmed = words.iter().map(|word| word.trim_matches(|end: char| !end.is_alphanumeric()));
     trimmed.filter(|word| !word.is_empty()).collect()
 }
 
@@ -478,9 +484,12 @@ fn names_tier(words: &[&str]) -> bool {
     })
 }
 
-/// True if two neighbours in `words` are `no` and `tier`.
+/// True if `words`, with their punctuation, hold `(no tier: <why>)` with a reason that is not
+/// empty.
 fn says_no_tier(words: &[&str]) -> bool {
-    words.array_windows::<2>().any(|&[no, noun]| no == "no" && noun == "tier")
+    words.array_windows::<3>().any(|&[no, noun, why]| {
+        no == "(no" && noun == "tier:" && why.starts_with(char::is_alphanumeric)
+    })
 }
 
 /// The 1-based line number of the 0-based `line_index`.
@@ -2231,6 +2240,10 @@ mod tests {
         assert_eq!(lines(solver, "x (none)."), [2], "no word `tier`");
         assert_eq!(lines(solver, "x (symmetry tier)."), clean, "a tier");
         assert_eq!(lines(solver, "x (no tier: a refusal)."), clean, "said to have none");
+        assert_eq!(lines(solver, "x (no\n// tier: a refusal)."), clean, "wrapped");
+        for reasonless in ["x (no tier).", "x (no tier:).", "x (no tier: ). Method: y."] {
+            assert_eq!(lines(solver, reasonless).len(), 1, "no reason: {reasonless}");
+        }
         assert_eq!(lines("crates/reference/tests/a.rs", "x (no tier: a refusal)."), [2]);
         for path in [
             "crates/solver/tests/reference.rs",
