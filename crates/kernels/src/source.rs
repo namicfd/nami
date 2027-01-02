@@ -17,7 +17,8 @@
 //! **Checks.** A source is computed once per cell in a loop over a row, so it returns a flag of its
 //! checks, [`CheckedSource::checks_pass`], as a Riemann solver does (`crate::riemann`). The loop
 //! asserts the flags once per row, in every build (ADR-20261215-1518). That the source is finite is
-//! not in the flag: `crate::update::SourceRow` asserts it once per row, in every build.
+//! in the flag, so that the loop's message can name the cell. `crate::update::SourceRow` asserts it
+//! again for the rows that the update reads, in every build.
 
 use crate::system::{EquationSystem, Zero};
 
@@ -53,8 +54,7 @@ pub struct CheckedSource<Conserved> {
     /// The source of each conserved variable, in units of a flux difference, with the sign of the
     /// right-hand side.
     pub source: Conserved,
-    /// True when the source term's checks held in the cell. Whether the source is finite is not in
-    /// it: the update asserts that once per row (`crate::update::SourceRow`).
+    /// True when the source term's checks held in the cell, that the source is finite among them.
     pub checks_pass: bool,
 }
 
