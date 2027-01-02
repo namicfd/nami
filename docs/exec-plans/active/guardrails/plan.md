@@ -187,14 +187,17 @@ tidy rule `test-tolerance`, for the tests of `crates/` at least, and say in its 
   inputs or expected values, such as an end time of 1.0e-200. Start narrow: a float literal, or a
   constant set to one in the same file, that an assertion compares with by `<`, `<=`, `>` or `>=`.
   Say in the rule's summary what it does not see.
-- **What it finds today.** At least `MASS_TOLERANCE` in `crates/solver/tests/commands.rs` and
-  `ROUND_OFF_THRESHOLD` in `crates/solver/tests/integrator_order.rs`. Move them to `thresholds.rs` with
-  their doc comments and the same values. Never narrow the rule to let one pass.
+- **What it finds today.** Among others, `MASS_TOLERANCE` in `crates/solver/tests/commands.rs`,
+  `ROUND_OFF_THRESHOLD` in `crates/solver/tests/integrator_order.rs`, and literals in the unit tests of
+  `crates/solver/src/euler.rs`, `crates/solver/src/shallow.rs` and `crates/kernels/src/euler/hllc.rs`.
+  List them all first. Move each to `thresholds.rs` with the same value and a doc comment that derives
+  it. `kernels` does not depend on `reference`, so for its tests the task says where the tolerance
+  goes, such as to a test of `solver`. Never narrow the rule to let one pass.
 - **Its place in the chain.** M4's tasks own `crates/solver`, so it waits for the last of them,
   `m4-example`. It comes before `floor-activation-count`, with which it shares `registry.rs` and the
   style guide, because that task waits for a scheme that nobody has planned.
 - **Approvals.** The code owner's, for `thresholds.rs` and the style guide, and probably the label
-  `changes-tests`, for the two tests.
+  `changes-tests`, for the tests it edits.
 
 Out of scope: a tolerance computed at run time.
 

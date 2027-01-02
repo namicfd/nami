@@ -193,8 +193,9 @@
         "xtask/fixtures/tidy",
         "xtask/fixtures/workspace",
         "crates/reference/src/thresholds.rs",
-        "crates/solver/tests/commands.rs",
-        "crates/solver/tests/integrator_order.rs",
+        "crates/kernels/src",
+        "crates/solver/src",
+        "crates/solver/tests",
         "docs/TIGER_STYLE.md"
       ],
       "acceptance": [
