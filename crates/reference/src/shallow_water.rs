@@ -654,6 +654,9 @@ impl ShockWindow {
         let solution = Solution::new(riemann);
         let [_, _, contact, tail, shock] = solution.places(problem.end_time());
         assert_eq!(tail.to_bits(), shock.to_bits(), "the right wave of {problem:?} is a shock");
+        // #[gamma::skip(literal.int_increment, literal.int_decrement, reason = "none is 0 or 32")]
+        // #[gamma::skip(range.inclusive_to_exclusive, reason = "no edge is 32")]
+        // #[gamma::skip(relational.ge_to_gt, reason = "no middle lies half way between two edges")]
         let nearest = |place: f64| {
             let found = (0_u32..=32).find(|edge| f64::from(*edge) + 0.5 >= 32.0 * place);
             found.unwrap_or_else(|| panic!("{place} lies in [0, 1]"))
@@ -751,5 +754,7 @@ pub(crate) fn outflow_verdict(
     })
 }
 
+#[cfg(test)]
+mod edge_tests;
 #[cfg(test)]
 mod tests;
