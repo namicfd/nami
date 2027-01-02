@@ -93,9 +93,9 @@ fn a_star_depth_without_iterations_is_refused() {
     assert!(star.depth > 0.0, "unreachable: the iteration must be refused");
 }
 
-// Goal: however slowly two states of equal depth part, the guess is h* but for rounding, and never
-// their own depth, which lies above it. Method: c = 1 on both sides, parting at ½: by symmetry
-// u* = 0, so 2 (1 − c*) = ¼, c* = ⅞ and h* = 49/(64g), within the rounding bound of a state.
+// Goal: where two states of equal depth part at ½, more slowly than 1, the star depth is h*, below
+// their own depth. Method: c = 1 on both sides: by symmetry u* = 0, so 2 (1 − c*) = ¼, c* = ⅞ and
+// h* = 49/(64g), within the rounding bound of a state.
 #[test]
 fn states_that_part_slowly_have_a_depth_below_theirs() {
     let star = star_depth(water([1.0, -0.25]), water([1.0, 0.25]), 32);
