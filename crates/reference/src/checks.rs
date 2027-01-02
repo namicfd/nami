@@ -324,8 +324,7 @@ impl<I: InitialAverages> Case<I> {
             cells_previous = cells;
         }
         let case = Self { label, end_time, initials };
-        // Every run on a case goes to the time that it gives back, and a later one takes more
-        // steps.
+        // So a wrong `end_time` fails here, and not after runs that go on for far too long.
         let kept = case.end_time().to_bits() == end_time.to_bits();
         assert!(kept, "{label} keeps its end time {end_time}");
         case

@@ -61,8 +61,9 @@ pub(crate) enum Defect {
     NegativeDepth,
     /// Writes a NaN into the depth of the first cell after each step.
     ProducesNan,
-    /// From its sixth step on leaves its clock and its water as they are. It counts the step, and
-    /// reports the bound of the state it is in.
+    /// Leaves its clock and its water as they are in its sixth step. It counts the step, and
+    /// reports the bound of the state it is in. It refuses a seventh step with an assertion, since
+    /// a drive ends at the first step that stands still.
     Stalls,
     /// Gives the bed Rusanov's diffusion, which moves it from cell to cell and keeps its total.
     DiffusesBed,
