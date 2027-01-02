@@ -41,15 +41,16 @@
 //! finite. For shallow water the flag is false too at a step of the bed that reaches the water's
 //! surface (`kernels::shallow_water::hydrostatic`), so such a run stops there. The update asserts
 //! once per row the flag into which the coordinates fold their checks on each cell's areas, volume
-//! and time step (ADR-20261211-1515). A source term's checks in each cell are folded and asserted
-//! the same way, and the update asserts in every build that the source is finite. The per-block
-//! backstop checks the state at the start of each step: the initial conditions in init, the
-//! checkpoint that a restore sets, and before every step's stages the state the step reads, which
-//! is the previous step's output or what a restart or a test has set. It turns a value that is not
-//! finite into an [`InitError`] or a [`StepError`] that names the block, before a kernel reads it.
-//! The state that a run ends with, after its last step, is checked by no backstop: the kernels'
-//! assertions cover every value a step writes, so a backstop after the stages would find no value
-//! that is not finite, and there is none.
+//! and time step (ADR-20261211-1515). A source term's checks in each cell, that the source is
+//! finite among them, are folded and asserted the same way as the solvers' flags, with a message
+//! that names the first cell whose flag is false, and the update asserts in every build that the
+//! rows of sources it reads are finite. The per-block backstop checks the state at the start of
+//! each step: the initial conditions in init, the checkpoint that a restore sets, and before every
+//! step's stages the state the step reads, which is the previous step's output or what a restart or
+//! a test has set. It turns a value that is not finite into an [`InitError`] or a [`StepError`]
+//! that names the block, before a kernel reads it. The state that a run ends with, after its last
+//! step, is checked by no backstop: the kernels' assertions cover every value a step writes, so a
+//! backstop after the stages would find no value that is not finite, and there is none.
 //!
 //! **What catches a state that is not admissible,** such as one of negative pressure
 //! (`kernels::system::AdmissibleStates`). Nothing changes such a state to admit it. The per-block
@@ -89,7 +90,7 @@ use kernels::reduce::all_finite;
 use kernels::riemann::RiemannSolver;
 use kernels::source::{CellFaces, FaceSides, SourceTerm};
 use kernels::system::{
-    AdmissibleStates as _, Direction, EquationSystem as _, FaceFrame as _, Finite as _,
+    AdmissibleStates as _, Direction, EquationSystem, FaceFrame as _, Finite as _,
     InadmissibleVariable, WaveSpeedBounds as _,
 };
 use kernels::update::{FaceFluxes, SourceRow, Sweep, add_source_row, update_row};
@@ -1619,15 +1620,23 @@ fn row_checks_failed<C: Combination>(
             (false, false) => FaceFailure::Flux,
             (false, true) => FaceFailure::Check,
         };
-        let above = [
-            along_x.value() - extents.row.ghosts.value(),
-            row.along_y.value() - extents.along_y.ghosts.value(),
-            row.along_z.value() - extents.along_z.ghosts.value(),
-        ];
-        Some((above, cause))
+        Some((from_first_interior(extents, cell), cause))
     });
     let (above, cause) = failed.expect("a row whose flag is false has a face whose flag is false");
     RowChecksFailed { direction: frame.direction, row, above, cause }
+}
+
+/// The position of `cell` in a block with `extents`, counted from the block's first interior cell
+/// along x, y and z.
+fn from_first_interior(extents: Extents, cell: CellPosition) -> [u32; 3] {
+    let axes = [extents.row, extents.along_y, extents.along_z];
+    let [ghosts_x, ghosts_y, ghosts_z] = axes.map(|axis| axis.ghosts.value());
+    let position = [cell.along_x, cell.row.along_y, cell.row.along_z];
+    let [along_x, along_y, along_z] = position.map(CellIndex::value);
+    assert!(along_x >= ghosts_x, "the cell is not a ghost cell below the interior along x");
+    assert!(along_y >= ghosts_y, "the cell is not a ghost cell below the interior along y");
+    assert!(along_z >= ghosts_z, "the cell is not a ghost cell below the interior along z");
+    [along_x - ghosts_x, along_y - ghosts_y, along_z - ghosts_z]
 }
 
 /// The fluxes at the faces along x of every interior row: the reconstruction within each row,
@@ -1702,6 +1711,67 @@ fn fluxes_across_rows<C: Combination>(
     }
 }
 
+/// The first cell of a row that failed the source term's checks.
+#[derive(Clone, Copy, Debug)]
+struct SourceChecksFailed {
+    /// The direction of the sweep.
+    direction: Direction,
+    /// The row whose sources were computed.
+    row: RowPosition,
+    /// The first cell of the row whose flag is false, counted from the block's first interior cell
+    /// along x, y and z.
+    cell: [u32; 3],
+    /// Whether the source of that cell is finite, so that another check failed.
+    source_is_finite: bool,
+}
+
+impl fmt::Display for SourceChecksFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { direction, row, cell: [along_x, along_y, along_z], source_is_finite } = self;
+        write!(
+            f,
+            "a cell failed the source term's checks in the {direction:?} sweep, row {row:?}, at \
+             cell ({along_x}, {along_y}, {along_z}): ",
+        )?;
+        if *source_is_finite {
+            write!(
+                f,
+                "its source is finite, and another check failed, such as that of a step of the \
+                 bed, which must stay below the water's surface",
+            )
+        } else {
+            write!(
+                f,
+                "its source is not finite: a state at its two faces, or the change between them, \
+                 is too large for the source to fit in an f64",
+            )
+        }
+    }
+}
+
+/// Why the cells of `row` failed the source term's checks: it calls the source term again in each
+/// interior cell, up to the first whose flag is false. It runs only when the row's flag is false.
+fn source_checks_failed<C: Combination>(
+    faces: &FaceStates<'_>,
+    row: RowPosition,
+    frame: &Frame<C>,
+) -> SourceChecksFailed {
+    let extents = faces.left.shape().extents();
+    assert_eq!(faces.right.shape().extents(), extents, "the face states have one shape");
+    let failed = interior(extents.row).find_map(|along_x| {
+        let cell = CellPosition { row, along_x };
+        let around = cell_faces::<C>(faces, cell, frame);
+        let found = <C::Source as SourceTerm<SystemOf<C>>>::source(around, &frame.face);
+        let source_is_finite = found.source.is_finite();
+        (!found.checks_pass).then(|| (from_first_interior(extents, cell), source_is_finite))
+    });
+    let (cell, source_is_finite) =
+        failed.expect("a row whose flag is false has a cell whose flag is false");
+    let [along_x, _, _] = cell;
+    assert!(along_x < extents.row.interior.value(), "a source is that of an interior cell");
+    SourceChecksFailed { direction: frame.direction, row, cell, source_is_finite }
+}
+
 /// The source of every interior cell of a block, from the states at the cell's two faces along the
 /// direction of `frame`, which the flux loops left in `faces`. Asserts the source term's flag once
 /// per row, in every build (ADR-20261215-1518).
@@ -1711,7 +1781,6 @@ fn sources_compute<C: Combination>(
     frame: &Frame<C>,
 ) {
     let extents = source.shape().extents();
-    let direction = frame.direction;
     assert_eq!(faces.left.shape(), source.shape(), "the source has the face states' shape");
     assert_eq!(faces.right.shape(), source.shape(), "the source has the face states' shape");
     for row in interior_positions(extents) {
@@ -1719,10 +1788,7 @@ fn sources_compute<C: Combination>(
         for along_x in interior(extents.row) {
             checks_pass &= cell_source::<C>(faces, source, CellPosition { row, along_x }, frame);
         }
-        assert!(
-            checks_pass,
-            "a cell failed the source term's checks in the {direction:?} sweep, row {row:?}",
-        );
+        assert!(checks_pass, "{}", source_checks_failed(faces, row, frame));
     }
 }
 
@@ -1736,22 +1802,32 @@ fn cell_source<C: Combination>(
     cell: CellPosition,
     frame: &Frame<C>,
 ) -> bool {
-    let (left_rows, right_rows) = (faces.left.as_rows(), faces.right.as_rows());
-    assert_eq!(left_rows.shape(), source.shape(), "the face states have the source's shape");
-    assert_eq!(right_rows.shape(), source.shape(), "the face states have the source's shape");
-    let load = |rows, above| {
-        SystemOf::<C>::primitive_load(|index| gather(rows, index, above))
-            .to_face_frame(frame.direction)
-    };
-    // A face's states lie at the position of the cell above it.
-    let sides = |above| FaceSides { left: load(left_rows, above), right: load(right_rows, above) };
-    let around = CellFaces { low: sides(cell), high: sides(cell.next(frame.direction)) };
+    assert_eq!(faces.left.shape(), source.shape(), "the face states have the source's shape");
+    assert_eq!(faces.right.shape(), source.shape(), "the face states have the source's shape");
+    let around = cell_faces::<C>(faces, cell, frame);
     let found = <C::Source as SourceTerm<SystemOf<C>>>::source(around, &frame.face);
     SystemOf::<C>::conserved_store(
         found.source.to_global_frame(frame.direction),
         |index, value| scatter(source, index, cell, value),
     );
     found.checks_pass
+}
+
+/// The states at the two faces of `cell` along the direction of `frame`, in the face frame.
+fn cell_faces<C: Combination>(
+    faces: &FaceStates<'_>,
+    cell: CellPosition,
+    frame: &Frame<C>,
+) -> CellFaces<<SystemOf<C> as EquationSystem>::Primitive> {
+    let (left_rows, right_rows) = (faces.left.as_rows(), faces.right.as_rows());
+    assert_eq!(left_rows.shape(), right_rows.shape(), "the face states have one shape");
+    let load = |rows, above| {
+        SystemOf::<C>::primitive_load(|index| gather(rows, index, above))
+            .to_face_frame(frame.direction)
+    };
+    // A face's states lie at the position of the cell above it.
+    let sides = |above| FaceSides { left: load(left_rows, above), right: load(right_rows, above) };
+    CellFaces { low: sides(cell), high: sides(cell.next(frame.direction)) }
 }
 
 /// Combines the 3S* registers for `stage` in the interior of every block.
@@ -3608,6 +3684,18 @@ mod tests {
     )]
     fn a_failed_source_check_stops_its_row_along_x() {
         let result = decay_init(Direction::AlongX, &[1.0, 2.0, 8.0, 1.0]).step(1.0);
+        unreachable!("the step must panic, not return {result:?}");
+    }
+
+    // Goal: the message names the cell, and says that its source is finite where another check
+    // failed.
+    #[test]
+    #[should_panic(
+        expected = "at cell (0, 0, 2): its source is finite, and another check failed, such as \
+                    that of a step of the bed"
+    )]
+    fn a_failed_source_check_names_its_cell() {
+        let result = decay_init(Direction::AlongZ, &[1.0, 2.0, 8.0, 1.0]).step(1.0);
         unreachable!("the step must panic, not return {result:?}");
     }
 

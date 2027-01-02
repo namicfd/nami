@@ -114,9 +114,13 @@ impl<R: RiemannSolver<ShallowWater>> RiemannSolver<ShallowWater> for Hydrostatic
 /// The force of the bed on the water in a cell, which balances the fluxes of [`Hydrostatic`] at
 /// rest (module doc).
 ///
-/// Its flag is `h*_lo > 0` and `h*_hi > 0`, the depths of the cell's own side of its two faces.
-/// Where one of them is not positive, the source is 0. The depths of the neighbours' sides are not
-/// in the source, and the flag of [`Hydrostatic`] has them.
+/// Its flag is `h*_lo > 0` and `h*_hi > 0`, the depths of the cell's own side of its two faces, and
+/// that the source is finite. Where one of the depths is not positive, the source is 0. The depths
+/// of the neighbours' sides are not in the source, and the flag of [`Hydrostatic`] has them.
+///
+/// The centred term can be too large for an `f64` where the fluxes at both faces are finite. The
+/// source is then returned as it is, with a false flag and no panic, so that the assertion of the
+/// row can name the cell.
 #[derive(Clone, Copy, Debug)]
 pub struct BedSource;
 
@@ -142,8 +146,9 @@ impl SourceTerm<ShallowWater> for BedSource {
         let normal = if submerged { interface - centred } else { 0.0 };
         let source =
             ShallowWaterConserved { momentum: [normal, 0.0], ..ShallowWaterConserved::ZERO };
-        debug_assert!(source.is_finite(), "the source of the bed must be finite");
-        CheckedSource { source, checks_pass: submerged }
+        debug_assert!(source.depth.abs() <= 0.0, "the bed is no source of water");
+        debug_assert!(source.bed.abs() <= 0.0, "the bed is constant in time: it has no source");
+        CheckedSource { source, checks_pass: submerged & source.is_finite() }
     }
 }
 
@@ -463,6 +468,29 @@ mod tests {
         }
         let own_side_is_higher = CellFaces { low: above, high: mirrored(above) };
         assert!(source(own_side_is_higher, GRAVITY).checks_pass, "the neighbours' h* only");
+    }
+
+    // Goal: a source too large for an `f64` is returned with a false flag, in every build and
+    // without a panic, where the fluxes at both faces of the cell are finite with flags that hold.
+    // Method: water of depth 1 whose bed changes by `rise` within the cell and is level across each
+    // face, so that the pressures are ½g and S = −g · rise. With g = 9.8 that is beyond the largest
+    // `f64`, 1.80e308, for a change of 1e308, and within it for one of 1e307.
+    #[test]
+    fn a_source_too_large_for_an_f64_clears_the_flag() {
+        let level = |bed: f64| face([[1.0, 0.0, 0.0, bed]; 2]);
+        for (rise, fits) in [(1.0e308, false), (-1.0e308, false), (1.0e307, true), (-1.0e307, true)]
+        {
+            let (low, high) = (level(0.0), level(rise));
+            for found in [low, high].into_iter().flat_map(|sides| hydrostatic(sides, GRAVITY)) {
+                assert!(found.checks_pass, "{rise}: the solver's flag");
+            }
+            let found = source(CellFaces { low, high }, GRAVITY);
+            assert_eq!(found.checks_pass, fits, "{rise}: the source's flag");
+            let [normal, transverse] = found.source.momentum;
+            assert_eq!(normal.is_finite(), fits, "{rise}: {normal}");
+            assert!(normal * rise.signum() < 0.0, "{rise}: the bed pushes downhill: {normal}");
+            assert_eq!(transverse.to_bits(), 0.0_f64.to_bits(), "{rise}: along the face");
+        }
     }
 
     // Goal: the solver, and the source in the cell's own two states, stop a checked build at a
