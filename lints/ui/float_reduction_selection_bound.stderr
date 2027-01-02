@@ -1,4 +1,4 @@
-error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` for conservation totals (ADR-0005)
+error: naive float sum; use `kernels::reduce::sum_fixed`, `sum_compensated` where small terms matter, or `kernels::exact_sum` for conservation totals (ADR-0005, ADR-0039)
   --> $DIR/float_reduction_selection_bound.rs:76:19
    |
 LL |       values.iter().fold(f64::INFINITY, |best, &value| {

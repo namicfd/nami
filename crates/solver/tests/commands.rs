@@ -57,8 +57,8 @@ const CELLS: u32 = 16;
 
 /// How far a conservation total of a step, of [`Step`] or [`Transverse`], may be from its mass,
 /// 1/2: about 90 ulps of 1/2.
-/// The update conserves the mass in exact arithmetic; rounding in each step and in the
-/// compensated sum of the 16 averages moves it by a few ulps.
+/// The update conserves the mass in exact arithmetic; rounding in each step, and the
+/// one rounding of the exact sum of the averages, move it by a few ulps.
 const MASS_TOLERANCE: f64 = 1.0e-14;
 
 /// Linear advection along x of a step: 1 in the lower half of the cells, 0 in the upper.
