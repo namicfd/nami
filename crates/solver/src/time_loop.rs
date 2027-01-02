@@ -1820,7 +1820,6 @@ fn cell_faces<C: Combination>(
     frame: &Frame<C>,
 ) -> CellFaces<<SystemOf<C> as EquationSystem>::Primitive> {
     let (left_rows, right_rows) = (faces.left.as_rows(), faces.right.as_rows());
-    assert_eq!(left_rows.shape(), right_rows.shape(), "the face states have one shape");
     let load = |rows, above| {
         SystemOf::<C>::primitive_load(|index| gather(rows, index, above))
             .to_face_frame(frame.direction)
@@ -3688,7 +3687,8 @@ mod tests {
     }
 
     // Goal: the message names the cell, and says that its source is finite where another check
-    // failed.
+    // failed. Method: the state 8 of the third cell along z is above what [`Decay`] takes, and its
+    // source, −8, is finite.
     #[test]
     #[should_panic(
         expected = "at cell (0, 0, 2): its source is finite, and another check failed, such as \

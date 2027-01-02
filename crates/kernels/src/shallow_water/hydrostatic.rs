@@ -137,6 +137,8 @@ impl SourceTerm<ShallowWater> for BedSource {
         debug_assert_admissible(high, *parameters);
         let depth_low = reconstructed(faces.low).right.depth;
         let depth_high = reconstructed(faces.high).left.depth;
+        debug_assert!(depth_low <= low.depth, "h*_lo is of the cell's own side of its low face");
+        debug_assert!(depth_high <= high.depth, "h*_hi is of the cell's own side of its high face");
         let submerged_low = depth_low > 0.0;
         let submerged_high = depth_high > 0.0;
         let submerged = submerged_low & submerged_high;
@@ -146,8 +148,6 @@ impl SourceTerm<ShallowWater> for BedSource {
         let normal = if submerged { interface - centred } else { 0.0 };
         let source =
             ShallowWaterConserved { momentum: [normal, 0.0], ..ShallowWaterConserved::ZERO };
-        debug_assert!(source.depth.abs() <= 0.0, "the bed is no source of water");
-        debug_assert!(source.bed.abs() <= 0.0, "the bed is constant in time: it has no source");
         CheckedSource { source, checks_pass: submerged & source.is_finite() }
     }
 }
