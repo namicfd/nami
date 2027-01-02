@@ -277,8 +277,11 @@ impl fmt::Display for Check {
 /// A failed check: which check, and what it saw. Its `Display` is the one `ERROR` line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
-    /// The check that failed. A value that is not finite fails [`Check::Finite`] whichever check
-    /// ran, and an Euler or shallow water state that is not admissible [`Check::Admissible`].
+    /// The check that failed. An average that is not finite fails [`Check::Finite`] whichever
+    /// check ran, and an Euler or shallow water state that is not admissible
+    /// [`Check::Admissible`]. A wave-speed bound that is not finite fails [`Check::Finite`]
+    /// too, in every check but the total variation of an advection scheme, which does not read
+    /// the bound.
     pub check: Check,
     /// The run and the values that failed it, on one line.
     pub message: String,
