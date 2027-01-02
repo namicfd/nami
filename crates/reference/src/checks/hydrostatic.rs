@@ -61,8 +61,9 @@ pub(crate) enum Defect {
     NegativeDepth,
     /// Writes a NaN into the depth of the first cell after each step.
     ProducesNan,
-    /// From its sixth step on leaves its clock and its water as they are. It counts the step, and
-    /// reports the bound of the state it is in.
+    /// Leaves its clock and its water as they are in its sixth step. It counts the step, and
+    /// reports the bound of the state it is in. It refuses a seventh step with an assertion, since
+    /// a drive ends at the first step that stands still.
     Stalls,
     /// Gives the bed Rusanov's diffusion, which moves it from cell to cell and keeps its total.
     DiffusesBed,
@@ -370,6 +371,8 @@ impl<F: Flaw> ShallowWaterScheme for HydrostaticRusanov<F> {
         let speed = largest_magnitude(&speeds);
         assert!(speed > 0.0, "water has a celerity, so its step is finite");
         if F::DEFECT == Defect::Stalls && self.steps >= 5 {
+            // Driven on, it would stand still for `super::steps::STEP_LIMIT` steps.
+            assert_eq!(self.steps, 5, "a drive ends at the first step that stands still");
             self.steps += 1;
             self.wave_speed = speed;
             return;

@@ -1,4 +1,4 @@
-354
+355
 apps/taskui/src/app.rs gamma 5
 apps/taskui/src/chart.rs gamma 4
 apps/taskui/src/details.rs gamma 3
@@ -66,6 +66,7 @@ crates/reference/src/shallow_water.rs gamma 3
 crates/reference/src/shallow_water/bed.rs gamma 1
 crates/reference/src/shallow_water/exact.rs gamma 3
 crates/reference/src/shallow_water/smooth.rs gamma 2
+crates/reference/src/shallow_water/waves.rs gamma 1
 crates/solver/src/burgers.rs gamma 3
 crates/solver/src/cast.rs clippy::as_conversions,clippy::cast_possible_truncation 1
 crates/solver/src/cli.rs gamma 20
