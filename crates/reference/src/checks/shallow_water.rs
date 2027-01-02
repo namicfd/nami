@@ -26,6 +26,10 @@ use crate::contract::{
 use crate::shallow_water::smooth::{SmoothRun, SmoothWave};
 use crate::thresholds::{COURANT_NUMBER, SHALLOW_WATER_BED_ROUNDING, SHALLOW_WATER_SPEED_ROUNDING};
 
+/// The resolutions at which [`rotation`] runs the flow over a bump, the coarser two that it is
+/// published at. A case needs two, and a comparison of bits needs no finer grid.
+const BUMP_RESOLUTIONS: [u32; 2] = [64, 128];
+
 /// Every average that a run of the case produces, at its start and after each step, has h > 0.
 ///
 /// The wrapper makes the comparison after every step of every check ([`SteppedShallowWater`]), so
@@ -112,7 +116,7 @@ pub(super) fn rotation<S: ShallowWaterScheme>(
     assert!(!cases.is_empty(), "the rotation check runs at least one case");
     symmetry::rotation::<SteppedShallowWater<S>>(cases, shared)?;
     let wave = SmoothWave::Steady;
-    let initials = [64, 128].map(|cells| SmoothRun::new(wave, cells).initial());
+    let initials = BUMP_RESOLUTIONS.map(|cells| SmoothRun::new(wave, cells).initial());
     assert!(!initials.iter().any(ShallowWaterInitial::is_flat), "the bump is not flat");
     let over_a_bump = [Case::new(wave.label(), wave.end_time(), initials.into())];
     symmetry::rotation::<SteppedShallowWater<S>>(&over_a_bump, &mut Shared::new(&over_a_bump, 1))

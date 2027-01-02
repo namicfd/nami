@@ -486,8 +486,9 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
 ///
 /// # Errors
 ///
-/// The [`Failure`] of the first run that fails the check, or [`Check::Finite`] if a run
-/// produced a value that is not finite.
+/// The [`Failure`] of the first run that fails the check, or [`Check::Finite`] if a run produced
+/// an average that is not finite, or a wave-speed bound that is not and that the check reads
+/// ([`Failure::check`]).
 pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure> {
     run_check_sharing::<S>(check, cases, &mut Shared::new(cases, 2))
 }
