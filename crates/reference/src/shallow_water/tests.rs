@@ -30,7 +30,7 @@ use super::smooth::{
 use super::waves::{NODES, Part, exact_smooth_averages, mean_over};
 use super::{
     Flow, ISOLATED_SHOCKS, RESOLUTIONS, RiemannProblem, RiemannSolver, Run, ShallowWaterCheck,
-    ShallowWaterFailure, cases, check_shallow_water_exact, checks, exact_checks,
+    ShallowWaterFailure, cases, check_shallow_water_exact, checks, crossflow, exact_checks,
     moved_correctly_on_averages, outflow_verdict, run_exact_check, verdict,
 };
 use crate::burgers::exact::{FOOT_ITERATIONS, Point, Smooth, foot};
@@ -1199,6 +1199,29 @@ fn the_steady_averages_match_a_quadrature_of_the_flow() {
         let [depth, along, ..] = &averages;
         has_the_total(depth, (1.0 - 2.0 / 15.0) / GRAVITY, "h");
         has_the_total(along, 0.3 / GRAVITY, "hu");
+    }
+}
+
+// Goal: the averages of the flow with a transverse velocity are those of the steady flow with v = ½
+// everywhere, so a wrong v, or hv in the place of hu, is caught. Method: on every cell of N = 64,
+// 128 and 256, composite Simpson with step h = Δx/32 on the sampled flow with hv = ½ h, whose
+// fourth derivative is half that of h and so within the steady flow's coefficient; and the total of
+// hv is half that of h.
+#[test]
+fn the_crossflow_averages_match_a_quadrature_of_the_flow() {
+    let crossed = |position: f64| {
+        let [depth, normal, _, bed] = sampled_steady_flow(position);
+        [depth, normal, 0.5 * depth, bed]
+    };
+    for count in super::smooth::RESOLUTIONS {
+        let averages = crossflow::exact(CellCount::new(count));
+        for index in 0..count {
+            let coefficient = SHALLOW_WATER_STEADY_QUADRATURE_COEFFICIENT;
+            is_simpson_of(&averages, GridCell { index, count }, crossed, coefficient);
+        }
+        let [_, along, across, _] = &averages;
+        has_the_total(along, 0.3 / GRAVITY, "hu");
+        has_the_total(across, 0.5 * (1.0 - 2.0 / 15.0) / GRAVITY, "hv");
     }
 }
 

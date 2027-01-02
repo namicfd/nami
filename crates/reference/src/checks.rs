@@ -627,7 +627,7 @@ fn run_euler_check_sharing<S: EulerScheme>(
 /// its first failure.
 ///
 /// [`Check::LakeAtRest`] sets up its own runs and does not read `cases`. [`Check::Rotation`] runs
-/// `cases` and a flow over a bump of its own.
+/// `cases` and two flows over a bump of its own.
 ///
 /// # Panics
 ///
