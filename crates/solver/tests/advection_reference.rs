@@ -538,16 +538,16 @@ fn combinations_listed() -> [Listed; 14] {
 }
 
 // Goal: every combination of the solver is run against its row by exactly one of the four reference
-// test files, so that a new combination of the solver cannot go unverified (ADR-0042, point 1), and
-// the checks that the rows select hold (invariants tier, symmetry tier, determinism tier,
-// convergence tier and exact-solution tier): an entry that no file runs fails. Every advection
-// combination of the solver is listed here, has a row in the table, and is run against it by this
-// test, whatever attributes the other tests carry. A row may wait for its combination, since a
-// reference lands first. Method: give each entry of `solver::problem::COMBINATIONS` its one test
-// file of `RUNNERS`, by the system's name that starts it; find each of this file's entries once
-// among the type names of `combinations_listed`, and each of those among the entries; look each
-// listed name up in `reference::combinations`; and run the checks of each listed combination
-// through the arm of its type's name in `run_against_its_row`, which fails a name that no arm has.
+// test files, so that a new combination of the solver cannot go unverified (ADR-0042, point 1): an
+// entry that no file runs fails. The checks that the rows select hold (invariants tier, symmetry
+// tier, determinism tier, convergence tier and exact-solution tier). Every advection combination of
+// the solver is listed here, has a row in the table, and is run against it by this test, whatever
+// attributes the other tests carry. A row may wait for its combination, since a reference lands
+// first. Method: give each entry of `solver::problem::COMBINATIONS` its one test file of `RUNNERS`,
+// by the system's name that starts it; find each of this file's entries once among the type names
+// of `combinations_listed`, and each of those among the entries; look each listed name up in
+// `reference::combinations`; and run the checks of each listed combination through the arm of its
+// type's name in `run_against_its_row`, which fails a name that no arm has.
 #[test]
 fn every_combination_of_the_solver_is_run_against_its_row() {
     let system = type_name_of::<Advection>();

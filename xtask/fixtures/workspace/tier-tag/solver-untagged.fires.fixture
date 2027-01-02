@@ -16,11 +16,3 @@ fn addition_is_exact() {
 fn an_empty_list_has_no_first() {
     assert_eq!([0_u32; 0].first(), None, "an empty list has no first entry");
 }
-==> crates/reference/tests/example.rs <==
-//! A reference test, which may not say that it has no tier.
-
-// Goal: small integers add exactly (no tier: an example). Method: compare with the literal sum.
-#[test]
-fn addition_is_exact() {
-    assert_eq!(1 + 1, 2, "small integers add exactly");
-}
