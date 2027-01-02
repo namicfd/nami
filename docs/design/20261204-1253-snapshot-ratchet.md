@@ -120,8 +120,8 @@ That is why this ADR thins no placement: the spot check is all of them.
    fails in CI unless its cuts are listed. It runs no head code. That the head's committed
    snapshot is what the head's tidy reports is shown by the head's own test of point 2
    in its `ci` run, as tidy's fixture tests show their fixtures: enough against honest mistakes
-   (ADR-20261204-1959, point 6), so the observer regenerates nothing. The step adds to the checks of ADR-0022 and replaces none.
-   The fault-injection test covers it as any step of `STEPS`.
+   (ADR-20261204-1959, point 6), so the observer regenerates nothing. The step adds to the
+   checks of ADR-0022 and replaces none. The fault-injection test covers it as any step of `STEPS`.
 
 7. **The class is unchanged.** A new snapshot file is a new file in a rule path, additive; a
    changed or removed one is an edit (ADR-0022, point 2). So an additive rule that also fires on
