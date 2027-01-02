@@ -19,6 +19,8 @@
 - Changed: 2026-12-31, #1327, ruled by the maintainer: point 4, which rotations are bitwise, and the
   embedding compares the steps of both runs, where the test fixed Δt
   ([question 3 of the M4 plan](https://github.com/namicfd/nami/pull/1296#issuecomment-8061523605))
+- Changed: 2027-01-02, #1402, ruled by the maintainer: point 5, the polynomial vortex; Enforcement,
+  the checks that exist now, and the tolerance rule's row in `PLANNED`
 
 ## Context
 
@@ -83,7 +85,7 @@ ADR-0001 rules out a crate. The closed PR #4 proposed Rust constants instead (it
    - decomposition (ADR-0039) and restart (ADR-0041);
    - conservation across levels with the exact accumulator.
 5. **Benchmark problems are regression references:**
-   - Sod, Shu–Osher, Woodward–Colella blast, double Mach reflection, Kelvin–Helmholtz, isentropic
+   - Sod, Shu–Osher, Woodward–Colella blast, double Mach reflection, Kelvin–Helmholtz, polynomial
      vortex;
    - Brio–Wu, Orszag–Tang, rotor, MHD blast, field loop, oblique linear waves.
 6. **The gate is split:**
@@ -98,12 +100,16 @@ ADR-0001 rules out a crate. The closed PR #4 proposed Rust constants instead (it
   thresholds and the reference data.
 - The table of combinations and their properties, and the mapping from properties to checks,
   live in `reference`, so a solver PR cannot change which checks run without a protected change.
-  The combination test fails for a combination that has no row (planned with M0, ADR-0037).
-- Tidy: the planned `tier-tag` rule. A planned rule also rejects a float literal used as a
-  tolerance in a test outside `thresholds.rs`.
-- The guardrails plan's task `thresholds-file` changes its target from `thresholds.toml` to
-  `thresholds.rs`, and `TIGER_STYLE.md`'s rule on magic tolerances changes with it. Both are
-  updated in the PR that writes the M0 plan.
+  The solver's reference tests, `crates/solver/tests/<system>_reference.rs`, fail for a combination
+  of the solver that has no row, and tidy's `combination-listed` keeps each combination on the list
+  that they run (ADR-0037).
+- Tidy's `tier-tag`: each test below a `tests/` directory of `crates/reference` names its tier in
+  its goal comment. It does not read the reference tests in `crates/solver/tests/`, nor the tests in
+  `crates/reference/src/` (#1305).
+- The planned tidy rule `test-tolerance` will reject a float literal used as a tolerance in a test
+  outside `thresholds.rs`. It is a row of `PLANNED` in `xtask/src/tidy/registry.rs` and a task of the
+  guardrails plan. Until it is built, review holds the rule, which `TIGER_STYLE.md` states under
+  "No magic tolerances".
 - ADR-0009's post-merge job runs the full matrix and the mutation tests.
 
 ## Consequences

@@ -1279,13 +1279,22 @@ const fn planned(
 
 /// Mechanisms that are promised but not built. Keep the rows sorted by id. When one is built,
 /// delete its row, retag the style guide and move its task to `docs/exec-plans/completed/`.
-pub const PLANNED: &[Planned] = &[planned(
-    "floor-activation-count",
-    "test",
-    "A floor or limiter that is part of a scheme counts its activations, and a reference \
-     test fails on an unexpected count.",
-    "TIGER_STYLE.md, Physical admissibility",
-)];
+pub const PLANNED: &[Planned] = &[
+    planned(
+        "floor-activation-count",
+        "test",
+        "A floor or limiter that is part of a scheme counts its activations, and a reference \
+         test fails on an unexpected count.",
+        "TIGER_STYLE.md, Physical admissibility",
+    ),
+    planned(
+        "test-tolerance",
+        "tidy",
+        "A float literal used as a tolerance in a test appears only in \
+         `crates/reference/src/thresholds.rs`.",
+        "ADR-0042",
+    ),
+];
 
 /// True if `relative` is one of the `allowed` files or lies inside one of the directories.
 #[must_use]

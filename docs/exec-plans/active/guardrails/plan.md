@@ -40,7 +40,8 @@ The tasks form one chain: each depends on the one before it, and the `strict-rus
 shared line sits between `doc-example-sync` and `usize-alias`. Since 2026-12-07 two tasks of
 the chain sit inside that line instead, before `rustdoc-gate`: M0's `m0-style-guide` ──
 `determinism-hash` ── `alloc-after-init` ── `rustdoc-gate` (strict-rust), and the chain ends
-`glossary` ── `tier-tag` ── `ghost-nan-fill` (the M4 plan) ── `floor-activation-count`.
+`glossary` ── `tier-tag` ── `ghost-nan-fill` (the M4 plan) ── `test-tolerance` ──
+`floor-activation-count`.
 
 - **Why a chain.** Steps 1 to 3 above edit `xtask/src/tidy/registry.rs`, `docs/TIGER_STYLE.md`
   and `docs/RULES.md` in every task. Two unfinished tasks may not own the same path (ADR-0011),
@@ -92,7 +93,8 @@ the chain sit inside that line instead, before `rustdoc-gate`: M0's `m0-style-gu
 | 7 | `recursion-cross-crate` | dylint lint | nothing |
 | 8 | `glossary` | document and tidy rule | nothing |
 | 9 | `tier-tag` | tidy rule | M0's reference tasks |
-| 10 | `floor-activation-count` | test | a scheme with a floor or positivity limiter (none planned yet) |
+| 10 | `test-tolerance` | tidy rule | M4's last task, `m4-example` (order only) |
+| 11 | `floor-activation-count` | test | a scheme with a floor or positivity limiter (none planned yet) |
 
 `thresholds-file` and `reference-suite` moved to the plan `m0-advection`, narrowed to code in
 `crates/reference/`, so that M0's references do not wait for this chain. The tags they promise are
@@ -173,6 +175,33 @@ the mechanisms that `m0-advection` built, and change the rule on magic tolerance
 Every reference test names its tier (ADR-0007). Add a tidy rule that requires the tier in the
 goal comment of each test under a `tests/` directory of `crates/reference`, and fix the tests
 that exist by then.
+
+### test-tolerance
+
+ADR-0042 promises a rule that rejects a float literal used as a tolerance in a test outside
+`crates/reference/src/thresholds.rs`. `magic-tolerance` does not cover it: it skips test code. Add the
+tidy rule `test-tolerance`, for the tests of `crates/` at least, and say in its row whether it reads
+`apps/` too.
+
+- **What counts as a tolerance.** What `magic-tolerance` counts: a float literal in (0, 1e-6]. Here it
+  counts where a comparison by `<`, `<=`, `>` or `>=` in test code uses it, directly or through a
+  constant of the same file. So a sign check such as `speed > 0.0`, a range check such as
+  `shift.abs() <= 1.0`, and a small input or expected value, such as an end time of 1.0e-200, are not
+  tolerances. The rule's row says what it does not see, such as a tolerance above 1e-6 or a multiple
+  of `f64::EPSILON`. Review holds those.
+- **What it finds today.** Among others, `MASS_TOLERANCE` in `crates/solver/tests/commands.rs`,
+  `ROUND_OFF_THRESHOLD` in `crates/solver/tests/integrator_order.rs`, and literals in the unit tests of
+  `crates/solver/src/euler.rs`, `crates/solver/src/shallow.rs` and `crates/kernels/src/euler/hllc.rs`.
+  List them all first. Move each to `thresholds.rs` with the same value and a doc comment that derives
+  it. `kernels` does not depend on `reference`, so for its tests the task says where the tolerance
+  goes, such as to a test of `solver`. Never narrow the rule to let one pass.
+- **Its place in the chain.** M4's tasks own `crates/solver`, so it waits for the last of them,
+  `m4-example`. It comes before `floor-activation-count`, with which it shares `registry.rs` and the
+  style guide, because that task waits for a scheme that nobody has planned.
+- **Approvals.** The code owner's, for `thresholds.rs` and the style guide, and probably the label
+  `changes-tests`, for the tests it edits.
+
+Out of scope: a tolerance computed at run time.
 
 ### floor-activation-count
 
